@@ -3,6 +3,27 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Additional ports (spec §17)
+
+### Added
+- Migration `0011_service_ports`: extends `port_allocations` with a label, the
+  in-container port and an exposure flag; user ports use `owner_type = 'mc_extra'`.
+  The table's `UNIQUE (node, ip, port, protocol)` gives transactional conflict
+  prevention across game, service and additional ports.
+- API `/organizations/:orgId/minecraft/:serverId/ports`: list, allocate
+  (manual port or auto-assigned from a pool, TCP or UDP, public/private, with a
+  per-server quota), and release. Allocations collide-check against everything on
+  the node (so an additional port can't clash with the game port), and adding or
+  removing one flags the server as needing a restart to republish. Enforced
+  through the §6 resolver (`ports.allocate`); viewing is open to any member.
+- Agent: `mc.provision` now publishes a server's additional ports alongside the
+  game port (container recreate applies the new Docker mappings).
+- Panel: a **Network** tab on each Minecraft server — add/release ports (for
+  Dynmap, BlueMap, Geyser, Simple Voice Chat…), with a restart-required notice and
+  an honest note that public reachability also depends on the node's firewall.
+- Tests: 5 API (auto-assign, game-port collision refused, same number allowed on
+  UDP, duplicate refused, release, RBAC via a server-scoped grant).
+
 ## 0.1.0 — Managed SFTP (spec §16)
 
 ### Added

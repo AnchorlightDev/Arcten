@@ -48,6 +48,8 @@ export interface ProvisionParams {
   properties: Record<string, string>;
   eulaAcceptedAt: string;
   start: boolean;
+  /** Additional user-managed ports (spec §17), published alongside the game port. */
+  extraPorts?: { container: number; host: number; protocol: "tcp" | "udp" }[];
   /** "proxy" = Velocity. Defaults to "server". */
   kind?: "server" | "proxy";
   /** Set when the server belongs to a network. hostPort is 0 for backends (no public port). */
@@ -175,7 +177,10 @@ export class Minecraft {
       network: p.network?.dockerNetwork ?? "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
-      ports: backend ? [] : [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" }],
+      ports: [
+        ...(backend ? [] : [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" as const }]),
+        ...(p.extraPorts ?? []),
+      ],
       mounts: [{ source: data, target: "/data", readOnly: false }],
       openStdin: true,
       user: `${uid}:${gid}`,

@@ -265,7 +265,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     await sql.begin(async (tx) => {
       await tx`UPDATE minecraft_servers SET deleted_at = now(), desired_state = 'stopped', updated_at = now() WHERE id = ${r.id}`;
       await tx`DELETE FROM resource_reservations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
-      await tx`DELETE FROM port_allocations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
+      await tx`DELETE FROM port_allocations WHERE owner_id = ${r.id} AND owner_type IN ('minecraft_server', 'mc_extra')`;
       await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name } });
     });
     if (r.node_id) await queueOp(r.node_id, "mc.remove", { serverId: r.id, deleteData: true }, auth.userId, 86_400);
