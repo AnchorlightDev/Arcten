@@ -2,7 +2,7 @@
 
 **by Anchorlight** — a self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.4.0, Milestone 3 (Minecraft hosting).** Everything from M0–M2 (identity, real nodes over mutual TLS, web services from Git with zero-downtime deploys) plus **Minecraft servers**: Paper, Purpur, Vanilla or a custom jar, verified downloads, automatic Java selection, live console, file manager, live backups and restore, and player/CPU/memory metrics. Proxies/networks, databases and off-node backups are **not implemented yet**.
+> **Status: 0.6.0, Milestone 4 + agent auto-updates.** Velocity networks: a proxy in front of private backends, generated forwarding secret, topology view and connection checks. Everything from M0–M2 (identity, real nodes over mutual TLS, web services from Git with zero-downtime deploys) plus **Minecraft servers**: Paper, Purpur, Vanilla or a custom jar, verified downloads, automatic Java selection, live console, file manager, live backups and restore, and player/CPU/memory metrics. Proxies/networks, databases and off-node backups are **not implemented yet**.
 
 ## What works today
 
@@ -26,10 +26,11 @@
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
 | GitHub App: private repos, push-to-deploy | ✅ (needs a real GitHub App to try; see M2 report) |
 | Minecraft servers (Paper/Purpur/Vanilla/custom jar), console, files, backups, metrics | ✅ (Paper download path untested here; see M3 report) |
-| Velocity + Minecraft networks | ⏳ Milestone 4 |
+| Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Databases, backups, alerts, monitoring | ⏳ Milestone 5 |
 | WireGuard multi-node networking | ⏳ Milestone 6 |
-| MFA, OIDC/Entra ID, updates, hardening | ⏳ Milestone 7 |
+| Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
+| MFA, OIDC/Entra ID, hardening | ⏳ Milestone 7 |
 
 ## Repository layout
 

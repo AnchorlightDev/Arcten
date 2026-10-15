@@ -35,6 +35,7 @@ COPY --from=build --chown=lodestar:lodestar /repo/database/migrations ./migratio
 COPY --from=build --chown=lodestar:lodestar /repo/packages/contracts/agent.proto ./contracts/agent.proto
 COPY --from=build --chown=lodestar:lodestar /repo/apps/agent/dist ./agent-dist
 COPY --from=build --chown=lodestar:lodestar /repo/deploy/linux/install-agent.sh ./agent-dist/install-agent.sh
+COPY --from=build --chown=lodestar:lodestar /repo/deploy/linux/lodestar-agent-launcher.sh ./agent-dist/lodestar-agent-launcher.sh
 ENV NODE_ENV=production LODESTAR_MIGRATIONS_DIR=/app/migrations LODESTAR_API_PORT=8080 \
     LODESTAR_PROTO_PATH=/app/contracts/agent.proto LODESTAR_AGENT_DIST_DIR=/app/agent-dist \
     LODESTAR_AGENT_INSTALLER=/app/agent-dist/install-agent.sh

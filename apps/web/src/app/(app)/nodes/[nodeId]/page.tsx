@@ -285,6 +285,7 @@ export default function NodePage() {
               ))}
             </dl>
           </section>
+          {n && <UpdatesCard node={n} />}
           <section aria-labelledby="certs">
             <h2 id="certs" className="mb-2 text-[13px] font-semibold">Certificates</h2>
             <div className="card divide-y divide-line">
@@ -314,6 +315,61 @@ export default function NodePage() {
         </>
       )}
     </>
+  );
+}
+
+function UpdatesCard({ node: n }: { node: { id: string; name: string; agentVersion: string | null; resourceVersion: number; updates: { channel: "stable" | "beta"; hold: boolean; supported: boolean; available: string | null; lastRollback: { from: string; to: string; reason: string; at: string } | null } } }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const releases = useQuery({ queryKey: ["agent-releases"], queryFn: () => unwrap(api.GET("/api/v1/agent-releases")) });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["node", n.id] });
+  async function set(body: { updateChannel?: "stable" | "beta"; updateHold?: boolean }) {
+    setBusy("set"); setError(null);
+    try { await unwrap(api.PATCH("/api/v1/nodes/{nodeId}", { params: { path: { nodeId: n.id } }, body: { resourceVersion: n.resourceVersion, ...body } })); refresh(); }
+    catch (e) { setError(errorMessage(e)); } finally { setBusy(null); }
+  }
+  async function updateNow() {
+    const rel = releases.data?.items.find((r) => r.version === n.updates.available);
+    if (!rel) return;
+    setBusy("update"); setError(null);
+    try {
+      await unwrap(api.POST("/api/v1/agent-releases/{releaseId}/rollouts", { params: { path: { releaseId: rel.id } }, body: { nodeIds: [n.id] } }));
+      setNote(`Updating to ${rel.version}. The node restarts its agent; workloads keep running.`);
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(null); }
+  }
+  return (
+    <section aria-labelledby="upd">
+      <h2 id="upd" className="mb-2 text-[13px] font-semibold">Agent updates</h2>
+      <div className="card space-y-3 p-4 text-[13px]">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-muted">Version</span>
+          <span className="font-mono text-xs">{n.agentVersion ?? "—"}{n.updates.available && <Badge tone="accent" className="ml-2">{n.updates.available} available</Badge>}</span>
+        </div>
+        {!n.updates.supported && <p className="rounded border border-warn/30 bg-warn/[.07] px-2.5 py-2 text-xs">This agent can&apos;t update itself yet. Re-run the installer on the node once to switch it to the self-updating launcher.</p>}
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="upd-channel" className="text-muted">Channel</label>
+          <select id="upd-channel" className="input h-8 w-auto text-xs" value={n.updates.channel} disabled={busy === "set"} onChange={(e) => set({ updateChannel: e.target.value as "stable" | "beta" })}>
+            <option value="stable">Stable</option><option value="beta">Beta (gets stable too)</option>
+          </select>
+        </div>
+        <label className="flex items-start gap-2 text-xs text-muted">
+          <input type="checkbox" className="mt-0.5" checked={n.updates.hold} disabled={busy === "set"} onChange={(e) => set({ updateHold: e.target.checked })} />
+          <span>Hold at the current version. Automatic rollouts skip this node.</span>
+        </label>
+        {n.updates.lastRollback && (
+          <p className="rounded border border-danger/30 bg-danger/[.07] px-2.5 py-2 text-xs">
+            Rolled back from {n.updates.lastRollback.from} to {n.updates.lastRollback.to} {timeAgo(n.updates.lastRollback.at)}: {n.updates.lastRollback.reason}
+          </p>
+        )}
+        {error && <ErrorBanner message={error} />}
+        {note && <p className="text-xs text-ok" role="status">{note}</p>}
+        {n.updates.available && n.updates.supported && (
+          <Button size="sm" variant="primary" loading={busy === "update"} onClick={updateNow}>Update this node now</Button>
+        )}
+      </div>
+    </section>
   );
 }
 

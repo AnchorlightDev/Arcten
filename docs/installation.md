@@ -69,6 +69,10 @@ Check with `systemctl status lodestar-agent` and `lodestar-agent status`. The no
 
 To remove a node: **Revoke** (it disconnects and exits with code 3, so systemd won't restart-loop it), then **Remove**, then `systemctl disable --now lodestar-agent` on the host.
 
+## Agent updates
+
+Once a node runs under the launcher (installed by this script since 0.5.0), agent updates arrive automatically from Nodes → Agent updates. See [agent-updates.md](agent-updates.md). For nodes installed before 0.5.0, re-run this installer once.
+
 ## Upgrades
 
 `git pull && docker compose … up -d --build`. Migrations apply automatically on API start. **Back up PostgreSQL first.** Down-migrations aren't run automatically.

@@ -1,0 +1,58 @@
+// Milestone 4 screenshots (real agent + Docker, test server jar as proxy and backends). Run: npx tsx m4-shots.ts
+import { chromium } from "@playwright/test";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+const OUT = "/home/claude/shots/m4", base = "http://localhost:3000", API = "http://localhost:8080";
+const JAR = path.resolve("fixtures/mc-test-server/lodestar-test-server.jar"), AGENT = path.resolve("../../apps/agent/dist/lodestar-agent.mjs");
+const bytes = readFileSync(JAR), sha = createHash("sha256").update(bytes).digest("hex");
+const srv = http.createServer((_q, r) => r.end(bytes)); await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/server.jar`;
+const b = await chromium.launch();
+const p = await (await b.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 2 })).newPage();
+const shot = async (n: string) => { await p.waitForTimeout(800); await p.screenshot({ path: `${OUT}/${n}.png` }); console.log("shot", n); };
+await p.goto(base + "/login"); await p.fill("#email", "ben@anchorlight.dev"); await p.fill("#password", "correct horse battery staple"); await p.click("button[type=submit]"); await p.waitForURL("**/overview");
+const H = { "x-lodestar-csrf": "1" };
+for (const n of (await (await p.request.get(base + "/api/v1/nodes")).json()).items) await p.request.delete(`${base}/api/v1/nodes/${n.id}`, { headers: H, data: { confirmName: n.name } });
+await p.request.put(base + "/api/v1/settings/minecraft", { headers: H, data: { javaImages: { "21": "lodestar/java:21" }, portRangeStart: 25565, portRangeEnd: 25600 } });
+const tok = await (await p.request.post(base + "/api/v1/nodes/enrollment-tokens", { headers: H, data: { name: "mc-syd-01", roles: ["minecraft"], publicIp: "203.0.113.10" } })).json();
+const dir = mkdtempSync(path.join(tmpdir(), "lodestar-m4-agent-"));
+execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", dir]);
+const agent = spawn(process.execPath, [AGENT, "run", "--state-dir", dir], { stdio: "ignore", env: { ...process.env, LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS: "1" } });
+await p.waitForTimeout(5000);
+await p.goto(base + "/networks", { waitUntil: "networkidle" }); await shot("01-empty");
+// Wizard
+await p.goto(base + "/networks/new", { waitUntil: "networkidle" });
+await p.getByLabel("Network name").fill("CFC Network"); await p.getByRole("button", { name: "Next" }).click();
+await p.getByLabel("Proxy jar URL").waitFor({ timeout: 15000 });
+await p.getByLabel("Proxy jar URL").fill(url); await p.getByLabel("Proxy jar SHA-256").fill(sha); await p.getByLabel("Velocity version").fill("3.4.0");
+await p.getByLabel("Message of the day").fill("Crafting For Christ"); await p.getByLabel("Max players shown").fill("300"); await p.getByLabel("Proxy CPU (vCPU)").fill("0.3");
+await shot("02-wizard-proxy"); await p.getByRole("button", { name: "Next" }).click();
+for (const i of [0, 1]) { await p.locator(`#b-sw-${i}`).selectOption("custom"); await p.locator(`#b-ver-${i}`).fill("1.21.4"); await p.locator(`#b-url-${i}`).fill(url); await p.locator(`#b-sha-${i}`).fill(sha); await p.locator(`#b-mem-${i}`).fill("0.75"); await p.locator(`#b-cpu-${i}`).fill("0.3"); }
+await p.getByRole("button", { name: "Add backend" }).click();
+await p.locator("#b-name-2").fill("creative"); await p.locator("#b-sw-2").selectOption("custom"); await p.locator("#b-ver-2").fill("1.21.4"); await p.locator("#b-url-2").fill(url); await p.locator("#b-sha-2").fill(sha); await p.locator("#b-mem-2").fill("0.75"); await p.locator("#b-cpu-2").fill("0.3");
+await p.getByRole("button", { name: "Move survival up" }).click();
+await shot("03-wizard-backends"); await p.getByRole("button", { name: "Next" }).click();
+await p.getByRole("checkbox", { name: /I accept the Minecraft EULA/ }).check(); await shot("04-wizard-review");
+await p.getByRole("button", { name: "Create network" }).click(); await p.waitForURL(/\/networks\/[0-9a-f-]{36}$/); const net = p.url();
+await p.getByText("Starting").or(p.getByText("Setting up")).first().waitFor({ timeout: 20000 }).catch(() => {}); await shot("05-network-starting");
+await p.getByRole("group", { name: "Network topology" }).getByText("Running").nth(3).waitFor({ timeout: 180000 });
+await p.getByRole("button", { name: "Check connections" }).click(); await p.getByText(/checks passed/).waitFor({ timeout: 60000 }); await shot("06-network-healthy");
+const id = net.split("/networks/")[1]!; const orgId = (await (await p.request.get(base + "/api/v1/auth/me")).json()).organizations[0].id;
+const nw = await (await p.request.get(`${base}/api/v1/organizations/${orgId}/minecraft/networks/${id}`)).json();
+await p.goto(`${base}/minecraft/${nw.proxy.id}/console`, { waitUntil: "networkidle" });
+await p.getByLabel("Console command").fill("velocity reload"); await p.getByLabel("Console command").press("Enter"); await p.getByText("Configuration successfully reloaded.").waitFor({ timeout: 20000 }); await shot("07-proxy-console");
+const lobby = nw.backends.find((x: { network: { backendName: string } }) => x.network.backendName === "lobby");
+await p.goto(`${base}/minecraft/${lobby.id}`, { waitUntil: "networkidle" }); await shot("08-backend-page");
+// Break a backend and show the checks catching it.
+const f = path.join(dir, "minecraft", lobby.id, "data", "server.properties");
+execFileSync("sed", ["-i", "s/online-mode=false/online-mode=true/", f]);
+await p.goto(net, { waitUntil: "networkidle" }); await p.getByRole("button", { name: "Check connections" }).click(); await p.getByText(/need attention/).waitFor({ timeout: 60000 }); await shot("09-checks-failing");
+await p.goto(base + "/networks", { waitUntil: "networkidle" }); await shot("10-networks-list");
+const m = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 })).newPage();
+await m.goto(base + "/login"); await m.fill("#email", "ben@anchorlight.dev"); await m.fill("#password", "correct horse battery staple"); await m.click("button[type=submit]"); await m.waitForURL("**/overview");
+await m.goto(net, { waitUntil: "networkidle" }); await m.waitForTimeout(1500); await m.screenshot({ path: `${OUT}/11-mobile-network.png`, fullPage: true }); console.log("shot 11");
+await b.close(); agent.kill("SIGTERM"); srv.close(); process.exit(0);

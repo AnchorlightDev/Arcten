@@ -6,10 +6,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
+import { JarPicker } from "@/components/jar-picker";
 import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
-type Software = "paper" | "purpur" | "vanilla" | "custom";
+type Software = "paper" | "purpur" | "vanilla" | "custom" | "upload";
 
 function Section({ n, title, desc, children }: { n: number; title: string; desc?: ReactNode; children: ReactNode }) {
   return (
@@ -36,6 +37,7 @@ export default function NewMinecraftServerPage() {
   const [version, setVersion] = useState("");
   const [customUrl, setCustomUrl] = useState("");
   const [customSha, setCustomSha] = useState("");
+  const [jarId, setJarId] = useState("");
   const [memGiB, setMemGiB] = useState("4");
   const [cpu, setCpu] = useState("2");
   const [port, setPort] = useState("");
@@ -51,12 +53,12 @@ export default function NewMinecraftServerPage() {
 
   const versions = useQuery({
     queryKey: ["mc-versions", org.id, sw],
-    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: sw as Exclude<Software, "custom"> } } })),
-    enabled: sw !== "custom",
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: sw as "paper" } } })),
+    enabled: sw !== "custom" && sw !== "upload",
     retry: false,
   });
   useEffect(() => {
-    if (sw === "custom") setVersion("");
+    if (sw === "custom" || sw === "upload") setVersion("");
     else if (versions.data?.latest) setVersion(versions.data.latest);
   }, [sw, versions.data?.latest]);
 
@@ -72,7 +74,8 @@ export default function NewMinecraftServerPage() {
       const s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/servers", {
         params: { path: { orgId: org.id, projectId: pid } },
         body: {
-          name, software: sw, version: version.trim(),
+          name, software: sw === "upload" ? "custom" : sw,
+          ...(sw === "upload" ? { jarId } : { version: version.trim() }),
           ...(sw === "custom" ? { customJar: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : {}),
           memoryBytes: Math.round(Number(memGiB) * 1024) * 1024 * 1024,
           cpuMillis: Math.round(Number(cpu) * 1000),
@@ -116,7 +119,7 @@ export default function NewMinecraftServerPage() {
 
         <Section n={2} title="Software" desc="Jars come from the official project and are checked against the published checksum before they run.">
           <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Server software">
-            {(software.data?.items ?? []).map((s) => (
+            {[...(software.data?.items ?? []).filter((s) => s.id !== "velocity"), ...(software.data ? [{ id: "upload", name: "Uploaded JAR", description: "A jar from your organisation's jar library. Upload one here." }] : [])].map((s) => (
               <button type="button" key={s.id} role="radio" aria-checked={sw === s.id} onClick={() => setSw(s.id as Software)}
                 className={cx("rounded border px-3 py-2.5 text-left", sw === s.id ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
                 <div className="text-[13px] font-medium">{s.name}</div>
@@ -124,7 +127,9 @@ export default function NewMinecraftServerPage() {
               </button>
             ))}
           </div>
-          {sw === "custom" ? (
+          {sw === "upload" ? (
+            <JarPicker kind="server" id="m-jar" value={jarId} onChange={setJarId} />
+          ) : sw === "custom" ? (
             <div className="space-y-4">
               <Field label="Jar URL" htmlFor="m-url" error={fe("customJar.url") ?? fe("customJar")} hint="https:// only. The node downloads it directly.">
                 <input id="m-url" className="input font-mono text-xs" value={customUrl} onChange={(e) => setCustomUrl(e.target.value)} placeholder="https://example.com/server.jar" />
@@ -188,7 +193,7 @@ export default function NewMinecraftServerPage() {
 
         <div className="flex justify-end gap-2 border-t border-line py-4">
           <Link href="/minecraft"><Button variant="ghost" type="button">Cancel</Button></Link>
-          <Button variant="primary" type="submit" loading={busy} disabled={!pid || !name || !version || !eula}>Create and start</Button>
+          <Button variant="primary" type="submit" loading={busy} disabled={!pid || !name || (sw === "upload" ? !jarId : !version) || !eula}>Create and start</Button>
         </div>
       </form>
     </>

@@ -1,0 +1,50 @@
+// Screenshots for agent auto-updates (real agents under the launcher). Run with: npx tsx updates-shots.ts
+import { chromium } from "@playwright/test";
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createPackage, generateSigningKey } from "../../apps/agent/src/release-format";
+const OUT = "/home/claude/shots/updates", base = "http://localhost:3000", API = "http://localhost:8080";
+const DIST = path.resolve("../../apps/agent/dist"), LAUNCHER = path.resolve("../../deploy/linux/lodestar-agent-launcher.sh");
+const bundle = readFileSync(path.join(DIST, "lodestar-agent.mjs"), "utf8"), proto = readFileSync(path.join(DIST, "agent.proto"));
+const key = generateSigningKey();
+const pkg = (v: string, broken = false, notes = "") => ({ name: `lodestar-agent-${v}.lodestar-release.json`, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(createPackage({ privateKeyPem: key.privateKeyPem, version: v, channel: "stable", notes, files: { "lodestar-agent.mjs": Buffer.from((broken ? 'throw new Error("x");\n' : "") + bundle.replace('AGENT_VERSION = "0.5.0"', `AGENT_VERSION = "${v}"`)), "agent.proto": proto } }))) });
+const prefix = mkdtempSync(path.join(tmpdir(), "lodestar-upd-prefix-"));
+cpSync(path.join(DIST, "lodestar-agent.mjs"), path.join(prefix, "lodestar-agent.mjs")); cpSync(path.join(DIST, "agent.proto"), path.join(prefix, "agent.proto"));
+const b = await chromium.launch();
+const p = await (await b.newContext({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 2 })).newPage();
+const shot = async (n: string) => { await p.waitForTimeout(700); await p.screenshot({ path: `${OUT}/${n}.png` }); console.log("shot", n); };
+await p.goto(base + "/login"); await p.fill("#email", "ben@anchorlight.dev"); await p.fill("#password", "correct horse battery staple");
+await p.click("button[type=submit]"); await p.waitForURL("**/overview");
+const H = { "x-lodestar-csrf": "1" };
+for (const n of (await (await p.request.get(base + "/api/v1/nodes")).json()).items) await p.request.delete(`${base}/api/v1/nodes/${n.id}`, { headers: H, data: { confirmName: n.name } });
+await p.goto(base + "/nodes/updates", { waitUntil: "networkidle" }); await shot("01-empty");
+await p.getByRole("button", { name: "Add key" }).click(); await p.getByLabel("Label").fill("Anchorlight release key 2026"); await p.getByLabel("Public key (PEM)").fill(key.publicKeyPem); await shot("02-add-key");
+await p.getByRole("dialog").getByRole("button", { name: "Add key" }).click(); await p.waitForTimeout(800);
+const sups: number[] = [];
+for (const name of ["syd-web-01", "syd-mc-01", "syd-mc-02", "mel-general-01"]) {
+  const tok = await (await p.request.post(base + "/api/v1/nodes/enrollment-tokens", { headers: H, data: { name, roles: ["general"], publicIp: "203.0.113.20" } })).json();
+  const state = mkdtempSync(path.join(tmpdir(), `lodestar-${name}-`));
+  execFileSync(process.execPath, [path.join(prefix, "lodestar-agent.mjs"), "enroll", "--url", API, "--token", tok.token, "--state-dir", state]);
+  const s = spawn("bash", ["-c", `while true; do sh "${LAUNCHER}" "${process.execPath}" "${prefix}" "${state}" >>"${state}/agent.log" 2>&1; [ $? -eq 3 ] && exit 3; sleep 1; done`], { detached: true, stdio: "ignore" });
+  sups.push(s.pid!);
+}
+await p.waitForTimeout(6000);
+await p.goto(base + "/nodes/updates", { waitUntil: "networkidle" });
+await p.getByLabel("Release package").setInputFiles(pkg("0.5.1", false, "Faster console streaming; fixes a Minecraft backup edge case."));
+await p.getByLabel("Release notes (optional)").fill("Faster console streaming; fixes a Minecraft backup edge case.");
+await shot("03-publish");
+await p.getByRole("button", { name: "Publish", exact: true }).click();
+await p.getByText("Installing").or(p.getByText("Restarting")).first().waitFor({ timeout: 20000 }); await shot("04-canary-in-progress");
+await p.getByText("4 of 4 nodes done").waitFor({ timeout: 180000 }); await shot("05-rollout-complete");
+await p.goto(base + "/nodes", { waitUntil: "networkidle" }); await shot("06-nodes-versions");
+await p.goto(base + "/nodes/updates", { waitUntil: "networkidle" });
+await p.getByLabel("Release package").setInputFiles(pkg("0.5.2", true)); await p.getByRole("button", { name: "Publish", exact: true }).click();
+await p.getByText(/Paused automatically/).waitFor({ timeout: 180000 }); await shot("07-broken-release-paused");
+const nodes = (await (await p.request.get(base + "/api/v1/nodes")).json()).items;
+const c = nodes.find((n: { updates: { lastRollback: unknown } }) => n.updates.lastRollback);
+await p.goto(`${base}/nodes/${c.id}`, { waitUntil: "networkidle" }); await p.getByText("Agent updates").scrollIntoViewIfNeeded(); await shot("08-node-rolled-back");
+await b.close();
+for (const pid of sups) { try { process.kill(-pid, "SIGTERM"); } catch { /* */ } }
+process.exit(0);

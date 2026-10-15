@@ -1,10 +1,12 @@
 {
   "name": "@lodestar/agent",
-  "version": "0.4.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "Lodestar Agent — runs on each hosting node and dials out to the control plane over mutual TLS.",
-  "bin": { "lodestar-agent": "./dist/lodestar-agent.mjs" },
+  "bin": {
+    "lodestar-agent": "./dist/lodestar-agent.mjs"
+  },
   "scripts": {
     "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/lodestar-agent.mjs --banner:js=\"#!/usr/bin/env node\nimport { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);\" && cp ../../packages/contracts/agent.proto dist/agent.proto",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -22,6 +24,7 @@
   "dependencies": {
     "@grpc/grpc-js": "1.14",
     "@grpc/proto-loader": "0.8",
-    "node-forge": "1.4"
+    "node-forge": "1.4",
+    "yaml": "2.8.1"
   }
 }

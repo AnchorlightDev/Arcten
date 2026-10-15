@@ -28,7 +28,7 @@ const NAV: { group?: string; items: NavItem[] }[] = [
     items: [
       { href: "/services", label: "Services", icon: Boxes },
       { href: "/minecraft", label: "Minecraft Servers", icon: Pickaxe },
-      { href: "/networks", label: "Minecraft Networks", icon: Network, milestone: 4 },
+      { href: "/networks", label: "Minecraft Networks", icon: Network },
       { href: "/nodes", label: "Nodes", icon: Server },
       { href: "/deployments", label: "Deployments", icon: Rocket },
     ],
@@ -177,7 +177,7 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
         <NavLinks onNavigate={onNavigate} />
       </div>
       <div className="border-t border-line px-4 py-3 text-2xs text-subtle">
-        Lodestar 0.4.0 · <span className="text-muted">by Anchorlight</span>
+        Lodestar 0.6.0 · <span className="text-muted">by Anchorlight</span>
       </div>
     </>
   );

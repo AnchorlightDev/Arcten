@@ -14,6 +14,7 @@ import { issueServerCert, signNodeCsr, type CA } from "./pki.js";
 import { newId } from "./security.js";
 import { expand } from "./inject.js";
 import type { MasterKey } from "./secrets.js";
+import { loadPackage, trustedReleaseKeys } from "./updates.js";
 
 export const PROTO_PATH =
   process.env.LODESTAR_PROTO_PATH ?? fileURLToPath(new URL("../../../packages/contracts/agent.proto", import.meta.url));
@@ -37,7 +38,7 @@ type McState = {
 };
 type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string };
 type ControlMessage =
-  | { welcome: { nodeId: string; heartbeatIntervalSeconds: number } }
+  | { welcome: { nodeId: string; heartbeatIntervalSeconds: number; releasePublicKeys: string[] } }
   | { operation: { id: string; kind: string; paramsJson: string; deadlineUnixMs: number } }
   | { renewResponse: { certificatePem: string; error: string } }
   | { disconnect: { reason: string; reenrollRequired: boolean } };
@@ -146,7 +147,7 @@ export class AgentGateway {
 
     await sql`UPDATE nodes SET connection_state = 'connected', connected_at = now(), updated_at = now() WHERE id = ${nodeId}`;
     log.info({ nodeId }, "agent connected");
-    call.write({ welcome: { nodeId, heartbeatIntervalSeconds: this.deps.config.heartbeatIntervalS } });
+    call.write({ welcome: { nodeId, heartbeatIntervalSeconds: this.deps.config.heartbeatIntervalS, releasePublicKeys: await trustedReleaseKeys(sql).catch(() => []) } });
 
     call.on("data", (m: AgentMessage) => void this.onMessage(session, m).catch((err) => log.error({ err, nodeId }, "agent message failed")));
     const end = () => void this.onEnd(session);
@@ -296,6 +297,12 @@ export class AgentGateway {
       try {
         // Secrets are expanded in memory here and never written back to the database.
         params = await expand(sql, this.deps.mk, (op.params ?? {}) as Record<string, unknown>);
+        if (op.kind === "agent.update") {
+          // The signed package is attached at dispatch, never stored in the operation row.
+          const pkg = await loadPackage(sql, String(params.releaseId ?? ""));
+          if (!pkg) throw new Error("That release no longer exists.");
+          params = { ...params, package: pkg };
+        }
       } catch (err) {
         await sql`UPDATE operations SET status = 'failed', finished_at = now(), error = ${(err as Error).message} WHERE id = ${op.id}`;
         continue;

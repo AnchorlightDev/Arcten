@@ -1,3 +1,5 @@
+import { compareVersions, isVersion } from "../release-format.js";
+import { trustedReleaseKeys } from "../updates.js";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
@@ -30,7 +32,7 @@ const OperationBody = z.discriminatedUnion("kind", [
 const Facts = z.object({
   hostname: z.string(), os: z.string(), kernel: z.string(), arch: z.string(), cpuModel: z.string(), cpuCores: z.number(),
   memoryTotalBytes: z.number(), diskTotalBytes: z.number(), diskPath: z.string(), dockerVersion: z.string(),
-  internalIps: z.array(z.string()), runtimeError: z.string(),
+  internalIps: z.array(z.string()), runtimeError: z.string(), autoUpdate: z.boolean(), releaseKeys: z.number(), lastRollbackJson: z.string(),
 }).partial();
 
 const Metrics = z.object({
@@ -66,6 +68,13 @@ const NodeSummary = z.object({
   disconnectedAt: z.string().nullable(),
   createdAt: z.string(),
   resourceVersion: z.number(),
+  updates: z.object({
+    channel: z.enum(["stable", "beta"]),
+    hold: z.boolean(),
+    supported: z.boolean(),          // agent runs under the launcher and can restart itself
+    available: z.string().nullable(), // newest published version this node should run, if newer than its own
+    lastRollback: z.object({ from: z.string(), to: z.string(), reason: z.string(), at: z.string() }).nullable(),
+  }),
 });
 
 const NodeDetail = NodeSummary.extend({
@@ -92,7 +101,28 @@ type NodeRow = {
   disconnected_at: Date | null; created_at: Date; resource_version: string; system_reserved_cpu_millis: number;
   system_reserved_memory_bytes: string; cpu_overcommit_ratio: string; memory_overcommit_ratio: string;
   reserved_cpu: string; reserved_mem: string; reserved_disk: string; ports: { port: number; protocol: "tcp" | "udp" }[] | null;
+  update_channel: "stable" | "beta"; update_hold: boolean; release_versions: string[] | null;
 };
+
+function newestFor(r: NodeRow): string | null {
+  // Never offer a version this node already rolled back from.
+  const failed = parseRollback(r.facts?.lastRollbackJson)?.from;
+  const vs = (r.release_versions ?? []).filter((v) => isVersion(v) && v !== failed);
+  if (!vs.length) return null;
+  const top = vs.sort((a, b) => compareVersions(b, a))[0]!;
+  if (r.agent_version && isVersion(r.agent_version) && compareVersions(top, r.agent_version) <= 0) return null;
+  return top;
+}
+
+function parseRollback(json: string | undefined) {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json);
+    return typeof v?.from === "string" && typeof v?.reason === "string" ? { from: v.from, to: String(v.to ?? ""), reason: v.reason, at: String(v.at ?? "") } : null;
+  } catch {
+    return null;
+  }
+}
 
 function status(r: NodeRow): z.infer<typeof Status> {
   if (r.connection_state === "never_connected") return "pending";
@@ -125,6 +155,7 @@ function toSummary(r: NodeRow): z.infer<typeof NodeSummary> {
     allocatable: allocatable(toCapacity(r)),
     lastHeartbeatAt: iso(r.last_heartbeat_at), connectedAt: iso(r.connected_at), disconnectedAt: iso(r.disconnected_at),
     createdAt: isoReq(r.created_at), resourceVersion: Number(r.resource_version),
+    updates: { channel: r.update_channel, hold: r.update_hold, supported: !!r.facts?.autoUpdate, available: newestFor(r), lastRollback: parseRollback(r.facts?.lastRollbackJson) },
   };
 }
 
@@ -137,7 +168,8 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
       coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
       coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
-      (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
+      (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports,
+      (SELECT array_agg(version) FROM agent_releases a WHERE a.withdrawn_at IS NULL AND (a.channel = 'stable' OR n.update_channel = 'beta')) AS release_versions
     FROM nodes n WHERE n.removed_at IS NULL AND ${where} ORDER BY n.name`;
 
   async function loadNode(id: string) {
@@ -225,7 +257,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
         response: {
           201: z.object({
             nodeId: Id, nodeName: z.string(), certificatePem: z.string(), caCertificatePem: z.string(),
-            gatewayAddress: z.string(), heartbeatIntervalSeconds: z.number(),
+            gatewayAddress: z.string(), heartbeatIntervalSeconds: z.number(), releasePublicKeys: z.array(z.string()),
           }),
           400: ErrorBody, 403: ErrorBody, 429: ErrorBody,
         },
@@ -263,6 +295,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       return reply.code(201).send({
         nodeId, nodeName: result.name, certificatePem: result.issued.certPem, caCertificatePem: app.agent.ca.certPem,
         gatewayAddress: config.gatewayAddress, heartbeatIntervalSeconds: config.heartbeatIntervalS,
+        releasePublicKeys: await trustedReleaseKeys(sql),
       });
     },
   );
@@ -318,6 +351,8 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
           systemReservedMemoryBytes: z.number().int().min(0).optional(),
           cpuOvercommit: z.number().min(1).max(8).optional(),
           memoryOvercommit: z.number().min(1).max(2).optional(),
+          updateChannel: z.enum(["stable", "beta"]).optional(),
+          updateHold: z.boolean().optional(),
         }),
         response: { 200: NodeSummary, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
@@ -340,6 +375,8 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
           system_reserved_memory_bytes = coalesce(${b.systemReservedMemoryBytes ?? null}, system_reserved_memory_bytes),
           cpu_overcommit_ratio = coalesce(${b.cpuOvercommit ?? null}, cpu_overcommit_ratio),
           memory_overcommit_ratio = coalesce(${b.memoryOvercommit ?? null}, memory_overcommit_ratio),
+          update_channel = coalesce(${b.updateChannel ?? null}, update_channel),
+          update_hold = coalesce(${b.updateHold ?? null}, update_hold),
           resource_version = resource_version + 1, updated_at = now()
         WHERE id = ${req.params.nodeId} AND removed_at IS NULL AND resource_version = ${b.resourceVersion}
         RETURNING id`;

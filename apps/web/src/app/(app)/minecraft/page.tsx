@@ -17,10 +17,11 @@ export default function MinecraftServersPage() {
     refetchInterval: (q) => (q.state.data?.items.some((s) => MC_BUSY.includes(s.status)) ? 2000 : 10_000),
   });
   const create = can("service.deploy") && <Link href="/minecraft/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New server</Button></Link>;
+  const actions = <div className="flex gap-2"><Link href="/minecraft/jars"><Button>Jar library</Button></Link>{create}</div>;
 
   return (
     <>
-      <PageHeader title="Minecraft Servers" description="Paper, Purpur and Vanilla servers on your nodes, with console, files and backups." actions={create} />
+      <PageHeader title="Minecraft Servers" description="Paper, Purpur and Vanilla servers on your nodes, with console, files and backups." actions={actions} />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       <div className="card overflow-x-auto">
         {!list.data ? (
@@ -46,7 +47,7 @@ export default function MinecraftServersPage() {
                   <td className="px-4 py-3">
                     <Link href={`/minecraft/${s.id}`} className="after:absolute after:inset-0">
                       <div className="font-medium group-hover:text-accent">{s.name}</div>
-                      <div className="text-2xs text-subtle">{s.projectName} · {s.node?.name ?? "unplaced"}</div>
+                      <div className="text-2xs text-subtle">{s.projectName} · {s.node?.name ?? "unplaced"}{s.network ? ` · ${s.kind === "proxy" ? "proxy" : s.network.backendName} in ${s.network.name}` : ""}</div>
                     </Link>
                   </td>
                   <td className="px-4 py-3"><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn" className="ml-1.5">Restart to apply</Badge>}</td>
@@ -56,7 +57,7 @@ export default function MinecraftServersPage() {
                       : <span className="text-subtle">—</span>}
                   </td>
                   <td className="px-4 py-3 text-xs">{s.softwareName} <span className="font-mono text-subtle">{s.version}{s.build ? ` #${s.build}` : ""}</span></td>
-                  <td className="px-4 py-3 font-mono text-xs text-muted">{s.address ?? `port ${s.port}`}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-muted">{s.address ?? (s.network ? "via proxy" : `port ${s.port}`)}</td>
                   <td className="px-4 py-3 text-right font-mono text-xs text-muted">{fmtBytes(s.memoryBytes)}</td>
                 </tr>
               ))}

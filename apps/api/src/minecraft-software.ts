@@ -2,7 +2,8 @@
  * Resolves Minecraft server software to an exact download + checksum.
  * The node downloads the jar itself and refuses it unless the checksum matches.
  *
- *   paper   → PaperMC Fill API v3   (sha256)
+ *   paper    → PaperMC Fill API v3   (sha256)
+ *   velocity → PaperMC Fill API v3   (sha256; proxy, created through Minecraft Networks)
  *   purpur  → Purpur API v2         (md5: the only checksum Purpur publishes)
  *   vanilla → Mojang version manifest (sha1)
  *   custom  → operator-supplied https URL + sha256
@@ -11,13 +12,16 @@
  */
 import { ApiError } from "./http.js";
 
-export const SOFTWARE = ["paper", "purpur", "vanilla", "custom"] as const;
+export const SOFTWARE = ["paper", "purpur", "vanilla", "velocity", "custom"] as const;
+/** Server software that can sit behind a Velocity proxy (needs Paper's modern-forwarding support). */
+export const BACKEND_SOFTWARE = ["paper", "purpur", "custom"] as const;
 export type Software = (typeof SOFTWARE)[number];
 
 export const SOFTWARE_INFO: Record<Software, { name: string; description: string }> = {
   paper: { name: "Paper", description: "High-performance fork of Spigot with plugin support. Recommended." },
   purpur: { name: "Purpur", description: "Paper fork with extra gameplay configuration. Plugin compatible." },
-  vanilla: { name: "Vanilla", description: "Mojang's official server. No plugins." },
+  vanilla: { name: "Vanilla", description: "Mojang's official server. No plugins. Can't sit behind a Velocity proxy." },
+  velocity: { name: "Velocity", description: "PaperMC's modern proxy. Joins several servers into one network." },
   custom: { name: "Custom JAR", description: "Any server jar from an https:// URL you provide, verified by SHA-256." },
 };
 
@@ -36,7 +40,7 @@ const bases = () => ({
   mojang: process.env.LODESTAR_MOJANG_MANIFEST ?? "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
 });
 
-const UA = { "user-agent": "Lodestar/0.4 (https://anchorlight.dev; self-hosted control plane)" };
+const UA = { "user-agent": "Lodestar/0.6 (https://anchorlight.dev; self-hosted control plane)" };
 const cache = new Map<string, { at: number; value: unknown }>();
 
 async function getJson<T>(url: string): Promise<T> {
@@ -71,8 +75,8 @@ const VERSION = /^[0-9][0-9A-Za-z.\-_]{0,30}$/;
 export async function listVersions(software: Software): Promise<{ versions: { id: string; java: number }[]; latest: string | null }> {
   const b = bases();
   let ids: string[] = [];
-  if (software === "paper") {
-    const p = await getJson<{ versions: Record<string, string[]> }>(`${b.paper}/v3/projects/paper`);
+  if (software === "paper" || software === "velocity") {
+    const p = await getJson<{ versions: Record<string, string[]> }>(`${b.paper}/v3/projects/${software}`);
     ids = Object.values(p.versions ?? {}).flat();
     ids.sort(cmpVersionDesc);
   } else if (software === "purpur") {
@@ -84,8 +88,9 @@ export async function listVersions(software: Software): Promise<{ versions: { id
   } else {
     return { versions: [], latest: null };
   }
-  ids = ids.filter((v) => VERSION.test(v) && !/pre|rc|snapshot/i.test(v));
-  return { versions: ids.slice(0, 80).map((id) => ({ id, java: javaFor(id) })), latest: ids[0] ?? null };
+  // Velocity only publishes -SNAPSHOT builds; for game servers, snapshots and pre-releases are hidden.
+  ids = ids.filter((v) => VERSION.test(v) && (software === "velocity" || !/pre|rc|snapshot/i.test(v)));
+  return { versions: ids.slice(0, 80).map((id) => ({ id, java: software === "velocity" ? 21 : javaFor(id) })), latest: ids[0] ?? null };
 }
 
 export async function resolve(software: Software, version: string, custom?: { url: string; sha256: string }): Promise<Resolved> {
@@ -95,15 +100,15 @@ export async function resolve(software: Software, version: string, custom?: { ur
     return { software, version, build: null, url: custom.url, checksum: `sha256:${custom.sha256.toLowerCase()}`, javaVersion: javaFor(version) };
   }
   if (!VERSION.test(version)) throw new ApiError(400, "validation_failed", "Invalid Minecraft version.");
-  if (software === "paper") {
+  if (software === "paper" || software === "velocity") {
     const builds = await getJson<{ id: number; channel: string; downloads: Record<string, { url: string; checksums: { sha256: string } }> }[]>(
-      `${b.paper}/v3/projects/paper/versions/${encodeURIComponent(version)}/builds`,
+      `${b.paper}/v3/projects/${software}/versions/${encodeURIComponent(version)}/builds`,
     );
     const list = [...builds].sort((x, y) => y.id - x.id);
     const pick = list.find((x) => x.channel === "STABLE") ?? list[0];
     const dl = pick?.downloads?.["server:default"];
-    if (!pick || !dl?.url || !/^[0-9a-f]{64}$/.test(dl.checksums?.sha256 ?? "")) throw new ApiError(502, "upstream_error", `PaperMC has no downloadable build for ${version}.`);
-    return { software, version, build: String(pick.id), url: dl.url, checksum: `sha256:${dl.checksums.sha256}`, javaVersion: javaFor(version) };
+    if (!pick || !dl?.url || !/^[0-9a-f]{64}$/.test(dl.checksums?.sha256 ?? "")) throw new ApiError(502, "upstream_error", `PaperMC has no downloadable ${software === "velocity" ? "Velocity" : "Paper"} build for ${version}.`);
+    return { software, version, build: String(pick.id), url: dl.url, checksum: `sha256:${dl.checksums.sha256}`, javaVersion: software === "velocity" ? 21 : javaFor(version) };
   }
   if (software === "purpur") {
     const v = await getJson<{ builds: { latest: string } }>(`${b.purpur}/v2/purpur/${encodeURIComponent(version)}`);

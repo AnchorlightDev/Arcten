@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button, ErrorBanner, Field, Modal } from "@/components/ui";
 import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
+import { JarPicker } from "@/components/jar-picker";
 import { useOrg } from "@/lib/org";
 
 const LOCKED = new Set(["server-port", "query.port", "enable-rcon", "rcon.password", "rcon.port"]);
@@ -139,6 +140,8 @@ export default function MinecraftSettings() {
         {editable && <div className="flex justify-end border-t border-line px-4 py-3"><Button variant="primary" type="submit" loading={busy}>Save changes</Button></div>}
       </form>
 
+      {editable && <JarCard />}
+
       {can("project.update") && (
         <section className="card border-danger/30">
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -158,5 +161,38 @@ export default function MinecraftSettings() {
         {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
       </Modal>
     </div>
+  );
+}
+
+function JarCard() {
+  const { server: s, refresh } = useMcServer();
+  const { org } = useOrg();
+  const [jarId, setJarId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  async function apply() {
+    setBusy(true); setError(null); setDone(false);
+    try {
+      await unwrap(api.PATCH("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}", { params: { path: { orgId: org.id, serverId: s.id } }, body: { resourceVersion: s.resourceVersion, jarId } }));
+      refresh(); setDone(true); setJarId("");
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
+  return (
+    <section className="card" aria-labelledby="jar-h">
+      <div className="border-b border-line px-4 py-3">
+        <h2 id="jar-h" className="text-[13px] font-semibold">Server jar</h2>
+        <p className="mt-0.5 text-xs text-muted">
+          Now running: {s.jar ? <>uploaded jar <span className="font-medium text-fg">{s.jar.name}</span></> : <>{s.softwareName} {s.version}{s.build ? ` build ${s.build}` : ""}</>}.
+          {" "}Switching applies on the next restart. Back up first.
+        </p>
+      </div>
+      <div className="space-y-3 p-4">
+        {error && <ErrorBanner message={error} />}
+        {done && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs" role="status">Switched. Restart the server to use it.</div>}
+        <JarPicker kind={s.kind === "proxy" ? "proxy" : "server"} id="srv-jar" label="Switch to an uploaded jar" value={jarId} onChange={setJarId} />
+        <div className="flex justify-end"><Button variant="primary" size="sm" loading={busy} disabled={!jarId || jarId === s.jar?.id} onClick={apply}>Use this jar</Button></div>
+      </div>
+    </section>
   );
 }

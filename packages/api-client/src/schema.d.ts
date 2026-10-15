@@ -1924,6 +1924,9 @@ export interface paths {
                             dockerVersion?: string;
                             internalIps?: string[];
                             runtimeError?: string;
+                            autoUpdate?: boolean;
+                            releaseKeys?: number;
+                            lastRollbackJson?: string;
                         };
                     };
                 };
@@ -1943,6 +1946,7 @@ export interface paths {
                             caCertificatePem: string;
                             gatewayAddress: string;
                             heartbeatIntervalSeconds: number;
+                            releasePublicKeys: string[];
                         };
                     };
                 };
@@ -2053,6 +2057,9 @@ export interface paths {
                                     dockerVersion?: string;
                                     internalIps?: string[];
                                     runtimeError?: string;
+                                    autoUpdate?: boolean;
+                                    releaseKeys?: number;
+                                    lastRollbackJson?: string;
                                 } | null;
                                 metrics: {
                                     cpuPercent?: number;
@@ -2085,6 +2092,19 @@ export interface paths {
                                 disconnectedAt: string | null;
                                 createdAt: string;
                                 resourceVersion: number;
+                                updates: {
+                                    /** @enum {string} */
+                                    channel: "stable" | "beta";
+                                    hold: boolean;
+                                    supported: boolean;
+                                    available: string | null;
+                                    lastRollback: {
+                                        from: string;
+                                        to: string;
+                                        reason: string;
+                                        at: string;
+                                    } | null;
+                                };
                             }[];
                         };
                     };
@@ -2167,6 +2187,9 @@ export interface paths {
                                 dockerVersion?: string;
                                 internalIps?: string[];
                                 runtimeError?: string;
+                                autoUpdate?: boolean;
+                                releaseKeys?: number;
+                                lastRollbackJson?: string;
                             } | null;
                             metrics: {
                                 cpuPercent?: number;
@@ -2199,6 +2222,19 @@ export interface paths {
                             disconnectedAt: string | null;
                             createdAt: string;
                             resourceVersion: number;
+                            updates: {
+                                /** @enum {string} */
+                                channel: "stable" | "beta";
+                                hold: boolean;
+                                supported: boolean;
+                                available: string | null;
+                                lastRollback: {
+                                    from: string;
+                                    to: string;
+                                    reason: string;
+                                    at: string;
+                                } | null;
+                            };
                             systemReserved: {
                                 cpuMillis: number;
                                 memoryBytes: number;
@@ -2382,6 +2418,9 @@ export interface paths {
                         systemReservedMemoryBytes?: number;
                         cpuOvercommit?: number;
                         memoryOvercommit?: number;
+                        /** @enum {string} */
+                        updateChannel?: "stable" | "beta";
+                        updateHold?: boolean;
                     };
                 };
             };
@@ -2419,6 +2458,9 @@ export interface paths {
                                 dockerVersion?: string;
                                 internalIps?: string[];
                                 runtimeError?: string;
+                                autoUpdate?: boolean;
+                                releaseKeys?: number;
+                                lastRollbackJson?: string;
                             } | null;
                             metrics: {
                                 cpuPercent?: number;
@@ -2451,6 +2493,19 @@ export interface paths {
                             disconnectedAt: string | null;
                             createdAt: string;
                             resourceVersion: number;
+                            updates: {
+                                /** @enum {string} */
+                                channel: "stable" | "beta";
+                                hold: boolean;
+                                supported: boolean;
+                                available: string | null;
+                                lastRollback: {
+                                    from: string;
+                                    to: string;
+                                    reason: string;
+                                    at: string;
+                                } | null;
+                            };
                         };
                     };
                 };
@@ -3030,7 +3085,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    file: "lodestar-agent.mjs" | "agent.proto";
+                    file: "lodestar-agent.mjs" | "agent.proto" | "lodestar-agent-launcher.sh";
                 };
                 cookie?: never;
             };
@@ -5292,7 +5347,7 @@ export interface paths {
                         "application/json": {
                             items: {
                                 /** @enum {string} */
-                                id: "paper" | "purpur" | "vanilla" | "custom";
+                                id: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                                 name: string;
                                 description: string;
                             }[];
@@ -5321,7 +5376,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    software: "paper" | "purpur" | "vanilla" | "custom";
+                    software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                 };
                 header?: never;
                 path: {
@@ -5411,7 +5466,20 @@ export interface paths {
                                 name: string;
                                 slug: string;
                                 /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "custom";
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
@@ -5428,7 +5496,7 @@ export interface paths {
                                     connected: boolean;
                                     publicIp: string | null;
                                 } | null;
-                                port: number;
+                                port: number | null;
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
@@ -5487,8 +5555,10 @@ export interface paths {
                     "application/json": {
                         name: string;
                         /** @enum {string} */
-                        software: "paper" | "purpur" | "vanilla" | "custom";
-                        version: string;
+                        software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                        version?: string;
+                        /** Format: uuid */
+                        jarId?: string;
                         customJar?: {
                             /** Format: uri */
                             url: string;
@@ -5534,7 +5604,20 @@ export interface paths {
                             name: string;
                             slug: string;
                             /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "custom";
+                            kind: "server" | "proxy";
+                            network: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                backendName: string | null;
+                            } | null;
+                            jar: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            } | null;
+                            /** @enum {string} */
+                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                             softwareName: string;
                             version: string;
                             build: string | null;
@@ -5551,7 +5634,7 @@ export interface paths {
                                 connected: boolean;
                                 publicIp: string | null;
                             } | null;
-                            port: number;
+                            port: number | null;
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
@@ -5683,7 +5766,20 @@ export interface paths {
                             name: string;
                             slug: string;
                             /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "custom";
+                            kind: "server" | "proxy";
+                            network: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                backendName: string | null;
+                            } | null;
+                            jar: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            } | null;
+                            /** @enum {string} */
+                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                             softwareName: string;
                             version: string;
                             build: string | null;
@@ -5700,7 +5796,7 @@ export interface paths {
                                 connected: boolean;
                                 publicIp: string | null;
                             } | null;
-                            port: number;
+                            port: number | null;
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
@@ -5832,6 +5928,8 @@ export interface paths {
                             [key: string]: string;
                         };
                         version?: string;
+                        /** Format: uuid */
+                        jarId?: string;
                         javaVersion?: number;
                     };
                 };
@@ -5854,7 +5952,20 @@ export interface paths {
                             name: string;
                             slug: string;
                             /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "custom";
+                            kind: "server" | "proxy";
+                            network: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                backendName: string | null;
+                            } | null;
+                            jar: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            } | null;
+                            /** @enum {string} */
+                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                             softwareName: string;
                             version: string;
                             build: string | null;
@@ -5871,7 +5982,7 @@ export interface paths {
                                 connected: boolean;
                                 publicIp: string | null;
                             } | null;
-                            port: number;
+                            port: number | null;
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
@@ -6002,7 +6113,20 @@ export interface paths {
                             name: string;
                             slug: string;
                             /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "custom";
+                            kind: "server" | "proxy";
+                            network: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                backendName: string | null;
+                            } | null;
+                            jar: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            } | null;
+                            /** @enum {string} */
+                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
                             softwareName: string;
                             version: string;
                             build: string | null;
@@ -6019,7 +6143,7 @@ export interface paths {
                                 connected: boolean;
                                 publicIp: string | null;
                             } | null;
-                            port: number;
+                            port: number | null;
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
@@ -7061,6 +7185,2677 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Update policy and trusted release signing keys */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            trustedKeys: {
+                                keyId: string;
+                                label: string;
+                                addedAt: string;
+                                publicKeyPem: string;
+                            }[];
+                            autoRollout: boolean;
+                            batchPercent: number;
+                            verifyTimeoutSeconds: number;
+                        };
+                    };
+                };
+            };
+        };
+        /** Change the update policy */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        autoRollout: boolean;
+                        batchPercent: number;
+                        verifyTimeoutSeconds: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            trustedKeys: {
+                                keyId: string;
+                                label: string;
+                                addedAt: string;
+                                publicKeyPem: string;
+                            }[];
+                            autoRollout: boolean;
+                            batchPercent: number;
+                            verifyTimeoutSeconds: number;
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/updates/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trust a release signing key (Ed25519 public key, PEM) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        publicKeyPem: string;
+                        label: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            trustedKeys: {
+                                keyId: string;
+                                label: string;
+                                addedAt: string;
+                                publicKeyPem: string;
+                            }[];
+                            autoRollout: boolean;
+                            batchPercent: number;
+                            verifyTimeoutSeconds: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/updates/keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop trusting a release signing key here (nodes keep keys they pinned) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    keyId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            trustedKeys: {
+                                keyId: string;
+                                label: string;
+                                addedAt: string;
+                                publicKeyPem: string;
+                            }[];
+                            autoRollout: boolean;
+                            batchPercent: number;
+                            verifyTimeoutSeconds: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Published agent releases */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                version: string;
+                                /** @enum {string} */
+                                channel: "stable" | "beta";
+                                keyId: string;
+                                notes: string | null;
+                                files: {
+                                    name: string;
+                                    sha256: string;
+                                    sizeBytes: number;
+                                }[];
+                                publishedBy: string | null;
+                                createdAt: string;
+                                withdrawnAt: string | null;
+                                nodesOnVersion: number;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Publish a signed release package. With auto-rollout on, nodes start updating immediately. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        package: {
+                            /** @enum {string} */
+                            format: "lodestar-release/1";
+                            manifest: string;
+                            signature: string;
+                            keyId: string;
+                            files: {
+                                [key: string]: string;
+                            };
+                        };
+                        notes?: string;
+                        rollout?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            release: {
+                                /** Format: uuid */
+                                id: string;
+                                version: string;
+                                /** @enum {string} */
+                                channel: "stable" | "beta";
+                                keyId: string;
+                                notes: string | null;
+                                files: {
+                                    name: string;
+                                    sha256: string;
+                                    sizeBytes: number;
+                                }[];
+                                publishedBy: string | null;
+                                createdAt: string;
+                                withdrawnAt: string | null;
+                                nodesOnVersion: number;
+                            };
+                            /** Format: uuid */
+                            rolloutId: string | null;
+                            rolloutNote: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-releases/{releaseId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a release: stops its rollout; nodes already on it stay until a newer release */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    releaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-releases/{releaseId}/rollouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a rollout (all eligible nodes, or specific nodes) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    releaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        nodeIds?: string[];
+                        batchPercent?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            nodes: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-rollouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent rollouts */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                releaseId: string;
+                                version: string;
+                                channel: string;
+                                status: string;
+                                pausedReason: string | null;
+                                batchPercent: number;
+                                counts: {
+                                    total: number;
+                                    pending: number;
+                                    inProgress: number;
+                                    succeeded: number;
+                                    failed: number;
+                                    skipped: number;
+                                };
+                                createdBy: string | null;
+                                createdAt: string;
+                                finishedAt: string | null;
+                                nodes?: {
+                                    /** Format: uuid */
+                                    nodeId: string;
+                                    nodeName: string;
+                                    position: number;
+                                    state: string;
+                                    fromVersion: string | null;
+                                    currentVersion: string | null;
+                                    connected: boolean;
+                                    error: string | null;
+                                    startedAt: string | null;
+                                    finishedAt: string | null;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-rollouts/{rolloutId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A rollout with per-node progress */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    rolloutId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            releaseId: string;
+                            version: string;
+                            channel: string;
+                            status: string;
+                            pausedReason: string | null;
+                            batchPercent: number;
+                            counts: {
+                                total: number;
+                                pending: number;
+                                inProgress: number;
+                                succeeded: number;
+                                failed: number;
+                                skipped: number;
+                            };
+                            createdBy: string | null;
+                            createdAt: string;
+                            finishedAt: string | null;
+                            nodes?: {
+                                /** Format: uuid */
+                                nodeId: string;
+                                nodeName: string;
+                                position: number;
+                                state: string;
+                                fromVersion: string | null;
+                                currentVersion: string | null;
+                                connected: boolean;
+                                error: string | null;
+                                startedAt: string | null;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-rollouts/{rolloutId}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** pause | resume | cancel. Nodes mid-update finish; no new nodes start while paused. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    rolloutId: string;
+                    action: "pause" | "resume" | "cancel";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List networks */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                };
+                                address: string | null;
+                                tryOrder: string[];
+                                secretRotatedAt: string;
+                                proxy: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** Format: uuid */
+                                    organizationId: string;
+                                    /** Format: uuid */
+                                    projectId: string;
+                                    projectName: string;
+                                    name: string;
+                                    slug: string;
+                                    /** @enum {string} */
+                                    kind: "server" | "proxy";
+                                    network: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        name: string;
+                                        backendName: string | null;
+                                    } | null;
+                                    jar: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        name: string;
+                                    } | null;
+                                    /** @enum {string} */
+                                    software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                    softwareName: string;
+                                    version: string;
+                                    build: string | null;
+                                    javaVersion: number;
+                                    /** @enum {string} */
+                                    status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                    /** @enum {string} */
+                                    desiredState: "running" | "stopped";
+                                    pendingAction: string | null;
+                                    node: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        name: string;
+                                        connected: boolean;
+                                        publicIp: string | null;
+                                    } | null;
+                                    port: number | null;
+                                    address: string | null;
+                                    memoryBytes: number;
+                                    cpuMillis: number;
+                                    /** @enum {string} */
+                                    jvmPreset: "aikar" | "none";
+                                    jvmExtraArgs: string;
+                                    properties: {
+                                        [key: string]: string;
+                                    };
+                                    playersOnline: number | null;
+                                    playersMax: number | null;
+                                    reportedVersion: string | null;
+                                    lastError: string | null;
+                                    startedAt: string | null;
+                                    restartRequired: boolean;
+                                    eulaAcceptedAt: string;
+                                    resourceVersion: number;
+                                    createdAt: string;
+                                    updatedAt: string;
+                                } | null;
+                                backends: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** Format: uuid */
+                                    organizationId: string;
+                                    /** Format: uuid */
+                                    projectId: string;
+                                    projectName: string;
+                                    name: string;
+                                    slug: string;
+                                    /** @enum {string} */
+                                    kind: "server" | "proxy";
+                                    network: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        name: string;
+                                        backendName: string | null;
+                                    } | null;
+                                    jar: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        name: string;
+                                    } | null;
+                                    /** @enum {string} */
+                                    software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                    softwareName: string;
+                                    version: string;
+                                    build: string | null;
+                                    javaVersion: number;
+                                    /** @enum {string} */
+                                    status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                    /** @enum {string} */
+                                    desiredState: "running" | "stopped";
+                                    pendingAction: string | null;
+                                    node: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        name: string;
+                                        connected: boolean;
+                                        publicIp: string | null;
+                                    } | null;
+                                    port: number | null;
+                                    address: string | null;
+                                    memoryBytes: number;
+                                    cpuMillis: number;
+                                    /** @enum {string} */
+                                    jvmPreset: "aikar" | "none";
+                                    jvmExtraArgs: string;
+                                    properties: {
+                                        [key: string]: string;
+                                    };
+                                    playersOnline: number | null;
+                                    playersMax: number | null;
+                                    reportedVersion: string | null;
+                                    lastError: string | null;
+                                    startedAt: string | null;
+                                    restartRequired: boolean;
+                                    eulaAcceptedAt: string;
+                                    resourceVersion: number;
+                                    createdAt: string;
+                                    updatedAt: string;
+                                }[];
+                                playersOnline: number | null;
+                                resourceVersion: number;
+                                createdAt: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks/{networkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A network with its proxy and backends (topology) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            };
+                            address: string | null;
+                            tryOrder: string[];
+                            secretRotatedAt: string;
+                            proxy: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            } | null;
+                            backends: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            }[];
+                            playersOnline: number | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete the network, its proxy and all its backends (files and backups included) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        confirmSlug: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Rename, reorder the try list, or change the MOTD (applied to the running proxy by reload) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        resourceVersion: number;
+                        name?: string;
+                        tryOrder?: string[];
+                        motd?: string;
+                        maxPlayers?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            };
+                            address: string | null;
+                            tryOrder: string[];
+                            secretRotatedAt: string;
+                            proxy: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            } | null;
+                            backends: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            }[];
+                            playersOnline: number | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a network: a Velocity proxy and its backends, with a generated forwarding secret */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** Format: uuid */
+                        nodeId?: string;
+                        proxy: {
+                            version?: string;
+                            /** Format: uuid */
+                            jarId?: string;
+                            customJar?: {
+                                /** Format: uri */
+                                url: string;
+                                sha256: string;
+                            };
+                            /** @default 1073741824 */
+                            memoryBytes?: number;
+                            /** @default 1000 */
+                            cpuMillis?: number;
+                            port?: number;
+                            /** @default A Lodestar network */
+                            motd?: string;
+                            /** @default 500 */
+                            maxPlayers?: number;
+                        };
+                        backends: {
+                            backendName: string;
+                            name?: string;
+                            /** @enum {string} */
+                            software: "paper" | "purpur" | "custom";
+                            version?: string;
+                            /** Format: uuid */
+                            jarId?: string;
+                            customJar?: {
+                                /** Format: uri */
+                                url: string;
+                                sha256: string;
+                            };
+                            memoryBytes: number;
+                            cpuMillis: number;
+                            /** @default {} */
+                            properties?: {
+                                [key: string]: string;
+                            };
+                        }[];
+                        tryOrder?: string[];
+                        /** @enum {boolean} */
+                        acceptEula: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            };
+                            address: string | null;
+                            tryOrder: string[];
+                            secretRotatedAt: string;
+                            proxy: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            } | null;
+                            backends: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            }[];
+                            playersOnline: number | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/backends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a backend: a new server, or an existing standalone server on the same node (it loses its public port) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        backendName: string;
+                        name?: string;
+                        /** @enum {string} */
+                        software: "paper" | "purpur" | "custom";
+                        version?: string;
+                        /** Format: uuid */
+                        jarId?: string;
+                        customJar?: {
+                            /** Format: uri */
+                            url: string;
+                            sha256: string;
+                        };
+                        memoryBytes: number;
+                        cpuMillis: number;
+                        /** @default {} */
+                        properties?: {
+                            [key: string]: string;
+                        };
+                        /** @enum {boolean} */
+                        acceptEula: true;
+                    } | {
+                        /** Format: uuid */
+                        serverId: string;
+                        backendName: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            };
+                            address: string | null;
+                            tryOrder: string[];
+                            secretRotatedAt: string;
+                            proxy: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            } | null;
+                            backends: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            }[];
+                            playersOnline: number | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/backends/{serverId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Detach a backend: it becomes a standalone server with its own public port (online-mode back on) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            };
+                            address: string | null;
+                            tryOrder: string[];
+                            secretRotatedAt: string;
+                            proxy: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            } | null;
+                            backends: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                projectName: string;
+                                name: string;
+                                slug: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                network: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    backendName: string | null;
+                                } | null;
+                                jar: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                softwareName: string;
+                                version: string;
+                                build: string | null;
+                                javaVersion: number;
+                                /** @enum {string} */
+                                status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                                /** @enum {string} */
+                                desiredState: "running" | "stopped";
+                                pendingAction: string | null;
+                                node: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    connected: boolean;
+                                    publicIp: string | null;
+                                } | null;
+                                port: number | null;
+                                address: string | null;
+                                memoryBytes: number;
+                                cpuMillis: number;
+                                /** @enum {string} */
+                                jvmPreset: "aikar" | "none";
+                                jvmExtraArgs: string;
+                                properties: {
+                                    [key: string]: string;
+                                };
+                                playersOnline: number | null;
+                                playersMax: number | null;
+                                reportedVersion: string | null;
+                                lastError: string | null;
+                                startedAt: string | null;
+                                restartRequired: boolean;
+                                eulaAcceptedAt: string;
+                                resourceVersion: number;
+                                createdAt: string;
+                                updatedAt: string;
+                            }[];
+                            playersOnline: number | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-apply configuration to every member (restarts running servers: backends first, then the proxy) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            servers: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate a new forwarding secret and apply it everywhere (restarts the network) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        confirm: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            servers: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Connection diagnostics, run on the node */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    networkId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            checks: {
+                                id: string;
+                                target: string;
+                                label: string;
+                                /** @enum {string} */
+                                status: "ok" | "warn" | "fail";
+                                detail: string;
+                                fix?: string;
+                            }[];
+                            checkedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/jars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Uploaded jars in this organisation */
+        get: {
+            parameters: {
+                query?: {
+                    kind?: "server" | "proxy";
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                /** @enum {string} */
+                                kind: "server" | "proxy";
+                                mcVersion: string;
+                                filename: string;
+                                sha256: string;
+                                sizeBytes: number;
+                                uploadedBy: string | null;
+                                createdAt: string;
+                                usedBy: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Upload a jar (raw bytes, Content-Type: application/octet-stream). Uploading the same file twice returns the existing entry. */
+        post: {
+            parameters: {
+                query: {
+                    name: string;
+                    kind: "server" | "proxy";
+                    mcVersion: string;
+                    filename?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            /** @enum {string} */
+                            kind: "server" | "proxy";
+                            mcVersion: string;
+                            filename: string;
+                            sha256: string;
+                            sizeBytes: number;
+                            uploadedBy: string | null;
+                            createdAt: string;
+                            usedBy: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            }[];
+                            existing: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/jars/{jarId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an uploaded jar (refused while servers use it) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    jarId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/jars/{jarId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download an uploaded jar (signed link, issued to one node) */
+        get: {
+            parameters: {
+                query: {
+                    node: string;
+                    exp: number;
+                    sig: string;
+                };
+                header?: never;
+                path: {
+                    jarId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;

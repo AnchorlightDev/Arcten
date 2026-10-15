@@ -26,12 +26,15 @@ import { agentDistRoutes } from "./routes/agent-dist.js";
 import { serviceRoutes } from "./routes/services.js";
 import { githubRoutes } from "./routes/github.js";
 import { minecraftRoutes } from "./routes/minecraft.js";
+import { updateRoutes } from "./routes/updates.js";
+import { networkRoutes } from "./routes/networks.js";
+import { jarRoutes } from "./routes/jars.js";
 import type { Bus } from "./bus.js";
 import type { CA } from "./pki.js";
 
 export const SESSION_COOKIE = "lodestar_session";
 export const CSRF_HEADER = "x-lodestar-csrf";
-export const VERSION = "0.4.0";
+export const VERSION = "0.6.1";
 
 export interface Deps {
   config: Config;
@@ -190,6 +193,9 @@ export async function buildApp(deps: Deps) {
       await v1.register(serviceRoutes);
       await v1.register(githubRoutes);
       await v1.register(minecraftRoutes);
+      await v1.register(updateRoutes);
+      await v1.register(networkRoutes);
+      await v1.register(jarRoutes);
     },
     { prefix: "/api/v1" },
   );

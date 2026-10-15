@@ -26,6 +26,8 @@ export interface ContainerInspect {
   image: string;
   /** "25565/tcp" → host port, from the container's port bindings. */
   hostPorts: Record<string, number>;
+  /** Docker networks the container is attached to, with its IP on each. */
+  networks: Record<string, string>;
 }
 
 export interface CreateSpec {
@@ -66,6 +68,7 @@ export interface Runtime {
   remove(id: string): Promise<void>;
   logs(id: string, tail: number): Promise<{ at: string; stream: "stdout" | "stderr"; text: string }[]>;
   ensureNetwork(name: string): Promise<void>;
+  removeNetwork(name: string): Promise<void>;
   imageExists(ref: string): Promise<boolean>;
   removeImage(ref: string): Promise<void>;
   /** Writes to the container's stdin (requires openStdin). */
@@ -201,6 +204,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           state: { status: c.State.Status, running: c.State.Running, exitCode: c.State.ExitCode, startedAt: c.State.StartedAt, health: c.State.Health?.Status, restartCount: c.RestartCount ?? 0 },
           ip: nets.find((n) => n.IPAddress)?.IPAddress ?? null,
           labels: c.Config.Labels ?? {},
+          networks: Object.fromEntries(Object.entries(c.NetworkSettings.Networks ?? {}).map(([k, v]) => [k, v.IPAddress])),
           hostPorts: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, Number(v?.[0]?.HostPort ?? 0)])),
         };
       } catch (e) {
@@ -262,7 +266,19 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         await call("GET", `/networks/${encodeURIComponent(name)}`, 5000);
       } catch (e) {
         if (!(e instanceof DockerError && e.status === 404)) throw e;
-        await send("POST", "/networks/create", { Name: name, Driver: "bridge", CheckDuplicate: true, Labels: { [MANAGED_LABEL]: "true" } });
+        try {
+          await send("POST", "/networks/create", { Name: name, Driver: "bridge", CheckDuplicate: true, Labels: { [MANAGED_LABEL]: "true" } });
+        } catch (err) {
+          // Another operation (e.g. a sibling backend provisioning in parallel) created it first: that's fine.
+          if (!(err instanceof DockerError && (err.status === 409 || /already exists/i.test(err.message)))) throw err;
+        }
+      }
+    },
+    async removeNetwork(name) {
+      try {
+        await call("DELETE", `/networks/${encodeURIComponent(name)}`, 10_000);
+      } catch (e) {
+        if (!(e instanceof DockerError && e.status === 404)) throw e;
       }
     },
     async imageExists(ref) {

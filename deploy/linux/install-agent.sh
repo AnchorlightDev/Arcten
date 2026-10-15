@@ -56,7 +56,7 @@ getent group docker >/dev/null 2>&1 && usermod -aG docker "$SVC_USER"
 # 3. Download and verify
 say "Downloading agent from $URL"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-for f in lodestar-agent.mjs agent.proto; do
+for f in lodestar-agent.mjs agent.proto lodestar-agent-launcher.sh; do
   curl -fsSL -D "$TMP/$f.headers" -o "$TMP/$f" "$URL/api/v1/agent/download/$f" || die "Couldn't download $f from $URL"
   want="$(awk 'tolower($1)=="x-lodestar-sha256:" {print $2}' "$TMP/$f.headers" | tr -d '\r')"
   got="$(sha256sum "$TMP/$f" | awk '{print $1}')"
@@ -65,6 +65,8 @@ done
 install -d -m 0755 "$PREFIX"
 install -m 0755 "$TMP/lodestar-agent.mjs" "$PREFIX/lodestar-agent.mjs"
 install -m 0644 "$TMP/agent.proto" "$PREFIX/agent.proto"
+# The launcher is never replaced by auto-updates, so it can always roll a bad release back.
+install -m 0755 "$TMP/lodestar-agent-launcher.sh" "$PREFIX/lodestar-agent-launcher"
 cat > /usr/local/bin/lodestar-agent <<EOF
 #!/bin/sh
 exec "$NODE_BIN" "$PREFIX/lodestar-agent.mjs" "\$@" --state-dir "$STATE"
@@ -102,7 +104,8 @@ Type=simple
 User=$SVC_USER
 Group=$SVC_USER
 SupplementaryGroups=docker
-ExecStart=$NODE_BIN $PREFIX/lodestar-agent.mjs run --state-dir $STATE
+# Runs the auto-updated version from \$STATE/releases/current when there is one; exit 75 = restart into a new version.
+ExecStart=$PREFIX/lodestar-agent-launcher $NODE_BIN $PREFIX $STATE
 Restart=on-failure
 RestartSec=5
 # Exit code 3 = credentials revoked / node removed: don't restart-loop, re-enroll instead.

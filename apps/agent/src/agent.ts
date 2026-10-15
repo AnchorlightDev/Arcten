@@ -11,8 +11,9 @@ import { Minecraft, type ConsoleLine } from "./minecraft.js";
 import { Executor } from "./operations.js";
 import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
 import { facts, metricsSampler } from "./system.js";
+import { RESTART_EXIT_CODE, Updater } from "./updates.js";
 
-export const AGENT_VERSION = "0.4.0";
+export const AGENT_VERSION = "0.6.1";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -24,6 +25,8 @@ export interface AgentOptions {
   log?: Log;
   /** For tests: stop after this signal fires. */
   signal?: AbortSignal;
+  /** Called when the agent must restart into another version (default: exit for the launcher). */
+  restart?: (code: number) => void;
 }
 
 export class ReenrollRequired extends Error {}
@@ -56,6 +59,21 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       }, 30_000);
     });
 
+  const restart = o.restart ?? ((code: number) => process.exit(code));
+  const updater = new Updater(o.state.dir, AGENT_VERSION);
+  // A freshly installed version must reach the control plane in time, or it puts the old one back.
+  const pending = updater.pendingForMe();
+  let confirmTimer: NodeJS.Timeout | undefined;
+  if (pending) {
+    const left = Math.max(5_000, Date.parse(pending.stagedAt) + pending.confirmWithinSeconds * 1000 - Date.now());
+    log("new version waiting to confirm", { version: AGENT_VERSION, from: pending.from, seconds: Math.round(left / 1000) });
+    confirmTimer = setTimeout(() => {
+      const rec = updater.rollback(`Version ${AGENT_VERSION} couldn't reach the control plane within ${pending.confirmWithinSeconds} s after updating.`);
+      log("update rolled back", { ...rec });
+      restart(RESTART_EXIT_CODE);
+    }, left);
+  }
+
   const workloads = new Workloads(runtime, o.state.dir, { allowLocalGit: process.env.LODESTAR_AGENT_ALLOW_LOCAL_GIT === "1" });
   // Console lines are sent on whichever stream is live; while disconnected they're kept (bounded) and sent on reconnect.
   let consoleBacklog: { serverId: string; lines: ConsoleLine[] }[] = [];
@@ -66,8 +84,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       if (consoleBacklog.length > 200) consoleBacklog = consoleBacklog.slice(-200);
     }
   };
-  const minecraft = new Minecraft(runtime, o.state.dir, { allowHttpDownloads: process.env.LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS === "1", onConsole: sendConsole });
-  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate }, workloads, minecraft);
+  const minecraft = new Minecraft(runtime, o.state.dir, { allowHttpDownloads: process.env.LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS === "1", controlPlaneUrl: identity.controlPlaneUrl, onConsole: sendConsole });
+  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft);
   const sample = metricsSampler(o.diskPath);
   let backoff = 1000;
 
@@ -114,13 +132,20 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           welcomed = true;
           backoff = 1000;
           log("connected", { nodeId: m.welcome.nodeId, gateway: identity.gatewayAddress });
+          if (updater.pinIfNone(m.welcome.releasePublicKeys ?? [])) log("pinned release signing keys", { count: m.welcome.releasePublicKeys.length });
+          if (pending) {
+            clearTimeout(confirmTimer);
+            updater.confirm();
+            log("update confirmed", { version: AGENT_VERSION, from: pending.from });
+          }
           let dockerVersion = "", runtimeError = "";
           try {
             dockerVersion = await runtime.version();
           } catch (e) {
             runtimeError = (e as Error).message;
           }
-          s.write({ hello: { agentVersion: AGENT_VERSION, facts: facts(o.diskPath, dockerVersion, runtimeError), completedOperationIds: executor.completedIds().slice(-100) } });
+          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length, lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "" };
+          s.write({ hello: { agentVersion: AGENT_VERSION, facts: f, completedOperationIds: executor.completedIds().slice(-100) } });
           for (const b of consoleBacklog.splice(0)) s.write({ consoleOutput: b });
           await sendHeartbeat();
           heartbeat = setInterval(() => void sendHeartbeat().catch(() => {}), Math.max(2, m.welcome.heartbeatIntervalSeconds) * 1000);
@@ -146,6 +171,13 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           if (r) {
             s.write({ operationResult: r });
             log("operation finished", { id: r.operationId, success: r.success, message: r.message });
+            // Only restart for a fresh install (a replayed result after the restart must not loop).
+            if (m.operation.kind === "agent.update" && r.success && JSON.parse(r.resultJson || "{}").version !== AGENT_VERSION) {
+              // Give the result time to reach the control plane, then hand over to the launcher.
+              log("restarting into the new version", { version: JSON.parse(r.resultJson || "{}").version });
+              setTimeout(() => { try { s.end(); } catch { /* closed */ } restart(RESTART_EXIT_CODE); }, 750);
+              return;
+            }
             if (m.operation.kind.startsWith("container.") || /^mc\.(provision|start|stop|restart|kill|restore|remove)$/.test(m.operation.kind)) void sendHeartbeat().catch(() => {});
           }
         } else if (m.renewResponse) {

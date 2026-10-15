@@ -49,6 +49,9 @@ message NodeFacts {
   string docker_version = 10;   // empty if Docker is unreachable
   repeated string internal_ips = 11;
   string runtime_error = 12;    // why Docker is unreachable, if it is
+  bool auto_update = 13;        // running under the launcher, so it can restart into a new version
+  uint32 release_keys = 14;     // how many release signing keys this node trusts
+  string last_rollback_json = 15; // last automatic update rollback {from,to,reason,at}, if any
 }
 
 message Heartbeat {
@@ -104,6 +107,9 @@ message ContainerState {
 message Welcome {
   string node_id = 1;
   uint32 heartbeat_interval_seconds = 2;
+  // Release signing keys (SPKI PEM). An agent with no pinned keys pins these (trust on first use);
+  // after that, new keys are only accepted inside a release signed by an already-trusted key.
+  repeated string release_public_keys = 3;
 }
 
 message Operation {

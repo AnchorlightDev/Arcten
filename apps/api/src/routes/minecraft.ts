@@ -7,6 +7,7 @@ import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
 import { toCapacity } from "./nodes.js";
+import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 
 const MiB = 1024 * 1024;
 const PropKey = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "server.properties keys are lowercase, e.g. max-players");
@@ -15,117 +16,14 @@ const Properties = z.record(PropKey, z.string().max(1000)).refine((p) => Object.
 const JvmArgs = z.string().max(1000).refine((s) => s.trim() === "" || s.trim().split(/\s+/).every((a) => /^-(X|D)[\w.:+=\-/%,]+$/.test(a) && !/^-(Xmx|Xms)/.test(a)), "Only -X… and -D… flags; memory is set from the memory limit.");
 const RelPath = z.string().max(500);
 
-const Status = z.enum(["provisioning", "starting", "running", "stopping", "stopped", "crashed", "failed", "node_offline", "unknown"]);
-
-const ServerOut = z.object({
-  id: Id, organizationId: Id, projectId: Id, projectName: z.string(), name: z.string(), slug: z.string(),
-  software: z.enum(SOFTWARE), softwareName: z.string(), version: z.string(), build: z.string().nullable(), javaVersion: z.number(),
-  status: Status, desiredState: z.enum(["running", "stopped"]), pendingAction: z.string().nullable(),
-  node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
-  port: z.number(), address: z.string().nullable(),
-  memoryBytes: z.number(), cpuMillis: z.number(), jvmPreset: z.enum(["aikar", "none"]), jvmExtraArgs: z.string(),
-  properties: z.record(z.string()), playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
-  reportedVersion: z.string().nullable(), lastError: z.string().nullable(), startedAt: z.string().nullable(),
-  restartRequired: z.boolean(), eulaAcceptedAt: z.string(),
-  resourceVersion: z.number(), createdAt: z.string(), updatedAt: z.string(),
-});
-
-type Row = {
-  id: string; organization_id: string; project_id: string; project_name: string; name: string; slug: string;
-  software: Software; mc_version: string; build: string | null; jar_url: string; jar_checksum: string; java_version: number;
-  memory_bytes: string; cpu_millis: number; port: number; jvm_preset: "aikar" | "none"; jvm_extra_args: string; properties: Record<string, string>;
-  eula_accepted_at: Date; desired_state: "running" | "stopped"; observed_state: string; last_error: string | null;
-  players_online: number | null; players_max: number | null; reported_version: string | null; started_at: Date | null;
-  config_changed_at: Date | null; applied_at: Date | null; pending_operation_id: string | null; pending_action: string | null;
-  node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null;
-  resource_version: string; created_at: Date; updated_at: Date;
-};
-
-function status(r: Row): z.infer<typeof Status> {
-  if (r.node_id && r.node_connected === false) return "node_offline";
-  const s = r.observed_state;
-  return (Status.options as readonly string[]).includes(s) ? (s as z.infer<typeof Status>) : "unknown";
-}
-
-function toOut(r: Row): z.infer<typeof ServerOut> {
-  return {
-    id: r.id, organizationId: r.organization_id, projectId: r.project_id, projectName: r.project_name, name: r.name, slug: r.slug,
-    software: r.software, softwareName: SOFTWARE_INFO[r.software].name, version: r.mc_version, build: r.build, javaVersion: r.java_version,
-    status: status(r), desiredState: r.desired_state, pendingAction: r.pending_action,
-    node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
-    port: r.port, address: r.node_ip ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
-    memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
-    properties: r.properties ?? {}, playersOnline: r.players_online, playersMax: r.players_max, reportedVersion: r.reported_version,
-    lastError: r.last_error, startedAt: iso(r.started_at),
-    restartRequired: !!(r.config_changed_at && (!r.applied_at || r.config_changed_at > r.applied_at)),
-    eulaAcceptedAt: isoReq(r.eula_accepted_at),
-    resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
-  };
-}
 
 const OrgParams = z.object({ orgId: Id });
 const SrvParams = z.object({ orgId: Id, serverId: Id });
 
 export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
-  const bus = () => app.agent.bus;
 
-  const select = (where: ReturnType<typeof sql>) => sql<Row[]>`
-    SELECT m.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip
-    FROM minecraft_servers m JOIN projects p ON p.id = m.project_id LEFT JOIN nodes n ON n.id = m.node_id
-    WHERE m.deleted_at IS NULL AND ${where} ORDER BY p.name, m.name`;
-
-  async function load(orgId: string, serverId: string) {
-    const [r] = await select(sql`m.id = ${serverId} AND m.organization_id = ${orgId}`);
-    if (!r) throw notFound("Server");
-    return r;
-  }
-
-  async function settings() {
-    const [row] = await sql<{ value: { javaImages: Record<string, string>; portRangeStart: number; portRangeEnd: number } }[]>`SELECT value FROM platform_settings WHERE key = 'minecraft'`;
-    return row?.value ?? { javaImages: { "21": "eclipse-temurin:21-jre" }, portRangeStart: 25565, portRangeEnd: 25665 };
-  }
-
-  async function queueOp(nodeId: string, kind: string, params: Record<string, unknown>, userId: string | null, deadlineS = 120) {
-    const id = newId();
-    await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
-              VALUES (${id}, ${nodeId}, ${kind}, ${sql.json(params as never)}, ${userId}, now() + ${deadlineS + " seconds"}::interval)`;
-    await bus().publish(nodeId, { type: "dispatch" });
-    return id;
-  }
-
-  /** Runs a short operation and waits for its result. File contents are scrubbed from the table afterwards. */
-  async function runOp<T>(r: Row, kind: string, params: Record<string, unknown>, userId: string, opts: { timeoutS?: number; scrub?: boolean } = {}): Promise<T> {
-    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
-    if (!r.node_connected) throw new ApiError(409, "node_offline", `${r.node_name ?? "The node"} is offline. Try again when it reconnects.`);
-    const timeoutS = opts.timeoutS ?? 20;
-    const opId = await queueOp(r.node_id, kind, { serverId: r.id, ...params }, userId, timeoutS + 10);
-    try {
-      for (let i = 0; i < timeoutS * 10; i++) {
-        const [o] = await sql<{ status: string; result: T; error: string | null }[]>`SELECT status, result, error FROM operations WHERE id = ${opId}`;
-        if (o?.status === "succeeded") return o.result;
-        if (o?.status === "failed" || o?.status === "timed_out") throw new ApiError(409, "operation_failed", o.error ?? "The node couldn't complete that.");
-        await new Promise((res) => setTimeout(res, 100));
-      }
-      throw new ApiError(504, "operation_timeout", "The node didn't answer in time. Try again.");
-    } finally {
-      if (opts.scrub) await sql`UPDATE operations SET params = params - 'text' - 'base64', result = NULL WHERE id = ${opId}`.catch(() => {});
-    }
-  }
-
-  async function provision(r: Row, userId: string | null, start: boolean) {
-    const s = await settings();
-    const image = s.javaImages[String(r.java_version)];
-    if (!image) throw new ApiError(409, "no_java_image", `No Java ${r.java_version} image is configured. Set one under Settings → Integrations.`);
-    const opId = await queueOp(r.node_id!, "mc.provision", {
-      serverId: r.id, slug: r.slug, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
-      memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, hostPort: r.port, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
-      properties: r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start,
-    }, userId, 900);
-    await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'provision', observed_state = 'provisioning',
-              last_error = NULL, desired_state = ${start ? "running" : "stopped"}, updated_at = now() WHERE id = ${r.id}`;
-    return opId;
-  }
+  const { select, load, settings, queueOp, runOp, provision, reloadProxy, uploadedJar } = mcHelpers(app);
 
   // ── Catalogue ───────────────────────────────────────────────────────────────
 
@@ -165,7 +63,9 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({
         name: z.string().trim().min(1).max(60),
         software: z.enum(SOFTWARE),
-        version: z.string().trim().min(1).max(32),
+        version: z.string().trim().min(1).max(32).optional(),
+        /** Use a jar from the organisation's uploaded jars (software must be "custom"; version comes from the jar). */
+        jarId: Id.optional(),
         customJar: z.object({
           url: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
           sha256: z.string().regex(/^[0-9a-fA-F]{64}$/, "64 hex characters"),
@@ -190,13 +90,17 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!project) throw notFound("Project");
     const slug = slugify(b.name).slice(0, 40).replace(/-$/, "");
     if (!slug) throw new ApiError(400, "validation_failed", "Choose a name with letters or numbers.");
-    if (b.software === "custom" && !b.customJar) throw new ApiError(400, "validation_failed", "Provide the jar URL and its SHA-256.");
+    if (b.jarId && b.software !== "custom") throw new ApiError(400, "validation_failed", "Uploaded jars use software \"custom\".");
+    if (b.software === "custom" && !b.customJar && !b.jarId) throw new ApiError(400, "validation_failed", "Choose an uploaded jar, or provide a jar URL and its SHA-256.");
+    if (!b.jarId && !b.version) throw new ApiError(400, "validation_failed", "Choose a version.");
+    if (b.software === "velocity") throw new ApiError(400, "use_networks", "Velocity proxies are created as part of a network: Minecraft Networks → New network.");
 
-    const resolved = await resolve(b.software, b.version, b.customJar);
+    const resolved = b.jarId ? await uploadedJar(req.params.orgId, b.jarId, "server") : { ...(await resolve(b.software, b.version!, b.customJar)), jarId: null, version: b.version! };
+    const version = resolved.version;
     const s = await settings();
     const java = b.javaVersion ?? resolved.javaVersion;
     if (!s.javaImages[String(java)]) throw new ApiError(400, "no_java_image", `No Java ${java} image is configured.`);
-    if (java < javaFor(b.version) && b.software !== "custom") throw new ApiError(400, "java_too_old", `Minecraft ${b.version} needs Java ${javaFor(b.version)} or newer.`);
+    if (java < javaFor(version) && b.software !== "custom") throw new ApiError(400, "java_too_old", `Minecraft ${version} needs Java ${javaFor(version)} or newer.`);
 
     const nodes = (await sql`
       SELECT n.*, host(n.public_ip) AS public_ip,
@@ -221,16 +125,16 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
           for (let p = s.portRangeStart; p <= s.portRangeEnd; p++) if (!used.has(p)) { port = p; break; }
           if (!port) throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
         }
-        await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, software, mc_version, build, jar_url, jar_checksum,
+        await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, software, mc_version, build, jar_url, jar_checksum, jar_id,
                    java_version, memory_bytes, cpu_millis, port, jvm_preset, jvm_extra_args, properties, eula_accepted_at, eula_accepted_by, created_by)
-                 VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, ${b.software}, ${b.version}, ${resolved.build},
-                   ${resolved.url}, ${resolved.checksum}, ${java}, ${b.memoryBytes}, ${b.cpuMillis}, ${port}, ${b.jvmPreset}, ${b.jvmExtraArgs.trim()},
+                 VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, ${b.software}, ${version}, ${resolved.build},
+                   ${resolved.url}, ${resolved.checksum}, ${resolved.jarId}, ${java}, ${b.memoryBytes}, ${b.cpuMillis}, ${port}, ${b.jvmPreset}, ${b.jvmExtraArgs.trim()},
                    ${sql.json(b.properties)}, now(), ${auth.userId}, ${auth.userId})`;
         await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
                  VALUES (${newId()}, ${nodeId}, 'minecraft_server', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;
         await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${port}, 'tcp', 'minecraft_server', ${id})`;
         await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.create", targetType: "minecraft_server", targetId: id, outcome: "success",
-          metadata: { name: b.name, software: b.software, version: b.version, build: resolved.build, node: placement.chosen!.nodeName, port, eulaAccepted: true } });
+          metadata: { name: b.name, software: b.software, version, build: resolved.build, jar: resolved.jarId, node: placement.chosen!.nodeName, port, eulaAccepted: true } });
       });
     } catch (err) {
       const e = err as { code?: string; constraint_name?: string };
@@ -265,6 +169,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         jvmExtraArgs: JvmArgs.optional(),
         properties: Properties.optional(),
         version: z.string().trim().min(1).max(32).optional(),
+        /** Switch to an uploaded jar (also how you change a Custom JAR server's jar). */
+        jarId: Id.optional(),
         javaVersion: z.number().int().optional(),
       }),
       response: { 200: ServerOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
@@ -274,9 +180,12 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
     const r = await load(req.params.orgId, req.params.serverId);
     const b = req.body;
-    let jar: { url: string; checksum: string; build: string | null; java: number } | null = null;
-    if (b.version && b.version !== r.mc_version) {
-      if (r.software === "custom") throw new ApiError(400, "custom_version", "For a Custom JAR, create a new server or replace the jar URL (coming later).");
+    let jar: { url: string; checksum: string; build: string | null; java: number; jarId?: string; version?: string } | null = null;
+    if (b.jarId) {
+      const u = await uploadedJar(req.params.orgId, b.jarId, r.kind);
+      jar = { url: u.url, checksum: u.checksum, build: null, java: u.javaVersion, jarId: u.jarId, version: u.version };
+    } else if (b.version && b.version !== r.mc_version) {
+      if (r.software === "custom") throw new ApiError(400, "custom_version", "Custom and uploaded jars change by choosing another uploaded jar.");
       const res = await resolve(r.software, b.version);
       jar = { url: res.url, checksum: res.checksum, build: res.build, java: res.javaVersion };
     }
@@ -299,8 +208,9 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis),
         jvm_preset = coalesce(${b.jvmPreset ?? null}, jvm_preset), jvm_extra_args = coalesce(${b.jvmExtraArgs?.trim() ?? null}, jvm_extra_args),
         properties = coalesce(${b.properties ? sql.json(b.properties) : null}, properties),
-        mc_version = coalesce(${jar ? b.version! : null}, mc_version), build = ${jar ? jar.build : sql`build`},
+        mc_version = coalesce(${jar ? jar.version ?? b.version! : null}, mc_version), build = ${jar ? jar.build : sql`build`},
         jar_url = coalesce(${jar?.url ?? null}, jar_url), jar_checksum = coalesce(${jar?.checksum ?? null}, jar_checksum), java_version = ${java},
+        jar_id = ${jar ? jar.jarId ?? null : sql`jar_id`}, software = ${jar?.jarId ? "custom" : sql`software`},
         config_changed_at = CASE WHEN ${!!(b.memoryBytes || b.cpuMillis || b.jvmPreset || b.jvmExtraArgs !== undefined || b.properties || jar || b.javaVersion)} THEN now() ELSE config_changed_at END,
         resource_version = resource_version + 1, updated_at = now()
       WHERE id = ${r.id} AND resource_version = ${b.resourceVersion} RETURNING id`;
@@ -351,6 +261,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
     const r = await load(req.params.orgId, req.params.serverId);
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
+    if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
     await sql.begin(async (tx) => {
       await tx`UPDATE minecraft_servers SET deleted_at = now(), desired_state = 'stopped', updated_at = now() WHERE id = ${r.id}`;
       await tx`DELETE FROM resource_reservations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
@@ -358,6 +269,11 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name } });
     });
     if (r.node_id) await queueOp(r.node_id, "mc.remove", { serverId: r.id, deleteData: true }, auth.userId, 86_400);
+    // A deleted backend leaves its network: the proxy stops routing to it right away.
+    if (r.network_id) {
+      await sql`UPDATE minecraft_networks SET try_order = array_remove(try_order, ${r.backend_name}), updated_at = now() WHERE id = ${r.network_id}`;
+      await reloadProxy(r.network_id, auth.userId);
+    }
     return noContent(reply);
   });
 

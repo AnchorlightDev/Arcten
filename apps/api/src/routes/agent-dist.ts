@@ -12,6 +12,7 @@ const INSTALLER = process.env.LODESTAR_AGENT_INSTALLER ?? fileURLToPath(new URL(
 const FILES: Record<string, { file: string; type: string }> = {
   "lodestar-agent.mjs": { file: path.join(DIST, "lodestar-agent.mjs"), type: "text/javascript; charset=utf-8" },
   "agent.proto": { file: path.join(DIST, "agent.proto"), type: "text/plain; charset=utf-8" },
+  "lodestar-agent-launcher.sh": { file: process.env.LODESTAR_AGENT_LAUNCHER_PATH ?? path.join(path.dirname(INSTALLER), "lodestar-agent-launcher.sh"), type: "text/x-shellscript; charset=utf-8" },
 };
 
 /** Public downloads used by the node installer. Contain no secrets. */

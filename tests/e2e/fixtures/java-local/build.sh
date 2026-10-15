@@ -6,7 +6,7 @@ JDK=${JDK:-$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")}
 TAG=${1:-lodestar/java:21}
 root=$(mktemp -d)
 mkdir -p "$root/opt/java" "$root/tmp" "$root/etc" "$root/bin"
-cp -a "$JDK"/. "$root/opt/java/"
+cp -rL "$JDK"/. "$root/opt/java/" 2>/dev/null || true
 rm -rf "$root/opt/java/lib/src.zip" "$root/opt/java/jmods" "$root/opt/java/demo" "$root/opt/java/man"
 # Copy every shared library the JDK needs (and the loader).
 for f in $(find -L "$root/opt/java" -name '*.so' -o -path '*/bin/java'); do ldd "$f" 2>/dev/null | grep -oE '/[^ ]+' || true; done | sort -u | while read -r lib; do

@@ -108,3 +108,9 @@ Minecraft **networks** are a grouping resource (`minecraft_networks` plus member
 - **Console via container stdin + log follow**, not RCON: no extra open port or password, works for every server type, and survives the agent restarting (Docker keeps stdin open; the agent re-attaches and re-learns readiness from the log).
 - **Lifecycle state** is observed from heartbeats (container state + "Done" line + status ping); operations only set transitional states that the worker folds back when they finish.
 - **Backups** use the server's own save-off/save-all/save-on so a live world is consistent without stopping it.
+
+## Addendum (M4): networks
+
+- **One node per network for now:** members share a Docker bridge and reach each other by container name. Cross-node networks wait for WireGuard (M6) rather than exposing backend ports.
+- **velocity.toml is generated, paper-global.yml is merged:** the proxy's routing must always match the database, while backend configs belong to the operator apart from the forwarding keys.
+- **Changes apply by reload where possible:** join order, MOTD and backend membership use `velocity reload`, so players stay connected. Only secret rotation and per-server settings restart servers.

@@ -12,11 +12,22 @@
 import type { Sql } from "./db.js";
 import { getAppConfig, installationToken } from "./github.js";
 import { openValue, sealValue, type MasterKey } from "./secrets.js";
+import { signedJarPath } from "./jars.js";
 
 export interface Inject {
   env?: { serviceId: string; revisionId: string };
   buildArgs?: { serviceId: string };
   gitToken?: { installationId: number; repoFullName: string };
+  /** Velocity modern-forwarding secret of a Minecraft network, placed at params.network.forwardingSecret or params.forwardingSecret. */
+  forwardingSecret?: { networkId: string; at: "network" | "root" };
+  /** Uploaded jar: a short-lived signed download link for this node (relative to its control plane URL). */
+  jarDownload?: { jarId: string; nodeId: string };
+}
+
+export async function networkSecret(sql: Sql, mk: MasterKey, networkId: string): Promise<string> {
+  const [n] = await sql<{ secret_cipher: Buffer; secret_key_version: number }[]>`SELECT secret_cipher, secret_key_version FROM minecraft_networks WHERE id = ${networkId}`;
+  if (!n) throw new Error("Network not found for secret injection");
+  return openValue(mk, n.secret_cipher, n.secret_key_version, `mc-network-secret:${networkId}`);
 }
 
 export async function loadEnv(sql: Sql, mk: MasterKey, serviceId: string, buildTime: boolean): Promise<Record<string, string>> {
@@ -50,6 +61,14 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
       out.env = env;
     }
   }
+
+  if (inj.forwardingSecret) {
+    const secret = await networkSecret(sql, mk, inj.forwardingSecret.networkId);
+    if (inj.forwardingSecret.at === "network") out.network = { ...((out.network as object) ?? {}), forwardingSecret: secret };
+    else out.forwardingSecret = secret;
+  }
+
+  if (inj.jarDownload) out.jarUrl = `cp:${signedJarPath(mk, inj.jarDownload.jarId, inj.jarDownload.nodeId)}`;
 
   if (inj.gitToken) {
     const cfg = await getAppConfig(sql, mk);

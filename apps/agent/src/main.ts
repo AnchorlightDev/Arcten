@@ -56,6 +56,7 @@ async function enroll() {
   state.write("key.pem", keyPem);
   state.write("cert.pem", body.certificatePem);
   state.write("ca.pem", body.caCertificatePem, 0o644);
+  if (Array.isArray(body.releasePublicKeys) && body.releasePublicKeys.length) state.write("release-keys.json", JSON.stringify(body.releasePublicKeys, null, 2));
   state.write("node.json", JSON.stringify({ nodeId: body.nodeId, nodeName: body.nodeName, controlPlaneUrl: url, gatewayAddress: flag("gateway") ?? body.gatewayAddress }, null, 2));
   console.log(`Enrolled as ${body.nodeName} (${body.nodeId}). Gateway: ${body.gatewayAddress}`);
   if (runtimeError) console.warn(`Warning: Docker is not reachable (${runtimeError}). The node will report as runtime-unavailable.`);

@@ -64,3 +64,18 @@ Email security issues to the Anchorlight maintainers privately. Don't open publi
 - **File manager** is confined to the server's folder: no `..`, no absolute paths, symlinks refused, the verified jar folder hidden and protected. File contents pass through the operations table only transiently and are scrubbed once the request completes. Large payloads are kept out of the agent's replay journal.
 - **JVM arguments** are restricted to `-X…`/`-D…` flags (no `-jar`/classpath overrides; heap is derived from the memory limit).
 - **Backups** are stored next to the server on the node in this milestone, so they don't survive losing the node. Off-node targets come in M5.
+
+## Agent auto-updates
+
+- **Code reaches nodes only if it's signed.** Releases are Ed25519-signed manifests listing each file's sha256, and the control plane and every node verify them independently.
+- **Nodes pin keys.** Keys come from enrollment, or from the first connection if a node has none (trust on first use). After that, new keys must arrive inside a release signed by an already-trusted key. A compromised control plane can withhold updates but can't sign new ones. Keep the private key offline.
+- **No downgrades.** A node refuses a version equal to or older than the one it runs. Rollback uses the previous files already on the node, never a download.
+- **Fails safe.** A version that can't reconnect within 120 s, or can't start 3 times, is replaced by the previous one. Rollouts pause on the first failure.
+- **The launcher is never updated automatically**, so a broken release can't remove the means of recovering from it.
+- Release packages aren't stored in the operations table; the gateway attaches them at dispatch.
+
+## Minecraft networks (Milestone 4)
+
+- **Backends aren't reachable from outside.** They publish no ports and sit on a per-network Docker bridge shared only with their proxy. Velocity authenticates players, and backends run with `online-mode=false` and trust only forwarded connections signed with the network's secret. Diagnostics flag any backend that has a published port.
+- **The forwarding secret** (32 random bytes) is sealed with the master key under AAD `mc-network-secret:<network>`, injected only at dispatch, and compared by sha256 in diagnostics. It does necessarily exist in plain text in the proxy's `forwarding.secret` (mode 0600) and each backend's `paper-global.yml` on the node. Rotate it if those files are ever shared.
+- **Config injection:** backend names and addresses are validated before they're written into `velocity.toml`, so a name can't add or override TOML keys. Unit-tested.

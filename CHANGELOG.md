@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.6.1 — Jar library (2026-10-15)
+
+### Added
+- Migration `0007_jar_library`: per-organisation uploaded jars (server or proxy, version, sha256, size) and `minecraft_servers.jar_id`.
+- API: upload (raw bytes, up to 200 MiB, zip check, deduplicated by sha256), list with "used by", delete (refused while in use; storage freed). Servers, network backends and network proxies can be created from an uploaded jar, and an existing server can switch to one (`PATCH … { jarId }`).
+- Nodes download uploaded jars from the control plane they enrolled with, using a link signed for that node and jar that expires after 15 minutes. The link is added at dispatch and never stored in operations or logs; the agent still verifies the sha256.
+- Panel: Jar library page, upload dialog with progress, "Uploaded JAR" option when creating servers, uploaded jars for the proxy and backends in the network wizard, and a "Server jar" card in server settings.
+- Tests: 7 API, 4 Playwright (a server and a whole network running uploaded jars, with plain-http downloads disabled on the agent).
+
+### Notes
+- PaperMC downloads remain the default for Paper, Purpur and Velocity. Uploads are for custom or patched builds, or nodes without internet access.
+
+## 0.6.0 — Milestone 4: Velocity and Minecraft networks (2026-10-15)
+
+### Added
+- Migration `0006_minecraft_networks`: networks (encrypted forwarding secret, join order), plus server kind (`server`/`proxy`), network membership and backend name. Backends have no port.
+- Velocity as server software (PaperMC Fill API, sha256; Java 21).
+- Agent: Velocity proxies (`velocity.toml` generated, `forwarding.secret`, `end` to stop), backends with Velocity forwarding merged into `paper-global.yml` and `online-mode=false`, per-network private Docker bridge, live proxy reload (`mc.proxy.reload`), on-node diagnostics (`mc.network.diagnose`), network removal. Backend status pings use the private IP.
+- Gateway: dispatch-time injection of the network's forwarding secret.
+- API: networks list/get/create (wizard), update (join order, MOTD), add/detach backends, apply, rotate secret, diagnose, delete. Standalone Velocity is refused; a proxy can only be deleted with its network.
+- Panel: Minecraft Networks list, 4-step creation wizard, network page (topology, connection checks, join order, backends, settings), network badges on server pages.
+- Test server jar: proxy mode (reads velocity.toml, probes backends over the network).
+- Tests: 13 API, 15 agent (7 on real Docker), 7 Playwright.
+
+### Fixed
+- Concurrent creation of a network's Docker bridge failed for all but one backend.
+- The network wizard hard-coded 1 vCPU for the proxy.
+
+## 0.5.0 — Agent auto-updates (2026-10-15)
+
+Pulled forward from Milestone 7.
+
+### Added
+- Signed releases (`lodestar-release/1`): an Ed25519 signature over a manifest listing each file's sha256. The CLI gets `lodestar release keygen` and `lodestar release pack`.
+- Trusted signing keys in the panel. Nodes pin keys at enrollment or first connection, and new keys are only accepted inside a release signed by a trusted key.
+- Agent self-update (`agent.update`): verifies the signature and checksums, refuses downgrades, stages the release, flips `releases/current` atomically, and restarts (exit 75). The new version must reconnect within 120 s or it rolls back on its own.
+- `lodestar-agent-launcher` (installed once, never auto-updated): runs the current release and restores the previous version after 3 failed starts. The installer and systemd unit now use it.
+- Migration `0005_agent_updates`: releases (files stored in the database), rollouts, per-node progress, node update channel and hold.
+- Worker rollout driver: least-loaded canary, then batches, success only on reconnect with the new version, automatic pause on failure, offline nodes wait.
+- API: update settings and keys, publish/withdraw releases, start rollouts (all nodes or specific ones), pause/resume/cancel, and per-node update info (channel, hold, available version, last rollback).
+- Panel: Nodes → Agent updates (rollout progress, publish, releases, policy, keys), version badges on Nodes, and an update card on each node.
+- Tests: 10 agent unit tests (format, updater, launcher), 12 API tests, and 4 Playwright tests with real agents under the real launcher.
+
+### Fixed
+- The launcher's rollback silently failed: `mv` onto a symlink to a directory moves the file *into* that directory. It now uses `mv -T`.
+- A node that had rolled back from a release was still offered it ("Update this node now").
+
 ## 0.4.0 — Milestone 3: Minecraft hosting (2026-10-15)
 
 ### Added

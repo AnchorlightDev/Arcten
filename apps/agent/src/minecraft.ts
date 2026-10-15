@@ -18,13 +18,15 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FollowHandle, Runtime } from "./docker.js";
 import { run, type Log } from "./workloads.js";
+import { disablePaperVelocity, mergePaperGlobal, readPaperVelocity, readVelocityServers, velocityToml, type VelocityOptions } from "./network-config.js";
 
 export const MC_LABEL = "lodestar.minecraft";
 const ID = /^[0-9a-f-]{36}$/;
 const CONTAINER_PORT = 25565;
 const STOP_TIMEOUT_MS = 90_000;
 /** Lines that mean the server finished starting (Paper, Purpur, Vanilla all print this). */
-const READY = /Done \([\d.,]+s\)! For help, type/;
+/** Paper, Purpur, Vanilla ("Done (3.2s)! For help, type …") and Velocity ("Done (1.2s)!") all print this when ready. */
+const READY = /Done \([\d.,]+s\)!/;
 const SAVED = /Saved the game|Saved the world/;
 const MAX_FILE_READ = 2 * 1024 * 1024;
 const MAX_FILE_WRITE = 48 * 1024 * 1024;
@@ -46,7 +48,18 @@ export interface ProvisionParams {
   properties: Record<string, string>;
   eulaAcceptedAt: string;
   start: boolean;
+  /** "proxy" = Velocity. Defaults to "server". */
+  kind?: "server" | "proxy";
+  /** Set when the server belongs to a network. hostPort is 0 for backends (no public port). */
+  network?: {
+    dockerNetwork: string;
+    forwardingSecret: string;          // injected at dispatch; never stored in the operation
+    proxy?: VelocityOptions;           // only for the proxy
+  };
 }
+
+export const containerName = (slug: string, serverId: string) => `ls-mc-${slug}-${serverId.slice(0, 8)}`;
+const DOCKER_NET = /^ls-net-[a-z0-9-]{4,60}$/;
 
 export interface ConsoleLine { atUnixMs: number; stream: string; text: string }
 
@@ -76,7 +89,7 @@ export class Minecraft {
   constructor(
     private runtime: Runtime,
     private stateDir: string,
-    private opts: { allowHttpDownloads?: boolean; onConsole?: (serverId: string, lines: ConsoleLine[]) => void } = {},
+    private opts: { allowHttpDownloads?: boolean; controlPlaneUrl?: string; onConsole?: (serverId: string, lines: ConsoleLine[]) => void } = {},
   ) {}
 
   private base(serverId: string) {
@@ -100,7 +113,12 @@ export class Minecraft {
 
   async provision(p: ProvisionParams, log: Log) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(p.slug)) throw new Error("Invalid slug.");
-    if (!Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
+    const kind = p.kind ?? "server";
+    const backend = kind === "server" && !!p.network;
+    if (backend ? p.hostPort !== 0 : !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
+    if (p.network && !DOCKER_NET.test(p.network.dockerNetwork)) throw new Error("Invalid network name.");
+    if (p.network && !/^[A-Za-z0-9_-]{16,128}$/.test(p.network.forwardingSecret ?? "")) throw new Error("The forwarding secret is missing or malformed.");
+    if (kind === "proxy" && !p.network?.proxy) throw new Error("A proxy needs its network configuration.");
     if (!/^[\w.\-/:@]+$/.test(p.javaImage)) throw new Error("Invalid Java image reference.");
     const data = this.dataDir(p.serverId);
     mkdirSync(path.join(data, ".lodestar"), { recursive: true, mode: 0o750 });
@@ -108,10 +126,27 @@ export class Minecraft {
 
     const jar = await this.ensureJar(p.serverId, p.jarUrl, p.jarChecksum, log);
 
-    // EULA: only written because a person accepted it in the panel (recorded with time and user).
-    writeFileSync(path.join(data, "eula.txt"), `# Accepted in Lodestar at ${p.eulaAcceptedAt} (https://aka.ms/MinecraftEULA)\neula=true\n`);
-    this.writeProperties(data, p.properties);
-    log("Wrote eula.txt and server.properties", "system");
+    if (kind === "proxy") {
+      this.writeProxyConfig(data, p.network!.proxy!, p.network!.forwardingSecret);
+      log("Wrote velocity.toml and forwarding.secret (modern forwarding)", "system");
+    } else {
+      // EULA: only written because a person accepted it in the panel (recorded with time and user).
+      writeFileSync(path.join(data, "eula.txt"), `# Accepted in Lodestar at ${p.eulaAcceptedAt} (https://aka.ms/MinecraftEULA)\neula=true\n`);
+      // Behind Velocity, the proxy authenticates players; the backend must not.
+      this.writeProperties(data, backend ? { ...p.properties, "online-mode": "false" } : p.properties);
+      if (backend) {
+        const f = path.join(data, "config", "paper-global.yml");
+        mkdirSync(path.dirname(f), { recursive: true });
+        writeFileSync(f, mergePaperGlobal(existsSync(f) ? readFileSync(f, "utf8") : null, p.network!.forwardingSecret), { mode: 0o640 });
+        log("Wrote eula.txt, server.properties (online-mode=false) and Velocity forwarding in config/paper-global.yml", "system");
+      } else {
+        const f = path.join(data, "config", "paper-global.yml");
+        const off = existsSync(f) ? disablePaperVelocity(readFileSync(f, "utf8")) : null;
+        if (off) writeFileSync(f, off);
+        log(off ? "Wrote eula.txt and server.properties; turned off Velocity forwarding (no longer in a network)" : "Wrote eula.txt and server.properties", "system");
+      }
+    }
+    if (p.network) await this.runtime.ensureNetwork(p.network.dockerNetwork);
 
     if (!(await this.runtime.imageExists(p.javaImage))) {
       log(`Pulling ${p.javaImage}`, "system");
@@ -131,15 +166,16 @@ export class Minecraft {
     const extra = splitArgs(p.jvmExtraArgs);
     const cmd = ["java", `-Xms${mib(heap)}M`, `-Xmx${mib(heap)}M`, ...flags, ...extra, "-jar", `/data/.lodestar/${path.basename(jar)}`, "nogui"];
     const id = await this.runtime.create({
-      name: `ls-mc-${p.slug}-${p.serverId.slice(0, 8)}`,
+      name: containerName(p.slug, p.serverId),
       image: p.javaImage,
       cmd,
       env: { HOME: "/data" },
-      labels: { [MC_LABEL]: p.serverId },
-      network: "bridge",
+      labels: { [MC_LABEL]: p.serverId, "lodestar.minecraft.kind": kind },
+      // Network members share a private bridge; only the proxy (or a standalone server) publishes a port.
+      network: p.network?.dockerNetwork ?? "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
-      ports: [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" }],
+      ports: backend ? [] : [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" }],
       mounts: [{ source: data, target: "/data", readOnly: false }],
       openStdin: true,
       user: `${uid}:${gid}`,
@@ -147,11 +183,104 @@ export class Minecraft {
       restartPolicy: p.start ? "unless-stopped" : "no",
       stopTimeoutSeconds: 60,
     });
-    log(`Created container (Java image ${p.javaImage}, heap ${mib(heap)} MiB, port ${p.hostPort})`, "system");
+    log(`Created container (Java image ${p.javaImage}, heap ${mib(heap)} MiB, ${backend ? `private on ${p.network!.dockerNetwork}, no public port` : `port ${p.hostPort}`})`, "system");
     if (p.start) {
       await this.start(p.serverId, log);
     }
     return { containerId: id };
+  }
+
+  private writeProxyConfig(data: string, o: VelocityOptions, secret: string) {
+    writeFileSync(path.join(data, "velocity.toml"), velocityToml(o), { mode: 0o640 });
+    writeFileSync(path.join(data, "forwarding.secret"), secret, { mode: 0o600 });
+  }
+
+  /** Rewrites velocity.toml and asks a running proxy to reload it: backends change without disconnecting players. */
+  async reloadProxy(serverId: string, o: VelocityOptions, secret: string, log: Log) {
+    const data = this.dataDir(serverId);
+    if (!existsSync(data)) throw new Error("This proxy has no files on the node yet.");
+    this.writeProxyConfig(data, o, secret);
+    log(`Wrote velocity.toml (${o.backends.length} backend${o.backends.length === 1 ? "" : "s"}; try ${o.try.join(", ") || "none"})`, "system");
+    const c = await this.container(serverId);
+    if (c?.state === "running") {
+      const done = this.waitForLine(serverId, /reload|Reload/, 15_000);
+      await this.runtime.writeStdin(c.id, "velocity reload\n");
+      log((await done) ? "Proxy reloaded its configuration" : "Sent \"velocity reload\"; the proxy didn't confirm within 15 s. Check its console.", "system");
+      return { reloaded: true };
+    }
+    return { reloaded: false };
+  }
+
+  /**
+   * Checks a network from the node: containers attached to the private network, backends answering on it,
+   * forwarding settings consistent (compares secret hashes, never prints secrets), and the public port answering.
+   */
+  async diagnose(p: { proxyId: string; dockerNetwork: string; publicPort: number; secretSha256: string; backends: { serverId: string; name: string; host: string }[] }) {
+    type Check = { id: string; target: string; label: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
+    const checks: Check[] = [];
+    const add = (c: Check) => checks.push(c);
+    const sha = (s: string) => createHash("sha256").update(s.trim()).digest("hex");
+    const proxyC = await this.container(p.proxyId);
+    const proxyIns = proxyC ? await this.runtime.inspect(proxyC.id) : null;
+    const proxyData = this.dataDir(p.proxyId);
+    const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : null);
+
+    if (!proxyIns) add({ id: "proxy.container", target: "proxy", label: "Proxy container exists", status: "fail", detail: "The proxy hasn't been set up on this node.", fix: "Start the proxy (it's set up on first start)." });
+    else {
+      add({ id: "proxy.running", target: "proxy", label: "Proxy is running", status: proxyIns.state.running ? "ok" : "fail", detail: proxyIns.state.running ? "Running." : `State: ${proxyIns.state.status}.`, fix: proxyIns.state.running ? undefined : "Start the proxy." });
+      add({ id: "proxy.network", target: "proxy", label: "Proxy is on the private network", status: p.dockerNetwork in proxyIns.networks ? "ok" : "fail", detail: p.dockerNetwork in proxyIns.networks ? `Attached to ${p.dockerNetwork}.` : `Not attached to ${p.dockerNetwork}.`, fix: p.dockerNetwork in proxyIns.networks ? undefined : "Apply the network (restarts the proxy)." });
+    }
+    const toml = read(path.join(proxyData, "velocity.toml"));
+    const v = readVelocityServers(toml);
+    add({ id: "proxy.forwarding", target: "proxy", label: "Modern forwarding enabled on the proxy", status: v.mode === "modern" ? "ok" : "fail", detail: v.mode ? `player-info-forwarding-mode = ${v.mode}` : "velocity.toml is missing.", fix: v.mode === "modern" ? undefined : "Apply the network to regenerate velocity.toml." });
+    const fs = read(path.join(proxyData, "forwarding.secret"));
+    add({ id: "proxy.secret", target: "proxy", label: "Proxy has the network's forwarding secret", status: fs && sha(fs) === p.secretSha256 ? "ok" : "fail", detail: !fs ? "forwarding.secret is missing." : sha(fs) === p.secretSha256 ? "Matches." : "Doesn't match the secret Lodestar holds.", fix: fs && sha(fs) === p.secretSha256 ? undefined : "Apply the network so every member gets the same secret." });
+
+    for (const b of p.backends) {
+      const t = `backend:${b.name}`;
+      const c = await this.container(b.serverId);
+      const ins = c ? await this.runtime.inspect(c.id) : null;
+      if (!ins) { add({ id: "backend.container", target: t, label: `${b.name}: container exists`, status: "fail", detail: "Not set up on this node yet.", fix: `Start ${b.name}.` }); continue; }
+      const ip = ins.networks[p.dockerNetwork];
+      add({ id: "backend.network", target: t, label: `${b.name}: on the private network`, status: ip ? "ok" : "fail", detail: ip ? `Reachable from the proxy as ${b.host}.` : `Not attached to ${p.dockerNetwork}.`, fix: ip ? undefined : `Restart ${b.name} so it's recreated on the network.` });
+      const published = Object.values(ins.hostPorts).some((x) => x > 0);
+      add({ id: "backend.private", target: t, label: `${b.name}: no public port`, status: published ? "fail" : "ok", detail: published ? "This backend is reachable from outside, bypassing the proxy's authentication." : "Only reachable through the proxy.", fix: published ? `Restart ${b.name} to recreate it without a public port.` : undefined });
+      if (ins.state.running && ip) {
+        const ping = await slp(ip, CONTAINER_PORT, 2500);
+        add({ id: "backend.ping", target: t, label: `${b.name}: answers on the network`, status: ping ? "ok" : this.ready.get(b.serverId) === false ? "warn" : "fail", detail: ping ? `${ping.version}, ${ping.online}/${ping.max} players.` : "No answer from the server on port 25565.", fix: ping ? undefined : `Check ${b.name}'s console; it may still be starting.` });
+      } else {
+        add({ id: "backend.running", target: t, label: `${b.name}: running`, status: "warn", detail: `State: ${ins.state.status}. Players sent here will be moved to the next server in the try list.`, fix: `Start ${b.name}.` });
+      }
+      const data = this.dataDir(b.serverId);
+      const props = read(path.join(data, "server.properties")) ?? "";
+      const offline = /^online-mode=false$/m.test(props);
+      add({ id: "backend.online-mode", target: t, label: `${b.name}: online-mode off`, status: offline ? "ok" : "fail", detail: offline ? "The proxy authenticates players." : "online-mode is on; players coming through the proxy will be rejected.", fix: offline ? undefined : `Apply the network, or set online-mode=false in ${b.name}'s server.properties.` });
+      const pg = readPaperVelocity(read(path.join(data, "config", "paper-global.yml")));
+      const ok = pg.enabled && pg.secret != null && sha(pg.secret) === p.secretSha256;
+      add({ id: "backend.forwarding", target: t, label: `${b.name}: accepts the proxy's forwarding`, status: ok ? "ok" : "fail",
+        detail: !pg.enabled ? "Velocity support is off in config/paper-global.yml." : ok ? "Velocity forwarding on, secret matches." : "The forwarding secret differs from the proxy's.",
+        fix: ok ? undefined : `Apply the network (restarts ${b.name}).` });
+      if (v.servers[b.name] !== b.host) add({ id: "proxy.route", target: t, label: `Proxy routes ${b.name}`, status: "fail", detail: v.servers[b.name] ? `velocity.toml points ${b.name} at ${v.servers[b.name]}.` : `${b.name} isn't in velocity.toml.`, fix: "Reload the proxy configuration." });
+    }
+    if (proxyIns?.state.running) {
+      const ping = await slp("127.0.0.1", p.publicPort, 2500);
+      add({ id: "proxy.public", target: "proxy", label: "Proxy answers on its public port", status: ping ? "ok" : "fail", detail: ping ? `Port ${p.publicPort}: ${ping.version}, ${ping.online}/${ping.max} players.` : `Nothing answered on port ${p.publicPort} on the node.`, fix: ping ? undefined : "Check the proxy's console, and that the port is open in the node's firewall." });
+    }
+    return { checks, checkedAt: new Date().toISOString() };
+  }
+
+  async removeNetwork(dockerNetwork: string) {
+    if (!DOCKER_NET.test(dockerNetwork)) throw new Error("Invalid network name.");
+    // Members may still be stopping; Docker refuses to remove a network with attached containers.
+    for (let i = 0; ; i++) {
+      try {
+        await this.runtime.removeNetwork(dockerNetwork);
+        return { removed: true };
+      } catch (e) {
+        if (i >= 60 || !/active endpoints|in use/i.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
   }
 
   private writeProperties(data: string, overrides: Record<string, string>) {
@@ -182,8 +311,13 @@ export class Minecraft {
     const m = /^(sha256|sha1|md5):([0-9a-f]{32,64})$/.exec(checksum);
     if (!m) throw new Error("A checksum (sha256, sha1 or md5) is required for the server jar.");
     const [, algo, hex] = m as unknown as [string, string, string];
-    const u = new URL(url);
-    if (u.protocol !== "https:" && !(this.opts.allowHttpDownloads && u.protocol === "http:")) throw new Error("Server jars must be downloaded over https://.");
+    // "cp:/api/v1/agent/jars/…" = an uploaded jar served by the control plane this node enrolled with (signed, short-lived link).
+    const fromControlPlane = url.startsWith("cp:");
+    if (fromControlPlane && !this.opts.controlPlaneUrl) throw new Error("This agent doesn't know its control plane URL; re-enroll it to use uploaded jars.");
+    const u = fromControlPlane ? new URL(url.slice(3), this.opts.controlPlaneUrl) : new URL(url);
+    if (fromControlPlane && (u.origin !== new URL(this.opts.controlPlaneUrl!).origin || !u.pathname.startsWith("/api/v1/agent/jars/"))) throw new Error("Invalid uploaded-jar link.");
+    // The control plane's own URL is trusted as enrolled (it may be http:// on a private network); anything else must be https.
+    if (u.protocol !== "https:" && !fromControlPlane && !(this.opts.allowHttpDownloads && u.protocol === "http:")) throw new Error("Server jars must be downloaded over https://.");
     if (u.username || u.password) throw new Error("Download URLs can't contain credentials.");
     const dir = path.join(this.dataDir(serverId), ".lodestar");
     const target = path.join(dir, `server-${hex.slice(0, 16)}.jar`);
@@ -191,7 +325,7 @@ export class Minecraft {
       log(`Server jar already present (${algo} verified)`, "system");
       return target;
     }
-    log(`Downloading ${u.origin}${u.pathname}`, "system");
+    log(fromControlPlane ? "Downloading the uploaded jar from the control plane" : `Downloading ${u.origin}${u.pathname}`, "system");
     const res = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(300_000) });
     if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`);
     const tmp = `${target}.part`;
@@ -251,9 +385,11 @@ export class Minecraft {
   private async gracefulStop(serverId: string, containerId: string, log: Log) {
     // Stop the runtime from restarting it when the process exits cleanly.
     await this.runtime.setRestartPolicy(containerId, "no");
-    log("Sending \"stop\" to the server console", "system");
+    // Velocity's shutdown command is "end"; Minecraft servers use "stop".
+    const cmd = (await this.runtime.inspect(containerId))?.labels["lodestar.minecraft.kind"] === "proxy" ? "end" : "stop";
+    log(`Sending "${cmd}" to the console`, "system");
     try {
-      await this.runtime.writeStdin(containerId, "stop\n");
+      await this.runtime.writeStdin(containerId, `${cmd}\n`);
     } catch (e) {
       log(`Couldn't write to the console (${(e as Error).message}); asking the runtime to stop it`, "system");
     }
@@ -361,8 +497,11 @@ export class Minecraft {
       let ping: Awaited<ReturnType<typeof slp>> = null;
       let usage: { cpuPercent: number; memoryUsedBytes: number } | null = null;
       if (running) {
+        // Standalone servers and proxies: their published port. Network backends: their private IP.
         const port = ins?.hostPorts[`${CONTAINER_PORT}/tcp`] ?? 0;
-        [ping, usage] = await Promise.all([this.ready.get(serverId) ? slp("127.0.0.1", port, 1500) : Promise.resolve(null), this.runtime.stats(c.id)]);
+        const privateIp = port ? null : Object.values(ins?.networks ?? {}).find(Boolean) ?? null;
+        const target = port ? slp("127.0.0.1", port, 1500) : privateIp ? slp(privateIp, CONTAINER_PORT, 1500) : Promise.resolve(null);
+        [ping, usage] = await Promise.all([this.ready.get(serverId) ? target : Promise.resolve(null), this.runtime.stats(c.id)]);
       }
       return {
         serverId,
@@ -474,7 +613,9 @@ export class Minecraft {
     const file = this.backupFile(serverId, backupId);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const c = await this.container(serverId);
-    const live = c?.state === "running";
+    // Proxies have no world to save: copy their files as they are.
+    const isProxy = c ? (await this.runtime.inspect(c.id))?.labels["lodestar.minecraft.kind"] === "proxy" : false;
+    const live = c?.state === "running" && !isProxy;
     try {
       if (live) {
         // Flush the world to disk and pause autosave so files don't change while we copy them.

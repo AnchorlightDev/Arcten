@@ -10,6 +10,7 @@ import type { Runtime } from "./docker.js";
 import type { Workloads, Log } from "./workloads.js";
 import type { State } from "./state.js";
 import type { Minecraft } from "./minecraft.js";
+import type { ReleasePackage } from "./release-format.js";
 
 export interface OpRequest {
   id: string;
@@ -38,7 +39,7 @@ export class Executor {
   constructor(
     private runtime: Runtime,
     private state: State,
-    private hooks: { rotateCertificate: () => Promise<string> },
+    private hooks: { rotateCertificate: () => Promise<string>; stageUpdate?: (pkg: ReleasePackage) => { version: string; from: string } },
     private workloads?: Workloads,
     private minecraft?: Minecraft,
   ) {
@@ -165,6 +166,13 @@ export class Executor {
         if (kind === "container.restart") await this.runtime.restart(id, t);
         return { message: `${kind.split(".")[1]} complete`, data: { containerId: id } };
       }
+      case "agent.update": {
+        if (!this.hooks.stageUpdate) throw new Error("Self-update isn't available in this agent.");
+        const pkg = p.package as ReleasePackage | undefined;
+        if (!pkg) throw new Error("The control plane didn't include the release package.");
+        const r = this.hooks.stageUpdate(pkg);
+        return { message: `Installed ${r.version}; restarting`, data: r };
+      }
       case "agent.rotate-certificate": {
         const serial = await this.hooks.rotateCertificate();
         return { message: "Certificate rotated", data: { serial } };
@@ -196,6 +204,9 @@ export class Executor {
       case "mc.files.rename": return { message: "Renamed", data: mc.renamePath(id, str("from"), str("to")) };
       case "mc.backup": return { message: "Backup complete", data: await mc.backup(id, str("backupId"), log) };
       case "mc.restore": return { message: "Restore complete", data: await mc.restore(id, str("backupId"), str("sha256"), log) };
+      case "mc.proxy.reload": return { message: "Proxy configuration updated", data: await mc.reloadProxy(id, p.proxy as never, str("forwardingSecret"), log) };
+      case "mc.network.diagnose": return { message: "Checks complete", data: await mc.diagnose({ ...(p as Record<string, unknown>), proxyId: id } as never) };
+      case "mc.network.remove": return { message: "Network removed", data: await mc.removeNetwork(str("dockerNetwork")) };
       case "mc.backup.delete": return { message: "Backup deleted", data: mc.deleteBackup(id, str("backupId")) };
       default: throw new Error(`Unsupported operation "${kind}"`);
     }

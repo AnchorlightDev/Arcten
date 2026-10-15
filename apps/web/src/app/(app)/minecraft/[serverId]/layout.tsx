@@ -89,6 +89,12 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
                   <span className="sr-only">{copied ? "Copied" : "Copy address"}</span>
                 </button>
               )}
+              {s.network && (
+                <Link href={`/networks/${s.network.id}`} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-xs hover:border-subtle hover:text-fg">
+                  {s.kind === "proxy" ? "Proxy for" : <>Backend <span className="font-mono">{s.network.backendName}</span> in</>} {s.network.name}
+                </Link>
+              )}
+              {s.network && s.kind === "server" && <span className="text-xs text-subtle">Private: players join through the proxy</span>}
               {s.node && <span className="font-mono text-xs">on {s.node.name}</span>}
             </div>
           </div>

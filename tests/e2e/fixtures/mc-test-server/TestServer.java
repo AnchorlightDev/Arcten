@@ -10,6 +10,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * It is NOT a Minecraft server: it implements only what Lodestar manages from the outside —
  * EULA gate, server.properties, a world folder, Paper-style console lines and commands, graceful stop,
  * and the real Server List Ping protocol (handshake/status/ping) on server-port.
+ *
+ * Proxy mode (when velocity.toml is present): behaves like Velocity from the outside — binds from
+ * velocity.toml, prints Velocity's "Done" line, takes "end" and "velocity reload", and on start/reload
+ * actually connects to every backend in [servers] with a status ping and logs whether it's reachable.
+ * It does not forward players.
  */
 public class TestServer {
   static final AtomicBoolean saving = new AtomicBoolean(true);
@@ -17,8 +22,14 @@ public class TestServer {
   static Properties props = new Properties();
   static Path world;
 
+  static boolean proxy = false;
+  static Map<String, String> backends = new LinkedHashMap<>();
+  static String proxyMotd = "A Velocity Server";
+  static int proxyMax = 500;
+
   public static void main(String[] args) throws Exception {
     long t0 = System.currentTimeMillis();
+    if (Files.exists(Path.of("velocity.toml"))) { runProxy(t0); return; }
     log("Starting minecraft server version 1.21.4 (Lodestar test server)");
     Path eula = Path.of("eula.txt");
     Properties e = new Properties();
@@ -71,6 +82,79 @@ public class TestServer {
     Thread.currentThread().join();
   }
 
+  // ── Proxy mode ──────────────────────────────────────────────────────────
+  static void readToml() throws IOException {
+    backends.clear();
+    String section = "";
+    for (String raw : Files.readAllLines(Path.of("velocity.toml"))) {
+      String line = raw.trim();
+      if (line.startsWith("[")) { section = line; continue; }
+      int eq = line.indexOf('=');
+      if (eq < 0 || line.startsWith("#")) continue;
+      String k = line.substring(0, eq).trim(), v = line.substring(eq + 1).trim();
+      if (section.equals("") && k.equals("motd")) proxyMotd = v.replaceAll("^\"|\"$", "");
+      if (section.equals("") && k.equals("show-max-players")) proxyMax = Integer.parseInt(v);
+      if (section.equals("") && k.equals("bind")) props.setProperty("server-port", v.replaceAll(".*:(\\d+)\"?$", "$1"));
+      if (section.equals("[servers]") && !k.equals("try")) backends.put(k, v.replaceAll("^\"|\"$", ""));
+    }
+  }
+
+  static void checkBackends() {
+    for (var e : backends.entrySet()) {
+      String[] hp = e.getValue().split(":");
+      String r = pingBackend(hp[0], Integer.parseInt(hp[1]));
+      log("[server connection] " + e.getKey() + " (" + e.getValue() + ") " + r);
+    }
+  }
+
+  static String pingBackend(String host, int port) {
+    try (Socket s = new Socket()) {
+      s.connect(new InetSocketAddress(host, port), 2000);
+      s.setSoTimeout(2000);
+      OutputStream out = s.getOutputStream();
+      ByteArrayOutputStream hs = new ByteArrayOutputStream();
+      writeVarInt(hs, 769); hs.write(str(host)); hs.write((port >> 8) & 0xff); hs.write(port & 0xff); writeVarInt(hs, 1);
+      send(out, 0, hs.toByteArray());
+      send(out, 0, new byte[0]);
+      DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
+      readVarInt(in); readVarInt(in);
+      int n = readVarInt(in);
+      String json = new String(in.readNBytes(n), StandardCharsets.UTF_8);
+      String ver = json.replaceAll(".*\"version\":\\{\"name\":\"([^\"]*)\".*", "$1");
+      return "reachable (" + ver + ")";
+    } catch (Exception ex) {
+      return "UNREACHABLE: " + ex.getClass().getSimpleName() + (ex.getMessage() != null ? " " + ex.getMessage() : "");
+    }
+  }
+
+  static void runProxy(long t0) throws Exception {
+    proxy = true;
+    log("Booting up Velocity 3.4.0 (Lodestar test proxy)...");
+    readToml();
+    if (!Files.exists(Path.of("forwarding.secret"))) { log("ERROR: forwarding.secret is missing"); System.exit(1); }
+    int port = Integer.parseInt(props.getProperty("server-port", "25565").trim());
+    ServerSocket ss = new ServerSocket();
+    ss.setReuseAddress(true);
+    ss.bind(new InetSocketAddress(port));
+    log("Listening on /0.0.0.0:" + port);
+    Thread net = new Thread(() -> { while (!ss.isClosed()) { try { Socket s = ss.accept(); new Thread(() -> handle(s)).start(); } catch (IOException x) { return; } } });
+    net.setDaemon(true); net.start();
+    checkBackends();
+    log(String.format("Done (%.2fs)!", (System.currentTimeMillis() - t0) / 1000.0));
+    BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+    String line;
+    while ((line = in.readLine()) != null) {
+      String c = line.trim();
+      if (c.isEmpty()) continue;
+      if (c.equals("end") || c.equals("shutdown")) { log("Shutting down the proxy..."); ss.close(); System.exit(0); }
+      else if (c.equals("velocity reload")) { readToml(); checkBackends(); log("Configuration successfully reloaded."); }
+      else if (c.equals("glist")) log("There are 0 players online.");
+      else if (c.equals("velocity version")) log("Velocity 3.4.0 (Lodestar test proxy)");
+      else log("Unknown command.");
+    }
+    Thread.currentThread().join();
+  }
+
   static synchronized void shutdown(ServerSocket ss, boolean fromCommand) {
     if (stopping) return;
     stopping = true;
@@ -115,8 +199,8 @@ public class TestServer {
         readVarInt(in);
         int pid = readVarInt(in);
         if (pid == 0) {
-          String motd = props.getProperty("motd", "A Minecraft Server").replace("\"", "\\\"");
-          String json = "{\"version\":{\"name\":\"1.21.4\",\"protocol\":769},\"players\":{\"max\":" + props.getProperty("max-players", "20").trim()
+          String motd = (proxy ? proxyMotd : props.getProperty("motd", "A Minecraft Server")).replace("\"", "\\\"");
+          String json = "{\"version\":{\"name\":\"" + (proxy ? "Velocity 3.4.0" : "1.21.4") + "\",\"protocol\":769},\"players\":{\"max\":" + (proxy ? String.valueOf(proxyMax) : props.getProperty("max-players", "20").trim())
               + ",\"online\":0,\"sample\":[]},\"description\":{\"text\":\"" + motd + "\"},\"enforcesSecureChat\":false}";
           send(out, 0, str(json));
         } else if (pid == 1) {

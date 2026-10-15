@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCircle2, Copy, Loader2, Plus, Server, ShieldAlert, Wand2, X } from "lucide-react";
+import { Check, CheckCircle2, Copy, Loader2, Plus, Server, ShieldAlert, Wand2, X, ArrowUpCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { CapacityBar, fmtBytes, fmtCpu, fmtPct } from "@/components/charts";
@@ -50,7 +50,10 @@ export default function NodesPage() {
       <PageHeader
         title="Nodes"
         description={nodes.data ? `${items.length} node${items.length === 1 ? "" : "s"} · ${online} online` : "Machines that run your workloads."}
-        actions={<Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add node</Button>}
+        actions={<div className="flex gap-2">
+          <Link href="/nodes/updates"><Button icon={<ArrowUpCircle className="h-4 w-4" />}>Agent updates{items.some((n) => n.updates.available) ? ` (${items.filter((n) => n.updates.available).length})` : ""}</Button></Link>
+          <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add node</Button>
+        </div>}
       />
       {nodes.isError && <div className="mb-4"><ErrorBanner message={errorMessage(nodes.error)} onRetry={() => nodes.refetch()} /></div>}
 
@@ -94,6 +97,9 @@ export default function NodesPage() {
                 </div>
                 <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-subtle">
                   <span>{n.containers.running} running · {n.containers.managed} managed</span>
+                  <span className="font-mono">agent {n.agentVersion ?? "—"}</span>
+                  {n.updates.available && !n.updates.hold && <Badge tone="accent">Update to {n.updates.available}</Badge>}
+                  {n.updates.hold && <Badge>Version held</Badge>}
                   {m.cpuPercent != null && <span>CPU {fmtPct(m.cpuPercent)}</span>}
                   <span className="ml-auto">
                     {n.status === "online" && n.lastHeartbeatAt ? `Heartbeat ${timeAgo(n.lastHeartbeatAt)}` : n.disconnectedAt ? `Last seen ${timeAgo(n.disconnectedAt)}` : "Never connected"}

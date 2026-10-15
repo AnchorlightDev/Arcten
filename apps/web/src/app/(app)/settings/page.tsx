@@ -24,7 +24,7 @@ const LATER = [
   ["More integrations", "Cloudflare DNS, Sentry", "Milestone 5"],
   ["Storage", "Local and S3-compatible backup targets", "Milestone 5"],
   ["Notifications", "Email, Discord and webhook alerts", "Milestone 5"],
-  ["Agent management & updates", "Release channels and controlled agent rollout", "Milestone 7"],
+
 ] as const;
 
 export default function OrgSettings() {
