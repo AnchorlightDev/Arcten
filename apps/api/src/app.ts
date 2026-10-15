@@ -1,0 +1,198 @@
+import Fastify from "fastify";
+import cookie from "@fastify/cookie";
+import helmet from "@fastify/helmet";
+import swagger from "@fastify/swagger";
+import {
+  hasZodFastifySchemaValidationErrors,
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
+import { randomUUID } from "node:crypto";
+import type { Config } from "./config.js";
+import type { Sql } from "./db.js";
+import { ApiError } from "./http.js";
+import { hashToken } from "./security.js";
+import { setupRoutes } from "./routes/setup.js";
+import { authRoutes } from "./routes/auth.js";
+import { orgRoutes } from "./routes/organizations.js";
+import { projectRoutes } from "./routes/projects.js";
+import { memberRoutes } from "./routes/members.js";
+import { systemRoutes } from "./routes/system.js";
+import { nodeRoutes } from "./routes/nodes.js";
+import { agentDistRoutes } from "./routes/agent-dist.js";
+import { serviceRoutes } from "./routes/services.js";
+import { githubRoutes } from "./routes/github.js";
+import { minecraftRoutes } from "./routes/minecraft.js";
+import type { Bus } from "./bus.js";
+import type { CA } from "./pki.js";
+
+export const SESSION_COOKIE = "lodestar_session";
+export const CSRF_HEADER = "x-lodestar-csrf";
+export const VERSION = "0.4.0";
+
+export interface Deps {
+  config: Config;
+  sql: Sql;
+  redis: Redis | null;
+  agent: { ca: CA; bus: Bus };
+  mk: import("./secrets.js").MasterKey;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    deps: Deps;
+    agent: Deps["agent"];
+  }
+}
+
+const CORRELATION_RE = /^[A-Za-z0-9._-]{8,64}$/;
+
+export async function buildApp(deps: Deps) {
+  const { config, sql } = deps;
+  const app = Fastify({
+    logger:
+      config.logLevel === "silent"
+        ? false
+        : {
+            level: config.logLevel,
+            redact: ["req.headers.cookie", "req.headers.authorization", 'res.headers["set-cookie"]'],
+          },
+    bodyLimit: 1024 * 1024,
+    trustProxy: config.env === "production" ? "loopback,uniquelocal" : "loopback",
+    genReqId: (req) => {
+      const h = req.headers["x-correlation-id"];
+      return typeof h === "string" && CORRELATION_RE.test(h) ? h : randomUUID();
+    },
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.decorate("deps", deps);
+  app.decorate("agent", deps.agent);
+  app.decorateRequest("auth", null);
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  await app.register(helmet, {
+    contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    crossOriginResourcePolicy: { policy: "same-origin" },
+  });
+  await app.register(cookie);
+  // Keep the raw JSON body (webhook signatures are computed over exact bytes).
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    (req as { rawBody?: string }).rawBody = body as string;
+    if (!body) return done(null, {});
+    try {
+      done(null, JSON.parse(body as string));
+    } catch {
+      const err = new Error("Request body is not valid JSON") as Error & { statusCode: number };
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
+  await app.register(swagger, {
+    openapi: {
+      openapi: "3.1.0",
+      info: {
+        title: "Lodestar API",
+        version: VERSION,
+        description: "Lodestar by Anchorlight — control plane API. All routes are versioned under /api/v1.",
+      },
+      components: {
+        securitySchemes: { session: { type: "apiKey", in: "cookie", name: SESSION_COOKIE } },
+      },
+      security: [{ session: [] }],
+    },
+    transform: jsonSchemaTransform,
+  });
+
+  app.addHook("onRequest", async (req, reply) => {
+    reply.header("x-correlation-id", req.id);
+    reply.header("cache-control", "no-store");
+
+    // CSRF / cross-origin protection for state-changing requests. Browsers can't
+    // add a custom header cross-origin without a CORS preflight, which we never grant.
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      const origin = req.headers.origin;
+      if (origin && origin !== config.publicUrl) {
+        throw new ApiError(403, "bad_origin", "Cross-origin request rejected.");
+      }
+      if (req.headers[CSRF_HEADER] !== "1" && !req.routeOptions.config?.csrfExempt) {
+        throw new ApiError(403, "csrf", `Missing ${CSRF_HEADER} header.`);
+      }
+    }
+
+    const token = req.cookies[SESSION_COOKIE];
+    if (!token) return;
+    const rows = await sql<
+      { session_id: string; user_id: string; email: string; display_name: string; platform_role: "owner" | "admin" | "none"; stale: boolean }[]
+    >`
+      SELECT s.id AS session_id, u.id AS user_id, u.email, u.display_name, u.platform_role,
+             s.last_seen_at < now() - interval '1 minute' AS stale
+      FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ${hashToken(token)} AND s.revoked_at IS NULL
+        AND s.expires_at > now() AND u.disabled_at IS NULL`;
+    const s = rows[0];
+    if (!s) return;
+    req.auth = {
+      sessionId: s.session_id,
+      userId: s.user_id,
+      email: s.email,
+      displayName: s.display_name,
+      platformRole: s.platform_role,
+    };
+    if (s.stale) await sql`UPDATE sessions SET last_seen_at = now() WHERE id = ${s.session_id}`;
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    const correlationId = String(req.id);
+    if (hasZodFastifySchemaValidationErrors(err)) {
+      return reply.code(400).send({
+        error: {
+          code: "validation_failed",
+          message: "Some fields are invalid.",
+          correlationId,
+          details: err.validation.map((v) => ({
+            field: v.instancePath.replace(/^\//, "").replace(/\//g, ".") || "",
+            message: v.message,
+          })),
+        },
+      });
+    }
+    if (err instanceof ApiError) {
+      return reply.code(err.status).send({ error: { code: err.code, message: err.message, correlationId, details: err.details } });
+    }
+    const e = err as { statusCode?: number; message?: string };
+    if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) {
+      return reply.code(e.statusCode).send({ error: { code: "bad_request", message: e.message ?? "Bad request", correlationId } });
+    }
+    req.log.error({ err }, "unhandled error");
+    return reply.code(500).send({
+      error: { code: "internal", message: "Something went wrong. Quote the correlation ID when reporting this.", correlationId },
+    });
+  });
+
+  app.setNotFoundHandler((req, reply) =>
+    reply.code(404).send({ error: { code: "not_found", message: "Route not found", correlationId: String(req.id) } }),
+  );
+
+  await app.register(
+    async (v1) => {
+      await v1.register(systemRoutes);
+      await v1.register(setupRoutes);
+      await v1.register(authRoutes);
+      await v1.register(orgRoutes);
+      await v1.register(projectRoutes);
+      await v1.register(memberRoutes);
+      await v1.register(nodeRoutes);
+      await v1.register(agentDistRoutes);
+      await v1.register(serviceRoutes);
+      await v1.register(githubRoutes);
+      await v1.register(minecraftRoutes);
+    },
+    { prefix: "/api/v1" },
+  );
+
+  return app;
+}

@@ -1,0 +1,217 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, Upload, X } from "lucide-react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { fmtBytes } from "@/components/charts";
+import { Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
+import { useMcServer } from "@/lib/minecraft-context";
+import { useOrg } from "@/lib/org";
+
+const TEXT_EXT = /\.(txt|properties|ya?ml|json|toml|conf|cfg|ini|log|md|sk|csv|xml|mcmeta|sh)$/i;
+const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+
+export default function MinecraftFiles() {
+  const { server: s } = useMcServer();
+  const { org, can } = useOrg();
+  const qc = useQueryClient();
+  const [dir, setDir] = useState("");
+  const [editing, setEditing] = useState<{ path: string; text: string; original: string; modifiedUnixMs: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<null | { kind: "mkdir" } | { kind: "rename"; from: string } | { kind: "delete"; path: string; isDir: boolean }>(null);
+  const [nameInput, setNameInput] = useState("");
+  const [discard, setDiscard] = useState(false);
+  const upload = useRef<HTMLInputElement>(null);
+  const params = { path: { orgId: org.id, serverId: s.id } };
+
+  const list = useQuery({
+    queryKey: ["mc-files", s.id, dir],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files", { params: { ...params, query: { path: dir } } })),
+    retry: false,
+  });
+  const reload = () => qc.invalidateQueries({ queryKey: ["mc-files", s.id, dir] });
+
+  async function run(label: string, fn: () => Promise<unknown>) {
+    setBusy(label); setError(null);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function open(path: string) {
+    await run(`open:${path}`, async () => {
+      const f = await unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/content", { params: { ...params, query: { path } } }));
+      if (f.binary || f.text == null) throw new Error("That's a binary file. Download it instead.");
+      setEditing({ path, text: f.text, original: f.text, modifiedUnixMs: f.modifiedUnixMs });
+    });
+  }
+
+  async function save() {
+    if (!editing) return;
+    await run("save", async () => {
+      const r = await unwrap(api.PUT("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/content", { params, body: { path: editing.path, text: editing.text, expectedModifiedUnixMs: editing.modifiedUnixMs } }));
+      setEditing({ ...editing, original: editing.text, modifiedUnixMs: r.modifiedUnixMs });
+      reload();
+    });
+  }
+
+  async function download(path: string) {
+    await run(`dl:${path}`, async () => {
+      const res = await fetch(`/api/v1/organizations/${org.id}/minecraft/servers/${s.id}/files/download?path=${encodeURIComponent(path)}`, { credentials: "include" });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message ?? `Download failed (HTTP ${res.status})`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = path.split("/").pop()!;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+  }
+
+  async function onUpload(files: FileList | null) {
+    const f = files?.[0];
+    if (!f) return;
+    if (f.size > 48 * 1024 * 1024) return setError("Files up to 48 MiB can be uploaded here.");
+    await run("upload", async () => {
+      const b64 = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+        r.onerror = () => reject(new Error("Couldn't read the file."));
+        r.readAsDataURL(f);
+      });
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/upload", { params, body: { path: join(dir, f.name), base64: b64 } }));
+      reload();
+    });
+    if (upload.current) upload.current.value = "";
+  }
+
+  async function submitDialog(e: FormEvent) {
+    e.preventDefault();
+    if (!dialog) return;
+    const ok = await run("dialog", async () => {
+      if (dialog.kind === "mkdir") await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/mkdir", { params, body: { path: join(dir, nameInput.trim()) } }));
+      if (dialog.kind === "rename") await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/rename", { params, body: { from: dialog.from, to: join(dir, nameInput.trim()) } }));
+      if (dialog.kind === "delete") {
+        await unwrap(api.DELETE("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files", { params: { ...params, query: { path: dialog.path } } }));
+        if (editing?.path === dialog.path) setEditing(null);
+      }
+    });
+    if (ok) { setDialog(null); reload(); }
+  }
+
+  if (!can("service.operate")) return <ErrorBanner message="You need the Operator role (or higher) to manage files." />;
+
+  const crumbs = dir ? dir.split("/") : [];
+  const dirty = editing && editing.text !== editing.original;
+
+  if (editing) {
+    return (
+      <div className="card overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+          <FileText className="h-4 w-4 text-subtle" />
+          <span className="font-mono text-xs">{editing.path}</span>
+          {dirty && <span className="text-2xs text-warn">Unsaved changes</span>}
+          <div className="ml-auto flex gap-1">
+            <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => (dirty && !discard ? setDiscard(true) : (setEditing(null), setDiscard(false)))}>{dirty && discard ? "Discard changes" : "Close"}</Button>
+            <Button size="sm" variant="primary" icon={<Save className="h-3.5 w-3.5" />} loading={busy === "save"} disabled={!dirty} onClick={save}>Save</Button>
+          </div>
+        </div>
+        {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
+        <textarea className="block h-[60vh] w-full resize-none bg-[rgb(6_9_15)] p-3 font-mono text-[12px] leading-[1.6] text-[rgb(205_213_226)] focus:outline-none" spellCheck={false}
+          value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} aria-label={`Contents of ${editing.path}`}
+          onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }} />
+        <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. Lodestar won&apos;t overwrite a file that changed since you opened it.</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <nav className="flex min-w-0 flex-1 items-center gap-1 text-[13px]" aria-label="Folder">
+          <button type="button" onClick={() => setDir("")} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Home className="h-3.5 w-3.5" /> server</button>
+          {crumbs.map((c, i) => (
+            <span key={i} className="inline-flex items-center gap-1">
+              <ChevronRight className="h-3 w-3 text-subtle" />
+              <button type="button" onClick={() => setDir(crumbs.slice(0, i + 1).join("/"))} className="font-mono text-xs hover:text-accent">{c}</button>
+            </span>
+          ))}
+        </nav>
+        <Button size="sm" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => { setNameInput(""); setDialog({ kind: "mkdir" }); }}>New folder</Button>
+        <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} loading={busy === "upload"} onClick={() => upload.current?.click()}>Upload</Button>
+        <input ref={upload} type="file" className="hidden" onChange={(e) => void onUpload(e.target.files)} aria-label="Upload a file" />
+      </div>
+      {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
+      <div className="card overflow-x-auto">
+        {list.isError ? <div className="p-4"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>
+          : !list.data ? <div className="space-y-px">{[0, 1, 2, 3].map((i) => <div key={i} className="px-4 py-3"><Skeleton className="h-4" /></div>)}</div>
+          : list.data.entries.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted">This folder is empty.</p>
+          : (
+            <table className="w-full min-w-[560px] text-[13px]">
+              <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
+                <tr><th className="px-4 py-2 font-medium">Name</th><th className="px-4 py-2 text-right font-medium">Size</th><th className="px-4 py-2 text-right font-medium">Modified</th><th className="w-28 px-2 py-2"><span className="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {list.data.entries.map((e) => {
+                  const p = join(dir, e.name);
+                  const editable = e.type === "file" && (TEXT_EXT.test(e.name) || !e.name.includes(".")) && e.size <= 2 * 1024 * 1024;
+                  return (
+                    <tr key={e.name} className="group hover:bg-raised/40">
+                      <td className="px-4 py-2">
+                        {e.type === "dir" ? (
+                          <button type="button" onClick={() => setDir(p)} className="inline-flex items-center gap-2 hover:text-accent"><Folder className="h-4 w-4 text-accent" />{e.name}</button>
+                        ) : editable ? (
+                          <button type="button" onClick={() => void open(p)} disabled={busy === `open:${p}`} className="inline-flex items-center gap-2 hover:text-accent"><FileText className="h-4 w-4 text-subtle" />{e.name}</button>
+                        ) : (
+                          <span className="inline-flex items-center gap-2"><File className="h-4 w-4 text-subtle" />{e.name}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono text-xs text-muted">{e.type === "dir" ? "—" : fmtBytes(e.size)}</td>
+                      <td className="px-4 py-2 text-right text-xs text-subtle">{timeAgo(e.modifiedAt)}</td>
+                      <td className="px-2 py-1">
+                        <div className="flex justify-end gap-0.5">
+                          {e.type === "file" && <IconBtn label={`Download ${e.name}`} onClick={() => void download(p)}><Download className="h-3.5 w-3.5" /></IconBtn>}
+                          {editable && <IconBtn label={`Edit ${e.name}`} onClick={() => void open(p)}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
+                          <IconBtn label={`Rename ${e.name}`} onClick={() => { setNameInput(e.name); setDialog({ kind: "rename", from: p }); }}><span className="text-[10px] font-semibold">Aa</span></IconBtn>
+                          <IconBtn label={`Delete ${e.name}`} danger onClick={() => setDialog({ kind: "delete", path: p, isDir: e.type === "dir" })}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+      </div>
+      <p className="mt-2 text-2xs text-subtle">Files live on {s.node?.name ?? "the node"}. Lodestar manages the server jar separately; it isn&apos;t shown here.</p>
+
+      <Modal open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}
+        title={dialog?.kind === "mkdir" ? "New folder" : dialog?.kind === "rename" ? "Rename" : `Delete ${dialog?.kind === "delete" ? dialog.path : ""}?`}
+        description={dialog?.kind === "delete" ? (dialog.isDir ? "Deletes the folder and everything in it. This can't be undone; take a backup first if unsure." : "This can't be undone.") : undefined}
+        footer={<><Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
+          <Button variant={dialog?.kind === "delete" ? "danger" : "primary"} loading={busy === "dialog"} type="submit" form="file-dialog"
+            disabled={dialog?.kind !== "delete" && !nameInput.trim()}>{dialog?.kind === "delete" ? "Delete" : dialog?.kind === "rename" ? "Rename" : "Create"}</Button></>}>
+        <form id="file-dialog" onSubmit={submitDialog}>
+          {dialog?.kind !== "delete" ? (
+            <Field label="Name" htmlFor="f-name"><input id="f-name" className="input font-mono text-xs" value={nameInput} onChange={(e) => setNameInput(e.target.value)} autoFocus /></Field>
+          ) : <p className="font-mono text-xs text-muted">{dialog.path}</p>}
+          {error && dialog && <div className="mt-3"><ErrorBanner message={error} /></div>}
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+function IconBtn({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick}
+      className={`grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised ${danger ? "hover:text-danger" : "hover:text-fg"}`}>{children}</button>
+  );
+}

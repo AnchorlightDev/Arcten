@@ -1,0 +1,207 @@
+/**
+ * Executes validated operations from the control plane. Defence in depth: the
+ * agent re-validates parameters and refuses to touch containers Lodestar
+ * doesn't manage, even if the control plane asks.
+ *
+ * Idempotency: results are journalled by operation ID. A replayed operation
+ * (e.g. after a reconnect) returns the stored result instead of running again.
+ */
+import type { Runtime } from "./docker.js";
+import type { Workloads, Log } from "./workloads.js";
+import type { State } from "./state.js";
+import type { Minecraft } from "./minecraft.js";
+
+export interface OpRequest {
+  id: string;
+  kind: string;
+  paramsJson: string;
+  deadlineUnixMs: number;
+}
+
+export interface OpResult {
+  operationId: string;
+  success: boolean;
+  message: string;
+  resultJson: string;
+}
+
+const JOURNAL = "operations-journal.json";
+const JOURNAL_MAX = 500;
+const CONTAINER_ID = /^[a-f0-9]{12,64}$/;
+
+export class Executor {
+  private journal: Map<string, OpResult>;
+  private inFlight = new Set<string>();
+  /** Per-target FIFO: operations on the same container (or the agent) never overlap or reorder. */
+  private lanes = new Map<string, Promise<unknown>>();
+
+  constructor(
+    private runtime: Runtime,
+    private state: State,
+    private hooks: { rotateCertificate: () => Promise<string> },
+    private workloads?: Workloads,
+    private minecraft?: Minecraft,
+  ) {
+    const raw = state.read(JOURNAL);
+    this.journal = new Map(raw ? (JSON.parse(raw) as [string, OpResult][]) : []);
+  }
+
+  completedIds(): string[] {
+    return [...this.journal.keys()];
+  }
+
+  private record(r: OpResult) {
+    // Large payloads (file contents) aren't kept in the journal; a replay returns a marker instead.
+    this.journal.set(r.operationId, r.resultJson.length > 64 * 1024 ? { ...r, resultJson: JSON.stringify({ replayed: true, truncated: true }) } : r);
+    while (this.journal.size > JOURNAL_MAX) this.journal.delete(this.journal.keys().next().value!);
+    this.state.write(JOURNAL, JSON.stringify([...this.journal]));
+    return r;
+  }
+
+  /** Returns null when the operation is already queued or running (a duplicate delivery). */
+  async execute(op: OpRequest, log: Log = () => {}): Promise<OpResult | null> {
+    const prior = this.journal.get(op.id);
+    if (prior) return prior;
+    if (this.inFlight.has(op.id)) return null;
+    this.inFlight.add(op.id);
+    let lane = "agent";
+    try {
+      const prm = JSON.parse(op.paramsJson || "{}");
+      if (typeof prm.serviceId === "string") lane = `service:${prm.serviceId}`;
+      // Console commands and file reads shouldn't queue behind a long backup; everything else on a server is ordered.
+      else if (typeof prm.serverId === "string") lane = op.kind === "mc.command" || op.kind.startsWith("mc.files.") ? `mcfast:${prm.serverId}` : `mc:${prm.serverId}`;
+      else if (typeof prm.containerId === "string") lane = `container:${prm.containerId.slice(0, 12)}`;
+    } catch {
+      /* validated below */
+    }
+    const run = (this.lanes.get(lane) ?? Promise.resolve()).then(() => this.executeNow(op, log));
+    this.lanes.set(lane, run.catch(() => {}));
+    return run;
+  }
+
+  private async executeNow(op: OpRequest, log: Log): Promise<OpResult> {
+    try {
+      if (Date.now() > op.deadlineUnixMs) return this.record(fail(op.id, "Deadline passed before the agent received this operation."));
+      let params: Record<string, unknown>;
+      try {
+        params = JSON.parse(op.paramsJson || "{}");
+      } catch {
+        return this.record(fail(op.id, "Malformed operation parameters."));
+      }
+      const result = await this.run(op.kind, params, log);
+      return this.record({ operationId: op.id, success: true, message: result.message, resultJson: JSON.stringify(result.data ?? null) });
+    } catch (err) {
+      const e = err as Error & { previousKept?: boolean };
+      log(e.message, "stderr");
+      return this.record({ ...fail(op.id, e.message), resultJson: e.previousKept !== undefined ? JSON.stringify({ previousKept: e.previousKept }) : "" });
+    } finally {
+      this.inFlight.delete(op.id);
+    }
+  }
+
+  private async run(kind: string, p: Record<string, unknown>, log: Log): Promise<{ message: string; data?: unknown }> {
+    const w = this.workloads;
+    const sid = () => {
+      const id = String(p.serviceId ?? "");
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid service ID.");
+      return id;
+    };
+    if (kind.startsWith("service.") || kind === "image.build" || kind === "edge.ensure") {
+      if (!w) throw new Error("Workload support is not enabled on this agent.");
+    }
+    if (kind.startsWith("mc.")) return this.runMinecraft(kind, p, log);
+    switch (kind) {
+      case "image.build": {
+        sid();
+        const r = await w!.build(p as never, log);
+        return { message: "Build complete", data: r };
+      }
+      case "service.deploy": {
+        sid();
+        const r = await w!.deploy(p as never, log);
+        return { message: `Revision ${r.revision} is live`, data: r };
+      }
+      case "service.start":
+      case "service.stop":
+      case "service.restart": {
+        const r = await w!.lifecycle(sid(), kind.split(".")[1] as "start");
+        return { message: `${kind.split(".")[1]} complete`, data: r };
+      }
+      case "service.routes": {
+        const r = await w!.routes(sid(), (p.domains as never) ?? [], String(p.healthPath ?? "/"), p.edge as never, log);
+        return { message: "Routes updated", data: r };
+      }
+      case "service.logs": {
+        const r = await w!.logs(sid(), Number(p.tail ?? 200));
+        return { message: "Logs collected", data: r };
+      }
+      case "service.remove": {
+        const r = await w!.remove(sid(), log);
+        return { message: "Service removed from node", data: r };
+      }
+      case "edge.ensure": {
+        await w!.ensureEdge(p.edge as never, log);
+        return { message: "Edge proxy ready" };
+      }
+      case "runtime.info": {
+        const info = (await this.runtime.info()) as Record<string, unknown>;
+        return {
+          message: "Runtime reachable",
+          data: {
+            serverVersion: info.ServerVersion, containers: info.Containers, running: info.ContainersRunning, images: info.Images,
+            storageDriver: info.Driver, cgroupVersion: info.CgroupVersion, securityOptions: info.SecurityOptions,
+          },
+        };
+      }
+      case "container.start":
+      case "container.stop":
+      case "container.restart": {
+        const id = String(p.containerId ?? "");
+        if (!CONTAINER_ID.test(id)) throw new Error("Invalid container ID.");
+        if (!(await this.runtime.isManaged(id))) throw new Error("Refused: this container is not managed by Lodestar.");
+        const t = Math.max(0, Math.min(300, Number(p.timeoutSeconds ?? 30)));
+        if (kind === "container.start") await this.runtime.start(id);
+        if (kind === "container.stop") await this.runtime.stop(id, t);
+        if (kind === "container.restart") await this.runtime.restart(id, t);
+        return { message: `${kind.split(".")[1]} complete`, data: { containerId: id } };
+      }
+      case "agent.rotate-certificate": {
+        const serial = await this.hooks.rotateCertificate();
+        return { message: "Certificate rotated", data: { serial } };
+      }
+      default:
+        throw new Error(`Unsupported operation "${kind}" for agent ${process.env.npm_package_version ?? ""}`.trim());
+    }
+  }
+
+  private async runMinecraft(kind: string, p: Record<string, unknown>, log: Log): Promise<{ message: string; data?: unknown }> {
+    const mc = this.minecraft;
+    if (!mc) throw new Error("Minecraft support is not enabled on this agent.");
+    const id = String(p.serverId ?? "");
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid server ID.");
+    const str = (k: string) => String(p[k] ?? "");
+    switch (kind) {
+      case "mc.provision": return { message: "Server set up", data: await mc.provision(p as never, log) };
+      case "mc.start": return { message: "Started", data: await mc.start(id, log) };
+      case "mc.stop": return { message: "Stopped", data: await mc.stop(id, log) };
+      case "mc.restart": return { message: "Restarted", data: await mc.restart(id, log) };
+      case "mc.kill": return { message: "Killed", data: await mc.kill(id, log) };
+      case "mc.command": return { message: "Command sent", data: await mc.command(id, str("command")) };
+      case "mc.remove": return { message: "Removed from node", data: await mc.remove(id, p.deleteData === true, log) };
+      case "mc.files.list": return { message: "Listed", data: mc.listFiles(id, str("path")) };
+      case "mc.files.read": return { message: "Read", data: mc.readFile(id, str("path"), p.base64 === true) };
+      case "mc.files.write": return { message: "Saved", data: mc.writeFile(id, str("path"), { text: p.text as string | undefined, base64: p.base64 as string | undefined }, p.expectedModifiedUnixMs as number | undefined) };
+      case "mc.files.mkdir": return { message: "Created", data: mc.mkdir(id, str("path")) };
+      case "mc.files.delete": return { message: "Deleted", data: mc.deletePath(id, str("path")) };
+      case "mc.files.rename": return { message: "Renamed", data: mc.renamePath(id, str("from"), str("to")) };
+      case "mc.backup": return { message: "Backup complete", data: await mc.backup(id, str("backupId"), log) };
+      case "mc.restore": return { message: "Restore complete", data: await mc.restore(id, str("backupId"), str("sha256"), log) };
+      case "mc.backup.delete": return { message: "Backup deleted", data: mc.deleteBackup(id, str("backupId")) };
+      default: throw new Error(`Unsupported operation "${kind}"`);
+    }
+  }
+}
+
+function fail(id: string, message: string): OpResult {
+  return { operationId: id, success: false, message, resultJson: "" };
+}

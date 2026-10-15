@@ -1,0 +1,60 @@
+/**
+ * Dispatch-time secret injection.
+ *
+ * Operations are stored with placeholders (`$inject`), never with secret
+ * values. The gateway expands them in memory immediately before sending the
+ * operation to the agent over mutual TLS:
+ *   - env:       the service's runtime environment (decrypted). For a deployment of an
+ *                existing revision (rollback/redeploy) the revision's own snapshot is used.
+ *   - buildArgs: the service's non-secret build-time variables
+ *   - gitToken:  a short-lived GitHub installation token scoped to one repository
+ */
+import type { Sql } from "./db.js";
+import { getAppConfig, installationToken } from "./github.js";
+import { openValue, sealValue, type MasterKey } from "./secrets.js";
+
+export interface Inject {
+  env?: { serviceId: string; revisionId: string };
+  buildArgs?: { serviceId: string };
+  gitToken?: { installationId: number; repoFullName: string };
+}
+
+export async function loadEnv(sql: Sql, mk: MasterKey, serviceId: string, buildTime: boolean): Promise<Record<string, string>> {
+  const rows = await sql<{ key: string; value_cipher: Buffer; key_version: number }[]>`
+    SELECT key, value_cipher, key_version FROM service_env_vars WHERE service_id = ${serviceId} AND build_time = ${buildTime}`;
+  return Object.fromEntries(rows.map((r) => [r.key, openValue(mk, r.value_cipher, r.key_version, `env:${serviceId}:${r.key}`)]));
+}
+
+export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const inj = params.$inject as Inject | undefined;
+  if (!inj) return params;
+  const { $inject: _, ...out } = params;
+
+  if (inj.buildArgs) {
+    out.buildArgs = { ...(await loadEnv(sql, mk, inj.buildArgs.serviceId, true)), ...((out.buildArgs as object) ?? {}) };
+  }
+
+  if (inj.env) {
+    const { serviceId, revisionId } = inj.env;
+    const [rev] = await sql<{ env_cipher: Buffer | null; env_key_version: number | null }[]>`
+      SELECT env_cipher, env_key_version FROM service_revisions WHERE id = ${revisionId} AND service_id = ${serviceId}`;
+    if (!rev) throw new Error("Revision not found for env injection");
+    if (rev.env_cipher && rev.env_key_version) {
+      out.env = JSON.parse(openValue(mk, rev.env_cipher, rev.env_key_version, `revision-env:${revisionId}`));
+    } else {
+      // First run of this revision: freeze the current env into it for exact rollbacks later.
+      const env = await loadEnv(sql, mk, serviceId, false);
+      const sealed = sealValue(mk, JSON.stringify(env), `revision-env:${revisionId}`);
+      await sql`UPDATE service_revisions SET env_cipher = ${sealed.cipher}, env_key_version = ${sealed.version}
+                WHERE id = ${revisionId} AND env_cipher IS NULL`;
+      out.env = env;
+    }
+  }
+
+  if (inj.gitToken) {
+    const cfg = await getAppConfig(sql, mk);
+    if (!cfg) throw new Error("The GitHub App isn't configured. Add it in Settings → Integrations.");
+    out.gitToken = await installationToken(cfg, inj.gitToken.installationId, inj.gitToken.repoFullName);
+  }
+  return out;
+}

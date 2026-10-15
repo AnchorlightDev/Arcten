@@ -1,0 +1,70 @@
+/**
+ * Minecraft reconciliation (runs every second with the deployment loop):
+ * folds finished agent operations back into server, backup and restore state.
+ * Every update is guarded so concurrent workers can't double-apply.
+ */
+import type postgres from "postgres";
+
+type Log = (msg: string, extra?: Record<string, unknown>) => void;
+
+export function minecraftReconciler(sql: postgres.Sql, log: Log) {
+  return async function tick() {
+    // Lifecycle operations (provision/start/stop/restart/kill).
+    const done = await sql<{ id: string; action: string; op_status: string; op_error: string | null; desired_state: string }[]>`
+      SELECT m.id, m.pending_action AS action, o.status AS op_status, o.error AS op_error, m.desired_state
+      FROM minecraft_servers m JOIN operations o ON o.id = m.pending_operation_id
+      WHERE o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const d of done) {
+      if (d.op_status === "succeeded") {
+        // The heartbeat reports the real state from here; set a sensible interim one.
+        const next = d.desired_state === "running" ? "starting" : "stopped";
+        await sql`UPDATE minecraft_servers SET pending_operation_id = NULL, pending_action = NULL,
+                    applied_at = CASE WHEN ${d.action} = 'provision' THEN now() ELSE applied_at END,
+                    observed_state = CASE WHEN observed_state IN ('provisioning', 'stopping', 'starting') THEN ${next} ELSE observed_state END,
+                    updated_at = now()
+                  WHERE id = ${d.id} AND pending_action = ${d.action}`;
+      } else {
+        const error = d.op_status === "timed_out" ? "The node didn't report back in time. Check the node; the server may still be changing state." : d.op_error ?? "The operation failed.";
+        await sql`UPDATE minecraft_servers SET pending_operation_id = NULL, pending_action = NULL, last_error = ${error},
+                    observed_state = CASE WHEN ${d.action} = 'provision' THEN 'failed' ELSE 'unknown' END, updated_at = now()
+                  WHERE id = ${d.id} AND pending_action = ${d.action}`;
+        log("minecraft operation failed", { server: d.id, action: d.action, error });
+      }
+    }
+
+    // Backups.
+    const backups = await sql<{ id: string; op_status: string; result: { sizeBytes?: number; sha256?: string } | null; error: string | null }[]>`
+      SELECT b.id, o.status AS op_status, o.result, o.error FROM minecraft_backups b JOIN operations o ON o.id = b.operation_id
+      WHERE b.status IN ('pending', 'running') AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const b of backups) {
+      if (b.op_status === "succeeded" && b.result?.sha256) {
+        await sql`UPDATE minecraft_backups SET status = 'succeeded', size_bytes = ${b.result.sizeBytes ?? null}, sha256 = ${b.result.sha256}, finished_at = now()
+                  WHERE id = ${b.id} AND status IN ('pending', 'running')`;
+      } else {
+        await sql`UPDATE minecraft_backups SET status = 'failed', error = ${b.error ?? "The node didn't report back in time."}, finished_at = now()
+                  WHERE id = ${b.id} AND status IN ('pending', 'running')`;
+      }
+    }
+
+    // Restores.
+    const restores = await sql<{ id: string; server_id: string; op_status: string; error: string | null }[]>`
+      SELECT r.id, r.server_id, o.status AS op_status, o.error FROM minecraft_restores r JOIN operations o ON o.id = r.operation_id
+      WHERE r.status = 'pending' AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const r of restores) {
+      const ok = r.op_status === "succeeded";
+      await sql`UPDATE minecraft_restores SET status = ${ok ? "succeeded" : "failed"}, error = ${ok ? null : r.error ?? "The node didn't report back in time."}, finished_at = now()
+                WHERE id = ${r.id} AND status = 'pending'`;
+      if (!ok) await sql`UPDATE minecraft_servers SET last_error = ${`Restore failed: ${r.error ?? "timed out"}. The previous files were kept.`} WHERE id = ${r.server_id}`;
+    }
+  };
+}
+
+/** Keeps the last 5000 console lines per server and 24 h of metrics. */
+export async function pruneMinecraft(sql: postgres.Sql) {
+  const c = await sql`
+    DELETE FROM minecraft_console_lines l USING (
+      SELECT server_id, max(seq) AS top FROM minecraft_console_lines GROUP BY server_id) m
+    WHERE l.server_id = m.server_id AND l.seq <= m.top - 5000`;
+  const m = await sql`DELETE FROM minecraft_metrics WHERE sampled_at < now() - interval '24 hours'`;
+  return { consoleLines: c.count, metrics: m.count };
+}

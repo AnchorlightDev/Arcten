@@ -1,0 +1,66 @@
+# Security
+
+See ADR 0001 §8–9 for the design. This page lists the controls in place and the gaps that are known.
+
+## In place (Milestone 0)
+
+- **Passwords:** Argon2id (64 MiB, t=3, p=2). Minimum length 12. Timing is equalised for unknown accounts.
+- **Sessions:** 256-bit random tokens. Only their SHA-256 is stored. `HttpOnly`, `SameSite=Lax`, `Secure` in production. Sessions can be revoked individually, and sign-out revokes the session server-side.
+- **Brute force:** Redis per-IP limit plus per-account lockout (423).
+- **CSRF:** mutations require the `x-lodestar-csrf: 1` header and, when an `Origin` is present, an exact match with `LODESTAR_PUBLIC_URL`.
+- **Tenant isolation:** every tenant query is scoped by organisation **and** membership. Non-members get 404. Tests cover cross-tenant probes and UI bypass.
+- **Bootstrap:** a one-time token printed to the console, consumed atomically under a table lock. There are no default credentials.
+- **Invitations:** one-time, hashed, expiring, revocable. One open invite per email per organisation.
+- **Audit:** sign-ins (including failures), sessions, setup, projects, members and roles. Each entry records actor, IP, correlation ID and outcome. Keys that look like secrets are redacted.
+- **Headers:** Helmet on the API. On the panel: `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`. API responses are `no-store`.
+- **Errors:** a consistent JSON shape with a correlation ID. Stack traces are never returned.
+
+## Nodes and agents (Milestone 1)
+
+- **Outbound only.** Agents dial the gateway; nodes expose no management port.
+- **Mutual TLS** with Lodestar's internal CA. The CA private key is stored AES-256-GCM encrypted under `LODESTAR_MASTER_KEY`, which is not kept in the database.
+- **Enrollment:** one-time tokens (hashed, 1 h expiry, revocable). The node generates its key locally and sends only a CSR. The control plane ignores the CSR subject and binds identity to a server-chosen node ID.
+- **Certificates:** 30-day lifetime, automatic rotation at 2/3. Every connection checks the serial against the database, so revoked, expired or removed-node certificates are refused, and revocation disconnects a live stream immediately.
+- **Foreign certificates** (not signed by our CA) fail the TLS handshake. This is covered by a test.
+- **Operations are an allowlist** (`runtime.info`, `container.start|stop|restart`, `agent.rotate-certificate`), validated by the API **and** re-validated by the agent. The agent refuses containers without `lodestar.managed=true` even if asked. There is no remote shell.
+- **Ordering and idempotency:** operations on the same container run strictly in order, and replayed deliveries return the journalled result instead of running again.
+- **Agent results are scoped:** an agent can only complete operations addressed to its own node.
+- **Docker socket access is root-equivalent.** The agent user is in the `docker` group, so anyone who controls the agent process controls the host. The systemd unit is hardened (`NoNewPrivileges`, `ProtectSystem=strict` and more), but treat nodes as trusted infrastructure. Rootless Docker support is planned.
+
+## Known gaps (tracked)
+
+| Gap | Planned |
+|---|---|
+| No MFA/TOTP yet | M7 |
+| No OIDC / Entra ID | M7 |
+| No password reset flow (an admin can re-invite) | M3 |
+| Invitation emails aren't sent; an admin copies the link | M5 |
+| No API tokens for the CLI (`api_tokens` table exists) | M3 |
+| No Content-Security-Policy on the panel yet | M3 |
+| No CRL/OCSP: revocation is enforced by the gateway's database check only (sufficient while the gateway is the only relying party) | M7 |
+| Agent needs Node.js on the host (single-file executable planned) | M7 |
+| Container image scanning, dependency scanning in CI | M5 |
+| Archived project slugs can't be reused | M3 |
+
+## Reporting
+
+Email security issues to the Anchorlight maintainers privately. Don't open public issues for them.
+
+## Web hosting (Milestone 2)
+
+- **Environment variables** are sealed with AES-256-GCM under the master key, bound to `env:<service>:<KEY>` as AAD so a ciphertext can't be moved to another variable. Secret values are write-only in the panel; each reveal needs `secret.reveal` and is audited.
+- **No secrets in operations.** Operation params stored in the database carry `$inject` references only. The gateway expands them in memory at dispatch time, so values never land in `operations`, operation logs, the audit log or API logs. Each revision gets its own encrypted env snapshot (AAD `revision-env:<revision>`), so rollback restores exactly what ran.
+- **Secrets can't be build-time.** A database CHECK forbids `is_secret AND build_time`, because build args are visible in image history.
+- **Containers** run with all capabilities dropped, `no-new-privileges`, CPU/memory limits, log rotation and only on the `lodestar-edge` network; they publish no host ports. Only the edge proxy binds 80/443.
+- **Git:** `file://` and local paths are refused unless `LODESTAR_ALLOW_LOCAL_GIT=1` (API) and `LODESTAR_AGENT_ALLOW_LOCAL_GIT=1` (agent), which exist for tests only. Private repos use short-lived GitHub App installation tokens (read-only contents), injected at dispatch and passed to git via an `http.extraHeader`, never in the URL.
+- **GitHub webhooks** are verified with HMAC-SHA256 (constant-time), deduplicated by delivery ID, and the install callback uses signed, expiring state.
+
+## Minecraft hosting (Milestone 3)
+
+- **Downloads are verified.** The node downloads server jars itself and refuses them unless the upstream's published checksum (sha256/sha1/md5) or the operator's sha256 matches. https only; no credentials in URLs.
+- **Containers** run as the agent's uid/gid with all capabilities dropped, `no-new-privileges`, CPU/memory/PID limits, and only the game port published. RCON is forced off; the console is reached through the runtime's stdin instead.
+- **EULA** acceptance is explicit per server and audited with the user and time.
+- **Console commands** need `service.operate` (Operator or above), are single-line only, and every command is audited.
+- **File manager** is confined to the server's folder: no `..`, no absolute paths, symlinks refused, the verified jar folder hidden and protected. File contents pass through the operations table only transiently and are scrubbed once the request completes. Large payloads are kept out of the agent's replay journal.
+- **JVM arguments** are restricted to `-X…`/`-D…` flags (no `-jar`/classpath overrides; heap is derived from the memory limit).
+- **Backups** are stored next to the server on the node in this milestone, so they don't survive losing the node. Off-node targets come in M5.

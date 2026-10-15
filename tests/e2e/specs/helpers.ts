@@ -1,0 +1,29 @@
+import { readFileSync } from "node:fs";
+import { expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+export const OWNER = { name: "Ben", email: "ben@anchorlight.dev", password: "correct horse battery staple" };
+export const DEV = { name: "Dana Dev", email: "dana@anchorlight.dev", password: "developer passphrase 1" };
+
+export function bootstrapToken(): string {
+  if (process.env.E2E_BOOTSTRAP_TOKEN) return process.env.E2E_BOOTSTRAP_TOKEN;
+  const log = readFileSync(process.env.E2E_API_LOG ?? "/tmp/api.log", "utf8");
+  const m = log.match(/lsb_[A-Za-z0-9_-]+/g);
+  if (!m) throw new Error("No bootstrap token found — start the API on a fresh database first.");
+  return m[m.length - 1]!;
+}
+
+export async function signIn(page: Page, who = OWNER) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(who.email);
+  await page.getByLabel("Password").fill(who.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL("**/overview");
+}
+
+/** Fails on serious/critical WCAG 2.1 AA violations. */
+export async function expectAccessible(page: Page) {
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
+}

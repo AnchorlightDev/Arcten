@@ -1,0 +1,19 @@
+{
+  "name": "@lodestar/cli",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "lodestar": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "tsx src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "tsx": "4",
+    "typescript": "5.8"
+  }
+}

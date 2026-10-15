@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Lodestar design tokens. Dark is the default; light is opt-in. */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: 9 13 21;
+  --surface: 14 20 31;
+  --raised: 21 29 43;
+  --line: 30 40 57;
+  --line-strong: 44 57 79;
+  --fg: 228 233 242;
+  --muted: 146 158 179;
+  --subtle: 124 136 158;
+  --accent: 84 145 255;
+  --accent-solid: 37 99 235;
+  --accent-fg: 255 255 255;
+  --ok: 61 199 135;
+  --warn: 230 178 60;
+  --danger: 238 92 92;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: 245 247 250;
+  --surface: 255 255 255;
+  --raised: 240 243 247;
+  --line: 225 230 238;
+  --line-strong: 205 212 224;
+  --fg: 14 22 37;
+  --muted: 84 96 117;
+  --subtle: 100 112 132;
+  --accent: 29 78 216;
+  --accent-solid: 29 78 216;
+  --accent-fg: 255 255 255;
+  --ok: 15 122 70;
+  --warn: 150 95 0;
+  --danger: 190 38 38;
+}
+
+html,
+body {
+  background: rgb(var(--bg));
+  color: rgb(var(--fg));
+}
+
+body {
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgb(var(--accent) / 0.35);
+}
+
+*:focus-visible {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@layer components {
+  .card {
+    @apply rounded-md border border-line bg-surface;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-medium text-muted;
+  }
+  .input {
+    @apply h-9 w-full rounded border border-line-strong bg-bg px-3 text-sm text-fg placeholder:text-subtle
+      transition-colors hover:border-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25
+      aria-[invalid=true]:border-danger;
+  }
+  .kbd {
+    @apply rounded border border-line-strong bg-raised px-1.5 py-px font-mono text-2xs text-muted;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

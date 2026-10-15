@@ -1,0 +1,351 @@
+/**
+ * Builds and runs web workloads on this node.
+ *
+ * build:  git fetch (exact ref) → docker build (BuildKit via the docker CLI) → image ID (sha256 digest)
+ * deploy: start the new revision beside the old one → wait for HTTP readiness →
+ *         switch the edge route → verify through the edge → stop the old revision.
+ *         If anything fails before the switch, the new container is removed and
+ *         the previous revision keeps serving untouched.
+ */
+import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import type { Runtime } from "./docker.js";
+import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
+
+export type Log = (text: string, stream?: "stdout" | "stderr" | "system") => void;
+
+const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SHA = /^[0-9a-f]{40}$/;
+
+export interface BuildParams {
+  serviceId: string;
+  deploymentId: string;
+  slug: string;
+  repoUrl: string;
+  ref: string;                  // branch name or full commit SHA
+  dockerfilePath: string;
+  buildContext: string;
+  buildArgs: Record<string, string>;
+  gitToken?: string;            // injected at dispatch; never persisted
+  timeoutSeconds: number;
+}
+
+export interface DeployParams {
+  serviceId: string;
+  slug: string;
+  deploymentId: string;
+  revision: number;
+  image: string;                // image ID (sha256:…) — exact, immutable
+  port: number;
+  cpuMillis: number;
+  memoryBytes: number;
+  env: Record<string, string>;  // injected at dispatch; never persisted
+  startCommand?: string | null;
+  healthPath: string;
+  healthTimeoutSeconds: number;
+  domains: RouteDomain[];
+  edge: EdgeConfig;
+}
+
+export class Workloads {
+  private edge: Edge;
+
+  constructor(
+    private runtime: Runtime,
+    private stateDir: string,
+    private opts: { allowLocalGit?: boolean } = {},
+  ) {
+    this.edge = new Edge(runtime, stateDir);
+  }
+
+  // ── Build ───────────────────────────────────────────────────────────────────
+
+  async build(p: BuildParams, log: Log, signal?: AbortSignal) {
+    if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
+    const url = this.checkRepoUrl(p.repoUrl);
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(p.ref) || p.ref.startsWith("-")) throw new Error("Invalid git ref");
+    const redact = (s: string) => (p.gitToken ? s.split(p.gitToken).join("***") : s);
+    // git and BuildKit write normal progress to stderr; only our own messages are 'system'.
+    const safeLog: Log = (t, s) => log(redact(t), s === "system" ? "system" : "stdout");
+
+    mkdirSync(path.join(this.stateDir, "builds"), { recursive: true, mode: 0o700 });
+    const dir = mkdtempSync(path.join(this.stateDir, "builds", `${p.slug}-`));
+    try {
+      const auth = p.gitToken ? ["-c", `http.extraHeader=Authorization: Basic ${Buffer.from(`x-access-token:${p.gitToken}`).toString("base64")}`] : [];
+      safeLog(`Fetching ${redactUrl(url)} @ ${p.ref}`, "system");
+      await run("git", ["init", "-q", dir], safeLog, { signal });
+      await run("git", ["-C", dir, "remote", "add", "origin", url], safeLog, { signal });
+      await run("git", ["-C", dir, ...auth, "-c", "protocol.version=2", "fetch", "--depth", "1", "--no-tags", "origin", p.ref], safeLog, { signal, timeoutMs: 300_000 });
+      await run("git", ["-C", dir, "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"], safeLog, { signal });
+      const meta = (await run("git", ["-C", dir, "log", "-1", "--format=%H%n%an%n%s"], () => {}, { capture: true })).split("\n");
+      const commitSha = meta[0]!.trim();
+      if (!SHA.test(commitSha)) throw new Error("Couldn't determine the commit that was fetched");
+      safeLog(`Commit ${commitSha.slice(0, 12)}: ${meta[2] ?? ""}`, "system");
+
+      const context = within(dir, p.buildContext);
+      const dockerfile = within(dir, p.dockerfilePath);
+      const tag = `lodestar/${p.slug}:${p.deploymentId.slice(0, 8)}`;
+      const iid = path.join(dir, ".lodestar-iid");
+      const args = [
+        "build", "--progress=plain", "--pull=false",
+        "-f", dockerfile, "-t", tag, "--iidfile", iid,
+        "--label", "lodestar.managed=true", "--label", `lodestar.service=${p.serviceId}`, "--label", `lodestar.commit=${commitSha}`,
+        ...Object.entries(p.buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
+        context,
+      ];
+      safeLog(`Building image ${tag}`, "system");
+      await run("docker", args, safeLog, { signal, timeoutMs: p.timeoutSeconds * 1000, env: { DOCKER_BUILDKIT: "1" } });
+      const digest = readFileSync(iid, "utf8").trim();
+      if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error("Build finished without an image ID");
+      safeLog(`Built ${digest}`, "system");
+      return { imageRef: tag, imageDigest: digest, commitSha, commitAuthor: meta[1] ?? "", commitMessage: (meta[2] ?? "").slice(0, 300) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  private checkRepoUrl(u: string): string {
+    if (/^https:\/\/[^\s]+$/.test(u) && !/@/.test(u.replace(/^https:\/\//, "").split("/")[0]!)) return u;
+    // Local repositories are only for development/testing and must be enabled explicitly on the node.
+    if (this.opts.allowLocalGit && /^(file:\/\/|\/)[^\s]+$/.test(u)) return u;
+    throw new Error("Only https:// repository URLs without embedded credentials are allowed.");
+  }
+
+  // ── Deploy ──────────────────────────────────────────────────────────────────
+
+  async deploy(p: DeployParams, log: Log) {
+    if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
+    if (!/^sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference an exact image digest");
+    await this.edge.ensure(p.edge, (t) => log(t, "system"));
+
+    const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
+    const previous = (await this.runtime.listByLabel(`lodestar.service=${p.serviceId}`)).filter((c) => c.managed && c.name !== name);
+    const previousRunning = previous.filter((c) => c.state === "running");
+
+    let id: string;
+    const existing = await this.runtime.inspect(name);
+    if (existing) {
+      log(`Resuming with existing container ${name}`, "system"); // replay after an agent restart
+      id = existing.id;
+    } else {
+      log(`Starting revision ${p.revision} as ${name} (${(p.cpuMillis / 1000).toFixed(2)} vCPU, ${Math.round(p.memoryBytes / 1048576)} MiB)`, "system");
+      id = await this.runtime.create({
+        name,
+        image: p.image,
+        cmd: p.startCommand ? ["/bin/sh", "-c", p.startCommand] : undefined,
+        env: { PORT: String(p.port), ...p.env },
+        labels: {
+          "lodestar.service": p.serviceId,
+          "lodestar.revision": String(p.revision),
+          "lodestar.deployment": p.deploymentId,
+          "lodestar.port": String(p.port),
+        },
+        network: EDGE_NETWORK,
+        cpuMillis: p.cpuMillis,
+        memoryBytes: p.memoryBytes,
+      });
+    }
+
+    try {
+      await this.runtime.start(id);
+      await this.waitHealthy(id, p, log);
+    } catch (err) {
+      const tail = await this.runtime.logs(id, 30).catch(() => []);
+      for (const l of tail) log(l.text, l.stream);
+      log("Removing the failed revision. The previous revision keeps serving.", "system");
+      await this.runtime.remove(id).catch(() => {});
+      const e = err as Error & { previousKept?: boolean };
+      e.previousKept = previousRunning.length > 0;
+      throw e;
+    }
+
+    // Switch traffic, then verify through the edge before retiring the old revision.
+    const priorTarget = this.edge.currentTarget(p.serviceId);
+    this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: name, port: p.port }, domains: p.domains, healthPath: p.healthPath }, p.edge);
+    if (p.domains.length) {
+      const ok = await this.verifyEdge(p.domains[0]!.hostname, p.healthPath, p.edge.httpPort, name, log);
+      if (!ok) {
+        log("The edge proxy couldn't reach the new revision. Restoring the previous route.", "system");
+        if (priorTarget) {
+          const u = new URL(priorTarget);
+          this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: u.hostname, port: Number(u.port) }, domains: p.domains, healthPath: p.healthPath }, p.edge);
+        } else this.edge.removeRoutes(p.serviceId);
+        await this.runtime.remove(id).catch(() => {});
+        const e = new Error("Edge routing check failed") as Error & { previousKept?: boolean };
+        e.previousKept = previousRunning.length > 0;
+        throw e;
+      }
+    } else {
+      log("No domains configured: the service is reachable only on the internal network.", "system");
+    }
+
+    for (const c of previous) {
+      log(`Retiring ${c.name}`, "system");
+      await this.runtime.stop(c.id, 15).catch(() => {});
+      await this.runtime.remove(c.id).catch(() => {});
+    }
+    log(`Revision ${p.revision} is live`, "system");
+    return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name) };
+  }
+
+  private async waitHealthy(id: string, p: DeployParams, log: Log) {
+    const deadline = Date.now() + p.healthTimeoutSeconds * 1000;
+    let lastErr = "";
+    let attempt = 0;
+    while (Date.now() < deadline) {
+      const c = await this.runtime.inspect(id);
+      if (!c) throw new Error("The container disappeared during startup");
+      // The restart policy would keep a crashing process "restarting" forever: any restart during startup is a crash.
+      if (c.state.restartCount > 0 || c.state.status === "restarting" || (!c.state.running && ["exited", "dead"].includes(c.state.status))) {
+        throw new Error(`The container crashed during startup (exit code ${c.state.exitCode}${c.state.restartCount ? `, restarted ${c.state.restartCount}×` : ""}). See the output above.`);
+      }
+      if (c.ip) {
+        const status = await httpStatus(`http://${c.ip}:${p.port}${p.healthPath}`, 3000).catch((e: Error) => {
+          lastErr = e.message;
+          return 0;
+        });
+        if (status >= 200 && status < 400) {
+          log(`Health check passed: GET ${p.healthPath} → ${status}`, "system");
+          return;
+        }
+        if (status) lastErr = `HTTP ${status}`;
+      }
+      if (attempt++ % 5 === 0) log(`Waiting for GET ${p.healthPath} on port ${p.port}…${lastErr ? ` (${lastErr})` : ""}`, "system");
+      await sleep(1000);
+    }
+    throw new Error(`Health check didn't pass within ${p.healthTimeoutSeconds}s (${lastErr || "no response"}). Check the port and health path.`);
+  }
+
+  /**
+   * Confirms the edge has loaded the NEW route before the old revision is retired: the
+   * probe router only exists in the new config, and only answers for this revision.
+   */
+  private async verifyEdge(host: string, pathName: string, port: number, revisionName: string, log: Log) {
+    for (let i = 0; i < 30; i++) {
+      const s = await httpStatus(`http://127.0.0.1:${port}${pathName}`, 3000, probeHost(revisionName)).catch(() => 0);
+      if (s >= 200 && s < 400) {
+        log(`Edge check passed: new route for ${host} is live (${pathName} → ${s})`, "system");
+        // Give in-flight requests on the old revision a moment to drain before it's stopped.
+        await sleep(2000);
+        return true;
+      }
+      await sleep(500);
+    }
+    return false;
+  }
+
+  ensureEdge(edge: EdgeConfig, log: Log) {
+    return this.edge.ensure(edge, (t) => log(t, "system"));
+  }
+
+  // ── Lifecycle ───────────────────────────────────────────────────────────────
+
+  private async current(serviceId: string) {
+    const all = (await this.runtime.listByLabel(`lodestar.service=${serviceId}`)).filter((c) => c.managed);
+    return all.sort((a, b) => Number(b.revision ?? 0) - Number(a.revision ?? 0) || b.createdUnix - a.createdUnix)[0] ?? null;
+  }
+
+  async lifecycle(serviceId: string, action: "start" | "stop" | "restart") {
+    const c = await this.current(serviceId);
+    if (!c) throw new Error("This service has no container on this node. Deploy it first.");
+    if (action === "start") await this.runtime.start(c.id);
+    if (action === "stop") await this.runtime.stop(c.id, 30);
+    if (action === "restart") await this.runtime.restart(c.id, 30);
+    return { container: c.name };
+  }
+
+  async routes(serviceId: string, domains: RouteDomain[], healthPath: string, edge: EdgeConfig, log: Log) {
+    const c = await this.current(serviceId);
+    await this.edge.ensure(edge, (t) => log(t, "system"));
+    const inspect = c ? await this.runtime.inspect(c.id) : null;
+    const port = Number(inspect?.labels["lodestar.port"] ?? 0);
+    this.edge.writeRoutes({ serviceId, target: c && port ? { host: c.name, port } : null, domains, healthPath }, edge);
+    return { domains: domains.map((d) => d.hostname), target: c?.name ?? null };
+  }
+
+  async logs(serviceId: string, tail: number) {
+    const c = await this.current(serviceId);
+    if (!c) return { container: null, lines: [] };
+    return { container: c.name, lines: await this.runtime.logs(c.id, tail) };
+  }
+
+  async remove(serviceId: string, log: Log) {
+    this.edge.removeRoutes(serviceId);
+    for (const c of await this.runtime.listByLabel(`lodestar.service=${serviceId}`)) {
+      if (!c.managed) continue;
+      log(`Removing ${c.name}`, "system");
+      await this.runtime.remove(c.id);
+    }
+    return { removed: true };
+  }
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+function within(root: string, rel: string): string {
+  const abs = path.resolve(root, rel || ".");
+  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(`Path escapes the repository: ${rel}`);
+  return abs;
+}
+
+function redactUrl(u: string) {
+  return u.replace(/\/\/[^@/]+@/, "//***@");
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function httpStatus(url: string, timeoutMs: number, host?: string, extra: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs, headers: { ...(host ? { host } : {}), ...extra } }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("timeout", () => req.destroy(new Error("timed out")));
+    req.on("error", (e) => reject(e));
+  });
+}
+
+/** Runs a command, streaming each output line to the log. Rejects on non-zero exit. */
+export function run(
+  cmd: string,
+  args: string[],
+  log: Log,
+  o: { signal?: AbortSignal; timeoutMs?: number; capture?: boolean; env?: Record<string, string> } = {},
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...o.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let captured = "";
+    let tail: string[] = [];
+    const onData = (stream: "stdout" | "stderr") => {
+      let buf = "";
+      return (d: Buffer) => {
+        if (o.capture) captured += d.toString();
+        buf += d.toString();
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? "";
+        for (const l of lines) {
+          if (!l.trim()) continue;
+          log(l.slice(0, 2000), stream);
+          tail = [...tail.slice(-4), l];
+        }
+      };
+    };
+    child.stdout.on("data", onData("stdout"));
+    child.stderr.on("data", onData("stderr"));
+    const t = o.timeoutMs ? setTimeout(() => child.kill("SIGKILL"), o.timeoutMs) : undefined;
+    const abort = () => child.kill("SIGKILL");
+    o.signal?.addEventListener("abort", abort, { once: true });
+    child.on("error", (e) => reject(new Error(`${cmd} isn't available on this node: ${e.message}`)));
+    child.on("close", (code, sig) => {
+      clearTimeout(t);
+      o.signal?.removeEventListener("abort", abort);
+      if (code === 0) resolve(captured);
+      else reject(new Error(sig ? `${cmd} was stopped (${sig}${o.timeoutMs ? ", time limit reached" : ""})` : `${cmd} ${args[0]} failed (exit ${code})${tail.length ? `: ${tail[tail.length - 1]}` : ""}`));
+    });
+  });
+}

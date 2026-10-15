@@ -1,0 +1,136 @@
+"use client";
+
+import { ArrowDown, CornerDownLeft } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Button, cx, ErrorBanner } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
+import { useMcServer } from "@/lib/minecraft-context";
+import { useOrg } from "@/lib/org";
+
+type Line = { seq: number; at: string; stream: string; text: string };
+const MAX_LINES = 3000;
+
+/** Colour Paper-style log levels without parsing anything else. */
+function tone(l: Line) {
+  if (l.stream === "input") return "text-[rgb(130_190_255)]";
+  if (l.stream === "stderr" || /\b(ERROR|SEVERE)\]/.test(l.text)) return "text-[rgb(242_150_150)]";
+  if (/\bWARN\]/.test(l.text)) return "text-[rgb(240_200_120)]";
+  return "";
+}
+
+export default function MinecraftConsole() {
+  const { server: s } = useMcServer();
+  const { org, can } = useOrg();
+  const [lines, setLines] = useState<Line[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [cmd, setCmd] = useState("");
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const history = useRef<string[]>([]);
+  const hIdx = useRef(-1);
+  const box = useRef<HTMLDivElement>(null);
+  const seq = useRef<number | undefined>(undefined);
+  const inFlight = useRef(false);
+
+  const poll = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const r = await unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/console", {
+        params: { path: { orgId: org.id, serverId: s.id }, query: seq.current === undefined ? { limit: 500 } : { after: seq.current, limit: 1000 } },
+      }));
+      seq.current = Math.max(seq.current ?? 0, r.nextSeq);
+      // Merge by sequence number so overlapping or repeated polls never show a line twice.
+      if (r.lines.length) setLines((prev) => {
+        const last = prev.length ? prev[prev.length - 1]!.seq : 0;
+        return [...prev, ...r.lines.filter((l) => l.seq > last)].slice(-MAX_LINES);
+      });
+      setLoaded(true);
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      inFlight.current = false;
+    }
+  }, [org.id, s.id]);
+
+  useEffect(() => {
+    void poll();
+    const t = setInterval(() => void poll(), 1000);
+    return () => clearInterval(t);
+  }, [poll]);
+
+  useEffect(() => {
+    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [lines, follow]);
+
+  function onScroll() {
+    const el = box.current;
+    if (!el) return;
+    setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+  }
+
+  async function send(e: FormEvent) {
+    e.preventDefault();
+    const c = cmd.trim();
+    if (!c) return;
+    setSending(true); setSendError(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/console", { params: { path: { orgId: org.id, serverId: s.id } }, body: { command: c } }));
+      history.current = [c, ...history.current.filter((h) => h !== c)].slice(0, 50);
+      hIdx.current = -1;
+      setCmd("");
+      setFollow(true);
+      setTimeout(() => void poll(), 250);
+    } catch (err) {
+      setSendError(errorMessage(err));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function onKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowUp" && history.current.length) {
+      e.preventDefault();
+      hIdx.current = Math.min(history.current.length - 1, hIdx.current + 1);
+      setCmd(history.current[hIdx.current]!);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      hIdx.current = Math.max(-1, hIdx.current - 1);
+      setCmd(hIdx.current < 0 ? "" : history.current[hIdx.current]!);
+    }
+  }
+
+  const canSend = can("service.operate");
+  const live = s.status === "running" || s.status === "starting";
+
+  if (!canSend) return <ErrorBanner message="You need the Operator role (or higher) to use the console." />;
+
+  return (
+    <div className="card overflow-hidden">
+      <div className="flex items-center justify-between border-b border-line bg-bg/40 px-3 py-2 text-2xs text-subtle">
+        <span>Streamed from {s.node?.name ?? "the node"}. The last 5,000 lines are kept. Commands are recorded in the audit log.</span>
+        {!follow && (
+          <button type="button" onClick={() => setFollow(true)} className="inline-flex items-center gap-1 text-accent hover:underline"><ArrowDown className="h-3 w-3" /> Jump to latest</button>
+        )}
+      </div>
+      {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
+      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto bg-[rgb(6_9_15)] p-3 font-mono text-[11.5px] leading-[1.55] text-[rgb(205_213_226)]" role="log" aria-live="off" aria-label="Server console">
+        {!loaded ? <div className="text-[rgb(139_150_170)]">Loading…</div>
+          : lines.length === 0 ? <div className="text-[rgb(139_150_170)]">No output yet. It appears here as soon as the server starts.</div>
+          : lines.map((l) => (
+            <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>{l.text}</div>
+          ))}
+      </div>
+      <form onSubmit={send} className="flex items-center gap-2 border-t border-line bg-bg/40 p-2">
+        <span className="pl-1 font-mono text-xs text-subtle" aria-hidden>&gt;</span>
+        <input className="input h-8 flex-1 font-mono text-xs" value={cmd} onChange={(e) => setCmd(e.target.value)} onKeyDown={onKey}
+          placeholder={live ? "Type a command, e.g. list or say hello" : "The server isn't running"} disabled={!live} aria-label="Console command" maxLength={1000} autoComplete="off" spellCheck={false} />
+        <Button size="sm" type="submit" loading={sending} disabled={!live || !cmd.trim()} icon={<CornerDownLeft className="h-3.5 w-3.5" />}>Send</Button>
+      </form>
+      {sendError && <div className="border-t border-line p-2"><ErrorBanner message={sendError} /></div>}
+    </div>
+  );
+}

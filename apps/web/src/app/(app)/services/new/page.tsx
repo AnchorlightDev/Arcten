@@ -1,0 +1,188 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, GitBranch, Lock, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
+import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { useOrg } from "@/lib/org";
+
+type EnvRow = { key: string; value: string; isSecret: boolean; buildTime: boolean };
+
+function Section({ n, title, desc, children }: { n: number; title: string; desc?: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-4 border-b border-line py-6 last:border-0 md:grid-cols-[220px_1fr]">
+      <div>
+        <div className="flex items-center gap-2 text-[13px] font-semibold"><span className="grid h-5 w-5 place-items-center rounded-full bg-raised text-2xs text-muted">{n}</span>{title}</div>
+        {desc && <p className="mt-1 text-xs text-muted">{desc}</p>}
+      </div>
+      <div className="space-y-4">{children}</div>
+    </section>
+  );
+}
+
+export default function NewServicePage() {
+  const { org } = useOrg();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const projects = useQuery({ queryKey: ["projects", org.id, "all"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })) });
+  const installs = useQuery({ queryKey: ["gh-installs", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations", { params: { path: { orgId: org.id } } })) });
+
+  const [projectId, setProjectId] = useState("");
+  const [name, setName] = useState("");
+  const [sourceType, setSourceType] = useState<"github" | "git">("git");
+  const [installationId, setInstallationId] = useState<number | null>(null);
+  const [repoFullName, setRepoFullName] = useState("");
+  const [repoUrl, setRepoUrl] = useState("");
+  const [branch, setBranch] = useState("main");
+  const [dockerfilePath, setDockerfile] = useState("Dockerfile");
+  const [port, setPort] = useState("3000");
+  const [healthPath, setHealthPath] = useState("/");
+  const [cpu, setCpu] = useState("0.5");
+  const [mem, setMem] = useState("512");
+  const [domain, setDomain] = useState("");
+  const [env, setEnv] = useState<EnvRow[]>([]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const repos = useQuery({
+    queryKey: ["gh-repos", org.id, installationId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations/{installationId}/repositories", { params: { path: { orgId: org.id, installationId: installationId! } } })),
+    enabled: sourceType === "github" && !!installationId,
+  });
+
+  const pid = projectId || projects.data?.items[0]?.id || "";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError(null); setErrors({});
+    try {
+      const s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/services", {
+        params: { path: { orgId: org.id, projectId: pid } },
+        body: {
+          name,
+          source: sourceType === "github" ? { type: "github", installationId: installationId!, repoFullName, branch } : { type: "git", repoUrl, branch },
+          dockerfilePath,
+          port: Number(port),
+          healthPath,
+          cpuMillis: Math.round(Number(cpu) * 1000),
+          memoryBytes: Math.round(Number(mem) * 1024 * 1024),
+          domains: domain.trim() ? [domain.trim().toLowerCase()] : [],
+          env: env.filter((x) => x.key),
+        } as never,
+      }));
+      await qc.invalidateQueries({ queryKey: ["services", org.id] });
+      router.push(`/services/${s.id}/deployments`);
+    } catch (err) {
+      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      else setError(errorMessage(err));
+      setBusy(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+
+  const fe = (k: string) => errors[k] ?? Object.entries(errors).find(([f]) => f.startsWith(k + "."))?.[1];
+
+  return (
+    <>
+      <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
+        <Link href="/services" className="hover:text-fg">Services</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
+      </nav>
+      <PageHeader title="New web service" description="Lodestar builds your repository's Dockerfile on a node, starts it, checks it's healthy and routes your domain to it." />
+      {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
+
+      <form onSubmit={submit} className="card px-5" noValidate>
+        <Section n={1} title="Basics">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Name" htmlFor="s-name" error={fe("name")}>
+              <input id="s-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Marketing site" autoFocus />
+            </Field>
+            <Field label="Project" htmlFor="s-project">
+              <select id="s-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}>
+                {projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Field>
+          </div>
+        </Section>
+
+        <Section n={2} title="Source" desc="Lodestar fetches the exact commit and builds it with BuildKit on the target node.">
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Source type">
+            {([["github", "GitHub", GitBranch], ["git", "Public Git URL", GitBranch]] as const).map(([v, l, Icon]) => (
+              <button type="button" key={v} role="radio" aria-checked={sourceType === v} onClick={() => setSourceType(v)}
+                className={cx("flex items-center gap-2 rounded border px-3 py-2.5 text-[13px]", sourceType === v ? "border-accent bg-accent/[.07]" : "border-line-strong text-muted hover:border-subtle")}>
+                <Icon className="h-4 w-4" /> {l}
+              </button>
+            ))}
+          </div>
+          {sourceType === "github" ? (
+            installs.data && installs.data.items.length === 0 ? (
+              <div className="rounded border border-line bg-bg/50 px-3 py-3 text-[13px] text-muted">
+                No GitHub accounts are connected yet. <Link href="/settings/integrations" className="text-accent hover:underline">Connect GitHub</Link> to deploy private repositories and auto-deploy on push.
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="GitHub account" htmlFor="s-inst">
+                  <select id="s-inst" className="input" value={installationId ?? ""} onChange={(e) => setInstallationId(Number(e.target.value) || null)}>
+                    <option value="">Choose…</option>
+                    {installs.data?.items.map((i) => <option key={i.id} value={i.id}>{i.account}</option>)}
+                  </select>
+                </Field>
+                <Field label="Repository" htmlFor="s-repo" error={repos.isError ? errorMessage(repos.error) : undefined}>
+                  <select id="s-repo" className="input" value={repoFullName} disabled={!repos.data}
+                    onChange={(e) => { setRepoFullName(e.target.value); const r = repos.data?.items.find((x) => x.fullName === e.target.value); if (r) setBranch(r.defaultBranch); }}>
+                    <option value="">{repos.isLoading ? "Loading…" : "Choose…"}</option>
+                    {repos.data?.items.map((r) => <option key={r.fullName} value={r.fullName}>{r.fullName}{r.private ? " (private)" : ""}</option>)}
+                  </select>
+                </Field>
+              </div>
+            )
+          ) : (
+            <Field label="Repository URL" htmlFor="s-url" error={fe("source")} hint="Public HTTPS repository. Use GitHub for private repos and push-to-deploy.">
+              <input id="s-url" className="input font-mono text-xs" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/owner/repo.git" />
+            </Field>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Branch" htmlFor="s-branch"><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>
+            <Field label="Dockerfile path" htmlFor="s-df" error={fe("dockerfilePath")}><input id="s-df" className="input font-mono text-xs" value={dockerfilePath} onChange={(e) => setDockerfile(e.target.value)} /></Field>
+          </div>
+        </Section>
+
+        <Section n={3} title="Runtime" desc="The new revision only receives traffic after its health check passes.">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Port the app listens on" htmlFor="s-port" error={fe("port")} hint="Also provided to the app as PORT."><input id="s-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
+            <Field label="Health check path" htmlFor="s-health" error={fe("healthPath")} hint="Must return 2xx or 3xx."><input id="s-health" className="input font-mono text-xs" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></Field>
+            <Field label="CPU (vCPU)" htmlFor="s-cpu"><input id="s-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
+            <Field label="Memory (MiB)" htmlFor="s-mem" hint="Hard limit; reserved on the node."><input id="s-mem" className="input" inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
+          </div>
+        </Section>
+
+        <Section n={4} title="Domain" desc="Optional. Point the domain's A record at the node's public IP. You can add more later.">
+          <Field label="Domain" htmlFor="s-domain" error={fe("domains")}><input id="s-domain" className="input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="app.example.com" /></Field>
+        </Section>
+
+        <Section n={5} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">
+          {env.map((row, i) => (
+            <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+              <input className="input font-mono text-xs" placeholder="KEY" aria-label="Variable name" value={row.key} onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") } : r)))} />
+              <input className="input font-mono text-xs" placeholder="value" aria-label="Value" type={row.isSecret ? "password" : "text"} value={row.value} onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))} />
+              <div className="flex items-center gap-1">
+                <button type="button" title={row.isSecret ? "Secret" : "Plain"} aria-pressed={row.isSecret} onClick={() => setEnv(env.map((r, j) => (j === i ? { ...r, isSecret: !r.isSecret, buildTime: false } : r)))}
+                  className={cx("grid h-9 w-9 place-items-center rounded border", row.isSecret ? "border-accent text-accent" : "border-line-strong text-subtle")}><Lock className="h-3.5 w-3.5" /><span className="sr-only">Secret</span></button>
+                <button type="button" aria-label="Remove variable" onClick={() => setEnv(env.filter((_, j) => j !== i))} className="grid h-9 w-9 place-items-center rounded text-subtle hover:bg-raised hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button>
+              </div>
+            </div>
+          ))}
+          <Button type="button" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setEnv([...env, { key: "", value: "", isSecret: true, buildTime: false }])}>Add variable</Button>
+        </Section>
+
+        <div className="flex justify-end gap-2 border-t border-line py-4">
+          <Link href="/services"><Button variant="ghost" type="button">Cancel</Button></Link>
+          <Button variant="primary" type="submit" loading={busy} disabled={!pid || !name}>Create and deploy</Button>
+        </div>
+      </form>
+    </>
+  );
+}

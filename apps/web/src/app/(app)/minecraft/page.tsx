@@ -1,0 +1,69 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { Pickaxe, Plus, Users } from "lucide-react";
+import Link from "next/link";
+import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
+import { fmtBytes } from "@/components/charts";
+import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
+import { useOrg } from "@/lib/org";
+
+export default function MinecraftServersPage() {
+  const { org, can } = useOrg();
+  const list = useQuery({
+    queryKey: ["mc-servers", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers", { params: { path: { orgId: org.id }, query: {} } })),
+    refetchInterval: (q) => (q.state.data?.items.some((s) => MC_BUSY.includes(s.status)) ? 2000 : 10_000),
+  });
+  const create = can("service.deploy") && <Link href="/minecraft/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New server</Button></Link>;
+
+  return (
+    <>
+      <PageHeader title="Minecraft Servers" description="Paper, Purpur and Vanilla servers on your nodes, with console, files and backups." actions={create} />
+      {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
+      <div className="card overflow-x-auto">
+        {!list.data ? (
+          <div className="space-y-px">{[0, 1, 2].map((i) => <div key={i} className="px-4 py-4"><Skeleton className="h-5" /></div>)}</div>
+        ) : list.data.items.length === 0 ? (
+          <EmptyState icon={<Pickaxe className="h-5 w-5" />} title="No Minecraft servers yet"
+            body="Create a Paper server and Lodestar downloads and verifies the jar, picks the right Java, and starts it on a node." action={create} />
+        ) : (
+          <table className="w-full min-w-[760px] text-[13px]">
+            <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
+              <tr>
+                <th className="px-4 py-2.5 font-medium">Server</th>
+                <th className="px-4 py-2.5 font-medium">Status</th>
+                <th className="px-4 py-2.5 font-medium">Players</th>
+                <th className="px-4 py-2.5 font-medium">Software</th>
+                <th className="px-4 py-2.5 font-medium">Address</th>
+                <th className="px-4 py-2.5 text-right font-medium">Memory</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {list.data.items.map((s) => (
+                <tr key={s.id} className="group relative hover:bg-raised/40">
+                  <td className="px-4 py-3">
+                    <Link href={`/minecraft/${s.id}`} className="after:absolute after:inset-0">
+                      <div className="font-medium group-hover:text-accent">{s.name}</div>
+                      <div className="text-2xs text-subtle">{s.projectName} · {s.node?.name ?? "unplaced"}</div>
+                    </Link>
+                  </td>
+                  <td className="px-4 py-3"><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn" className="ml-1.5">Restart to apply</Badge>}</td>
+                  <td className="px-4 py-3 text-xs">
+                    {s.status === "running" && s.playersOnline != null
+                      ? <span className="inline-flex items-center gap-1"><Users className="h-3 w-3 text-subtle" />{s.playersOnline} / {s.playersMax}</span>
+                      : <span className="text-subtle">—</span>}
+                  </td>
+                  <td className="px-4 py-3 text-xs">{s.softwareName} <span className="font-mono text-subtle">{s.version}{s.build ? ` #${s.build}` : ""}</span></td>
+                  <td className="px-4 py-3 font-mono text-xs text-muted">{s.address ?? `port ${s.port}`}</td>
+                  <td className="px-4 py-3 text-right font-mono text-xs text-muted">{fmtBytes(s.memoryBytes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,188 @@
+/**
+ * Deployment orchestrator: queued → building → deploying → succeeded | failed.
+ *
+ * - One active deployment per service (enforced by a unique partial index).
+ * - Build and deploy are durable agent operations; this loop only advances
+ *   state from their recorded results, so a worker restart resumes cleanly.
+ * - Secrets never pass through here: operations carry `$inject` placeholders
+ *   that the gateway expands at dispatch.
+ * - A failed build or deploy never touches the running revision.
+ */
+import type postgres from "postgres";
+import { randomUUID } from "node:crypto";
+
+type Sql = postgres.Sql;
+type Publish = (nodeId: string) => Promise<void>;
+type Log = (msg: string, extra?: Record<string, unknown>) => void;
+
+interface DepRow {
+  id: string; service_id: string; number: number; trigger: string; status: string; cancel_requested: boolean;
+  commit_sha: string | null; from_revision_id: string | null; revision_id: string | null;
+  build_operation_id: string | null; deploy_operation_id: string | null;
+  // service
+  slug: string; node_id: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
+  branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
+  cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
+}
+
+const BUILD_TIMEOUT_S = 20 * 60;
+
+export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
+  const select = sql`
+    SELECT d.*, s.slug, s.node_id, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
+           s.port, s.start_command, s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
+    FROM deployments d JOIN services s ON s.id = d.service_id`;
+
+  async function op(nodeId: string, kind: string, params: Record<string, unknown>, deadlineS: number) {
+    const id = randomUUID();
+    await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+              VALUES (${id}, ${nodeId}, ${kind}, ${sql.json(params as never)}, now() + ${deadlineS + " seconds"}::interval)`;
+    await publish(nodeId);
+    return id;
+  }
+
+  async function finish(d: { id: string }, status: "succeeded" | "failed" | "cancelled", stage: string, extra: { error?: string | null; previousKept?: boolean | null } = {}) {
+    await sql`UPDATE deployments SET status = ${status}, stage = ${stage}, error = ${extra.error ?? null},
+              previous_kept = ${extra.previousKept ?? null}, finished_at = now() WHERE id = ${d.id}`;
+  }
+
+  async function startDeploy(d: DepRow, revisionId: string) {
+    const [rev] = await sql<{ number: number; image_digest: string }[]>`SELECT number, image_digest FROM service_revisions WHERE id = ${revisionId}`;
+    const domains = await sql<{ hostname: string; https: boolean; redirect_to: string | null }[]>`
+      SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
+    const [edge] = await sql<{ value: unknown }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+    const opId = await op(d.node_id!, "service.deploy", {
+      serviceId: d.service_id, slug: d.slug, deploymentId: d.id, revision: rev!.number, image: rev!.image_digest,
+      port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), startCommand: d.start_command,
+      healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
+      domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
+      edge: edge!.value,
+      $inject: { env: { serviceId: d.service_id, revisionId } },
+    }, d.health_timeout_s + 180);
+    await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
+              stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;
+  }
+
+  async function newRevisionFromImage(d: DepRow, fromId: string) {
+    const id = randomUUID();
+    const envKeys = (await sql<{ key: string }[]>`SELECT key FROM service_env_vars WHERE service_id = ${d.service_id} AND NOT build_time ORDER BY key`).map((x) => x.key);
+    await sql`INSERT INTO service_revisions (id, service_id, number, image_ref, image_digest, commit_sha, commit_message, commit_author, config)
+              SELECT ${id}, service_id, (SELECT coalesce(max(number), 0) + 1 FROM service_revisions WHERE service_id = ${d.service_id}),
+                     image_ref, image_digest, commit_sha, commit_message, commit_author,
+                     ${sql.json({ port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s, startCommand: d.start_command, envKeys, redeployOf: fromId } as never)}
+              FROM service_revisions WHERE id = ${fromId}`;
+    await sql`UPDATE deployments SET commit_sha = r.commit_sha, commit_message = r.commit_message, commit_author = r.commit_author
+              FROM service_revisions r WHERE r.id = ${fromId} AND deployments.id = ${d.id}`;
+    return id;
+  }
+
+  async function advanceQueued() {
+    const rows = await sql<DepRow[]>`${select} WHERE d.status = 'queued' ORDER BY d.created_at LIMIT 20`;
+    for (const d of rows) {
+      if (d.cancel_requested || d.deleted_at) {
+        await finish(d, "cancelled", d.deleted_at ? "Service deleted" : "Cancelled");
+        continue;
+      }
+      if (!d.node_id) {
+        await finish(d, "failed", "No node", { error: "This service isn't placed on a node.", previousKept: !!d.current_revision_id });
+        continue;
+      }
+      try {
+        if (d.from_revision_id) {
+          // Redeploy/rollback: reuse the exact image and env snapshot. No build.
+          await sql.begin(async (tx) => {
+            const r = await tx`UPDATE deployments SET status = 'deploying', started_at = now() WHERE id = ${d.id} AND status = 'queued' RETURNING id`;
+            if (!r.length) throw new Error("raced");
+          });
+          let revisionId = d.from_revision_id;
+          if (d.trigger === "redeploy" || d.trigger === "config") {
+            // Redeploy = same image, *current* configuration: a new revision whose env snapshot is taken fresh.
+            // Rollback = the old revision exactly as it ran (its own env snapshot).
+            revisionId = await newRevisionFromImage(d, d.from_revision_id);
+          }
+          await startDeploy(d, revisionId);
+        } else {
+          const claimed = await sql`UPDATE deployments SET status = 'building', stage = 'Waiting for the node', started_at = now()
+                                    WHERE id = ${d.id} AND status = 'queued' RETURNING id`;
+          if (!claimed.length) continue;
+          const ref = d.commit_sha ?? d.branch!;
+          const opId = await op(d.node_id, "image.build", {
+            serviceId: d.service_id, deploymentId: d.id, slug: d.slug, repoUrl: d.repo_url, ref,
+            dockerfilePath: d.dockerfile_path, buildContext: d.build_context, buildArgs: {}, timeoutSeconds: BUILD_TIMEOUT_S,
+            $inject: {
+              buildArgs: { serviceId: d.service_id },
+              ...(d.github_installation_id ? { gitToken: { installationId: Number(d.github_installation_id), repoFullName: d.repo_full_name } } : {}),
+            },
+          }, BUILD_TIMEOUT_S + 300);
+          await sql`UPDATE deployments SET build_operation_id = ${opId}, stage = ${`Building ${ref.length === 40 ? ref.slice(0, 12) : ref}`} WHERE id = ${d.id}`;
+        }
+        log("deployment started", { deployment: d.id, service: d.service_id, trigger: d.trigger });
+      } catch (err) {
+        // Another deployment for this service is active (unique index) or a race: retry next tick.
+        if ((err as { code?: string }).code === "23505" || (err as Error).message === "raced") {
+          await sql`UPDATE deployments SET status = 'queued' WHERE id = ${d.id} AND status IN ('building','deploying') AND build_operation_id IS NULL AND deploy_operation_id IS NULL`.catch(() => {});
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  async function advanceBuilding() {
+    const rows = await sql<(DepRow & { op_status: string; op_result: Record<string, string> | null; op_error: string | null })[]>`
+      SELECT q.*, o.status AS op_status, o.result AS op_result, o.error AS op_error
+      FROM (${select} WHERE d.status = 'building') q JOIN operations o ON o.id = q.build_operation_id
+      WHERE o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled') OR q.cancel_requested`;
+    for (const d of rows) {
+      if (d.cancel_requested) {
+        await finish(d, "cancelled", "Cancelled during build", { previousKept: !!d.current_revision_id });
+        continue;
+      }
+      if (d.op_status !== "succeeded") {
+        const error = d.op_status === "timed_out" ? "The build didn't finish in time (or the node went offline)." : d.op_error ?? "Build failed";
+        await finish(d, "failed", "Build failed", { error, previousKept: !!d.current_revision_id });
+        log("build failed", { deployment: d.id, error });
+        continue;
+      }
+      const r = d.op_result!;
+      const revisionId = randomUUID();
+      const envKeys = (await sql<{ key: string }[]>`SELECT key FROM service_env_vars WHERE service_id = ${d.service_id} AND NOT build_time ORDER BY key`).map((x) => x.key);
+      await sql`INSERT INTO service_revisions (id, service_id, number, image_ref, image_digest, commit_sha, commit_message, commit_author, config)
+                VALUES (${revisionId}, ${d.service_id}, (SELECT coalesce(max(number), 0) + 1 FROM service_revisions WHERE service_id = ${d.service_id}),
+                        ${r.imageRef!}, ${r.imageDigest!}, ${r.commitSha ?? null}, ${r.commitMessage ?? null}, ${r.commitAuthor ?? null},
+                        ${sql.json({ port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s, startCommand: d.start_command, envKeys } as never)})`;
+      await sql`UPDATE deployments SET commit_sha = coalesce(commit_sha, ${r.commitSha ?? null}), commit_message = coalesce(commit_message, ${r.commitMessage ?? null}),
+                commit_author = coalesce(commit_author, ${r.commitAuthor ?? null}) WHERE id = ${d.id}`;
+      await startDeploy(d, revisionId);
+    }
+  }
+
+  async function advanceDeploying() {
+    const rows = await sql<(DepRow & { op_status: string; op_result: { previousKept?: boolean } | null; op_error: string | null })[]>`
+      SELECT q.*, o.status AS op_status, o.result AS op_result, o.error AS op_error
+      FROM (${select} WHERE d.status = 'deploying') q JOIN operations o ON o.id = q.deploy_operation_id
+      WHERE o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const d of rows) {
+      if (d.op_status === "succeeded") {
+        await sql.begin(async (tx) => {
+          await tx`UPDATE services SET current_revision_id = ${d.revision_id}, observed_state = 'running', observed_at = now(), desired_state = 'running', updated_at = now()
+                   WHERE id = ${d.service_id}`;
+          await tx`UPDATE deployments SET status = 'succeeded', stage = 'Live', finished_at = now() WHERE id = ${d.id}`;
+        });
+        log("deployment succeeded", { deployment: d.id });
+      } else {
+        // Timed out = we can't be sure what happened on the node; say so.
+        const kept = d.op_status === "timed_out" ? null : (d.op_result?.previousKept ?? !!d.current_revision_id);
+        const error = d.op_status === "timed_out" ? "No result from the node before the deadline. Check the node; the previous revision was not intentionally changed." : d.op_error ?? "Deploy failed";
+        await finish(d, "failed", "Deploy failed", { error, previousKept: kept });
+        log("deployment failed", { deployment: d.id, error });
+      }
+    }
+  }
+
+  return async function tick() {
+    await advanceQueued();
+    await advanceBuilding();
+    await advanceDeploying();
+  };
+}

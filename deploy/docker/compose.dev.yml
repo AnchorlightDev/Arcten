@@ -1,0 +1,17 @@
+# Local development dependencies only. Run the apps with `pnpm dev`.
+name: lodestar-dev
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lodestar
+      POSTGRES_PASSWORD: lodestar_dev   # development only — the API refuses this in production
+      POSTGRES_DB: lodestar
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U lodestar"], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+volumes:
+  pgdata:

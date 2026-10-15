@@ -1,0 +1,331 @@
+/**
+ * Agent gateway: gRPC over mutual TLS. Agents dial in; each node holds one
+ * bidirectional stream. Identity comes from the client certificate, which must
+ * be issued by our CA, unexpired, unrevoked, and belong to a live node.
+ */
+import * as grpc from "@grpc/grpc-js";
+import * as protoLoader from "@grpc/proto-loader";
+import type { FastifyBaseLogger } from "fastify";
+import { fileURLToPath } from "node:url";
+import type { Bus } from "./bus.js";
+import type { Config } from "./config.js";
+import type { Sql } from "./db.js";
+import { issueServerCert, signNodeCsr, type CA } from "./pki.js";
+import { newId } from "./security.js";
+import { expand } from "./inject.js";
+import type { MasterKey } from "./secrets.js";
+
+export const PROTO_PATH =
+  process.env.LODESTAR_PROTO_PATH ?? fileURLToPath(new URL("../../../packages/contracts/agent.proto", import.meta.url));
+
+// Shapes produced by proto-loader (keepCase: false → camelCase).
+type AgentMessage = {
+  hello?: { agentVersion: string; facts: Record<string, unknown>; completedOperationIds: string[] };
+  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[] };
+  consoleOutput?: { serverId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
+  operationResult?: { operationId: string; success: boolean; message: string; resultJson: string };
+  renewRequest?: { csrPem: string };
+  operationLog?: { operationId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
+};
+type Metrics = {
+  cpuPercent: number; memoryUsedBytes: number; memoryAvailableBytes: number; diskFreeBytes: number;
+  load1: number; uptimeSeconds: number; netRxBytes: number; netTxBytes: number;
+};
+type McState = {
+  serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
+  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number;
+};
+type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string };
+type ControlMessage =
+  | { welcome: { nodeId: string; heartbeatIntervalSeconds: number } }
+  | { operation: { id: string; kind: string; paramsJson: string; deadlineUnixMs: number } }
+  | { renewResponse: { certificatePem: string; error: string } }
+  | { disconnect: { reason: string; reenrollRequired: boolean } };
+
+type Stream = grpc.ServerDuplexStream<AgentMessage, ControlMessage>;
+
+interface Session {
+  nodeId: string;
+  serial: string;
+  stream: Stream;
+  unsubscribe: () => void;
+  closed: boolean;
+}
+
+export function loadAgentProto() {
+  const def = protoLoader.loadSync(PROTO_PATH, { keepCase: false, longs: Number, enums: String, defaults: true, oneofs: true });
+  return grpc.loadPackageDefinition(def) as unknown as {
+    lodestar: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor & { service: grpc.ServiceDefinition } } } };
+  };
+}
+
+export class AgentGateway {
+  private server = new grpc.Server({
+    "grpc.keepalive_time_ms": 20_000, "grpc.keepalive_timeout_ms": 10_000, "grpc.keepalive_permit_without_calls": 1,
+    // File transfers for the Minecraft file manager travel as operation params/results (max 48 MiB + base64).
+    "grpc.max_receive_message_length": 80 * 1024 * 1024, "grpc.max_send_message_length": 80 * 1024 * 1024,
+  });
+  private sessions = new Map<string, Session>();
+  private sweep?: NodeJS.Timeout;
+  public port = 0;
+
+  constructor(
+    private deps: { sql: Sql; config: Config; bus: Bus; ca: CA; log: FastifyBaseLogger; mk: MasterKey },
+  ) {}
+
+  connectedNodeIds(): string[] {
+    return [...this.sessions.keys()];
+  }
+
+  async start(port = this.deps.config.gatewayPort, host = "0.0.0.0"): Promise<number> {
+    const proto = loadAgentProto();
+    this.server.addService(proto.lodestar.agent.v1.AgentGateway.service, {
+      connect: (call: Stream) => void this.onConnect(call),
+    });
+    const { certPem, keyPem } = issueServerCert(this.deps.ca, this.deps.config.gatewayNames);
+    const creds = grpc.ServerCredentials.createSsl(
+      Buffer.from(this.deps.ca.certPem),
+      [{ cert_chain: Buffer.from(certPem), private_key: Buffer.from(keyPem) }],
+      true, // require and verify client certificates against our CA
+    );
+    this.port = await new Promise<number>((resolve, reject) =>
+      this.server.bindAsync(`${host}:${port}`, creds, (err, p) => (err ? reject(err) : resolve(p))),
+    );
+    // Safety net: bus messages are only signals, so periodically flush queued work for connected nodes.
+    this.sweep = setInterval(() => {
+      for (const s of this.sessions.values()) void this.flush(s).catch(() => {});
+    }, 5000);
+    return this.port;
+  }
+
+  async stop(): Promise<void> {
+    clearInterval(this.sweep);
+    for (const s of this.sessions.values()) this.close(s, "control plane shutting down", false);
+    await new Promise<void>((r) => this.server.tryShutdown(() => r()));
+    this.server.forceShutdown();
+  }
+
+  private async onConnect(call: Stream) {
+    const { sql, log } = this.deps;
+    const peer = call.getAuthContext()?.sslPeerCertificate;
+    const serial = peer?.serialNumber?.toLowerCase().replace(/^0+/, "");
+    if (!serial) {
+      call.emit("error", { code: grpc.status.UNAUTHENTICATED, details: "client certificate required" });
+      return;
+    }
+
+    // Serial numbers are stored as forge emits them (lower-case hex).
+    const [cert] = await sql<{ node_id: string; revoked: boolean; expired: boolean; removed: boolean }[]>`
+      SELECT c.node_id, c.revoked_at IS NOT NULL AS revoked, c.not_after < now() AS expired, n.removed_at IS NOT NULL AS removed
+      FROM node_certificates c JOIN nodes n ON n.id = c.node_id
+      WHERE ltrim(c.serial, '0') = ${serial}`;
+    if (!cert || cert.revoked || cert.expired || cert.removed) {
+      log.warn({ serial, reason: !cert ? "unknown" : cert.revoked ? "revoked" : cert.expired ? "expired" : "node removed" }, "agent rejected");
+      call.write({ disconnect: { reason: "This node's credentials are no longer valid. Re-enroll the node.", reenrollRequired: true } });
+      call.emit("error", { code: grpc.status.PERMISSION_DENIED, details: "credentials revoked or unknown" });
+      return;
+    }
+    const nodeId = cert.node_id;
+
+    // A second connection with the same identity supersedes the first.
+    const prior = this.sessions.get(nodeId);
+    if (prior) this.close(prior, "superseded by a newer connection", false);
+
+    const session: Session = {
+      nodeId,
+      serial,
+      stream: call,
+      closed: false,
+      unsubscribe: () => {},
+    };
+    this.sessions.set(nodeId, session);
+    session.unsubscribe = this.deps.bus.subscribe(nodeId, (msg) => {
+      if (msg.type === "dispatch") void this.flush(session);
+      else this.close(session, msg.reason, msg.reenroll);
+    });
+
+    await sql`UPDATE nodes SET connection_state = 'connected', connected_at = now(), updated_at = now() WHERE id = ${nodeId}`;
+    log.info({ nodeId }, "agent connected");
+    call.write({ welcome: { nodeId, heartbeatIntervalSeconds: this.deps.config.heartbeatIntervalS } });
+
+    call.on("data", (m: AgentMessage) => void this.onMessage(session, m).catch((err) => log.error({ err, nodeId }, "agent message failed")));
+    const end = () => void this.onEnd(session);
+    call.on("end", end);
+    call.on("error", end);
+    call.on("cancelled", end);
+  }
+
+  private async onMessage(s: Session, m: AgentMessage) {
+    const { sql, config, ca } = this.deps;
+    if (m.hello) {
+      await sql`UPDATE nodes SET agent_version = ${m.hello.agentVersion.slice(0, 40)}, facts = ${sql.json(m.hello.facts as never)},
+                updated_at = now() WHERE id = ${s.nodeId}`;
+      // Re-send anything queued or in flight; the agent replays stored results for operations it already ran.
+      await sql`UPDATE operations SET status = 'queued' WHERE node_id = ${s.nodeId} AND status = 'dispatched' AND deadline_at > now()`;
+      await this.flush(s);
+    } else if (m.heartbeat) {
+      const h = m.heartbeat;
+      const metrics = { ...h.metrics, runtimeAvailable: h.runtimeAvailable };
+      const containers = (h.containers ?? []).slice(0, 500);
+      await sql`UPDATE nodes SET last_metrics = ${sql.json(metrics as never)}, observed_containers = ${sql.json(containers as never)},
+                last_heartbeat_at = now(), connection_state = 'connected' WHERE id = ${s.nodeId}`;
+      await sql`INSERT INTO node_metrics (node_id, sampled_at, cpu_percent, memory_used_bytes, disk_free_bytes, net_rx_bytes, net_tx_bytes, load1)
+                VALUES (${s.nodeId}, now(), ${h.metrics.cpuPercent}, ${Math.round(h.metrics.memoryUsedBytes)}, ${Math.round(h.metrics.diskFreeBytes)},
+                        ${Math.round(h.metrics.netRxBytes)}, ${Math.round(h.metrics.netTxBytes)}, ${h.metrics.load1})
+                ON CONFLICT DO NOTHING`;
+      // Observed service state, derived from what's actually running on this node.
+      const byService = new Map<string, { running: boolean; revision: number }>();
+      for (const c of containers) {
+        if (!c.managed || !c.serviceId) continue;
+        const rev = Number(c.revision || 0);
+        const prev = byService.get(c.serviceId);
+        if (!prev || rev > prev.revision || (rev === prev.revision && c.state === "running")) byService.set(c.serviceId, { running: c.state === "running", revision: rev });
+      }
+      const running = [...byService].filter(([, v]) => v.running).map(([k]) => k);
+      const stopped = [...byService].filter(([, v]) => !v.running).map(([k]) => k);
+      await sql`UPDATE services SET observed_state = CASE
+                  WHEN id = ANY(${running}::uuid[]) THEN 'running'
+                  WHEN id = ANY(${stopped}::uuid[]) THEN 'stopped'
+                  ELSE 'stopped' END, observed_at = now()
+                WHERE node_id = ${s.nodeId} AND deleted_at IS NULL AND current_revision_id IS NOT NULL
+                  AND observed_state IS DISTINCT FROM (CASE WHEN id = ANY(${running}::uuid[]) THEN 'running' ELSE 'stopped' END)`;
+      await this.minecraftHeartbeat(s.nodeId, h.minecraft ?? []);
+    } else if (m.consoleOutput) {
+      const lines = (m.consoleOutput.lines ?? []).slice(0, 500);
+      if (lines.length) {
+        // Only for servers placed on this node.
+        await sql`
+          WITH srv AS (SELECT id FROM minecraft_servers WHERE id = ${m.consoleOutput.serverId} AND node_id = ${s.nodeId}),
+               base AS (SELECT coalesce(max(seq), 0) AS n FROM minecraft_console_lines WHERE server_id = ${m.consoleOutput.serverId})
+          INSERT INTO minecraft_console_lines (server_id, seq, at, stream, line)
+          SELECT srv.id, base.n + l.ord, to_timestamp(l.at / 1000.0), left(l.stream, 10), left(l.text, 4000)
+          FROM srv, base, unnest(${lines.map((l) => l.atUnixMs)}::float8[], ${lines.map((l) => l.stream)}::text[], ${lines.map((l) => l.text)}::text[])
+               WITH ORDINALITY AS l(at, stream, text, ord)
+          ON CONFLICT DO NOTHING`;
+      }
+    } else if (m.operationLog) {
+      const lines = (m.operationLog.lines ?? []).slice(0, 500);
+      if (lines.length) {
+        // Bounded: at most 5000 lines per operation. Only this node's operations.
+        await sql`
+          WITH op AS (SELECT id FROM operations WHERE id = ${m.operationLog.operationId} AND node_id = ${s.nodeId}),
+               base AS (SELECT coalesce(max(seq), 0) AS n FROM operation_logs WHERE operation_id = ${m.operationLog.operationId})
+          INSERT INTO operation_logs (operation_id, seq, at, stream, line)
+          SELECT op.id, base.n + l.ord, to_timestamp(l.at / 1000.0), l.stream, left(l.text, 4000)
+          FROM op, base, unnest(${lines.map((l) => l.atUnixMs)}::float8[], ${lines.map((l) => l.stream)}::text[], ${lines.map((l) => l.text)}::text[])
+               WITH ORDINALITY AS l(at, stream, text, ord)
+          WHERE base.n + l.ord <= 5000`;
+      }
+    } else if (m.operationResult) {
+      const r = m.operationResult;
+      let result: unknown = null;
+      try {
+        result = r.resultJson ? JSON.parse(r.resultJson) : null;
+      } catch {
+        result = { raw: r.resultJson.slice(0, 2000) };
+      }
+      // Scoped to this node so an agent can't complete another node's operations.
+      await sql`UPDATE operations SET status = ${r.success ? "succeeded" : "failed"}, finished_at = now(),
+                result = ${sql.json(result as never)}, error = ${r.success ? null : r.message.slice(0, 2000)}
+                WHERE id = ${r.operationId} AND node_id = ${s.nodeId} AND status IN ('queued', 'dispatched')`;
+    } else if (m.renewRequest) {
+      try {
+        const issued = signNodeCsr(ca, m.renewRequest.csrPem, s.nodeId, config.nodeCertTtlMs);
+        await sql`INSERT INTO node_certificates (id, node_id, serial, fingerprint_sha256, not_before, not_after, issued_reason)
+                  VALUES (${newId()}, ${s.nodeId}, ${issued.serial}, ${issued.fingerprint}, ${issued.notBefore}, ${issued.notAfter}, 'rotation')`;
+        s.stream.write({ renewResponse: { certificatePem: issued.certPem, error: "" } });
+        this.deps.log.info({ nodeId: s.nodeId, serial: issued.serial }, "node certificate rotated");
+      } catch (err) {
+        s.stream.write({ renewResponse: { certificatePem: "", error: (err as Error).message } });
+      }
+    }
+  }
+
+  /** Observed Minecraft state, from what's actually running on the node. */
+  private async minecraftHeartbeat(nodeId: string, states: McState[]) {
+    const { sql } = this.deps;
+    const seen = new Set<string>();
+    for (const m of states.slice(0, 200)) {
+      seen.add(m.serverId);
+      const running = m.containerState === "running";
+      const observed = running ? (m.ready ? "running" : "starting")
+        : m.containerState === "restarting" ? "crashed"
+        : m.containerState === "exited" && m.exitCode !== 0 && m.exitCode !== 143 ? "crashed"
+        : "stopped";
+      const r = await sql`
+        UPDATE minecraft_servers SET observed_state = CASE
+            -- Don't let a heartbeat overwrite transitional states set by an operation in flight.
+            WHEN observed_state IN ('provisioning', 'stopping') AND EXISTS (
+              SELECT 1 FROM operations o WHERE o.node_id = ${nodeId} AND o.status IN ('queued', 'dispatched')
+                AND o.kind IN ('mc.provision', 'mc.stop', 'mc.restart', 'mc.restore') AND o.params->>'serverId' = minecraft_servers.id::text)
+              THEN observed_state
+            -- Exited after someone asked it to stop (including a kill) is "stopped", not a crash.
+            WHEN ${observed} = 'crashed' AND desired_state = 'stopped' AND ${m.containerState} <> 'restarting' THEN 'stopped'
+            ELSE ${observed} END,
+          observed_at = now(),
+          players_online = ${m.playersOnline >= 0 ? m.playersOnline : null},
+          players_max = ${m.playersMax >= 0 ? m.playersMax : null},
+          reported_version = coalesce(${m.version || null}, reported_version),
+          last_error = CASE WHEN ${observed} = 'crashed' AND desired_state = 'running' THEN ${`The server process exited with code ${m.exitCode}${m.restartCount ? ` (restarted ${m.restartCount}×)` : ""}. Check the console for the cause.`} ELSE last_error END,
+          started_at = CASE WHEN ${observed} = 'running' AND observed_state <> 'running' THEN now() ELSE started_at END
+        WHERE id = ${m.serverId} AND node_id = ${nodeId} AND deleted_at IS NULL
+        RETURNING id`;
+      if (r.length && running) {
+        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, players_online, cpu_percent, memory_used_bytes)
+                  VALUES (${m.serverId}, now(), ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)})
+                  ON CONFLICT DO NOTHING`;
+      }
+    }
+    // Servers on this node without a container (yet or any more) aren't running.
+    await sql`UPDATE minecraft_servers SET observed_state = 'stopped', observed_at = now(), players_online = NULL
+              WHERE node_id = ${nodeId} AND deleted_at IS NULL AND NOT (id = ANY(${[...seen]}::uuid[]))
+                AND observed_state IN ('running', 'starting', 'stopping', 'crashed')`;
+  }
+
+  /** Sends queued, unexpired operations for this node. */
+  private async flush(s: Session) {
+    if (s.closed) return;
+    const { sql } = this.deps;
+    const ops = await sql<{ id: string; kind: string; params: unknown; deadline_at: Date }[]>`
+      UPDATE operations SET status = 'dispatched', dispatched_at = now(), attempts = attempts + 1
+      WHERE id IN (SELECT id FROM operations WHERE node_id = ${s.nodeId} AND status = 'queued' AND deadline_at > now()
+                   ORDER BY created_at FOR UPDATE SKIP LOCKED)
+      RETURNING id, kind, params, deadline_at`;
+    for (const op of ops) {
+      let params: Record<string, unknown>;
+      try {
+        // Secrets are expanded in memory here and never written back to the database.
+        params = await expand(sql, this.deps.mk, (op.params ?? {}) as Record<string, unknown>);
+      } catch (err) {
+        await sql`UPDATE operations SET status = 'failed', finished_at = now(), error = ${(err as Error).message} WHERE id = ${op.id}`;
+        continue;
+      }
+      s.stream.write({
+        operation: { id: op.id, kind: op.kind, paramsJson: JSON.stringify(params), deadlineUnixMs: op.deadline_at.getTime() },
+      });
+    }
+  }
+
+  private close(s: Session, reason: string, reenroll: boolean) {
+    if (s.closed) return;
+    try {
+      s.stream.write({ disconnect: { reason, reenrollRequired: reenroll } });
+      s.stream.end();
+    } catch {
+      /* stream already gone */
+    }
+    void this.onEnd(s);
+  }
+
+  private async onEnd(s: Session) {
+    if (s.closed) return;
+    s.closed = true;
+    s.unsubscribe();
+    if (this.sessions.get(s.nodeId) === s) {
+      this.sessions.delete(s.nodeId);
+      await this.deps.sql`UPDATE nodes SET connection_state = 'disconnected', disconnected_at = now(), updated_at = now()
+                          WHERE id = ${s.nodeId}`.catch(() => {});
+      this.deps.log.info({ nodeId: s.nodeId }, "agent disconnected");
+    }
+  }
+}

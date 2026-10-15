@@ -1,0 +1,620 @@
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { audit } from "../audit.js";
+import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { place } from "../scheduler.js";
+import { Id, iso, isoReq } from "../schemas.js";
+import { newId, slugify } from "../security.js";
+import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
+import { toCapacity } from "./nodes.js";
+
+const MiB = 1024 * 1024;
+const PropKey = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "server.properties keys are lowercase, e.g. max-players");
+const LOCKED_PROPS = new Set(["server-port", "query.port", "enable-rcon", "rcon.password", "rcon.port"]);
+const Properties = z.record(PropKey, z.string().max(1000)).refine((p) => Object.keys(p).every((k) => !LOCKED_PROPS.has(k)), "server-port, query.port and RCON settings are managed by Lodestar.");
+const JvmArgs = z.string().max(1000).refine((s) => s.trim() === "" || s.trim().split(/\s+/).every((a) => /^-(X|D)[\w.:+=\-/%,]+$/.test(a) && !/^-(Xmx|Xms)/.test(a)), "Only -X… and -D… flags; memory is set from the memory limit.");
+const RelPath = z.string().max(500);
+
+const Status = z.enum(["provisioning", "starting", "running", "stopping", "stopped", "crashed", "failed", "node_offline", "unknown"]);
+
+const ServerOut = z.object({
+  id: Id, organizationId: Id, projectId: Id, projectName: z.string(), name: z.string(), slug: z.string(),
+  software: z.enum(SOFTWARE), softwareName: z.string(), version: z.string(), build: z.string().nullable(), javaVersion: z.number(),
+  status: Status, desiredState: z.enum(["running", "stopped"]), pendingAction: z.string().nullable(),
+  node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
+  port: z.number(), address: z.string().nullable(),
+  memoryBytes: z.number(), cpuMillis: z.number(), jvmPreset: z.enum(["aikar", "none"]), jvmExtraArgs: z.string(),
+  properties: z.record(z.string()), playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
+  reportedVersion: z.string().nullable(), lastError: z.string().nullable(), startedAt: z.string().nullable(),
+  restartRequired: z.boolean(), eulaAcceptedAt: z.string(),
+  resourceVersion: z.number(), createdAt: z.string(), updatedAt: z.string(),
+});
+
+type Row = {
+  id: string; organization_id: string; project_id: string; project_name: string; name: string; slug: string;
+  software: Software; mc_version: string; build: string | null; jar_url: string; jar_checksum: string; java_version: number;
+  memory_bytes: string; cpu_millis: number; port: number; jvm_preset: "aikar" | "none"; jvm_extra_args: string; properties: Record<string, string>;
+  eula_accepted_at: Date; desired_state: "running" | "stopped"; observed_state: string; last_error: string | null;
+  players_online: number | null; players_max: number | null; reported_version: string | null; started_at: Date | null;
+  config_changed_at: Date | null; applied_at: Date | null; pending_operation_id: string | null; pending_action: string | null;
+  node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null;
+  resource_version: string; created_at: Date; updated_at: Date;
+};
+
+function status(r: Row): z.infer<typeof Status> {
+  if (r.node_id && r.node_connected === false) return "node_offline";
+  const s = r.observed_state;
+  return (Status.options as readonly string[]).includes(s) ? (s as z.infer<typeof Status>) : "unknown";
+}
+
+function toOut(r: Row): z.infer<typeof ServerOut> {
+  return {
+    id: r.id, organizationId: r.organization_id, projectId: r.project_id, projectName: r.project_name, name: r.name, slug: r.slug,
+    software: r.software, softwareName: SOFTWARE_INFO[r.software].name, version: r.mc_version, build: r.build, javaVersion: r.java_version,
+    status: status(r), desiredState: r.desired_state, pendingAction: r.pending_action,
+    node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
+    port: r.port, address: r.node_ip ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
+    memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
+    properties: r.properties ?? {}, playersOnline: r.players_online, playersMax: r.players_max, reportedVersion: r.reported_version,
+    lastError: r.last_error, startedAt: iso(r.started_at),
+    restartRequired: !!(r.config_changed_at && (!r.applied_at || r.config_changed_at > r.applied_at)),
+    eulaAcceptedAt: isoReq(r.eula_accepted_at),
+    resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
+  };
+}
+
+const OrgParams = z.object({ orgId: Id });
+const SrvParams = z.object({ orgId: Id, serverId: Id });
+
+export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { sql } = app.deps;
+  const bus = () => app.agent.bus;
+
+  const select = (where: ReturnType<typeof sql>) => sql<Row[]>`
+    SELECT m.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip
+    FROM minecraft_servers m JOIN projects p ON p.id = m.project_id LEFT JOIN nodes n ON n.id = m.node_id
+    WHERE m.deleted_at IS NULL AND ${where} ORDER BY p.name, m.name`;
+
+  async function load(orgId: string, serverId: string) {
+    const [r] = await select(sql`m.id = ${serverId} AND m.organization_id = ${orgId}`);
+    if (!r) throw notFound("Server");
+    return r;
+  }
+
+  async function settings() {
+    const [row] = await sql<{ value: { javaImages: Record<string, string>; portRangeStart: number; portRangeEnd: number } }[]>`SELECT value FROM platform_settings WHERE key = 'minecraft'`;
+    return row?.value ?? { javaImages: { "21": "eclipse-temurin:21-jre" }, portRangeStart: 25565, portRangeEnd: 25665 };
+  }
+
+  async function queueOp(nodeId: string, kind: string, params: Record<string, unknown>, userId: string | null, deadlineS = 120) {
+    const id = newId();
+    await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+              VALUES (${id}, ${nodeId}, ${kind}, ${sql.json(params as never)}, ${userId}, now() + ${deadlineS + " seconds"}::interval)`;
+    await bus().publish(nodeId, { type: "dispatch" });
+    return id;
+  }
+
+  /** Runs a short operation and waits for its result. File contents are scrubbed from the table afterwards. */
+  async function runOp<T>(r: Row, kind: string, params: Record<string, unknown>, userId: string, opts: { timeoutS?: number; scrub?: boolean } = {}): Promise<T> {
+    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
+    if (!r.node_connected) throw new ApiError(409, "node_offline", `${r.node_name ?? "The node"} is offline. Try again when it reconnects.`);
+    const timeoutS = opts.timeoutS ?? 20;
+    const opId = await queueOp(r.node_id, kind, { serverId: r.id, ...params }, userId, timeoutS + 10);
+    try {
+      for (let i = 0; i < timeoutS * 10; i++) {
+        const [o] = await sql<{ status: string; result: T; error: string | null }[]>`SELECT status, result, error FROM operations WHERE id = ${opId}`;
+        if (o?.status === "succeeded") return o.result;
+        if (o?.status === "failed" || o?.status === "timed_out") throw new ApiError(409, "operation_failed", o.error ?? "The node couldn't complete that.");
+        await new Promise((res) => setTimeout(res, 100));
+      }
+      throw new ApiError(504, "operation_timeout", "The node didn't answer in time. Try again.");
+    } finally {
+      if (opts.scrub) await sql`UPDATE operations SET params = params - 'text' - 'base64', result = NULL WHERE id = ${opId}`.catch(() => {});
+    }
+  }
+
+  async function provision(r: Row, userId: string | null, start: boolean) {
+    const s = await settings();
+    const image = s.javaImages[String(r.java_version)];
+    if (!image) throw new ApiError(409, "no_java_image", `No Java ${r.java_version} image is configured. Set one under Settings → Integrations.`);
+    const opId = await queueOp(r.node_id!, "mc.provision", {
+      serverId: r.id, slug: r.slug, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
+      memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, hostPort: r.port, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
+      properties: r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start,
+    }, userId, 900);
+    await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'provision', observed_state = 'provisioning',
+              last_error = NULL, desired_state = ${start ? "running" : "stopped"}, updated_at = now() WHERE id = ${r.id}`;
+    return opId;
+  }
+
+  // ── Catalogue ───────────────────────────────────────────────────────────────
+
+  app.get("/organizations/:orgId/minecraft/software", {
+    schema: { tags: ["Minecraft"], summary: "Server software Lodestar can install", params: OrgParams,
+      response: { 200: z.object({ items: z.array(z.object({ id: z.enum(SOFTWARE), name: z.string(), description: z.string() })), javaVersions: z.array(z.number()) }) } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const s = await settings();
+    return { items: SOFTWARE.map((id) => ({ id, ...SOFTWARE_INFO[id] })), javaVersions: Object.keys(s.javaImages).map(Number).sort((a, b) => a - b) };
+  });
+
+  app.get("/organizations/:orgId/minecraft/versions", {
+    schema: { tags: ["Minecraft"], summary: "Release versions available upstream for a server software", params: OrgParams,
+      querystring: z.object({ software: z.enum(SOFTWARE) }),
+      response: { 200: z.object({ versions: z.array(z.object({ id: z.string(), java: z.number() })), latest: z.string().nullable() }), 502: ErrorBody } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    return listVersions(req.query.software);
+  });
+
+  // ── Servers ─────────────────────────────────────────────────────────────────
+
+  app.get("/organizations/:orgId/minecraft/servers", {
+    schema: { tags: ["Minecraft"], summary: "List Minecraft servers", params: OrgParams, querystring: z.object({ projectId: Id.optional() }),
+      response: { 200: z.object({ items: z.array(ServerOut) }) } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const rows = await select(req.query.projectId ? sql`m.organization_id = ${req.params.orgId} AND m.project_id = ${req.query.projectId}` : sql`m.organization_id = ${req.params.orgId}`);
+    return { items: rows.map(toOut) };
+  });
+
+  app.post("/organizations/:orgId/projects/:projectId/minecraft/servers", {
+    schema: {
+      tags: ["Minecraft"], summary: "Create a Minecraft server (places it, downloads and verifies the jar, starts it)",
+      params: z.object({ orgId: Id, projectId: Id }),
+      body: z.object({
+        name: z.string().trim().min(1).max(60),
+        software: z.enum(SOFTWARE),
+        version: z.string().trim().min(1).max(32),
+        customJar: z.object({
+          url: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
+          sha256: z.string().regex(/^[0-9a-fA-F]{64}$/, "64 hex characters"),
+        }).optional(),
+        javaVersion: z.number().int().optional(),
+        memoryBytes: z.number().int().min(512 * MiB).max(256 * 1024 * MiB),
+        cpuMillis: z.number().int().min(250).max(64_000),
+        port: z.number().int().min(1024).max(65535).optional(),
+        nodeId: Id.optional(),
+        jvmPreset: z.enum(["aikar", "none"]).default("aikar"),
+        jvmExtraArgs: JvmArgs.default(""),
+        properties: Properties.default({}),
+        acceptEula: z.literal(true, { errorMap: () => ({ message: "You must accept the Minecraft EULA to run a server." }) }),
+      }),
+      response: { 201: ServerOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
+    const b = req.body;
+    const [project] = await sql`SELECT id FROM projects WHERE id = ${req.params.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
+    if (!project) throw notFound("Project");
+    const slug = slugify(b.name).slice(0, 40).replace(/-$/, "");
+    if (!slug) throw new ApiError(400, "validation_failed", "Choose a name with letters or numbers.");
+    if (b.software === "custom" && !b.customJar) throw new ApiError(400, "validation_failed", "Provide the jar URL and its SHA-256.");
+
+    const resolved = await resolve(b.software, b.version, b.customJar);
+    const s = await settings();
+    const java = b.javaVersion ?? resolved.javaVersion;
+    if (!s.javaImages[String(java)]) throw new ApiError(400, "no_java_image", `No Java ${java} image is configured.`);
+    if (java < javaFor(b.version) && b.software !== "custom") throw new ApiError(400, "java_too_old", `Minecraft ${b.version} needs Java ${javaFor(b.version)} or newer.`);
+
+    const nodes = (await sql`
+      SELECT n.*, host(n.public_ip) AS public_ip,
+        coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
+        coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
+        coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+        (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
+      FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
+    const placement = place({
+      cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: b.port ? [{ port: b.port, protocol: "tcp" }] : [],
+      preferredRoles: ["minecraft", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined,
+    }, nodes);
+    if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
+    const nodeId = placement.chosen.nodeId;
+
+    const id = newId();
+    let port = b.port ?? 0;
+    try {
+      await sql.begin(async (tx) => {
+        if (!port) {
+          const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
+          for (let p = s.portRangeStart; p <= s.portRangeEnd; p++) if (!used.has(p)) { port = p; break; }
+          if (!port) throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
+        }
+        await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, software, mc_version, build, jar_url, jar_checksum,
+                   java_version, memory_bytes, cpu_millis, port, jvm_preset, jvm_extra_args, properties, eula_accepted_at, eula_accepted_by, created_by)
+                 VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, ${b.software}, ${b.version}, ${resolved.build},
+                   ${resolved.url}, ${resolved.checksum}, ${java}, ${b.memoryBytes}, ${b.cpuMillis}, ${port}, ${b.jvmPreset}, ${b.jvmExtraArgs.trim()},
+                   ${sql.json(b.properties)}, now(), ${auth.userId}, ${auth.userId})`;
+        await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
+                 VALUES (${newId()}, ${nodeId}, 'minecraft_server', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;
+        await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${port}, 'tcp', 'minecraft_server', ${id})`;
+        await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.create", targetType: "minecraft_server", targetId: id, outcome: "success",
+          metadata: { name: b.name, software: b.software, version: b.version, build: resolved.build, node: placement.chosen!.nodeName, port, eulaAccepted: true } });
+      });
+    } catch (err) {
+      const e = err as { code?: string; constraint_name?: string };
+      if (e.code === "23505") {
+        throw e.constraint_name?.startsWith("port_allocations")
+          ? new ApiError(409, "port_taken", `Port ${port} is already used on that node.`)
+          : new ApiError(409, "slug_taken", `A server called "${slug}" already exists in this project.`);
+      }
+      throw err;
+    }
+    const r = await load(req.params.orgId, id);
+    await provision(r, auth.userId, true);
+    return reply.code(201).send(toOut(await load(req.params.orgId, id)));
+  });
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId", {
+    schema: { tags: ["Minecraft"], summary: "Get a Minecraft server", params: SrvParams, response: { 200: ServerOut, 404: ErrorBody } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    return toOut(await load(req.params.orgId, req.params.serverId));
+  });
+
+  app.patch("/organizations/:orgId/minecraft/servers/:serverId", {
+    schema: {
+      tags: ["Minecraft"], summary: "Change settings (applied on the next restart, or via the apply action)", params: SrvParams,
+      body: z.object({
+        resourceVersion: z.number().int(),
+        name: z.string().trim().min(1).max(60).optional(),
+        memoryBytes: z.number().int().min(512 * MiB).max(256 * 1024 * MiB).optional(),
+        cpuMillis: z.number().int().min(250).max(64_000).optional(),
+        jvmPreset: z.enum(["aikar", "none"]).optional(),
+        jvmExtraArgs: JvmArgs.optional(),
+        properties: Properties.optional(),
+        version: z.string().trim().min(1).max(32).optional(),
+        javaVersion: z.number().int().optional(),
+      }),
+      response: { 200: ServerOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const b = req.body;
+    let jar: { url: string; checksum: string; build: string | null; java: number } | null = null;
+    if (b.version && b.version !== r.mc_version) {
+      if (r.software === "custom") throw new ApiError(400, "custom_version", "For a Custom JAR, create a new server or replace the jar URL (coming later).");
+      const res = await resolve(r.software, b.version);
+      jar = { url: res.url, checksum: res.checksum, build: res.build, java: res.javaVersion };
+    }
+    const java = b.javaVersion ?? jar?.java ?? r.java_version;
+    if (!(await settings()).javaImages[String(java)]) throw new ApiError(400, "no_java_image", `No Java ${java} image is configured.`);
+    if (b.cpuMillis || b.memoryBytes) {
+      const [n] = await sql`
+        SELECT n.*, host(n.public_ip) AS public_ip,
+          coalesce((SELECT sum(cpu_millis) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_cpu,
+          coalesce((SELECT sum(memory_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_mem,
+          0 AS reserved_disk, null AS ports
+        FROM nodes n WHERE n.id = ${r.node_id}`;
+      const fit = place({ cpuMillis: b.cpuMillis ?? r.cpu_millis, memoryBytes: b.memoryBytes ?? Number(r.memory_bytes), diskBytes: 0, ports: [] },
+        [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
+      if (!fit.chosen) throw new ApiError(409, "no_capacity", `The node can't fit that: ${fit.candidates[0]?.reasons.join("; ")}`);
+    }
+    const upd = await sql`
+      UPDATE minecraft_servers SET
+        name = coalesce(${b.name ?? null}, name),
+        memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis),
+        jvm_preset = coalesce(${b.jvmPreset ?? null}, jvm_preset), jvm_extra_args = coalesce(${b.jvmExtraArgs?.trim() ?? null}, jvm_extra_args),
+        properties = coalesce(${b.properties ? sql.json(b.properties) : null}, properties),
+        mc_version = coalesce(${jar ? b.version! : null}, mc_version), build = ${jar ? jar.build : sql`build`},
+        jar_url = coalesce(${jar?.url ?? null}, jar_url), jar_checksum = coalesce(${jar?.checksum ?? null}, jar_checksum), java_version = ${java},
+        config_changed_at = CASE WHEN ${!!(b.memoryBytes || b.cpuMillis || b.jvmPreset || b.jvmExtraArgs !== undefined || b.properties || jar || b.javaVersion)} THEN now() ELSE config_changed_at END,
+        resource_version = resource_version + 1, updated_at = now()
+      WHERE id = ${r.id} AND resource_version = ${b.resourceVersion} RETURNING id`;
+    if (!upd.length) throw new ApiError(409, "conflict", "This server was changed by someone else. Reload and try again.");
+    if (b.cpuMillis || b.memoryBytes) {
+      await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes)
+                WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
+    }
+    const changes: Record<string, unknown> = { ...b };
+    delete changes.resourceVersion;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.update", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, ...changes } });
+    return toOut(await load(req.params.orgId, r.id));
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/actions/:action", {
+    schema: {
+      tags: ["Minecraft"], summary: "start | stop (graceful: saves the world) | restart | kill (no save) | apply (recreate with current settings and start)",
+      params: SrvParams.extend({ action: z.enum(["start", "stop", "restart", "kill", "apply"]) }),
+      response: { 202: ServerOut, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subj = await orgSubject(sql, auth, req.params.orgId);
+    demand(subj, req.params.action === "apply" ? "service.deploy" : "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
+    const a = req.params.action;
+    if (a === "apply" || (a !== "stop" && a !== "kill" && (!r.applied_at || (r.config_changed_at && r.config_changed_at > r.applied_at)))) {
+      // Settings changed (or never applied): starting means recreating from the current settings.
+      await provision(r, auth.userId, a !== "apply" || r.desired_state === "running");
+    } else {
+      const opId = await queueOp(r.node_id, `mc.${a}`, { serverId: r.id }, auth.userId, a === "kill" ? 60 : 300);
+      const transitional = a === "stop" ? "stopping" : a === "kill" ? "stopping" : "starting";
+      await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = ${a}, observed_state = ${transitional},
+                desired_state = ${a === "stop" || a === "kill" ? "stopped" : "running"}, last_error = NULL, updated_at = now() WHERE id = ${r.id}`;
+    }
+    await audit(sql, req, { organizationId: req.params.orgId, action: `minecraft.${a}`, targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name } });
+    return reply.code(202).send(toOut(await load(req.params.orgId, r.id)));
+  });
+
+  app.delete("/organizations/:orgId/minecraft/servers/:serverId", {
+    schema: {
+      tags: ["Minecraft"], summary: "Delete a server: stops it, removes the container, and deletes its files and backups from the node",
+      params: SrvParams, body: z.object({ confirmSlug: z.string() }), response: { 204: z.null(), 400: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
+    const r = await load(req.params.orgId, req.params.serverId);
+    if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
+    await sql.begin(async (tx) => {
+      await tx`UPDATE minecraft_servers SET deleted_at = now(), desired_state = 'stopped', updated_at = now() WHERE id = ${r.id}`;
+      await tx`DELETE FROM resource_reservations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
+      await tx`DELETE FROM port_allocations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name } });
+    });
+    if (r.node_id) await queueOp(r.node_id, "mc.remove", { serverId: r.id, deleteData: true }, auth.userId, 86_400);
+    return noContent(reply);
+  });
+
+  // ── Console ─────────────────────────────────────────────────────────────────
+
+  const Line = z.object({ seq: z.number(), at: z.string(), stream: z.string(), text: z.string() });
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/console", {
+    schema: {
+      tags: ["Minecraft"], summary: "Console output after a sequence number (poll for live output)", params: SrvParams,
+      querystring: z.object({ after: z.coerce.number().int().min(0).optional(), limit: z.coerce.number().int().min(1).max(1000).default(500) }),
+      response: { 200: z.object({ lines: z.array(Line), nextSeq: z.number() }) },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const rows = req.query.after === undefined
+      // First load: the most recent lines.
+      ? (await sql<{ seq: string; at: Date; stream: string; line: string }[]>`
+          SELECT * FROM (SELECT seq, at, stream, line FROM minecraft_console_lines WHERE server_id = ${r.id} ORDER BY seq DESC LIMIT ${req.query.limit}) x ORDER BY seq`)
+      : await sql<{ seq: string; at: Date; stream: string; line: string }[]>`
+          SELECT seq, at, stream, line FROM minecraft_console_lines WHERE server_id = ${r.id} AND seq > ${req.query.after} ORDER BY seq LIMIT ${req.query.limit}`;
+    const lines = rows.map((x) => ({ seq: Number(x.seq), at: isoReq(x.at), stream: x.stream, text: x.line }));
+    return { lines, nextSeq: lines.length ? lines[lines.length - 1]!.seq : (req.query.after ?? 0) };
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/console", {
+    schema: {
+      tags: ["Minecraft"], summary: "Send a console command (audited)", params: SrvParams,
+      body: z.object({ command: z.string().trim().min(1).max(1000).refine((c) => !/[\x00-\x1f\x7f]/.test(c), "One line, no control characters") }),
+      response: { 202: z.object({ sent: z.boolean() }), 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const cmd = req.body.command.replace(/^\//, "");
+    try {
+      await runOp(r, "mc.command", { command: cmd }, auth.userId, { timeoutS: 10 });
+      await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.console.command", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, command: cmd } });
+    } catch (e) {
+      await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.console.command", targetType: "minecraft_server", targetId: r.id, outcome: "failure", metadata: { name: r.name, command: cmd, error: (e as Error).message } });
+      throw e;
+    }
+    return reply.code(202).send({ sent: true });
+  });
+
+  // ── Files ───────────────────────────────────────────────────────────────────
+
+  const Entry = z.object({ name: z.string(), type: z.enum(["file", "dir"]), size: z.number(), modifiedAt: z.string() });
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/files", {
+    schema: { tags: ["Minecraft files"], summary: "List a folder", params: SrvParams, querystring: z.object({ path: RelPath.default("") }),
+      response: { 200: z.object({ path: z.string(), entries: z.array(Entry) }), 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const res = await runOp<{ path: string; entries: { name: string; type: "file" | "dir"; size: number; modifiedUnixMs: number }[] }>(r, "mc.files.list", { path: req.query.path }, auth.userId);
+    return { path: res.path, entries: res.entries.map((e) => ({ name: e.name, type: e.type, size: e.size, modifiedAt: new Date(e.modifiedUnixMs).toISOString() })) };
+  });
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/files/content", {
+    schema: { tags: ["Minecraft files"], summary: "Read a text file (up to 2 MiB)", params: SrvParams, querystring: z.object({ path: RelPath }),
+      response: { 200: z.object({ path: z.string(), size: z.number(), binary: z.boolean(), text: z.string().nullable(), modifiedUnixMs: z.number() }), 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const res = await runOp<{ size: number; binary: boolean; text: string | null; modifiedUnixMs: number }>(r, "mc.files.read", { path: req.query.path }, auth.userId, { scrub: true });
+    return { path: req.query.path, ...res };
+  });
+
+  app.put("/organizations/:orgId/minecraft/servers/:serverId/files/content", {
+    bodyLimit: 4 * MiB,
+    schema: { tags: ["Minecraft files"], summary: "Save a text file (refuses if it changed since you opened it)", params: SrvParams,
+      body: z.object({ path: RelPath.min(1), text: z.string().max(2 * MiB), expectedModifiedUnixMs: z.number().optional() }),
+      response: { 200: z.object({ size: z.number(), modifiedUnixMs: z.number() }), 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const res = await runOp<{ size: number; modifiedUnixMs: number }>(r, "mc.files.write", { path: req.body.path, text: req.body.text, expectedModifiedUnixMs: req.body.expectedModifiedUnixMs }, auth.userId, { scrub: true });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.write", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.body.path, size: res.size } });
+    return res;
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/files/upload", {
+    bodyLimit: 70 * MiB,
+    schema: { tags: ["Minecraft files"], summary: "Upload a file (base64, up to 48 MiB), e.g. a plugin jar", params: SrvParams,
+      body: z.object({ path: RelPath.min(1), base64: z.string().max(66 * MiB) }),
+      response: { 200: z.object({ size: z.number(), modifiedUnixMs: z.number() }), 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const res = await runOp<{ size: number; modifiedUnixMs: number }>(r, "mc.files.write", { path: req.body.path, base64: req.body.base64 }, auth.userId, { scrub: true, timeoutS: 60 });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.upload", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.body.path, size: res.size } });
+    return res;
+  });
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/files/download", {
+    schema: { tags: ["Minecraft files"], summary: "Download a file (up to 48 MiB)", params: SrvParams, querystring: z.object({ path: RelPath.min(1) }) },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const res = await runOp<{ base64: string }>(r, "mc.files.read", { path: req.query.path, base64: true }, auth.userId, { scrub: true, timeoutS: 60 });
+    const name = req.query.path.split("/").pop()!.replace(/[^\w.\-]/g, "_");
+    return reply.header("content-type", "application/octet-stream").header("content-disposition", `attachment; filename="${name}"`)
+      .header("x-content-type-options", "nosniff").send(Buffer.from(res.base64, "base64"));
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/files/mkdir", {
+    schema: { tags: ["Minecraft files"], summary: "Create a folder", params: SrvParams, body: z.object({ path: RelPath.min(1) }), response: { 204: z.null(), 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await runOp(await load(req.params.orgId, req.params.serverId), "mc.files.mkdir", { path: req.body.path }, auth.userId);
+    return noContent(reply);
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/files/rename", {
+    schema: { tags: ["Minecraft files"], summary: "Rename or move a file or folder", params: SrvParams, body: z.object({ from: RelPath.min(1), to: RelPath.min(1) }), response: { 204: z.null(), 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    await runOp(r, "mc.files.rename", { from: req.body.from, to: req.body.to }, auth.userId);
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.rename", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, from: req.body.from, to: req.body.to } });
+    return noContent(reply);
+  });
+
+  app.delete("/organizations/:orgId/minecraft/servers/:serverId/files", {
+    schema: { tags: ["Minecraft files"], summary: "Delete a file or folder (recursive)", params: SrvParams, querystring: z.object({ path: RelPath.min(1) }), response: { 204: z.null(), 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    await runOp(r, "mc.files.delete", { path: req.query.path }, auth.userId);
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.query.path } });
+    return noContent(reply);
+  });
+
+  // ── Backups ─────────────────────────────────────────────────────────────────
+
+  const Backup = z.object({
+    id: Id, kind: z.string(), status: z.string(), note: z.string().nullable(), sizeBytes: z.number().nullable(), sha256: z.string().nullable(),
+    error: z.string().nullable(), requestedBy: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
+    restoring: z.boolean(),
+  });
+  type BRow = { id: string; kind: string; status: string; note: string | null; size_bytes: string | null; sha256: string | null; error: string | null; requester: string | null; created_at: Date; finished_at: Date | null; restoring: boolean };
+  const toBackup = (b: BRow) => ({ id: b.id, kind: b.kind, status: b.status, note: b.note, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, error: b.error, requestedBy: b.requester, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at), restoring: b.restoring });
+  const selectBackups = (serverId: string) => sql<BRow[]>`
+    SELECT b.*, u.display_name AS requester,
+      EXISTS (SELECT 1 FROM minecraft_restores x WHERE x.backup_id = b.id AND x.status = 'pending') AS restoring
+    FROM minecraft_backups b LEFT JOIN users u ON u.id = b.requested_by
+    WHERE b.server_id = ${serverId} AND b.status <> 'deleted' ORDER BY b.created_at DESC LIMIT 100`;
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/backups", {
+    schema: { tags: ["Minecraft backups"], summary: "List backups (stored on the server's node)", params: SrvParams,
+      response: { 200: z.object({ items: z.array(Backup), lastRestore: z.object({ status: z.string(), error: z.string().nullable(), finishedAt: z.string().nullable(), createdAt: z.string() }).nullable() }) } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const [last] = await sql<{ status: string; error: string | null; finished_at: Date | null; created_at: Date }[]>`
+      SELECT status, error, finished_at, created_at FROM minecraft_restores WHERE server_id = ${r.id} ORDER BY created_at DESC LIMIT 1`;
+    return { items: (await selectBackups(r.id)).map(toBackup), lastRestore: last ? { status: last.status, error: last.error, finishedAt: iso(last.finished_at), createdAt: isoReq(last.created_at) } : null };
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/backups", {
+    schema: { tags: ["Minecraft backups"], summary: "Take a backup now (a live server's autosave is paused and the world flushed first)", params: SrvParams,
+      body: z.object({ note: z.string().trim().max(200).optional() }), response: { 202: Backup, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
+    const [busy] = await sql`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running')`;
+    if (busy) throw new ApiError(409, "backup_in_progress", "A backup is already running for this server.");
+    const id = newId();
+    const opId = await queueOp(r.node_id, "mc.backup", { serverId: r.id, backupId: id }, auth.userId, 3600);
+    await sql`INSERT INTO minecraft_backups (id, server_id, note, operation_id, requested_by, status) VALUES (${id}, ${r.id}, ${req.body.note ?? null}, ${opId}, ${auth.userId}, 'running')`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.create", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: id } });
+    const [b] = (await selectBackups(r.id)).filter((x) => x.id === id);
+    return reply.code(202).send(toBackup(b!));
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/backups/:backupId/restore", {
+    schema: { tags: ["Minecraft backups"], summary: "Restore a backup: stops the server, replaces its files, starts it again if it was running", params: SrvParams.extend({ backupId: Id }),
+      body: z.object({ confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const [b] = await sql<{ id: string; sha256: string | null; status: string }[]>`SELECT id, sha256, status FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
+    if (!b || b.status === "deleted") throw notFound("Backup");
+    if (b.status !== "succeeded" || !b.sha256) throw new ApiError(409, "backup_not_ready", "Only completed backups can be restored.");
+    const [busy] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending'`;
+    if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
+    const id = newId();
+    const opId = await queueOp(r.node_id!, "mc.restore", { serverId: r.id, backupId: b.id, sha256: b.sha256 }, auth.userId, 3600);
+    await sql`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${r.id}, ${b.id}, ${opId}, ${auth.userId})`;
+    if (r.observed_state === "running" || r.observed_state === "starting") await sql`UPDATE minecraft_servers SET observed_state = 'stopping' WHERE id = ${r.id}`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: b.id } });
+    return reply.code(202).send({ restoreId: id });
+  });
+
+  app.delete("/organizations/:orgId/minecraft/servers/:serverId/backups/:backupId", {
+    schema: { tags: ["Minecraft backups"], summary: "Delete a backup from the node", params: SrvParams.extend({ backupId: Id }), response: { 204: z.null(), 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const [b] = await sql<{ status: string }[]>`SELECT status FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
+    if (!b || b.status === "deleted") throw notFound("Backup");
+    if (b.status === "running" || b.status === "pending") throw new ApiError(409, "backup_in_progress", "Wait for this backup to finish.");
+    await runOp(r, "mc.backup.delete", { backupId: req.params.backupId }, auth.userId);
+    await sql`UPDATE minecraft_backups SET status = 'deleted' WHERE id = ${req.params.backupId}`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: req.params.backupId } });
+    return noContent(reply);
+  });
+
+  // ── Metrics ─────────────────────────────────────────────────────────────────
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/metrics", {
+    schema: { tags: ["Minecraft"], summary: "Players, CPU and memory samples (one per heartbeat, kept 24 h)", params: SrvParams,
+      querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable() })) }) } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const r = await load(req.params.orgId, req.params.serverId);
+    const rows = await sql<{ sampled_at: Date; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null }[]>`
+      SELECT sampled_at, players_online, cpu_percent, memory_used_bytes FROM minecraft_metrics
+      WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
+    return { points: rows.map((x) => ({ at: isoReq(x.sampled_at), players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes) })) };
+  });
+
+  // ── Platform settings ───────────────────────────────────────────────────────
+
+  const McSettings = z.object({
+    javaImages: z.record(z.enum(["8", "11", "17", "21", "25"]), z.string().regex(/^[\w.\-/:@]+$/, "An image reference such as eclipse-temurin:21-jre")),
+    portRangeStart: z.number().int().min(1024).max(65535), portRangeEnd: z.number().int().min(1024).max(65535),
+  }).refine((s) => s.portRangeEnd >= s.portRangeStart, "The range end must be after the start.");
+
+  app.get("/settings/minecraft", { schema: { tags: ["Settings"], summary: "Minecraft runtime settings (platform)", response: { 200: McSettings } } }, async (req) => {
+    const auth = requireAuth(req);
+    if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can view this.");
+    return (await settings()) as never;
+  });
+
+  app.put("/settings/minecraft", { schema: { tags: ["Settings"], summary: "Set Java images and the game port range", body: McSettings, response: { 200: McSettings } } }, async (req) => {
+    const auth = requireAuth(req);
+    if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can change this.");
+    await sql`INSERT INTO platform_settings (key, value) VALUES ('minecraft', ${sql.json(req.body as never)})
+              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+    await audit(sql, req, { action: "settings.minecraft.update", targetType: "platform", outcome: "success", metadata: req.body });
+    return req.body;
+  });
+};

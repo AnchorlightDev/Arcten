@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: lodestar, POSTGRES_PASSWORD: lodestar_dev, POSTGRES_DB: lodestar_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U lodestar" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.0.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - name: OpenAPI contract is up to date
+        run: |
+          pnpm openapi
+          git diff --exit-code packages/contracts packages/api-client/src/schema.d.ts
+      - run: pnpm typecheck
+      - name: API unit + integration tests (includes real gRPC/mTLS agent sessions)
+        run: pnpm --filter @lodestar/api test
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - name: Build the Minecraft test server jar
+        run: tests/e2e/fixtures/mc-test-server/build.sh
+      - name: Agent unit tests + real-Docker tests (web deploys, edge, Minecraft lifecycle/console/backups)
+        run: docker pull node:22-alpine && docker pull traefik:v3.3 && docker pull eclipse-temurin:21-jre && LODESTAR_DOCKER_TESTS=1 pnpm --filter @lodestar/agent test
+      - name: Installer syntax
+        run: bash -n deploy/linux/install-agent.sh
+      - run: pnpm build
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: check
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: lodestar, POSTGRES_PASSWORD: lodestar_dev, POSTGRES_DB: lodestar }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U lodestar" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      LODESTAR_DATABASE_URL: postgres://lodestar:lodestar_dev@localhost:5432/lodestar
+      LODESTAR_API_ORIGIN: http://localhost:8080
+      E2E_API_LOG: /tmp/api.log
+      LODESTAR_ALLOW_LOCAL_GIT: "1"   # the M2 spec deploys a fixture repo from disk
+      E2E_BASE_IMAGE: node:22-alpine
+      E2E_EDGE_IMAGE: traefik:v3.3
+      E2E_EDGE_PORT: "8088"
+      E2E_JAVA_IMAGE: eclipse-temurin:21-jre
+      LODESTAR_ALLOW_HTTP_DOWNLOADS: "1"  # the M3 spec serves its test jar over local http
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.0.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lodestar/e2e exec playwright install --with-deps chromium
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - name: Build managed test workload image
+        working-directory: tests/e2e/fixtures/probe
+        run: CGO_ENABLED=0 go build -ldflags="-s -w" -o probe . && docker build -t lodestar/probe:test .
+      - name: Pull images used by the M2 deploy spec
+        run: docker pull node:22-alpine && docker pull traefik:v3.3 && docker pull eclipse-temurin:21-jre
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - run: tests/e2e/fixtures/mc-test-server/build.sh
+      - run: pnpm --filter @lodestar/api build && pnpm --filter @lodestar/worker build && pnpm --filter @lodestar/agent build && pnpm --filter @lodestar/web build
+      - name: Start API and panel (production builds)
+        run: |
+          (cd apps/api && node dist/main.js > /tmp/api.log 2>&1 &)
+          (cd apps/worker && node dist/main.js > /tmp/worker.log 2>&1 &)
+          cp -r apps/web/.next/static apps/web/.next/standalone/apps/web/.next/static
+          cp -r apps/web/public apps/web/.next/standalone/apps/web/public
+          (cd apps/web/.next/standalone && PORT=3000 node apps/web/server.js > /tmp/web.log 2>&1 &)
+          npx --yes wait-on -t 60000 http://localhost:3000/login http://localhost:8080/api/v1/health
+      - run: pnpm test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            tests/e2e/playwright-report
+            tests/e2e/test-results
+            /tmp/api.log
+            /tmp/web.log
+            /tmp/worker.log
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build images
+        run: |
+          for t in api worker web; do
+            docker build -f deploy/docker/Dockerfile --target $t -t lodestar/$t:ci .
+          done

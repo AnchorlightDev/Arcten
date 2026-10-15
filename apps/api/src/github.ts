@@ -1,0 +1,119 @@
+/**
+ * GitHub App integration. Lodestar authenticates as a GitHub App (not personal
+ * tokens): an RS256 JWT identifies the App, which exchanges it for short-lived,
+ * repository-scoped installation tokens. Tokens are minted at the moment a
+ * build is dispatched and never stored.
+ */
+import { createHmac, createSign, timingSafeEqual } from "node:crypto";
+import type { Sql } from "./db.js";
+import { getSecret, putSecret, type MasterKey } from "./secrets.js";
+
+export interface GitHubAppConfig {
+  appId: string;
+  slug: string;
+  privateKeyPem: string;
+  webhookSecret: string;
+}
+
+export const GITHUB_API = process.env.LODESTAR_GITHUB_API ?? "https://api.github.com";
+
+export async function getAppConfig(sql: Sql, mk: MasterKey): Promise<GitHubAppConfig | null> {
+  const raw = await getSecret(sql, mk, "github.app");
+  return raw ? (JSON.parse(raw.toString()) as GitHubAppConfig) : null;
+}
+
+export async function saveAppConfig(sql: Sql, mk: MasterKey, cfg: GitHubAppConfig) {
+  await putSecret(sql, mk, "github.app", Buffer.from(JSON.stringify(cfg)));
+}
+
+const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+
+/** App JWT (RS256), valid 9 minutes, backdated 60 s for clock skew. */
+export function appJwt(cfg: Pick<GitHubAppConfig, "appId" | "privateKeyPem">, now = Math.floor(Date.now() / 1000)): string {
+  const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = b64url(JSON.stringify({ iat: now - 60, exp: now + 540, iss: cfg.appId }));
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${header}.${payload}`);
+  return `${header}.${payload}.${b64url(signer.sign(cfg.privateKeyPem))}`;
+}
+
+/** Verifies X-Hub-Signature-256 over the raw request body, in constant time. */
+export function verifyWebhookSignature(secret: string, rawBody: string | Buffer, header: string | undefined): boolean {
+  if (!header?.startsWith("sha256=")) return false;
+  const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`);
+  const got = Buffer.from(header);
+  return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+async function gh<T>(path: string, init: RequestInit & { token: string }): Promise<T> {
+  const res = await fetch(`${GITHUB_API}${path}`, {
+    ...init,
+    headers: {
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "lodestar-by-anchorlight",
+      authorization: `Bearer ${init.token}`,
+      ...(init.body ? { "content-type": "application/json" } : {}),
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(`GitHub API ${res.status}: ${body.message ?? res.statusText}`);
+  }
+  return (await res.json()) as T;
+}
+
+const tokenCache = new Map<string, { token: string; expires: number }>();
+
+/** Short-lived token restricted to one repository with read-only contents access. */
+export async function installationToken(cfg: GitHubAppConfig, installationId: number, repoFullName?: string): Promise<string> {
+  const key = `${installationId}:${repoFullName ?? "*"}`;
+  const hit = tokenCache.get(key);
+  if (hit && hit.expires > Date.now() + 5 * 60_000) return hit.token;
+  const body: Record<string, unknown> = { permissions: { contents: "read", metadata: "read" } };
+  if (repoFullName) body.repositories = [repoFullName.split("/")[1]];
+  const r = await gh<{ token: string; expires_at: string }>(`/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    token: appJwt(cfg),
+    body: JSON.stringify(body),
+  });
+  tokenCache.set(key, { token: r.token, expires: Date.parse(r.expires_at) });
+  return r.token;
+}
+
+export async function getInstallation(cfg: GitHubAppConfig, installationId: number) {
+  return gh<{ id: number; account: { login: string; type: string }; repository_selection: string; suspended_at: string | null }>(
+    `/app/installations/${installationId}`,
+    { token: appJwt(cfg) },
+  );
+}
+
+export async function listInstallationRepos(cfg: GitHubAppConfig, installationId: number) {
+  const token = await installationToken(cfg, installationId);
+  const out: { fullName: string; private: boolean; defaultBranch: string; cloneUrl: string; updatedAt: string }[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await gh<{ repositories: { full_name: string; private: boolean; default_branch: string; clone_url: string; updated_at: string }[]; total_count: number }>(
+      `/installation/repositories?per_page=100&page=${page}`,
+      { token },
+    );
+    out.push(...r.repositories.map((x) => ({ fullName: x.full_name, private: x.private, defaultBranch: x.default_branch, cloneUrl: x.clone_url, updatedAt: x.updated_at })));
+    if (out.length >= r.total_count || r.repositories.length < 100) break;
+  }
+  return out;
+}
+
+/** Signed, expiring `state` for the install round-trip (binds it to org + user). */
+export function signState(secret: Buffer, data: { orgId: string; userId: string }, ttlMs = 15 * 60_000): string {
+  const payload = b64url(JSON.stringify({ ...data, exp: Date.now() + ttlMs }));
+  return `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
+}
+
+export function verifyState(secret: Buffer, state: string): { orgId: string; userId: string } | null {
+  const [payload, sig] = state.split(".");
+  if (!payload || !sig) return null;
+  const expected = createHmac("sha256", secret).update(payload).digest("base64url");
+  if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as { orgId: string; userId: string; exp: number };
+  return data.exp > Date.now() ? { orgId: data.orgId, userId: data.userId } : null;
+}

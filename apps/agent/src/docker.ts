@@ -1,0 +1,414 @@
+/**
+ * Minimal Docker Engine API client over the local Unix socket. Kept
+ * dependency-free so the agent bundles to a single file. Docker is the
+ * initial runtime; the agent talks to it only through the Runtime interface.
+ */
+import http from "node:http";
+
+export interface ContainerSummary {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  managed: boolean;
+  createdUnix: number;
+  serviceId?: string;
+  revision?: string;
+}
+
+export interface ContainerInspect {
+  id: string;
+  name: string;
+  state: { status: string; running: boolean; exitCode: number; startedAt: string; health?: string; restartCount: number };
+  ip: string | null;
+  labels: Record<string, string>;
+  image: string;
+  /** "25565/tcp" → host port, from the container's port bindings. */
+  hostPorts: Record<string, number>;
+}
+
+export interface CreateSpec {
+  name: string;
+  image: string;
+  cmd?: string[];
+  env: Record<string, string>;
+  labels: Record<string, string>;
+  network: string;
+  cpuMillis: number;
+  memoryBytes: number;
+  ports?: { container: number; host: number; protocol: "tcp" | "udp" }[];
+  mounts?: { source: string; target: string; readOnly: boolean }[];
+  capAdd?: string[];
+  readOnlyRootfs?: boolean;
+  /** Keep stdin open so commands can be written to the process (Minecraft console). */
+  openStdin?: boolean;
+  /** "uid:gid" to run as; defaults to the image's user. */
+  user?: string;
+  workingDir?: string;
+  restartPolicy?: "unless-stopped" | "no";
+  stopTimeoutSeconds?: number;
+}
+
+export interface FollowHandle { stop(): void; done: Promise<void> }
+
+export interface Runtime {
+  version(): Promise<string>;
+  list(): Promise<ContainerSummary[]>;
+  start(id: string): Promise<void>;
+  stop(id: string, timeoutSeconds: number): Promise<void>;
+  restart(id: string, timeoutSeconds: number): Promise<void>;
+  isManaged(id: string): Promise<boolean>;
+  info(): Promise<Record<string, unknown>>;
+  listByLabel(label: string): Promise<ContainerSummary[]>;
+  inspect(id: string): Promise<ContainerInspect | null>;
+  create(spec: CreateSpec): Promise<string>;
+  remove(id: string): Promise<void>;
+  logs(id: string, tail: number): Promise<{ at: string; stream: "stdout" | "stderr"; text: string }[]>;
+  ensureNetwork(name: string): Promise<void>;
+  imageExists(ref: string): Promise<boolean>;
+  removeImage(ref: string): Promise<void>;
+  /** Writes to the container's stdin (requires openStdin). */
+  writeStdin(id: string, data: string): Promise<void>;
+  /** Streams new log lines until the container stops or stop() is called. sinceUnix: seconds (fractional). */
+  follow(id: string, sinceUnix: number, onLine: (l: { at: string; stream: "stdout" | "stderr"; text: string }) => void): FollowHandle;
+  /** One-shot resource usage. */
+  stats(id: string): Promise<{ cpuPercent: number; memoryUsedBytes: number } | null>;
+  setRestartPolicy(id: string, policy: "unless-stopped" | "no"): Promise<void>;
+  /** Waits for the container to stop; resolves false on timeout. */
+  waitStopped(id: string, timeoutMs: number): Promise<boolean>;
+}
+
+export const MANAGED_LABEL = "lodestar.managed";
+
+export class DockerError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock"): Runtime {
+  function call<T>(method: string, path: string, timeoutMs = 30_000): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ socketPath, path: `/v1.41${path}`, method, timeout: timeoutMs }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const body = Buffer.concat(chunks).toString();
+          const status = res.statusCode ?? 0;
+          // 304 = already started/stopped: idempotent success.
+          if (status === 304 || (status >= 200 && status < 300)) {
+            resolve((body ? JSON.parse(body) : undefined) as T);
+          } else {
+            let msg = body;
+            try {
+              msg = JSON.parse(body).message ?? body;
+            } catch {
+              /* plain text */
+            }
+            reject(new DockerError(status, msg || `Docker returned HTTP ${status}`));
+          }
+        });
+      });
+      req.on("timeout", () => req.destroy(new Error(`Docker API timed out after ${timeoutMs} ms`)));
+      req.on("error", (e) => reject(e));
+      req.end();
+    });
+  }
+
+  type Raw = { Id: string; Names: string[]; Image: string; State: string; Status: string; Labels: Record<string, string> | null; Created: number };
+  const toSummary = (c: Raw): ContainerSummary => ({
+    id: c.Id,
+    name: (c.Names[0] ?? c.Id.slice(0, 12)).replace(/^\//, ""),
+    image: c.Image,
+    state: c.State,
+    status: c.Status,
+    managed: c.Labels?.[MANAGED_LABEL] === "true",
+    createdUnix: c.Created,
+    serviceId: c.Labels?.["lodestar.service"],
+    revision: c.Labels?.["lodestar.revision"],
+  });
+
+  /** Raw buffer request (for multiplexed log streams). */
+  function raw(path: string, timeoutMs = 15_000): Promise<{ status: number; body: Buffer }> {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ socketPath, path: `/v1.41${path}`, method: "GET", timeout: timeoutMs }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
+      });
+      req.on("timeout", () => req.destroy(new Error("Docker API timed out")));
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
+  function send<T>(method: string, path: string, body: unknown, timeoutMs = 30_000): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const payload = Buffer.from(JSON.stringify(body));
+      const req = http.request(
+        { socketPath, path: `/v1.41${path}`, method, timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": payload.length } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () => {
+            const text = Buffer.concat(chunks).toString();
+            const status = res.statusCode ?? 0;
+            if (status >= 200 && status < 300) resolve((text ? JSON.parse(text) : undefined) as T);
+            else {
+              let msg = text;
+              try { msg = JSON.parse(text).message ?? text; } catch { /* plain */ }
+              reject(new DockerError(status, msg || `Docker returned HTTP ${status}`));
+            }
+          });
+        },
+      );
+      req.on("timeout", () => req.destroy(new Error(`Docker API timed out after ${timeoutMs} ms`)));
+      req.on("error", reject);
+      req.end(payload);
+    });
+  }
+
+  return {
+    async version() {
+      const v = await call<{ Version: string }>("GET", "/version", 5000);
+      return v.Version;
+    },
+    async info() {
+      return call("GET", "/info", 5000);
+    },
+    async list() {
+      return (await call<Raw[]>("GET", "/containers/json?all=true", 10_000)).map(toSummary);
+    },
+    async listByLabel(label) {
+      const f = encodeURIComponent(JSON.stringify({ label: [label] }));
+      return (await call<Raw[]>("GET", `/containers/json?all=true&filters=${f}`, 10_000)).map(toSummary);
+    },
+    async inspect(id) {
+      try {
+        const c = await call<{
+          Id: string; Name: string; Image: string; RestartCount: number;
+          State: { Status: string; Running: boolean; ExitCode: number; StartedAt: string; Health?: { Status: string } };
+          Config: { Labels: Record<string, string> | null };
+          HostConfig?: { PortBindings?: Record<string, { HostPort: string }[] | null> | null };
+          NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
+        }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
+        const nets = Object.values(c.NetworkSettings.Networks ?? {});
+        return {
+          id: c.Id,
+          name: c.Name.replace(/^\//, ""),
+          image: c.Image,
+          state: { status: c.State.Status, running: c.State.Running, exitCode: c.State.ExitCode, startedAt: c.State.StartedAt, health: c.State.Health?.Status, restartCount: c.RestartCount ?? 0 },
+          ip: nets.find((n) => n.IPAddress)?.IPAddress ?? null,
+          labels: c.Config.Labels ?? {},
+          hostPorts: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, Number(v?.[0]?.HostPort ?? 0)])),
+        };
+      } catch (e) {
+        if (e instanceof DockerError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    async create(spec) {
+      const exposed: Record<string, object> = {};
+      const bindings: Record<string, { HostPort: string }[]> = {};
+      for (const p of spec.ports ?? []) {
+        exposed[`${p.container}/${p.protocol}`] = {};
+        bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host) }];
+      }
+      const res = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(spec.name)}`, {
+        Image: spec.image,
+        ...(spec.cmd ? { Cmd: spec.cmd } : {}),
+        Env: Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
+        ...(spec.openStdin ? { OpenStdin: true, StdinOnce: false, AttachStdin: false, Tty: false } : {}),
+        ...(spec.user ? { User: spec.user } : {}),
+        ...(spec.workingDir ? { WorkingDir: spec.workingDir } : {}),
+        ...(spec.stopTimeoutSeconds ? { StopTimeout: spec.stopTimeoutSeconds } : {}),
+        Labels: { ...spec.labels, [MANAGED_LABEL]: "true" },
+        ExposedPorts: exposed,
+        HostConfig: {
+          NetworkMode: spec.network,
+          PortBindings: bindings,
+          Memory: spec.memoryBytes,
+          MemorySwap: spec.memoryBytes, // no swap beyond the limit
+          NanoCpus: spec.cpuMillis * 1_000_000,
+          PidsLimit: 1024,
+          CapDrop: ["ALL"],
+          CapAdd: spec.capAdd ?? [],
+          SecurityOpt: ["no-new-privileges:true"],
+          ReadonlyRootfs: spec.readOnlyRootfs ?? false,
+          // Keeps running across agent/control-plane outages and node reboots.
+          RestartPolicy: { Name: spec.restartPolicy ?? "unless-stopped" },
+          LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+          Binds: (spec.mounts ?? []).map((m) => `${m.source}:${m.target}:${m.readOnly ? "ro" : "rw"}`),
+        },
+      });
+      return res.Id;
+    },
+    async remove(id) {
+      try {
+        await call("DELETE", `/containers/${encodeURIComponent(id)}?force=true&v=false`, 30_000);
+      } catch (e) {
+        if (!(e instanceof DockerError && e.status === 404)) throw e;
+      }
+    },
+    async logs(id, tail) {
+      const r = await raw(`/containers/${encodeURIComponent(id)}/logs?stdout=1&stderr=1&timestamps=1&tail=${Math.max(1, Math.min(5000, tail))}`);
+      if (r.status === 404) return [];
+      if (r.status >= 300) throw new DockerError(r.status, r.body.toString().slice(0, 300));
+      return demux(r.body);
+    },
+    async ensureNetwork(name) {
+      try {
+        await call("GET", `/networks/${encodeURIComponent(name)}`, 5000);
+      } catch (e) {
+        if (!(e instanceof DockerError && e.status === 404)) throw e;
+        await send("POST", "/networks/create", { Name: name, Driver: "bridge", CheckDuplicate: true, Labels: { [MANAGED_LABEL]: "true" } });
+      }
+    },
+    async imageExists(ref) {
+      try {
+        await call("GET", `/images/${encodeURIComponent(ref)}/json`, 5000);
+        return true;
+      } catch (e) {
+        if (e instanceof DockerError && e.status === 404) return false;
+        throw e;
+      }
+    },
+    async removeImage(ref) {
+      try {
+        await call("DELETE", `/images/${encodeURIComponent(ref)}`, 30_000);
+      } catch {
+        /* in use or already gone: best effort */
+      }
+    },
+    writeStdin(id, data) {
+      // Hijacked HTTP connection: POST /attach with Upgrade, then write raw bytes to stdin.
+      return new Promise((resolve, reject) => {
+        const req = http.request({
+          socketPath, method: "POST", path: `/v1.41/containers/${encodeURIComponent(id)}/attach?stream=1&stdin=1`,
+          headers: { Connection: "Upgrade", Upgrade: "tcp", "content-type": "application/vnd.docker.raw-stream" }, timeout: 10_000,
+        });
+        req.on("upgrade", (_res, socket) => {
+          socket.write(data, () => {
+            // Give the daemon a moment to forward before closing our end (closing stdin of the attach only).
+            setTimeout(() => { socket.destroy(); resolve(); }, 100);
+          });
+        });
+        req.on("response", (res) => {
+          let b = "";
+          res.on("data", (c) => (b += c));
+          res.on("end", () => reject(new DockerError(res.statusCode ?? 0, b.slice(0, 300) || "attach failed")));
+        });
+        req.on("timeout", () => req.destroy(new Error("Docker attach timed out")));
+        req.on("error", reject);
+        req.end();
+      });
+    },
+    follow(id, sinceUnix, onLine) {
+      let req: http.ClientRequest | null = null;
+      const done = new Promise<void>((resolve) => {
+        req = http.request({ socketPath, method: "GET", path: `/v1.41/containers/${encodeURIComponent(id)}/logs?follow=1&stdout=1&stderr=1&timestamps=1&since=${sinceUnix.toFixed(6)}` }, (res) => {
+          if ((res.statusCode ?? 0) >= 300) { res.resume(); res.on("end", resolve); return; }
+          let buf = Buffer.alloc(0);
+          const partial: Record<string, string> = { stdout: "", stderr: "" };
+          const emit = (stream: "stdout" | "stderr", chunk: string) => {
+            const parts = (partial[stream] + chunk).split("\n");
+            partial[stream] = parts.pop() ?? "";
+            for (const line of parts) {
+              if (!line) continue;
+              const sp = line.indexOf(" ");
+              const ts = sp > 0 && /^\d{4}-\d\d-\d\dT/.test(line) ? line.slice(0, sp) : "";
+              onLine({ at: ts, stream, text: ts ? line.slice(sp + 1) : line });
+            }
+          };
+          res.on("data", (c: Buffer) => {
+            buf = Buffer.concat([buf, c]);
+            while (buf.length >= 8) {
+              if ((buf[0] !== 1 && buf[0] !== 2) || buf[1] !== 0) { emit("stdout", buf.toString()); buf = Buffer.alloc(0); break; }
+              const len = buf.readUInt32BE(4);
+              if (buf.length < 8 + len) break;
+              emit(buf[0] === 2 ? "stderr" : "stdout", buf.subarray(8, 8 + len).toString());
+              buf = buf.subarray(8 + len);
+            }
+          });
+          res.on("end", resolve);
+          res.on("error", () => resolve());
+        });
+        req.on("error", () => resolve());
+        req.end();
+      });
+      return { stop: () => req?.destroy(), done };
+    },
+    async stats(id) {
+      try {
+        const s = await call<{
+          cpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number; online_cpus?: number };
+          precpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number };
+          memory_stats: { usage?: number; stats?: { inactive_file?: number; cache?: number } };
+        }>("GET", `/containers/${encodeURIComponent(id)}/stats?stream=false`, 10_000);
+        const cpuDelta = s.cpu_stats.cpu_usage.total_usage - s.precpu_stats.cpu_usage.total_usage;
+        const sysDelta = (s.cpu_stats.system_cpu_usage ?? 0) - (s.precpu_stats.system_cpu_usage ?? 0);
+        const cpus = s.cpu_stats.online_cpus ?? 1;
+        const cpuPercent = sysDelta > 0 && cpuDelta >= 0 ? (cpuDelta / sysDelta) * cpus * 100 : 0;
+        const cache = s.memory_stats.stats?.inactive_file ?? s.memory_stats.stats?.cache ?? 0;
+        return { cpuPercent, memoryUsedBytes: Math.max(0, (s.memory_stats.usage ?? 0) - cache) };
+      } catch {
+        return null;
+      }
+    },
+    async setRestartPolicy(id, policy) {
+      await send("POST", `/containers/${encodeURIComponent(id)}/update`, { RestartPolicy: { Name: policy } });
+    },
+    async waitStopped(id, timeoutMs) {
+      const end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        const c = await call<{ State: { Running: boolean } }>("GET", `/containers/${encodeURIComponent(id)}/json`, 5000).catch(() => null);
+        if (!c || !c.State.Running) return true;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      return false;
+    },
+    async isManaged(id) {
+      const c = await call<{ Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
+      return c.Config.Labels?.[MANAGED_LABEL] === "true";
+    },
+    async start(id) {
+      await call("POST", `/containers/${encodeURIComponent(id)}/start`);
+    },
+    async stop(id, t) {
+      await call("POST", `/containers/${encodeURIComponent(id)}/stop?t=${t}`, (t + 30) * 1000);
+    },
+    async restart(id, t) {
+      await call("POST", `/containers/${encodeURIComponent(id)}/restart?t=${t}`, (t + 30) * 1000);
+    },
+  };
+}
+
+/** Decodes Docker's multiplexed stdout/stderr frames (non-TTY containers). */
+export function demux(buf: Buffer): { at: string; stream: "stdout" | "stderr"; text: string }[] {
+  const out: { at: string; stream: "stdout" | "stderr"; text: string }[] = [];
+  let i = 0;
+  let pending = "";
+  const push = (stream: "stdout" | "stderr", chunk: string) => {
+    for (const line of (pending + chunk).split("\n")) {
+      if (!line) continue;
+      const sp = line.indexOf(" ");
+      const ts = sp > 0 && /^\d{4}-\d\d-\d\dT/.test(line) ? line.slice(0, sp) : "";
+      out.push({ at: ts, stream, text: ts ? line.slice(sp + 1) : line });
+    }
+    pending = "";
+  };
+  // TTY containers produce a raw stream without headers.
+  if (buf.length < 8 || (buf[0] !== 1 && buf[0] !== 2) || buf[1] !== 0) {
+    push("stdout", buf.toString());
+    return out;
+  }
+  while (i + 8 <= buf.length) {
+    const type = buf[i];
+    const len = buf.readUInt32BE(i + 4);
+    const chunk = buf.subarray(i + 8, i + 8 + len).toString();
+    push(type === 2 ? "stderr" : "stdout", chunk);
+    i += 8 + len;
+  }
+  return out;
+}

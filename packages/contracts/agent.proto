@@ -1,0 +1,136 @@
+// Lodestar agent <-> control plane protocol.
+// Transport: gRPC over mutual TLS. The agent always dials out; nodes expose no
+// management port. Versioned independently of the HTTP API.
+syntax = "proto3";
+package lodestar.agent.v1;
+
+service AgentGateway {
+  // One long-lived bidirectional stream per node.
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+}
+
+message AgentMessage {
+  oneof msg {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    OperationResult operation_result = 3;
+    RenewRequest renew_request = 4;
+    OperationLog operation_log = 5;
+    ConsoleOutput console_output = 6;
+  }
+}
+
+message ControlMessage {
+  oneof msg {
+    Welcome welcome = 1;
+    Operation operation = 2;
+    RenewResponse renew_response = 3;
+    Disconnect disconnect = 4;
+  }
+}
+
+message Hello {
+  string agent_version = 1;
+  NodeFacts facts = 2;
+  // Operation IDs the agent has already completed (for idempotent replay).
+  repeated string completed_operation_ids = 3;
+}
+
+message NodeFacts {
+  string hostname = 1;
+  string os = 2;
+  string kernel = 3;
+  string arch = 4;
+  string cpu_model = 5;
+  uint32 cpu_cores = 6;
+  double memory_total_bytes = 7;
+  double disk_total_bytes = 8;
+  string disk_path = 9;
+  string docker_version = 10;   // empty if Docker is unreachable
+  repeated string internal_ips = 11;
+  string runtime_error = 12;    // why Docker is unreachable, if it is
+}
+
+message Heartbeat {
+  NodeMetrics metrics = 1;
+  repeated ContainerState containers = 2;
+  bool runtime_available = 3;
+  repeated MinecraftState minecraft = 4;
+}
+
+// Live state of a Minecraft server container on this node.
+message MinecraftState {
+  string server_id = 1;
+  string container_state = 2;  // created | running | restarting | exited | ...
+  bool ready = 3;              // the server printed its "Done (…)!" line since it last started
+  int32 players_online = 4;    // -1 = unknown (not ready, or the status ping failed)
+  int32 players_max = 5;
+  string version = 6;          // as reported by the status ping
+  double cpu_percent = 7;
+  double memory_used_bytes = 8;
+  int32 exit_code = 9;
+  int32 restart_count = 10;
+}
+
+// Console output from a Minecraft server (batched).
+message ConsoleOutput {
+  string server_id = 1;
+  repeated LogLine lines = 2;
+}
+
+message NodeMetrics {
+  double cpu_percent = 1;
+  double memory_used_bytes = 2;
+  double memory_available_bytes = 3;
+  double disk_free_bytes = 4;
+  double load1 = 5;
+  double uptime_seconds = 6;
+  double net_rx_bytes = 7;   // monotonically increasing counters
+  double net_tx_bytes = 8;
+}
+
+message ContainerState {
+  string id = 1;
+  string name = 2;
+  string image = 3;
+  string state = 4;     // created | running | paused | restarting | exited | dead
+  string status = 5;    // human description from the runtime
+  bool managed = 6;     // carries the lodestar.managed=true label
+  double created_unix = 7;
+  string service_id = 8; // lodestar.service label, if any
+  string revision = 9;   // lodestar.revision label, if any
+}
+
+message Welcome {
+  string node_id = 1;
+  uint32 heartbeat_interval_seconds = 2;
+}
+
+message Operation {
+  string id = 1;
+  string kind = 2;
+  string params_json = 3;
+  double deadline_unix_ms = 4;
+}
+
+message OperationResult {
+  string operation_id = 1;
+  bool success = 2;
+  string message = 3;
+  string result_json = 4;
+}
+
+// Streamed output of a running operation (build output, deploy progress, log tail).
+message OperationLog {
+  string operation_id = 1;
+  repeated LogLine lines = 2;
+}
+message LogLine {
+  double at_unix_ms = 1;
+  string stream = 2;   // stdout | stderr | system | input
+  string text = 3;
+}
+
+message RenewRequest { string csr_pem = 1; }
+message RenewResponse { string certificate_pem = 1; string error = 2; }
+message Disconnect { string reason = 1; bool reenroll_required = 2; }

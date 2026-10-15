@@ -1,0 +1,194 @@
+/**
+ * Lodestar background worker.
+ *
+ * Recurring maintenance jobs (durable records in PostgreSQL, a Redis lease so
+ * only one replica runs a given job at a time, bounded timeouts, idempotent
+ * steps), plus a 1 s loop that drives deployments and folds finished Minecraft
+ * operations back into server, backup and restore state.
+ */
+import postgres from "postgres";
+import { Redis } from "ioredis";
+import { randomUUID } from "node:crypto";
+import { minecraftReconciler, pruneMinecraft } from "./minecraft.js";
+import { deploymentOrchestrator } from "./deployments.js";
+
+const DATABASE_URL = process.env.LODESTAR_DATABASE_URL;
+if (!DATABASE_URL) {
+  console.error("LODESTAR_DATABASE_URL is required");
+  process.exit(1);
+}
+const sql = postgres(DATABASE_URL, { max: 4, onnotice: () => {} });
+const redis = new Redis(process.env.LODESTAR_REDIS_URL ?? "redis://localhost:6379/0", { lazyConnect: true, maxRetriesPerRequest: 1 });
+redis.on("error", () => {});
+const workerId = `worker-${randomUUID().slice(0, 8)}`;
+const log = (msg: string, extra: Record<string, unknown> = {}) =>
+  console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
+
+interface Job {
+  name: string;
+  everyMs: number;
+  timeoutMs: number;
+  run: () => Promise<Record<string, number>>;
+}
+
+const JOBS: Job[] = [
+  {
+    // If an API replica dies, its agent streams vanish without a clean close. Missing heartbeats
+    // mean "we can't see this node" (offline/unknown) — never that its workloads stopped.
+    name: "mark-silent-nodes-offline",
+    everyMs: 15_000,
+    timeoutMs: 10_000,
+    run: async () => {
+      const r = await sql`UPDATE nodes SET connection_state = 'disconnected', disconnected_at = now()
+                          WHERE connection_state = 'connected' AND removed_at IS NULL
+                            AND last_heartbeat_at < now() - interval '45 seconds'`;
+      return { markedOffline: r.count };
+    },
+  },
+  {
+    name: "expire-operations",
+    everyMs: 15_000,
+    timeoutMs: 10_000,
+    run: async () => {
+      const r = await sql`UPDATE operations SET status = 'timed_out', finished_at = now(),
+                            error = 'No result from the agent before the deadline. The node may be offline; check its state before retrying.'
+                          WHERE status IN ('queued', 'dispatched') AND deadline_at < now()`;
+      return { timedOut: r.count };
+    },
+  },
+  {
+    name: "prune-minecraft-console-and-metrics",
+    everyMs: 5 * 60_000,
+    timeoutMs: 120_000,
+    run: () => pruneMinecraft(sql),
+  },
+  {
+    name: "prune-node-metrics",
+    everyMs: 30 * 60_000,
+    timeoutMs: 120_000,
+    run: async () => {
+      const r = await sql`DELETE FROM node_metrics WHERE sampled_at < now() - interval '24 hours'`;
+      return { deleted: r.count };
+    },
+  },
+  {
+    name: "purge-expired-sessions",
+    everyMs: 15 * 60_000,
+    timeoutMs: 60_000,
+    run: async () => {
+      const r = await sql`DELETE FROM sessions WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
+      return { deleted: r.count };
+    },
+  },
+  {
+    name: "purge-stale-tokens",
+    everyMs: 60 * 60_000,
+    timeoutMs: 60_000,
+    run: async () => {
+      const b = await sql`DELETE FROM bootstrap_tokens WHERE consumed_at IS NOT NULL OR expires_at < now()`;
+      const i = await sql`DELETE FROM invitations WHERE (accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at < now())
+                          AND created_at < now() - interval '30 days'`;
+      return { bootstrapTokens: b.count, invitations: i.count };
+    },
+  },
+  {
+    name: "unlock-expired-lockouts",
+    everyMs: 5 * 60_000,
+    timeoutMs: 30_000,
+    run: async () => {
+      const r = await sql`UPDATE users SET locked_until = NULL, failed_login_count = 0 WHERE locked_until < now()`;
+      return { unlocked: r.count };
+    },
+  },
+];
+
+/** Redis lease so concurrent worker replicas don't run the same job. Fails closed. */
+async function withLease(job: Job, fn: () => Promise<void>) {
+  const key = `lodestar:lease:${job.name}`;
+  let ok: string | null = null;
+  try {
+    ok = await redis.set(key, workerId, "PX", job.timeoutMs, "NX");
+  } catch {
+    log("redis unavailable; skipping run to avoid duplicate execution", { job: job.name });
+    return;
+  }
+  if (!ok) return;
+  try {
+    await fn();
+  } finally {
+    // Release only if we still hold it.
+    await redis.eval(`if redis.call("get",KEYS[1])==ARGV[1] then return redis.call("del",KEYS[1]) end return 0`, 1, key, workerId).catch(() => {});
+  }
+}
+
+async function runJob(job: Job) {
+  await withLease(job, async () => {
+    const started = Date.now();
+    try {
+      const result = await Promise.race([
+        job.run(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`timed out after ${job.timeoutMs}ms`)), job.timeoutMs)),
+      ]);
+      log("job complete", { job: job.name, ms: Date.now() - started, ...result });
+    } catch (err) {
+      log("job failed", { job: job.name, error: (err as Error).message });
+    }
+  });
+}
+
+let stopping = false;
+const timers: NodeJS.Timeout[] = [];
+
+let deploying = false;
+async function runDeployments(tick: () => Promise<void>) {
+  if (deploying || stopping) return;
+  deploying = true;
+  try {
+    await tick();
+  } catch (err) {
+    log("deployment loop error", { error: (err as Error).message });
+  } finally {
+    deploying = false;
+  }
+}
+
+async function main() {
+  await sql`SELECT 1`;
+  await redis.connect().catch((e) => log("redis connect failed; will retry", { error: e.message }));
+  log("worker started", { jobs: JOBS.map((j) => j.name) });
+
+  // Deployments: woken by Redis signals, with a 1 s poll as the source of truth.
+  const tick = deploymentOrchestrator(
+    sql,
+    async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})),
+    log,
+  );
+  const deployTick = tick;
+  const mcTick = minecraftReconciler(sql, log);
+  const both = async () => { await deployTick(); await mcTick(); };
+  const sub = redis.duplicate({ lazyConnect: false, enableOfflineQueue: true, maxRetriesPerRequest: null });
+  sub.on("error", () => {});
+  void sub.subscribe("lodestar:deployments", "lodestar:operations").catch(() => {});
+  sub.on("message", () => void runDeployments(both));
+  timers.push(setInterval(() => void runDeployments(both), 1000));
+  for (const job of JOBS) {
+    void runJob(job);
+    timers.push(setInterval(() => !stopping && void runJob(job), job.everyMs));
+  }
+}
+
+async function shutdown(signal: string) {
+  stopping = true;
+  timers.forEach(clearInterval);
+  log("shutting down", { signal });
+  redis.disconnect();
+  await sql.end({ timeout: 5 });
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
+
+main().catch((err) => {
+  console.error(err.message);
+  process.exit(1);
+});

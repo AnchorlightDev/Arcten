@@ -1,0 +1,17 @@
+{
+  "name": "lodestar",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Lodestar by Anchorlight — self-hosted application, game server and infrastructure hosting platform",
+  "packageManager": "pnpm@10.0.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter ./apps/api --filter ./apps/web --filter ./apps/worker dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --filter ./apps/api test",
+    "test:e2e": "pnpm --filter @lodestar/e2e test",
+    "migrate": "pnpm --filter @lodestar/api migrate",
+    "openapi": "pnpm --filter @lodestar/api openapi && pnpm --filter @lodestar/api-client generate"
+  }
+}

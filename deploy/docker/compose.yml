@@ -1,0 +1,65 @@
+# Lodestar control plane — production-style single-host install.
+# 1. cp deploy/docker/.env.example deploy/docker/.env and fill in every value.
+# 2. docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env up -d --build
+# 3. docker compose -f deploy/docker/compose.yml logs api | grep lsb_   (one-time setup token)
+# Put a TLS-terminating reverse proxy in front of `web` (port 3000). Only `web` is published.
+name: lodestar
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lodestar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: lodestar
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U lodestar"], interval: 5s, retries: 20 }
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    networks: [internal]
+
+  api:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: api }
+    image: lodestar/api:0.1.0
+    restart: unless-stopped
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
+    environment:
+      LODESTAR_ENV: ${LODESTAR_ENV:-production}
+      LODESTAR_DATABASE_URL: postgres://lodestar:${POSTGRES_PASSWORD}@postgres:5432/lodestar
+      LODESTAR_REDIS_URL: redis://redis:6379/0
+      LODESTAR_PUBLIC_URL: ${LODESTAR_PUBLIC_URL:?set LODESTAR_PUBLIC_URL}
+      LODESTAR_COOKIE_SECURE: ${LODESTAR_COOKIE_SECURE:-true}
+      LODESTAR_MASTER_KEY: ${LODESTAR_MASTER_KEY:?set LODESTAR_MASTER_KEY}
+      LODESTAR_AGENT_GATEWAY_ADDRESS: ${LODESTAR_AGENT_GATEWAY_ADDRESS:?set LODESTAR_AGENT_GATEWAY_ADDRESS}
+    # Agents dial this port with mutual TLS. Must be reachable from every node.
+    ports: ["${LODESTAR_GATEWAY_BIND:-0.0.0.0:8443}:8443"]
+    networks: [internal]
+
+  worker:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: worker }
+    image: lodestar/worker:0.1.0
+    restart: unless-stopped
+    depends_on: { api: { condition: service_healthy } }
+    environment:
+      LODESTAR_DATABASE_URL: postgres://lodestar:${POSTGRES_PASSWORD}@postgres:5432/lodestar
+      LODESTAR_REDIS_URL: redis://redis:6379/0
+    networks: [internal]
+
+  web:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { LODESTAR_API_ORIGIN: "http://api:8080" } }
+    image: lodestar/web:0.1.0
+    restart: unless-stopped
+    depends_on: { api: { condition: service_healthy } }
+    ports: ["${LODESTAR_WEB_BIND:-127.0.0.1:3000}:3000"]
+    networks: [internal]
+
+networks:
+  internal: {}
+volumes:
+  pgdata:
+  redisdata:

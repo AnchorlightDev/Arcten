@@ -1,0 +1,182 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, Coffee, ExternalLink, GitBranch, Network } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { Badge, Button, ErrorBanner, Field } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
+import { useOrg } from "@/lib/org";
+
+function Integrations() {
+  const { org, user, can } = useOrg();
+  const platform = user.platformRole !== "none";
+  const params = useSearchParams();
+  const connected = params.get("connected");
+  const qc = useQueryClient();
+
+  const gh = useQuery({ queryKey: ["gh-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/github")), enabled: platform });
+  const installs = useQuery({ queryKey: ["gh-installs", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations", { params: { path: { orgId: org.id } } })) });
+  const edge = useQuery({ queryKey: ["edge-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/edge")), enabled: platform });
+
+  const [app, setApp] = useState({ appId: "", slug: "", privateKeyPem: "", webhookSecret: "" });
+  const [ghErr, setGhErr] = useState<string | null>(null);
+  const [ghBusy, setGhBusy] = useState(false);
+  const [connectErr, setConnectErr] = useState<string | null>(null);
+
+  const [e, setE] = useState({ image: "", httpPort: "80", httpsPort: "443", acmeEmail: "", acmeStaging: false });
+  useEffect(() => {
+    if (edge.data) setE({ image: edge.data.image, httpPort: String(edge.data.httpPort), httpsPort: String(edge.data.httpsPort), acmeEmail: edge.data.acmeEmail ?? "", acmeStaging: edge.data.acmeStaging });
+  }, [edge.data]);
+  const mcq = useQuery({ queryKey: ["mc-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/minecraft")), enabled: platform });
+  const [mc, setMc] = useState<{ images: Record<string, string>; start: string; end: string } | null>(null);
+  useEffect(() => {
+    if (mcq.data) setMc({ images: { ...mcq.data.javaImages } as Record<string, string>, start: String(mcq.data.portRangeStart), end: String(mcq.data.portRangeEnd) });
+  }, [mcq.data]);
+  const [mcErr, setMcErr] = useState<string | null>(null);
+  const [mcSaved, setMcSaved] = useState(false);
+  async function saveMc(ev: FormEvent) {
+    ev.preventDefault();
+    if (!mc) return;
+    setMcErr(null); setMcSaved(false);
+    try {
+      const javaImages = Object.fromEntries(Object.entries(mc.images).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
+      await unwrap(api.PUT("/api/v1/settings/minecraft", { body: { javaImages: javaImages as never, portRangeStart: Number(mc.start), portRangeEnd: Number(mc.end) } }));
+      qc.invalidateQueries({ queryKey: ["mc-settings"] });
+      setMcSaved(true);
+    } catch (err) { setMcErr(errorMessage(err)); }
+  }
+  const [edgeErr, setEdgeErr] = useState<string | null>(null);
+  const [edgeSaved, setEdgeSaved] = useState(false);
+
+  async function saveApp(ev: FormEvent) {
+    ev.preventDefault();
+    setGhBusy(true); setGhErr(null);
+    try {
+      await unwrap(api.PUT("/api/v1/settings/github", { body: app }));
+      setApp({ appId: "", slug: "", privateKeyPem: "", webhookSecret: "" });
+      qc.invalidateQueries({ queryKey: ["gh-settings"] });
+    } catch (err) { setGhErr(errorMessage(err)); } finally { setGhBusy(false); }
+  }
+  async function connect() {
+    setConnectErr(null);
+    try {
+      const r = await unwrap(api.GET("/api/v1/organizations/{orgId}/github/install-url", { params: { path: { orgId: org.id } } }));
+      window.location.href = r.url;
+    } catch (err) { setConnectErr(errorMessage(err)); }
+  }
+  async function saveEdge(ev: FormEvent) {
+    ev.preventDefault();
+    setEdgeErr(null); setEdgeSaved(false);
+    try {
+      await unwrap(api.PUT("/api/v1/settings/edge", { body: { image: e.image, httpPort: Number(e.httpPort), httpsPort: Number(e.httpsPort), acmeEmail: e.acmeEmail.trim() || null, acmeStaging: e.acmeStaging } }));
+      qc.invalidateQueries({ queryKey: ["edge-settings"] });
+      setEdgeSaved(true);
+    } catch (err) { setEdgeErr(errorMessage(err)); }
+  }
+
+  return (
+    <div className="max-w-3xl space-y-6">
+      {connected && <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]"><CheckCircle2 className="h-4 w-4 text-ok" /> Connected GitHub account <span className="font-medium">{connected}</span>.</div>}
+
+      <section className="card">
+        <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+          <GitBranch className="mt-0.5 h-4 w-4 text-subtle" />
+          <div className="flex-1">
+            <h2 className="text-[13px] font-semibold">GitHub</h2>
+            <p className="mt-0.5 text-xs text-muted">Deploy private repositories and auto-deploy on push. Lodestar uses a GitHub App with read-only, per-repository access, never personal tokens.</p>
+          </div>
+          {platform && <Badge tone={gh.data?.configured ? "ok" : "neutral"}>{gh.data?.configured ? `App ${gh.data.slug}` : "Not configured"}</Badge>}
+        </div>
+
+        <div className="space-y-3 p-4">
+          <div className="text-xs font-medium text-muted">Connected accounts for {org.name}</div>
+          {installs.data?.items.length ? installs.data.items.map((i) => (
+            <div key={i.id} className="flex items-center gap-2 text-[13px]"><span className="font-medium">{i.account}</span><span className="text-xs text-subtle">{i.accountType}</span>{i.suspended && <Badge tone="warn">Suspended</Badge>}</div>
+          )) : <p className="text-[13px] text-muted">None yet.</p>}
+          {connectErr && <ErrorBanner message={connectErr} />}
+          {can("org.members.manage") && <Button icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={connect}>Connect a GitHub account</Button>}
+        </div>
+
+        {platform && !gh.data?.configured && (
+          <form onSubmit={saveApp} className="space-y-3 border-t border-line p-4">
+            <div className="text-xs font-medium text-muted">Platform setup: register a GitHub App, then paste its details</div>
+            <ol className="list-decimal space-y-1 pl-5 text-xs text-muted">
+              <li>On GitHub, go to Settings → Developer settings → GitHub Apps → New GitHub App.</li>
+              <li>Webhook URL: <code className="font-mono text-fg">{gh.data?.webhookUrl}</code>. Generate a random webhook secret.</li>
+              <li>Callback / Setup URL: <code className="font-mono text-fg">{gh.data?.webhookUrl.replace("/webhook", "/callback")}</code> (tick “Redirect on update”).</li>
+              <li>Permissions: Contents and Metadata read-only. Subscribe to the Push event.</li>
+              <li>Generate a private key and paste it below.</li>
+            </ol>
+            {ghErr && <ErrorBanner message={ghErr} />}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="App ID" htmlFor="gh-id"><input id="gh-id" className="input" value={app.appId} onChange={(ev) => setApp({ ...app, appId: ev.target.value })} /></Field>
+              <Field label="App slug" htmlFor="gh-slug" hint="From the app's public URL"><input id="gh-slug" className="input" value={app.slug} onChange={(ev) => setApp({ ...app, slug: ev.target.value })} /></Field>
+            </div>
+            <Field label="Webhook secret" htmlFor="gh-sec"><input id="gh-sec" type="password" className="input" value={app.webhookSecret} onChange={(ev) => setApp({ ...app, webhookSecret: ev.target.value })} /></Field>
+            <Field label="Private key (.pem)" htmlFor="gh-pem"><textarea id="gh-pem" rows={4} className="input h-auto py-2 font-mono text-[11px]" value={app.privateKeyPem} onChange={(ev) => setApp({ ...app, privateKeyPem: ev.target.value })} /></Field>
+            <div className="flex justify-end"><Button variant="primary" type="submit" loading={ghBusy}>Save GitHub App</Button></div>
+          </form>
+        )}
+      </section>
+
+      {platform && (
+        <section className="card">
+          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+            <Network className="mt-0.5 h-4 w-4 text-subtle" />
+            <div>
+              <h2 className="text-[13px] font-semibold">Edge proxy & HTTPS</h2>
+              <p className="mt-0.5 text-xs text-muted">Each node runs one Traefik container that routes your domains. Changes apply on each node's next deploy or route change.</p>
+            </div>
+          </div>
+          <form onSubmit={saveEdge} className="space-y-3 p-4">
+            {edgeErr && <ErrorBanner message={edgeErr} />}
+            {edgeSaved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Saved.</div>}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Proxy image" htmlFor="e-img"><input id="e-img" className="input font-mono text-xs" value={e.image} onChange={(ev) => setE({ ...e, image: ev.target.value })} /></Field>
+              <Field label="HTTP port" htmlFor="e-http"><input id="e-http" className="input" value={e.httpPort} onChange={(ev) => setE({ ...e, httpPort: ev.target.value })} /></Field>
+              <Field label="HTTPS port" htmlFor="e-https"><input id="e-https" className="input" value={e.httpsPort} onChange={(ev) => setE({ ...e, httpsPort: ev.target.value })} /></Field>
+            </div>
+            <Field label="Let's Encrypt email" htmlFor="e-acme" hint="Set this to enable automatic HTTPS. Leave blank to serve HTTP only.">
+              <input id="e-acme" type="email" className="input" value={e.acmeEmail} onChange={(ev) => setE({ ...e, acmeEmail: ev.target.value })} placeholder="ops@anchorlight.dev" />
+            </Field>
+            <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={e.acmeStaging} onChange={(ev) => setE({ ...e, acmeStaging: ev.target.checked })} /> Use Let's Encrypt staging (for testing; certificates won't be trusted)</label>
+            <div className="flex justify-end"><Button variant="primary" type="submit">Save edge settings</Button></div>
+          </form>
+        </section>
+      )}
+
+      {platform && mc && (
+        <section className="card">
+          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+            <Coffee className="mt-0.5 h-4 w-4 text-subtle" />
+            <div>
+              <h2 className="text-[13px] font-semibold">Minecraft runtime</h2>
+              <p className="mt-0.5 text-xs text-muted">The Java image used for each Java version, and the range new servers' ports are chosen from. Point images at a private registry if your nodes can't reach Docker Hub.</p>
+            </div>
+          </div>
+          <form onSubmit={saveMc} className="space-y-3 p-4">
+            {mcErr && <ErrorBanner message={mcErr} />}
+            {mcSaved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Saved. Applies to servers the next time they're set up or their settings are applied.</div>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {["8", "11", "17", "21", "25"].map((v) => (
+                <Field key={v} label={`Java ${v} image`} htmlFor={`j-${v}`}>
+                  <input id={`j-${v}`} className="input font-mono text-xs" value={mc.images[v] ?? ""} placeholder="Not configured" onChange={(ev) => setMc({ ...mc, images: { ...mc.images, [v]: ev.target.value } })} />
+                </Field>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Port range start" htmlFor="mc-ps"><input id="mc-ps" className="input" value={mc.start} onChange={(ev) => setMc({ ...mc, start: ev.target.value })} /></Field>
+              <Field label="Port range end" htmlFor="mc-pe"><input id="mc-pe" className="input" value={mc.end} onChange={(ev) => setMc({ ...mc, end: ev.target.value })} /></Field>
+            </div>
+            <div className="flex justify-end"><Button variant="primary" type="submit">Save Minecraft settings</Button></div>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default function IntegrationsPage() {
+  return <Suspense><Integrations /></Suspense>;
+}

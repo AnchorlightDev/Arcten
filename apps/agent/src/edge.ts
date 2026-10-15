@@ -1,0 +1,204 @@
+/**
+ * Lodestar edge proxy: one Traefik container per node ("lodestar-edge") using
+ * the file provider. Each service gets one dynamic config file; switching a
+ * route to a new revision is an atomic rewrite of that file.
+ *
+ * Files are JSON, which is valid YAML, so Traefik's YAML file provider reads them.
+ */
+import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { Runtime } from "./docker.js";
+
+export const EDGE_NETWORK = "lodestar-edge";
+export const EDGE_CONTAINER = "lodestar-edge";
+
+export interface EdgeConfig {
+  image: string;
+  httpPort: number;
+  httpsPort: number;
+  acmeEmail: string | null; // null = HTTPS via Let's Encrypt disabled
+  acmeStaging: boolean;
+}
+
+export interface RouteDomain {
+  hostname: string;
+  https: boolean;
+  redirectTo?: string | null;
+}
+
+export interface RouteSpec {
+  serviceId: string;
+  target: { host: string; port: number } | null; // null = no running revision: route removed
+  domains: RouteDomain[];
+  healthPath: string;
+}
+
+/** Internal-only hostname used to verify a specific route config is live. */
+export const probeHost = (revisionName: string) => `${revisionName}.probe.lodestar.internal`;
+
+const HOST_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** Builds Traefik dynamic configuration for one service. Pure. */
+export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail">): Record<string, unknown> | null {
+  if (!spec.target || spec.domains.length === 0) return null;
+  const id = `svc-${spec.serviceId}`;
+  const routers: Record<string, unknown> = {};
+  const middlewares: Record<string, unknown> = {};
+  const tlsEnabled = !!edge.acmeEmail;
+
+  for (const d of spec.domains) {
+    if (!HOST_RE.test(d.hostname)) throw new Error(`Invalid hostname: ${d.hostname}`);
+    const key = `${id}-${d.hostname.replace(/[^a-z0-9]/g, "-")}`;
+    const rule = `Host(\`${d.hostname}\`)`;
+    const redirect = d.redirectTo && HOST_RE.test(d.redirectTo) ? d.redirectTo : null;
+    const mw: string[] = [];
+    if (redirect) {
+      middlewares[`${key}-redirect`] = {
+        redirectRegex: { regex: `^https?://${d.hostname.replace(/\./g, "\\.")}/(.*)`, replacement: `${tlsEnabled && d.https ? "https" : "http"}://${redirect}/\${1}`, permanent: true },
+      };
+      mw.push(`${key}-redirect`);
+    }
+    if (tlsEnabled && d.https) {
+      // HTTP → HTTPS, then serve over TLS with a Let's Encrypt certificate.
+      middlewares[`${key}-https`] = { redirectScheme: { scheme: "https", permanent: true } };
+      routers[`${key}-http`] = { rule, entryPoints: ["web"], middlewares: [`${key}-https`], service: id };
+      routers[key] = { rule, entryPoints: ["websecure"], service: id, middlewares: mw, tls: { certResolver: "le" } };
+    } else {
+      routers[key] = { rule, entryPoints: ["web"], service: id, middlewares: mw };
+    }
+  }
+
+  // Probe router on a hostname unique to this revision. Old configs have no router for it (Traefik
+  // answers 404), so a 2xx through it proves the edge has loaded *this* config.
+  routers[`${id}-probe`] = {
+    rule: `Host(\`${probeHost(spec.target.host)}\`)`,
+    entryPoints: ["web"],
+    service: id,
+  };
+
+  return {
+    http: {
+      routers,
+      ...(Object.keys(middlewares).length ? { middlewares } : {}),
+      services: {
+        [id]: {
+          loadBalancer: {
+            servers: [{ url: `http://${spec.target.host}:${spec.target.port}` }],
+            passHostHeader: true,
+            healthCheck: { path: spec.healthPath || "/", interval: "10s", timeout: "3s" },
+          },
+        },
+      },
+    },
+  };
+}
+
+/** Traefik static configuration as CLI flags. */
+export function edgeArgs(edge: EdgeConfig): string[] {
+  const args = [
+    "--providers.file.directory=/etc/lodestar/dynamic",
+    "--providers.file.watch=true",
+    "--entryPoints.web.address=:80",
+    "--entryPoints.websecure.address=:443",
+    "--ping=true",
+    "--log.level=INFO",
+    "--accesslog=false",
+    "--global.sendAnonymousUsage=false",
+    "--global.checkNewVersion=false",
+  ];
+  if (edge.acmeEmail) {
+    args.push(
+      "--certificatesResolvers.le.acme.email=" + edge.acmeEmail,
+      "--certificatesResolvers.le.acme.storage=/var/lib/lodestar-edge/acme.json",
+      "--certificatesResolvers.le.acme.httpChallenge.entryPoint=web",
+    );
+    if (edge.acmeStaging) args.push("--certificatesResolvers.le.acme.caServer=https://acme-staging-v02.api.letsencrypt.org/directory");
+  }
+  return args;
+}
+
+export class Edge {
+  constructor(
+    private runtime: Runtime,
+    private stateDir: string,
+  ) {}
+
+  get dynamicDir() {
+    return path.join(this.stateDir, "edge", "dynamic");
+  }
+
+  /** Creates/updates the edge network and Traefik container. Idempotent. */
+  async ensure(edge: EdgeConfig, log: (s: string) => void): Promise<void> {
+    await this.runtime.ensureNetwork(EDGE_NETWORK);
+    mkdirSync(this.dynamicDir, { recursive: true });
+    const acmeDir = path.join(this.stateDir, "edge", "acme");
+    mkdirSync(acmeDir, { recursive: true, mode: 0o700 });
+    const fingerprint = JSON.stringify({ dir: this.stateDir, image: edge.image, args: edgeArgs(edge), http: edge.httpPort, https: edge.httpsPort });
+    const existing = await this.runtime.inspect(EDGE_CONTAINER);
+    if (existing && existing.labels["lodestar.edge.config"] === fingerprint) {
+      if (!existing.state.running) {
+        log("Starting edge proxy");
+        await this.runtime.start(existing.id);
+      }
+      return;
+    }
+    if (existing) {
+      log("Edge proxy configuration changed; recreating");
+      await this.runtime.remove(existing.id);
+    }
+    if (!(await this.runtime.imageExists(edge.image))) {
+      throw new Error(`Edge proxy image ${edge.image} isn't available on this node. Pull it (docker pull ${edge.image}) or set the edge image in Settings.`);
+    }
+    log(`Starting edge proxy (${edge.image}) on :${edge.httpPort} and :${edge.httpsPort}`);
+    const id = await this.runtime.create({
+      name: EDGE_CONTAINER,
+      image: edge.image,
+      cmd: edgeArgs(edge),
+      env: {},
+      labels: { "lodestar.role": "edge", "lodestar.edge.config": fingerprint },
+      network: EDGE_NETWORK,
+      cpuMillis: 1000,
+      memoryBytes: 256 * 1024 * 1024,
+      ports: [
+        { container: 80, host: edge.httpPort, protocol: "tcp" },
+        { container: 443, host: edge.httpsPort, protocol: "tcp" },
+      ],
+      mounts: [
+        { source: this.dynamicDir, target: "/etc/lodestar/dynamic", readOnly: true },
+        { source: acmeDir, target: "/var/lib/lodestar-edge", readOnly: false },
+      ],
+      capAdd: ["NET_BIND_SERVICE"],
+      readOnlyRootfs: true,
+    });
+    await this.runtime.start(id);
+  }
+
+  /** Atomically writes (or removes) a service's routes. */
+  writeRoutes(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail">) {
+    mkdirSync(this.dynamicDir, { recursive: true });
+    const file = path.join(this.dynamicDir, `svc-${spec.serviceId}.yml`);
+    const cfg = routeConfig(spec, edge);
+    if (!cfg) {
+      rmSync(file, { force: true });
+      return;
+    }
+    const tmp = path.join(this.dynamicDir, `.svc-${spec.serviceId}.tmp`);
+    writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode: 0o644 });
+    renameSync(tmp, file); // Traefik never sees a half-written file
+  }
+
+  removeRoutes(serviceId: string) {
+    rmSync(path.join(this.dynamicDir, `svc-${serviceId}.yml`), { force: true });
+  }
+
+  currentTarget(serviceId: string): string | null {
+    const file = path.join(this.dynamicDir, `svc-${serviceId}.yml`);
+    if (!existsSync(file)) return null;
+    try {
+      const cfg = JSON.parse(readFileSync(file, "utf8"));
+      return cfg.http.services[`svc-${serviceId}`].loadBalancer.servers[0].url;
+    } catch {
+      return null;
+    }
+  }
+}

@@ -1,0 +1,196 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, ExternalLink } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
+import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { useOrg } from "@/lib/org";
+
+type Software = "paper" | "purpur" | "vanilla" | "custom";
+
+function Section({ n, title, desc, children }: { n: number; title: string; desc?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="grid gap-4 border-b border-line py-6 last:border-0 md:grid-cols-[220px_1fr]">
+      <div>
+        <div className="flex items-center gap-2 text-[13px] font-semibold"><span className="grid h-5 w-5 place-items-center rounded-full bg-raised text-2xs text-muted">{n}</span>{title}</div>
+        {desc && <p className="mt-1 text-xs text-muted">{desc}</p>}
+      </div>
+      <div className="space-y-4">{children}</div>
+    </section>
+  );
+}
+
+export default function NewMinecraftServerPage() {
+  const { org } = useOrg();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const projects = useQuery({ queryKey: ["projects", org.id, "all"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })) });
+  const software = useQuery({ queryKey: ["mc-software", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/software", { params: { path: { orgId: org.id } } })) });
+
+  const [projectId, setProjectId] = useState("");
+  const [name, setName] = useState("");
+  const [sw, setSw] = useState<Software>("paper");
+  const [version, setVersion] = useState("");
+  const [customUrl, setCustomUrl] = useState("");
+  const [customSha, setCustomSha] = useState("");
+  const [memGiB, setMemGiB] = useState("4");
+  const [cpu, setCpu] = useState("2");
+  const [port, setPort] = useState("");
+  const [motd, setMotd] = useState("");
+  const [maxPlayers, setMaxPlayers] = useState("20");
+  const [difficulty, setDifficulty] = useState("normal");
+  const [gamemode, setGamemode] = useState("survival");
+  const [onlineMode, setOnlineMode] = useState(true);
+  const [eula, setEula] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const versions = useQuery({
+    queryKey: ["mc-versions", org.id, sw],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: sw as Exclude<Software, "custom"> } } })),
+    enabled: sw !== "custom",
+    retry: false,
+  });
+  useEffect(() => {
+    if (sw === "custom") setVersion("");
+    else if (versions.data?.latest) setVersion(versions.data.latest);
+  }, [sw, versions.data?.latest]);
+
+  const pid = projectId || projects.data?.items[0]?.id || "";
+  const java = versions.data?.versions.find((v) => v.id === version)?.java;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError(null); setErrors({});
+    const properties: Record<string, string> = { "max-players": maxPlayers, difficulty, gamemode, "online-mode": String(onlineMode) };
+    if (motd.trim()) properties.motd = motd.trim();
+    try {
+      const s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/servers", {
+        params: { path: { orgId: org.id, projectId: pid } },
+        body: {
+          name, software: sw, version: version.trim(),
+          ...(sw === "custom" ? { customJar: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : {}),
+          memoryBytes: Math.round(Number(memGiB) * 1024) * 1024 * 1024,
+          cpuMillis: Math.round(Number(cpu) * 1000),
+          ...(port.trim() ? { port: Number(port) } : {}),
+          properties,
+          acceptEula: eula as true,
+        } as never,
+      }));
+      await qc.invalidateQueries({ queryKey: ["mc-servers", org.id] });
+      router.push(`/minecraft/${s.id}/console`);
+    } catch (err) {
+      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      else setError(errorMessage(err));
+      setBusy(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+  const fe = (k: string) => errors[k] ?? Object.entries(errors).find(([f]) => f.startsWith(k + "."))?.[1];
+
+  return (
+    <>
+      <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
+        <Link href="/minecraft" className="hover:text-fg">Minecraft Servers</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
+      </nav>
+      <PageHeader title="New Minecraft server" description="Lodestar downloads the server jar on the node, verifies its checksum, picks the matching Java, and starts it." />
+      {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
+
+      <form onSubmit={submit} className="card px-5" noValidate>
+        <Section n={1} title="Basics">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Name" htmlFor="m-name" error={fe("name")}>
+              <input id="m-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Survival" autoFocus />
+            </Field>
+            <Field label="Project" htmlFor="m-project">
+              <select id="m-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}>
+                {projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Field>
+          </div>
+        </Section>
+
+        <Section n={2} title="Software" desc="Jars come from the official project and are checked against the published checksum before they run.">
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Server software">
+            {(software.data?.items ?? []).map((s) => (
+              <button type="button" key={s.id} role="radio" aria-checked={sw === s.id} onClick={() => setSw(s.id as Software)}
+                className={cx("rounded border px-3 py-2.5 text-left", sw === s.id ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
+                <div className="text-[13px] font-medium">{s.name}</div>
+                <div className="mt-0.5 text-xs text-muted">{s.description}</div>
+              </button>
+            ))}
+          </div>
+          {sw === "custom" ? (
+            <div className="space-y-4">
+              <Field label="Jar URL" htmlFor="m-url" error={fe("customJar.url") ?? fe("customJar")} hint="https:// only. The node downloads it directly.">
+                <input id="m-url" className="input font-mono text-xs" value={customUrl} onChange={(e) => setCustomUrl(e.target.value)} placeholder="https://example.com/server.jar" />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="SHA-256" htmlFor="m-sha" error={fe("customJar.sha256")} hint="The jar is refused if it doesn't match.">
+                  <input id="m-sha" className="input font-mono text-xs" value={customSha} onChange={(e) => setCustomSha(e.target.value)} placeholder="64 hex characters" />
+                </Field>
+                <Field label="Minecraft version" htmlFor="m-cver" error={fe("version")} hint="Used to choose the Java version.">
+                  <input id="m-cver" className="input font-mono text-xs" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.21.4" />
+                </Field>
+              </div>
+            </div>
+          ) : (
+            <Field label="Version" htmlFor="m-version" error={fe("version") ?? (versions.isError ? errorMessage(versions.error) : undefined)}
+              hint={java ? `Runs on Java ${java}.` : undefined}>
+              <select id="m-version" className="input" value={version} onChange={(e) => setVersion(e.target.value)} disabled={!versions.data}>
+                {!versions.data && <option value="">{versions.isLoading ? "Loading versions…" : "Unavailable"}</option>}
+                {versions.data?.versions.map((v) => <option key={v.id} value={v.id}>{v.id}{v.id === versions.data?.latest ? " (latest)" : ""}</option>)}
+              </select>
+            </Field>
+          )}
+        </Section>
+
+        <Section n={3} title="Resources" desc="Reserved on the node. The Java heap is set from the memory limit, leaving headroom for the JVM itself.">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Memory (GiB)" htmlFor="m-mem" error={fe("memoryBytes")}><input id="m-mem" className="input" inputMode="decimal" value={memGiB} onChange={(e) => setMemGiB(e.target.value)} /></Field>
+            <Field label="CPU (vCPU)" htmlFor="m-cpu" error={fe("cpuMillis")}><input id="m-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
+            <Field label="Port" htmlFor="m-port" error={fe("port")} hint="Leave blank to pick the next free one."><input id="m-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder="Auto" /></Field>
+          </div>
+        </Section>
+
+        <Section n={4} title="Game settings" desc="Written to server.properties. You can change these, and anything else, later.">
+          <Field label="Message of the day" htmlFor="m-motd"><input id="m-motd" className="input" value={motd} onChange={(e) => setMotd(e.target.value)} placeholder="A Minecraft Server" /></Field>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Max players" htmlFor="m-max"><input id="m-max" className="input" inputMode="numeric" value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} /></Field>
+            <Field label="Difficulty" htmlFor="m-diff">
+              <select id="m-diff" className="input" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+                {["peaceful", "easy", "normal", "hard"].map((d) => <option key={d}>{d}</option>)}
+              </select>
+            </Field>
+            <Field label="Game mode" htmlFor="m-gm">
+              <select id="m-gm" className="input" value={gamemode} onChange={(e) => setGamemode(e.target.value)}>
+                {["survival", "creative", "adventure", "spectator"].map((d) => <option key={d}>{d}</option>)}
+              </select>
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={onlineMode} onChange={(e) => setOnlineMode(e.target.checked)} /> Online mode (verify players with Mojang). Turn off only behind a proxy such as Velocity.</label>
+        </Section>
+
+        <Section n={5} title="EULA">
+          <label className="flex items-start gap-2 rounded border border-line bg-bg/50 px-3 py-3 text-[13px]">
+            <input type="checkbox" className="mt-0.5" checked={eula} onChange={(e) => setEula(e.target.checked)} aria-describedby="eula-help" />
+            <span>
+              I accept the <a href="https://www.minecraft.net/en-us/eula" target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent hover:underline">Minecraft EULA<ExternalLink className="h-3 w-3" /></a> on behalf of this server.
+              <span id="eula-help" className="mt-0.5 block text-xs text-muted">Recorded with your name and the time in the audit log.</span>
+            </span>
+          </label>
+          {fe("acceptEula") && <p className="text-xs text-danger">{fe("acceptEula")}</p>}
+        </Section>
+
+        <div className="flex justify-end gap-2 border-t border-line py-4">
+          <Link href="/minecraft"><Button variant="ghost" type="button">Cancel</Button></Link>
+          <Button variant="primary" type="submit" loading={busy} disabled={!pid || !name || !version || !eula}>Create and start</Button>
+        </div>
+      </form>
+    </>
+  );
+}

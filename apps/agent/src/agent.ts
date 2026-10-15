@@ -1,0 +1,193 @@
+/**
+ * The agent's connection loop: dial the gateway over mutual TLS, say hello,
+ * heartbeat, run operations, rotate the certificate, and reconnect with
+ * backoff. Running workloads never depend on this connection.
+ */
+import * as grpc from "@grpc/grpc-js";
+import * as protoLoader from "@grpc/proto-loader";
+import { dockerRuntime, type Runtime } from "./docker.js";
+import { Workloads } from "./workloads.js";
+import { Minecraft, type ConsoleLine } from "./minecraft.js";
+import { Executor } from "./operations.js";
+import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
+import { facts, metricsSampler } from "./system.js";
+
+export const AGENT_VERSION = "0.4.0";
+
+type Log = (msg: string, extra?: Record<string, unknown>) => void;
+
+export interface AgentOptions {
+  state: State;
+  protoPath: string;
+  diskPath: string;
+  runtime?: Runtime;
+  log?: Log;
+  /** For tests: stop after this signal fires. */
+  signal?: AbortSignal;
+}
+
+export class ReenrollRequired extends Error {}
+
+export async function runAgent(o: AgentOptions): Promise<void> {
+  const log: Log = o.log ?? ((msg, extra) => console.log(JSON.stringify({ time: new Date().toISOString(), msg, ...extra })));
+  const runtime = o.runtime ?? dockerRuntime();
+  const identity = o.state.identity();
+  if (!identity || !o.state.credentials()) throw new Error("This node isn't enrolled. Run: lodestar-agent enroll --url <panel> --token <token>");
+
+  const def = protoLoader.loadSync(o.protoPath, { keepCase: false, longs: Number, enums: String, defaults: true, oneofs: true });
+  const pkg = grpc.loadPackageDefinition(def) as unknown as { lodestar: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor } } } };
+
+  let pendingRenew: { keyPem: string; resolve: (serial: string) => void; reject: (e: Error) => void } | null = null;
+  let stream: grpc.ClientDuplexStream<unknown, Record<string, any>> | null = null;
+  let forceReconnect = false;
+
+  const rotate = (): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (!stream) return reject(new Error("Not connected"));
+      if (pendingRenew) return reject(new Error("A rotation is already in progress"));
+      const { keyPem, csrPem } = newKeyAndCsr(identity.nodeName);
+      pendingRenew = { keyPem, resolve, reject };
+      stream.write({ renewRequest: { csrPem } });
+      setTimeout(() => {
+        if (pendingRenew?.keyPem === keyPem) {
+          pendingRenew = null;
+          reject(new Error("Certificate renewal timed out"));
+        }
+      }, 30_000);
+    });
+
+  const workloads = new Workloads(runtime, o.state.dir, { allowLocalGit: process.env.LODESTAR_AGENT_ALLOW_LOCAL_GIT === "1" });
+  // Console lines are sent on whichever stream is live; while disconnected they're kept (bounded) and sent on reconnect.
+  let consoleBacklog: { serverId: string; lines: ConsoleLine[] }[] = [];
+  const sendConsole = (serverId: string, lines: ConsoleLine[]) => {
+    if (stream) stream.write({ consoleOutput: { serverId, lines } });
+    else {
+      consoleBacklog.push({ serverId, lines });
+      if (consoleBacklog.length > 200) consoleBacklog = consoleBacklog.slice(-200);
+    }
+  };
+  const minecraft = new Minecraft(runtime, o.state.dir, { allowHttpDownloads: process.env.LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS === "1", onConsole: sendConsole });
+  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate }, workloads, minecraft);
+  const sample = metricsSampler(o.diskPath);
+  let backoff = 1000;
+
+  while (!o.signal?.aborted) {
+    const creds = o.state.credentials()!;
+    const client = new pkg.lodestar.agent.v1.AgentGateway(
+      identity.gatewayAddress,
+      grpc.credentials.createSsl(Buffer.from(creds.ca), Buffer.from(creds.key), Buffer.from(creds.cert)),
+      { "grpc.keepalive_time_ms": 20_000, "grpc.keepalive_timeout_ms": 10_000, "grpc.max_receive_message_length": 80 * 1024 * 1024, "grpc.max_send_message_length": 80 * 1024 * 1024 },
+    );
+
+    const outcome = await new Promise<"retry" | "reenroll" | "stopped">((resolve) => {
+      let heartbeat: NodeJS.Timeout | undefined;
+      let welcomed = false;
+      const s = (client as any).connect() as grpc.ClientDuplexStream<unknown, Record<string, any>>;
+      stream = s;
+      const finish = (r: "retry" | "reenroll" | "stopped") => {
+        clearInterval(heartbeat);
+        stream = null;
+        try { s.cancel(); } catch { /* already closed */ }
+        client.close();
+        resolve(r);
+      };
+      o.signal?.addEventListener("abort", () => finish("stopped"), { once: true });
+
+      const sendHeartbeat = async () => {
+        let containers: unknown[] = [];
+        let runtimeAvailable = true;
+        try {
+          containers = await runtime.list();
+        } catch {
+          runtimeAvailable = false;
+        }
+        const mc = runtimeAvailable ? await minecraft.statuses() : [];
+        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc } });
+        // Rotate in the background when 2/3 of the certificate's lifetime has passed.
+        if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
+          rotate().then((serial) => log("certificate rotated", { serial }), (e) => log("certificate rotation failed", { error: e.message }));
+        }
+      };
+
+      s.on("data", async (m: Record<string, any>) => {
+        if (m.welcome) {
+          welcomed = true;
+          backoff = 1000;
+          log("connected", { nodeId: m.welcome.nodeId, gateway: identity.gatewayAddress });
+          let dockerVersion = "", runtimeError = "";
+          try {
+            dockerVersion = await runtime.version();
+          } catch (e) {
+            runtimeError = (e as Error).message;
+          }
+          s.write({ hello: { agentVersion: AGENT_VERSION, facts: facts(o.diskPath, dockerVersion, runtimeError), completedOperationIds: executor.completedIds().slice(-100) } });
+          for (const b of consoleBacklog.splice(0)) s.write({ consoleOutput: b });
+          await sendHeartbeat();
+          heartbeat = setInterval(() => void sendHeartbeat().catch(() => {}), Math.max(2, m.welcome.heartbeatIntervalSeconds) * 1000);
+        } else if (m.operation) {
+          log("operation received", { id: m.operation.id, kind: m.operation.kind });
+          // Batch streamed output into OperationLog messages (at most every 300 ms / 200 lines).
+          const opId = m.operation.id as string;
+          let buf: { atUnixMs: number; stream: string; text: string }[] = [];
+          let timer: NodeJS.Timeout | undefined;
+          const flush = () => {
+            clearTimeout(timer);
+            timer = undefined;
+            if (buf.length && stream === s) s.write({ operationLog: { operationId: opId, lines: buf } });
+            buf = [];
+          };
+          const emit = (text: string, st: "stdout" | "stderr" | "system" = "stdout") => {
+            buf.push({ atUnixMs: Date.now(), stream: st, text: text.slice(0, 4000) });
+            if (buf.length >= 200) flush();
+            else timer ??= setTimeout(flush, 300);
+          };
+          const r = await executor.execute(m.operation, emit);
+          flush();
+          if (r) {
+            s.write({ operationResult: r });
+            log("operation finished", { id: r.operationId, success: r.success, message: r.message });
+            if (m.operation.kind.startsWith("container.") || /^mc\.(provision|start|stop|restart|kill|restore|remove)$/.test(m.operation.kind)) void sendHeartbeat().catch(() => {});
+          }
+        } else if (m.renewResponse) {
+          const p = pendingRenew;
+          pendingRenew = null;
+          if (!p) return;
+          if (m.renewResponse.error) return p.reject(new Error(m.renewResponse.error));
+          // Persist new key + certificate, then reconnect so the gateway sees the new identity.
+          o.state.write("key.pem", p.keyPem);
+          o.state.write("cert.pem", m.renewResponse.certificatePem);
+          p.resolve(certValidity(m.renewResponse.certificatePem).serial);
+          forceReconnect = true;
+          setTimeout(() => finish("retry"), 500);
+        } else if (m.disconnect) {
+          log("disconnected by control plane", { reason: m.disconnect.reason });
+          finish(m.disconnect.reenrollRequired ? "reenroll" : "retry");
+        }
+      });
+      s.on("error", (e: grpc.ServiceError) => {
+        if (e.code === grpc.status.PERMISSION_DENIED || e.code === grpc.status.UNAUTHENTICATED) {
+          log("credentials rejected", { error: e.details });
+          return finish("reenroll");
+        }
+        if (!o.signal?.aborted) log("connection error", { error: e.details || e.message, welcomed });
+        finish("retry");
+      });
+      s.on("end", () => finish("retry"));
+    });
+
+    if (outcome === "stopped") return;
+    if (outcome === "reenroll") throw new ReenrollRequired("This node's credentials were revoked or the node was removed. Re-enroll it with a new token.");
+    if (forceReconnect) {
+      forceReconnect = false;
+      continue;
+    }
+    // Exponential backoff with jitter, capped at 60 s.
+    const wait = Math.min(60_000, backoff) * (0.5 + Math.random() / 2);
+    backoff = Math.min(60_000, backoff * 2);
+    log("reconnecting", { inSeconds: Math.round(wait / 1000) });
+    await new Promise((r) => {
+      const t = setTimeout(r, wait);
+      o.signal?.addEventListener("abort", () => { clearTimeout(t); r(undefined); }, { once: true });
+    });
+  }
+}
