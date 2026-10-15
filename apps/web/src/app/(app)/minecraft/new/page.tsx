@@ -30,11 +30,15 @@ export default function NewMinecraftServerPage() {
   const qc = useQueryClient();
   const projects = useQuery({ queryKey: ["projects", org.id, "all"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })) });
   const software = useQuery({ queryKey: ["mc-software", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/software", { params: { path: { orgId: org.id } } })) });
+  const bedrock = useQuery({ queryKey: ["mc-bedrock-cat", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue", { params: { path: { orgId: org.id } } })) });
 
   const [projectId, setProjectId] = useState("");
   const [name, setName] = useState("");
+  const [edition, setEdition] = useState<"java" | "bedrock">("java");
   const [sw, setSw] = useState<Software>("paper");
   const [version, setVersion] = useState("");
+  const [bedVersion, setBedVersion] = useState("");
+  const [bedCustom, setBedCustom] = useState(false);
   const [customUrl, setCustomUrl] = useState("");
   const [customSha, setCustomSha] = useState("");
   const [jarId, setJarId] = useState("");
@@ -64,26 +68,40 @@ export default function NewMinecraftServerPage() {
 
   const pid = projectId || projects.data?.items[0]?.id || "";
   const java = versions.data?.versions.find((v) => v.id === version)?.java;
+  const bedVersions = bedrock.data?.versions ?? [];
+  const useBedCustom = bedCustom || bedVersions.length === 0;
+  useEffect(() => { if (edition === "bedrock" && !bedCustom && bedVersions[0]) setBedVersion(bedVersions[0]); }, [edition, bedCustom, bedVersions]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setError(null); setErrors({});
-    const properties: Record<string, string> = { "max-players": maxPlayers, difficulty, gamemode, "online-mode": String(onlineMode) };
-    if (motd.trim()) properties.motd = motd.trim();
+    const memoryBytes = Math.round(Number(memGiB) * 1024) * 1024 * 1024;
+    const cpuMillis = Math.round(Number(cpu) * 1000);
     try {
-      const s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/servers", {
-        params: { path: { orgId: org.id, projectId: pid } },
-        body: {
-          name, software: sw === "upload" ? "custom" : sw,
-          ...(sw === "upload" ? { jarId } : { version: version.trim() }),
-          ...(sw === "custom" ? { customJar: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : {}),
-          memoryBytes: Math.round(Number(memGiB) * 1024) * 1024 * 1024,
-          cpuMillis: Math.round(Number(cpu) * 1000),
-          ...(port.trim() ? { port: Number(port) } : {}),
-          properties,
-          acceptEula: eula as true,
-        } as never,
-      }));
+      let s: { id: string };
+      if (edition === "bedrock") {
+        const properties: Record<string, string> = { "server-name": motd.trim() || name, "max-players": maxPlayers, difficulty, gamemode };
+        s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/bedrock", {
+          params: { path: { orgId: org.id, projectId: pid } },
+          body: {
+            name,
+            ...(useBedCustom ? { customDownload: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : { version: bedVersion }),
+            memoryBytes, cpuMillis, ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
+          } as never,
+        }));
+      } else {
+        const properties: Record<string, string> = { "max-players": maxPlayers, difficulty, gamemode, "online-mode": String(onlineMode) };
+        if (motd.trim()) properties.motd = motd.trim();
+        s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/servers", {
+          params: { path: { orgId: org.id, projectId: pid } },
+          body: {
+            name, software: sw === "upload" ? "custom" : sw,
+            ...(sw === "upload" ? { jarId } : { version: version.trim() }),
+            ...(sw === "custom" ? { customJar: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : {}),
+            memoryBytes, cpuMillis, ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
+          } as never,
+        }));
+      }
       await qc.invalidateQueries({ queryKey: ["mc-servers", org.id] });
       router.push(`/minecraft/${s.id}/console`);
     } catch (err) {
@@ -115,8 +133,49 @@ export default function NewMinecraftServerPage() {
               </select>
             </Field>
           </div>
+          <fieldset>
+            <legend className="label">Edition</legend>
+            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Minecraft edition">
+              {([["java", "Java Edition", "Paper, Purpur, Vanilla or a custom jar. Plugins and mods."], ["bedrock", "Bedrock Edition", "Native Bedrock Dedicated Server over UDP. For phones, consoles and Windows."]] as const).map(([v, t, d]) => (
+                <button type="button" key={v} role="radio" aria-checked={edition === v} onClick={() => setEdition(v)}
+                  className={cx("rounded border px-3 py-2.5 text-left", edition === v ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
+                  <div className="text-[13px] font-medium">{t}</div>
+                  <div className="mt-0.5 text-xs text-muted">{d}</div>
+                </button>
+              ))}
+            </div>
+          </fieldset>
         </Section>
 
+        {edition === "bedrock" ? (
+        <Section n={2} title="Bedrock server" desc="Mojang publishes no stable download API, so pick a catalogued version or provide the download URL and its SHA-256.">
+          <div className="flex gap-2" role="radiogroup" aria-label="Bedrock source">
+            {([["catalogue", "Catalogue"], ["custom", "Custom download"]] as const).map(([v, t]) => (
+              <button type="button" key={v} role="radio" aria-checked={useBedCustom === (v === "custom")} disabled={v === "catalogue" && bedVersions.length === 0}
+                onClick={() => setBedCustom(v === "custom")}
+                className={cx("rounded border px-3 py-1.5 text-[13px] disabled:opacity-50", useBedCustom === (v === "custom") ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
+                {t}
+              </button>
+            ))}
+          </div>
+          {useBedCustom ? (
+            <div className="space-y-4">
+              <Field label="Download URL (.zip)" htmlFor="b-url" error={fe("customDownload.url") ?? fe("customDownload")} hint="https:// only. The node downloads it directly.">
+                <input id="b-url" className="input font-mono text-xs" value={customUrl} onChange={(e) => setCustomUrl(e.target.value)} placeholder="https://.../bedrock-server-1.21.0.zip" />
+              </Field>
+              <Field label="SHA-256" htmlFor="b-sha" error={fe("customDownload.sha256")} hint="The download is refused if it doesn't match.">
+                <input id="b-sha" className="input font-mono text-xs" value={customSha} onChange={(e) => setCustomSha(e.target.value)} placeholder="64 hex characters" />
+              </Field>
+            </div>
+          ) : (
+            <Field label="Version" htmlFor="b-ver" error={fe("version")}>
+              <select id="b-ver" className="input" value={bedVersion} onChange={(e) => setBedVersion(e.target.value)}>
+                {bedVersions.map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </Field>
+          )}
+        </Section>
+        ) : (
         <Section n={2} title="Software" desc="Jars come from the official project and are checked against the published checksum before they run.">
           <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Server software">
             {[...(software.data?.items ?? []).filter((s) => s.id !== "velocity"), ...(software.data ? [{ id: "upload", name: "Uploaded JAR", description: "A jar from your organisation's jar library. Upload one here." }] : [])].map((s) => (
@@ -153,6 +212,7 @@ export default function NewMinecraftServerPage() {
             </Field>
           )}
         </Section>
+        )}
 
         <Section n={3} title="Resources" desc="Reserved on the node. The Java heap is set from the memory limit, leaving headroom for the JVM itself.">
           <div className="grid gap-4 sm:grid-cols-3">
@@ -177,7 +237,7 @@ export default function NewMinecraftServerPage() {
               </select>
             </Field>
           </div>
-          <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={onlineMode} onChange={(e) => setOnlineMode(e.target.checked)} /> Online mode (verify players with Mojang). Turn off only behind a proxy such as Velocity.</label>
+          {edition === "java" && <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={onlineMode} onChange={(e) => setOnlineMode(e.target.checked)} /> Online mode (verify players with Mojang). Turn off only behind a proxy such as Velocity.</label>}
         </Section>
 
         <Section n={5} title="EULA">
@@ -193,7 +253,7 @@ export default function NewMinecraftServerPage() {
 
         <div className="flex justify-end gap-2 border-t border-line py-4">
           <Link href="/minecraft"><Button variant="ghost" type="button">Cancel</Button></Link>
-          <Button variant="primary" type="submit" loading={busy} disabled={!pid || !name || (sw === "upload" ? !jarId : !version) || !eula}>Create and start</Button>
+          <Button variant="primary" type="submit" loading={busy} disabled={!pid || !name || !eula || (edition === "bedrock" ? (useBedCustom ? !(customUrl && customSha) : !bedVersion) : sw === "upload" ? !jarId : !version)}>Create and start</Button>
         </div>
       </form>
     </>

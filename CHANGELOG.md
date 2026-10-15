@@ -3,6 +3,38 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Native Bedrock hosting (spec §12)
+
+### Added
+- Migration `0012_bedrock`: Bedrock is a first-class edition sharing the
+  minecraft_servers table — adds an `edition` column, makes `java_version`
+  optional and allows `software = 'bedrock'`.
+- API `bedrock.ts` + routes: a Bedrock catalogue (admin-filled, since Mojang
+  publishes no stable download API) and `POST …/minecraft/bedrock` — resolves a
+  download from an operator URL + SHA-256 or the catalogue, places the server,
+  reserves a **UDP** game port (default pool 19132–19232), and provisions it.
+  Bedrock has no Java runtime, so no JVM settings; players are reported as
+  "unknown" rather than fabricated (there's no Bedrock status query).
+- Agent `bedrock.ts` + provisioning branch: downloads and checksum-verifies the
+  Bedrock server zip, extracts it (worlds and edited configs preserved on
+  update, zip-slip refused), writes a Bedrock-format server.properties with the
+  listener fixed, and runs the native `bedrock_server` in a small Linux image
+  over UDP. Shares lifecycle, console, files, backups and additional ports with
+  Java. ssh2-style: the agent uses pure-JS extraction (adm-zip).
+- Panel: an **Edition** (Java / Bedrock) choice in the create wizard, with a
+  Bedrock source picker (catalogue version or custom download) and
+  Bedrock-appropriate settings; server pages show the edition and UDP port.
+- Tests: 5 API (catalogue, create from custom download on a UDP port, create
+  from a catalogued version, unknown-version and missing-download refusals, EULA)
+  and 4 agent unit (server.properties serialiser, zip extraction + preservation).
+
+### Notes
+- Real Bedrock downloads aren't fetched automatically because Mojang offers no
+  stable API; an administrator catalogues versions or supplies a URL + checksum.
+- The native binary run is exercised in CI with a fixture; it can't run on this
+  Windows dev host (the binary is Linux-only) — the same caveat the Java download
+  path carries.
+
 ## 0.1.0 — Additional ports (spec §17)
 
 ### Added

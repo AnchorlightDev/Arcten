@@ -42,7 +42,7 @@ export default function MinecraftOverview() {
             ["Players", s.status === "running" && s.playersOnline != null ? `${s.playersOnline} / ${s.playersMax}` : "—"],
             ["Version", s.reportedVersion ?? s.version],
             ["Up since", s.status === "running" && s.startedAt ? timeAgo(s.startedAt) : "—"],
-            ["Java", String(s.javaVersion)],
+            [s.edition === "bedrock" ? "Edition" : "Java", s.edition === "bedrock" ? "Bedrock" : String(s.javaVersion ?? "—")],
           ].map(([k, v]) => (
             <div key={k} className="px-4 py-3">
               <div className="text-xs text-muted">{k}</div>
@@ -83,8 +83,8 @@ export default function MinecraftOverview() {
             ["Software", `${s.softwareName} ${s.version}${s.build ? ` #${s.build}` : ""}`],
             ["Memory", fmtBytes(s.memoryBytes)],
             ["CPU", fmtCpu(s.cpuMillis)],
-            ["Port", String(s.port)],
-            ["JVM flags", s.jvmPreset === "aikar" ? "Aikar's" : "Defaults"],
+            ["Port", `${s.port ?? "—"}${s.edition === "bedrock" ? " / UDP" : ""}`],
+            ...(s.edition === "bedrock" ? [] : [["JVM flags", s.jvmPreset === "aikar" ? "Aikar's" : "Defaults"] as [string, string]]),
             ["Node", s.node ? `${s.node.name}${s.node.connected ? "" : " (offline)"}` : "—"],
             ["EULA accepted", new Date(s.eulaAcceptedAt).toLocaleDateString("en-AU", { dateStyle: "medium" })],
           ].map(([k, v]) => (

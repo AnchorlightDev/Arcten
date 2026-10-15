@@ -38,7 +38,7 @@ export default function MinecraftSettings() {
   const versions = useQuery({
     queryKey: ["mc-versions", org.id, s.software],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: s.software as "paper" } } })),
-    enabled: s.software !== "custom",
+    enabled: s.software !== "custom" && s.edition !== "bedrock",
     retry: false,
   });
 

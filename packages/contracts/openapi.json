@@ -13058,6 +13058,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -13106,14 +13113,7 @@
                             "additionalProperties": false
                           },
                           "software": {
-                            "type": "string",
-                            "enum": [
-                              "paper",
-                              "purpur",
-                              "vanilla",
-                              "velocity",
-                              "custom"
-                            ]
+                            "type": "string"
                           },
                           "softwareName": {
                             "type": "string"
@@ -13128,7 +13128,10 @@
                             ]
                           },
                           "javaVersion": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -13276,6 +13279,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -13493,6 +13497,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -13541,14 +13552,7 @@
                       "additionalProperties": false
                     },
                     "software": {
-                      "type": "string",
-                      "enum": [
-                        "paper",
-                        "purpur",
-                        "vanilla",
-                        "velocity",
-                        "custom"
-                      ]
+                      "type": "string"
                     },
                     "softwareName": {
                       "type": "string"
@@ -13563,7 +13567,10 @@
                       ]
                     },
                     "javaVersion": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string",
@@ -13711,6 +13718,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -13958,6 +13966,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -14006,14 +14021,7 @@
                       "additionalProperties": false
                     },
                     "software": {
-                      "type": "string",
-                      "enum": [
-                        "paper",
-                        "purpur",
-                        "vanilla",
-                        "velocity",
-                        "custom"
-                      ]
+                      "type": "string"
                     },
                     "softwareName": {
                       "type": "string"
@@ -14028,7 +14036,10 @@
                       ]
                     },
                     "javaVersion": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string",
@@ -14176,6 +14187,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -14374,6 +14386,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -14422,14 +14441,7 @@
                       "additionalProperties": false
                     },
                     "software": {
-                      "type": "string",
-                      "enum": [
-                        "paper",
-                        "purpur",
-                        "vanilla",
-                        "velocity",
-                        "custom"
-                      ]
+                      "type": "string"
                     },
                     "softwareName": {
                       "type": "string"
@@ -14444,7 +14456,10 @@
                       ]
                     },
                     "javaVersion": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string",
@@ -14592,6 +14607,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -14987,6 +15003,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -15035,14 +15058,7 @@
                       "additionalProperties": false
                     },
                     "software": {
-                      "type": "string",
-                      "enum": [
-                        "paper",
-                        "purpur",
-                        "vanilla",
-                        "velocity",
-                        "custom"
-                      ]
+                      "type": "string"
                     },
                     "softwareName": {
                       "type": "string"
@@ -15057,7 +15073,10 @@
                       ]
                     },
                     "javaVersion": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string",
@@ -15205,6 +15224,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -18969,6 +18989,13 @@
                                   "proxy"
                                 ]
                               },
+                              "edition": {
+                                "type": "string",
+                                "enum": [
+                                  "java",
+                                  "bedrock"
+                                ]
+                              },
                               "network": {
                                 "type": [
                                   "object",
@@ -19017,14 +19044,7 @@
                                 "additionalProperties": false
                               },
                               "software": {
-                                "type": "string",
-                                "enum": [
-                                  "paper",
-                                  "purpur",
-                                  "vanilla",
-                                  "velocity",
-                                  "custom"
-                                ]
+                                "type": "string"
                               },
                               "softwareName": {
                                 "type": "string"
@@ -19039,7 +19059,10 @@
                                 ]
                               },
                               "javaVersion": {
-                                "type": "number"
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
                               },
                               "status": {
                                 "type": "string",
@@ -19187,6 +19210,7 @@
                               "name",
                               "slug",
                               "kind",
+                              "edition",
                               "network",
                               "jar",
                               "software",
@@ -19251,6 +19275,13 @@
                                     "proxy"
                                   ]
                                 },
+                                "edition": {
+                                  "type": "string",
+                                  "enum": [
+                                    "java",
+                                    "bedrock"
+                                  ]
+                                },
                                 "network": {
                                   "type": [
                                     "object",
@@ -19299,14 +19330,7 @@
                                   "additionalProperties": false
                                 },
                                 "software": {
-                                  "type": "string",
-                                  "enum": [
-                                    "paper",
-                                    "purpur",
-                                    "vanilla",
-                                    "velocity",
-                                    "custom"
-                                  ]
+                                  "type": "string"
                                 },
                                 "softwareName": {
                                   "type": "string"
@@ -19321,7 +19345,10 @@
                                   ]
                                 },
                                 "javaVersion": {
-                                  "type": "number"
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
                                 },
                                 "status": {
                                   "type": "string",
@@ -19469,6 +19496,7 @@
                                 "name",
                                 "slug",
                                 "kind",
+                                "edition",
                                 "network",
                                 "jar",
                                 "software",
@@ -19678,6 +19706,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -19726,14 +19761,7 @@
                           "additionalProperties": false
                         },
                         "software": {
-                          "type": "string",
-                          "enum": [
-                            "paper",
-                            "purpur",
-                            "vanilla",
-                            "velocity",
-                            "custom"
-                          ]
+                          "type": "string"
                         },
                         "softwareName": {
                           "type": "string"
@@ -19748,7 +19776,10 @@
                           ]
                         },
                         "javaVersion": {
-                          "type": "number"
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "string",
@@ -19896,6 +19927,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -19960,6 +19992,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -20008,14 +20047,7 @@
                             "additionalProperties": false
                           },
                           "software": {
-                            "type": "string",
-                            "enum": [
-                              "paper",
-                              "purpur",
-                              "vanilla",
-                              "velocity",
-                              "custom"
-                            ]
+                            "type": "string"
                           },
                           "softwareName": {
                             "type": "string"
@@ -20030,7 +20062,10 @@
                             ]
                           },
                           "javaVersion": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -20178,6 +20213,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -20457,6 +20493,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -20505,14 +20548,7 @@
                           "additionalProperties": false
                         },
                         "software": {
-                          "type": "string",
-                          "enum": [
-                            "paper",
-                            "purpur",
-                            "vanilla",
-                            "velocity",
-                            "custom"
-                          ]
+                          "type": "string"
                         },
                         "softwareName": {
                           "type": "string"
@@ -20527,7 +20563,10 @@
                           ]
                         },
                         "javaVersion": {
-                          "type": "number"
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "string",
@@ -20675,6 +20714,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -20739,6 +20779,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -20787,14 +20834,7 @@
                             "additionalProperties": false
                           },
                           "software": {
-                            "type": "string",
-                            "enum": [
-                              "paper",
-                              "purpur",
-                              "vanilla",
-                              "velocity",
-                              "custom"
-                            ]
+                            "type": "string"
                           },
                           "softwareName": {
                             "type": "string"
@@ -20809,7 +20849,10 @@
                             ]
                           },
                           "javaVersion": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -20957,6 +21000,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -21585,6 +21629,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -21633,14 +21684,7 @@
                           "additionalProperties": false
                         },
                         "software": {
-                          "type": "string",
-                          "enum": [
-                            "paper",
-                            "purpur",
-                            "vanilla",
-                            "velocity",
-                            "custom"
-                          ]
+                          "type": "string"
                         },
                         "softwareName": {
                           "type": "string"
@@ -21655,7 +21699,10 @@
                           ]
                         },
                         "javaVersion": {
-                          "type": "number"
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "string",
@@ -21803,6 +21850,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -21867,6 +21915,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -21915,14 +21970,7 @@
                             "additionalProperties": false
                           },
                           "software": {
-                            "type": "string",
-                            "enum": [
-                              "paper",
-                              "purpur",
-                              "vanilla",
-                              "velocity",
-                              "custom"
-                            ]
+                            "type": "string"
                           },
                           "softwareName": {
                             "type": "string"
@@ -21937,7 +21985,10 @@
                             ]
                           },
                           "javaVersion": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -22085,6 +22136,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -22545,6 +22597,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -22593,14 +22652,7 @@
                           "additionalProperties": false
                         },
                         "software": {
-                          "type": "string",
-                          "enum": [
-                            "paper",
-                            "purpur",
-                            "vanilla",
-                            "velocity",
-                            "custom"
-                          ]
+                          "type": "string"
                         },
                         "softwareName": {
                           "type": "string"
@@ -22615,7 +22667,10 @@
                           ]
                         },
                         "javaVersion": {
-                          "type": "number"
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "string",
@@ -22763,6 +22818,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -22827,6 +22883,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -22875,14 +22938,7 @@
                             "additionalProperties": false
                           },
                           "software": {
-                            "type": "string",
-                            "enum": [
-                              "paper",
-                              "purpur",
-                              "vanilla",
-                              "velocity",
-                              "custom"
-                            ]
+                            "type": "string"
                           },
                           "softwareName": {
                             "type": "string"
@@ -22897,7 +22953,10 @@
                             ]
                           },
                           "javaVersion": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -23045,6 +23104,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -23404,6 +23464,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -23452,14 +23519,7 @@
                           "additionalProperties": false
                         },
                         "software": {
-                          "type": "string",
-                          "enum": [
-                            "paper",
-                            "purpur",
-                            "vanilla",
-                            "velocity",
-                            "custom"
-                          ]
+                          "type": "string"
                         },
                         "softwareName": {
                           "type": "string"
@@ -23474,7 +23534,10 @@
                           ]
                         },
                         "javaVersion": {
-                          "type": "number"
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "status": {
                           "type": "string",
@@ -23622,6 +23685,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -23686,6 +23750,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -23734,14 +23805,7 @@
                             "additionalProperties": false
                           },
                           "software": {
-                            "type": "string",
-                            "enum": [
-                              "paper",
-                              "purpur",
-                              "vanilla",
-                              "velocity",
-                              "custom"
-                            ]
+                            "type": "string"
                           },
                           "softwareName": {
                             "type": "string"
@@ -23756,7 +23820,10 @@
                             ]
                           },
                           "javaVersion": {
-                            "type": "number"
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string",
@@ -23904,6 +23971,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -28390,6 +28458,565 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue": {
+      "get": {
+        "summary": "Bedrock versions available to install (catalogued by an administrator)",
+        "tags": [
+          "Minecraft"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "versions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "image": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "versions",
+                    "image"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/bedrock": {
+      "post": {
+        "summary": "Create a native Bedrock server (UDP; downloads and verifies the Bedrock server, then starts it)",
+        "tags": [
+          "Minecraft"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "customDownload": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{64}$"
+                      }
+                    },
+                    "required": [
+                      "url",
+                      "sha256"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "memoryBytes": {
+                    "type": "integer",
+                    "minimum": 536870912,
+                    "maximum": 68719476736
+                  },
+                  "cpuMillis": {
+                    "type": "integer",
+                    "minimum": 250,
+                    "maximum": 32000
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 65535
+                  },
+                  "nodeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "properties": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "default": {}
+                  },
+                  "acceptEula": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "memoryBytes",
+                  "cpuMillis",
+                  "acceptEula"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "projectId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "organizationId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "projectId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "projectName": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "server",
+                        "proxy"
+                      ]
+                    },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
+                    "network": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "backendName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "backendName"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "jar": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "software": {
+                      "type": "string"
+                    },
+                    "softwareName": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "build": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "javaVersion": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "provisioning",
+                        "starting",
+                        "running",
+                        "stopping",
+                        "stopped",
+                        "crashed",
+                        "failed",
+                        "node_offline",
+                        "unknown"
+                      ]
+                    },
+                    "desiredState": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "stopped"
+                      ]
+                    },
+                    "pendingAction": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "node": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "connected": {
+                          "type": "boolean"
+                        },
+                        "publicIp": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "connected",
+                        "publicIp"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "port": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "memoryBytes": {
+                      "type": "number"
+                    },
+                    "cpuMillis": {
+                      "type": "number"
+                    },
+                    "jvmPreset": {
+                      "type": "string",
+                      "enum": [
+                        "aikar",
+                        "none"
+                      ]
+                    },
+                    "jvmExtraArgs": {
+                      "type": "string"
+                    },
+                    "properties": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "playersOnline": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "playersMax": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "reportedVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "lastError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "startedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "restartRequired": {
+                      "type": "boolean"
+                    },
+                    "eulaAcceptedAt": {
+                      "type": "string"
+                    },
+                    "resourceVersion": {
+                      "type": "number"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "projectId",
+                    "projectName",
+                    "name",
+                    "slug",
+                    "kind",
+                    "edition",
+                    "network",
+                    "jar",
+                    "software",
+                    "softwareName",
+                    "version",
+                    "build",
+                    "javaVersion",
+                    "status",
+                    "desiredState",
+                    "pendingAction",
+                    "node",
+                    "port",
+                    "address",
+                    "memoryBytes",
+                    "cpuMillis",
+                    "jvmPreset",
+                    "jvmExtraArgs",
+                    "properties",
+                    "playersOnline",
+                    "playersMax",
+                    "reportedVersion",
+                    "lastError",
+                    "startedAt",
+                    "restartRequired",
+                    "eulaAcceptedAt",
+                    "resourceVersion",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {

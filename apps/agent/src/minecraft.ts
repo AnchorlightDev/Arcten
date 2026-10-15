@@ -19,6 +19,7 @@ import { pipeline } from "node:stream/promises";
 import type { FollowHandle, Runtime } from "./docker.js";
 import { run, type Log } from "./workloads.js";
 import { disablePaperVelocity, mergePaperGlobal, readPaperVelocity, readVelocityServers, velocityToml, type VelocityOptions } from "./network-config.js";
+import { BEDROCK_PORT, BEDROCK_PORTV6, bedrockServerProperties, extractBedrock } from "./bedrock.js";
 
 export const MC_LABEL = "lodestar.minecraft";
 const ID = /^[0-9a-f-]{36}$/;
@@ -26,7 +27,7 @@ const CONTAINER_PORT = 25565;
 const STOP_TIMEOUT_MS = 90_000;
 /** Lines that mean the server finished starting (Paper, Purpur, Vanilla all print this). */
 /** Paper, Purpur, Vanilla ("Done (3.2s)! For help, type …") and Velocity ("Done (1.2s)!") all print this when ready. */
-const READY = /Done \([\d.,]+s\)!/;
+const READY = /Done \([\d.,]+s\)!|Server started\./;
 const SAVED = /Saved the game|Saved the world/;
 const MAX_FILE_READ = 2 * 1024 * 1024;
 const MAX_FILE_WRITE = 48 * 1024 * 1024;
@@ -48,6 +49,10 @@ export interface ProvisionParams {
   properties: Record<string, string>;
   eulaAcceptedAt: string;
   start: boolean;
+  /** "bedrock" = native Bedrock Dedicated Server (UDP, no Java). Defaults to "java". */
+  edition?: "java" | "bedrock";
+  /** Linux image for the Bedrock binary (edition = "bedrock" only). */
+  bedrockImage?: string;
   /** Additional user-managed ports (spec §17), published alongside the game port. */
   extraPorts?: { container: number; host: number; protocol: "tcp" | "udp" }[];
   /** "proxy" = Velocity. Defaults to "server". */
@@ -115,6 +120,7 @@ export class Minecraft {
 
   async provision(p: ProvisionParams, log: Log) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(p.slug)) throw new Error("Invalid slug.");
+    if (p.edition === "bedrock") return this.provisionBedrock(p, log);
     const kind = p.kind ?? "server";
     const backend = kind === "server" && !!p.network;
     if (backend ? p.hostPort !== 0 : !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
@@ -193,6 +199,84 @@ export class Minecraft {
       await this.start(p.serverId, log);
     }
     return { containerId: id };
+  }
+
+  /** Provisions a native Bedrock Dedicated Server (UDP, no Java runtime). */
+  private async provisionBedrock(p: ProvisionParams, log: Log) {
+    if (!Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
+    const image = p.bedrockImage ?? "ubuntu:24.04";
+    if (!/^[\w.\-/:@]+$/.test(image)) throw new Error("Invalid Bedrock image reference.");
+    const data = this.dataDir(p.serverId);
+    mkdirSync(path.join(data, ".lodestar"), { recursive: true, mode: 0o750 });
+    mkdirSync(path.join(this.base(p.serverId), "backups"), { recursive: true, mode: 0o700 });
+
+    await this.ensureBedrock(p.serverId, p.jarUrl, p.jarChecksum, data, log);
+    writeFileSync(path.join(data, "server.properties"), bedrockServerProperties(p.properties, { port: BEDROCK_PORT, portV6: BEDROCK_PORTV6 }), { mode: 0o640 });
+    log("Extracted Bedrock server and wrote server.properties", "system");
+
+    if (!(await this.runtime.imageExists(image))) {
+      log(`Pulling ${image}`, "system");
+      await run("docker", ["pull", image], (t) => log(t, "stdout"), { timeoutMs: 600_000 });
+    }
+    const existing = await this.container(p.serverId);
+    if (existing) {
+      if (existing.state === "running") await this.gracefulStop(p.serverId, existing.id, log);
+      await this.runtime.remove(existing.id);
+    }
+    const uid = process.getuid?.() ?? 1000;
+    const gid = process.getgid?.() ?? 1000;
+    const id = await this.runtime.create({
+      name: containerName(p.slug, p.serverId),
+      image,
+      cmd: ["./bedrock_server"],
+      // The binary loads its shared libraries from the working directory.
+      env: { HOME: "/data", LD_LIBRARY_PATH: "." },
+      labels: { [MC_LABEL]: p.serverId, "lodestar.minecraft.kind": "server", "lodestar.minecraft.edition": "bedrock" },
+      network: "bridge",
+      cpuMillis: p.cpuMillis,
+      memoryBytes: p.memoryBytes,
+      ports: [
+        { container: BEDROCK_PORT, host: p.hostPort, protocol: "udp" as const },
+        ...(p.extraPorts ?? []),
+      ],
+      mounts: [{ source: data, target: "/data", readOnly: false }],
+      openStdin: true,
+      user: `${uid}:${gid}`,
+      workingDir: "/data",
+      restartPolicy: p.start ? "unless-stopped" : "no",
+      stopTimeoutSeconds: 60,
+    });
+    log(`Created Bedrock container (${image}, UDP ${p.hostPort})`, "system");
+    if (p.start) await this.start(p.serverId, log);
+    return { containerId: id };
+  }
+
+  /** Downloads and verifies the Bedrock server zip, then extracts it (worlds/configs preserved). */
+  private async ensureBedrock(serverId: string, url: string, checksum: string, data: string, log: Log): Promise<void> {
+    const m = /^(sha256|sha1|md5):([0-9a-f]{32,64})$/.exec(checksum);
+    if (!m) throw new Error("A checksum is required for the Bedrock server download.");
+    const [, algo, hex] = m as unknown as [string, string, string];
+    const u = new URL(url);
+    if (u.protocol !== "https:" && !(this.opts.allowHttpDownloads && u.protocol === "http:")) throw new Error("The Bedrock server must be downloaded over https://.");
+    if (u.username || u.password) throw new Error("Download URLs can't contain credentials.");
+    const dir = path.join(data, ".lodestar");
+    const zipPath = path.join(dir, `bedrock-${hex.slice(0, 16)}.zip`);
+    if (!(existsSync(zipPath) && (await hashFile(zipPath, algo)) === hex)) {
+      log(`Downloading Bedrock server from ${u.origin}${u.pathname}`, "system");
+      const res = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(300_000) });
+      if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`);
+      const tmp = `${zipPath}.part`;
+      await pipeline(Readable.fromWeb(res.body as never), createWriteStream(tmp, { mode: 0o640 }));
+      const got = await hashFile(tmp, algo);
+      if (got !== hex) {
+        rmSync(tmp, { force: true });
+        throw new Error(`Checksum mismatch for the Bedrock download (expected ${algo} ${hex.slice(0, 16)}…, got ${got.slice(0, 16)}…).`);
+      }
+      for (const f of readdirSync(dir)) if (f.endsWith(".zip") && path.join(dir, f) !== zipPath) rmSync(path.join(dir, f), { force: true });
+      renameSync(tmp, zipPath);
+      log(`Verified ${algo} ${hex.slice(0, 16)}… (${statSync(zipPath).size} bytes)`, "system");
+    }
+    extractBedrock(zipPath, data);
   }
 
   private writeProxyConfig(data: string, o: VelocityOptions, secret: string) {

@@ -185,8 +185,9 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       const u = await uploadedJar(req.params.orgId, b.jarId, r.kind);
       jar = { url: u.url, checksum: u.checksum, build: null, java: u.javaVersion, jarId: u.jarId, version: u.version };
     } else if (b.version && b.version !== r.mc_version) {
+      if (r.edition === "bedrock") throw new ApiError(400, "bedrock_version", "Change a Bedrock server's version by re-creating it from the new download.");
       if (r.software === "custom") throw new ApiError(400, "custom_version", "Custom and uploaded jars change by choosing another uploaded jar.");
-      const res = await resolve(r.software, b.version);
+      const res = await resolve(r.software as Software, b.version);
       jar = { url: res.url, checksum: res.checksum, build: res.build, java: res.javaVersion };
     }
     const java = b.javaVersion ?? jar?.java ?? r.java_version;

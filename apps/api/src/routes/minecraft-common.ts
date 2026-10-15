@@ -8,16 +8,17 @@ import { ApiError, notFound } from "../http.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
 import { javaFor, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
+import { DEFAULT_BEDROCK, type BedrockSettings } from "../bedrock.js";
 import { JAR_PLACEHOLDER } from "../jars.js";
 
 export const Status = z.enum(["provisioning", "starting", "running", "stopping", "stopped", "crashed", "failed", "node_offline", "unknown"]);
 
 export const ServerOut = z.object({
   id: Id, organizationId: Id, projectId: Id, projectName: z.string(), name: z.string(), slug: z.string(),
-  kind: z.enum(["server", "proxy"]),
+  kind: z.enum(["server", "proxy"]), edition: z.enum(["java", "bedrock"]),
   network: z.object({ id: Id, name: z.string(), backendName: z.string().nullable() }).nullable(),
   jar: z.object({ id: Id, name: z.string() }).nullable(),
-  software: z.enum(SOFTWARE), softwareName: z.string(), version: z.string(), build: z.string().nullable(), javaVersion: z.number(),
+  software: z.string(), softwareName: z.string(), version: z.string(), build: z.string().nullable(), javaVersion: z.number().nullable(),
   status: Status, desiredState: z.enum(["running", "stopped"]), pendingAction: z.string().nullable(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
   port: z.number().nullable(), address: z.string().nullable(),
@@ -30,9 +31,9 @@ export const ServerOut = z.object({
 
 export type Row = {
   id: string; organization_id: string; project_id: string; project_name: string; name: string; slug: string;
-  kind: "server" | "proxy"; network_id: string | null; network_name: string | null; backend_name: string | null;
+  kind: "server" | "proxy"; edition: "java" | "bedrock"; network_id: string | null; network_name: string | null; backend_name: string | null;
   jar_id: string | null; jar_name: string | null;
-  software: Software; mc_version: string; build: string | null; jar_url: string; jar_checksum: string; java_version: number;
+  software: Software | "bedrock"; mc_version: string; build: string | null; jar_url: string; jar_checksum: string; java_version: number | null;
   memory_bytes: string; cpu_millis: number; port: number | null; jvm_preset: "aikar" | "none"; jvm_extra_args: string; properties: Record<string, string>;
   eula_accepted_at: Date; desired_state: "running" | "stopped"; observed_state: string; last_error: string | null;
   players_online: number | null; players_max: number | null; reported_version: string | null; started_at: Date | null;
@@ -50,9 +51,9 @@ export function status(r: Row): z.infer<typeof Status> {
 export function toOut(r: Row): z.infer<typeof ServerOut> {
   return {
     id: r.id, organizationId: r.organization_id, projectId: r.project_id, projectName: r.project_name, name: r.name, slug: r.slug,
-    kind: r.kind, network: r.network_id ? { id: r.network_id, name: r.network_name ?? "", backendName: r.backend_name } : null,
+    kind: r.kind, edition: r.edition, network: r.network_id ? { id: r.network_id, name: r.network_name ?? "", backendName: r.backend_name } : null,
     jar: r.jar_id ? { id: r.jar_id, name: r.jar_name ?? "Uploaded jar" } : null,
-    software: r.software, softwareName: r.jar_id ? "Uploaded JAR" : SOFTWARE_INFO[r.software].name, version: r.mc_version, build: r.build, javaVersion: r.java_version,
+    software: r.software, softwareName: r.edition === "bedrock" ? "Bedrock Dedicated Server" : r.jar_id ? "Uploaded JAR" : SOFTWARE_INFO[r.software as Software].name, version: r.mc_version, build: r.build, javaVersion: r.java_version,
     status: status(r), desiredState: r.desired_state, pendingAction: r.pending_action,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
     // Network backends have no address of their own: players join through the proxy.
@@ -91,6 +92,27 @@ export function mcHelpers(app: FastifyInstance) {
   async function settings() {
     const [row] = await sql<{ value: { javaImages: Record<string, string>; portRangeStart: number; portRangeEnd: number } }[]>`SELECT value FROM platform_settings WHERE key = 'minecraft'`;
     return row?.value ?? { javaImages: { "21": "eclipse-temurin:21-jre" }, portRangeStart: 25565, portRangeEnd: 25665 };
+  }
+
+  async function settingsBedrock(): Promise<BedrockSettings> {
+    const [row] = await sql<{ value: Partial<BedrockSettings> }[]>`SELECT value FROM platform_settings WHERE key = 'bedrock'`;
+    return { ...DEFAULT_BEDROCK, ...(row?.value ?? {}) };
+  }
+
+  /** Provisions a native Bedrock server (UDP, no Java). Shares lifecycle with Java once running. */
+  async function provisionBedrock(r: Row, userId: string | null, start: boolean) {
+    const bs = await settingsBedrock();
+    const extra = await sql<{ port: number; container_port: number | null; protocol: "tcp" | "udp" }[]>`
+      SELECT port, container_port, protocol FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
+    const opId = await queueOp(r.node_id!, "mc.provision", {
+      serverId: r.id, slug: r.slug, kind: "server", edition: "bedrock", bedrockImage: bs.image,
+      jarUrl: r.jar_url, jarChecksum: r.jar_checksum, memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis,
+      hostPort: r.port ?? 0, properties: r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start,
+      extraPorts: extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol })),
+    }, userId, 900);
+    await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'provision', observed_state = 'provisioning',
+              last_error = NULL, desired_state = ${start ? "running" : "stopped"}, updated_at = now() WHERE id = ${r.id}`;
+    return opId;
   }
 
   async function queueOp(nodeId: string, kind: string, params: Record<string, unknown>, userId: string | null, deadlineS = 120) {
@@ -179,5 +201,5 @@ export function mcHelpers(app: FastifyInstance) {
     return { jarId: j.id, version: j.mc_version, build: null, url: `${JAR_PLACEHOLDER}${j.id}`, checksum: `sha256:${j.sha256}`, javaVersion: kind === "proxy" ? 21 : javaFor(j.mc_version) };
   }
 
-  return { select, load, settings, queueOp, runOp, provision, proxyConfig, reloadProxy, uploadedJar };
+  return { select, load, settings, settingsBedrock, queueOp, runOp, provision, provisionBedrock, proxyConfig, reloadProxy, uploadedJar };
 }

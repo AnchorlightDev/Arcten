@@ -5821,6 +5821,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -5832,12 +5834,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -5959,6 +5960,8 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
+                            /** @enum {string} */
+                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -5970,12 +5973,11 @@ export interface paths {
                                 id: string;
                                 name: string;
                             } | null;
-                            /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                            software: string;
                             softwareName: string;
                             version: string;
                             build: string | null;
-                            javaVersion: number;
+                            javaVersion: number | null;
                             /** @enum {string} */
                             status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                             /** @enum {string} */
@@ -6121,6 +6123,8 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
+                            /** @enum {string} */
+                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -6132,12 +6136,11 @@ export interface paths {
                                 id: string;
                                 name: string;
                             } | null;
-                            /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                            software: string;
                             softwareName: string;
                             version: string;
                             build: string | null;
-                            javaVersion: number;
+                            javaVersion: number | null;
                             /** @enum {string} */
                             status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                             /** @enum {string} */
@@ -6307,6 +6310,8 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
+                            /** @enum {string} */
+                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -6318,12 +6323,11 @@ export interface paths {
                                 id: string;
                                 name: string;
                             } | null;
-                            /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                            software: string;
                             softwareName: string;
                             version: string;
                             build: string | null;
-                            javaVersion: number;
+                            javaVersion: number | null;
                             /** @enum {string} */
                             status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                             /** @enum {string} */
@@ -6468,6 +6472,8 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
+                            /** @enum {string} */
+                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -6479,12 +6485,11 @@ export interface paths {
                                 id: string;
                                 name: string;
                             } | null;
-                            /** @enum {string} */
-                            software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                            software: string;
                             softwareName: string;
                             version: string;
                             build: string | null;
-                            javaVersion: number;
+                            javaVersion: number | null;
                             /** @enum {string} */
                             status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                             /** @enum {string} */
@@ -8349,6 +8354,8 @@ export interface paths {
                                     slug: string;
                                     /** @enum {string} */
                                     kind: "server" | "proxy";
+                                    /** @enum {string} */
+                                    edition: "java" | "bedrock";
                                     network: {
                                         /** Format: uuid */
                                         id: string;
@@ -8360,12 +8367,11 @@ export interface paths {
                                         id: string;
                                         name: string;
                                     } | null;
-                                    /** @enum {string} */
-                                    software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                    software: string;
                                     softwareName: string;
                                     version: string;
                                     build: string | null;
-                                    javaVersion: number;
+                                    javaVersion: number | null;
                                     /** @enum {string} */
                                     status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                     /** @enum {string} */
@@ -8411,6 +8417,8 @@ export interface paths {
                                     slug: string;
                                     /** @enum {string} */
                                     kind: "server" | "proxy";
+                                    /** @enum {string} */
+                                    edition: "java" | "bedrock";
                                     network: {
                                         /** Format: uuid */
                                         id: string;
@@ -8422,12 +8430,11 @@ export interface paths {
                                         id: string;
                                         name: string;
                                     } | null;
-                                    /** @enum {string} */
-                                    software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                    software: string;
                                     softwareName: string;
                                     version: string;
                                     build: string | null;
-                                    javaVersion: number;
+                                    javaVersion: number | null;
                                     /** @enum {string} */
                                     status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                     /** @enum {string} */
@@ -8536,6 +8543,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -8547,12 +8556,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -8598,6 +8606,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -8609,12 +8619,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -8799,6 +8808,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -8810,12 +8821,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -8861,6 +8871,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -8872,12 +8884,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -9079,6 +9090,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -9090,12 +9103,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -9141,6 +9153,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -9152,12 +9166,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -9358,6 +9371,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -9369,12 +9384,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -9420,6 +9434,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -9431,12 +9447,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -9610,6 +9625,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -9621,12 +9638,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -9672,6 +9688,8 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
+                                /** @enum {string} */
+                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -9683,12 +9701,11 @@ export interface paths {
                                     id: string;
                                     name: string;
                                 } | null;
-                                /** @enum {string} */
-                                software: "paper" | "purpur" | "vanilla" | "velocity" | "custom";
+                                software: string;
                                 softwareName: string;
                                 version: string;
                                 build: string | null;
-                                javaVersion: number;
+                                javaVersion: number | null;
                                 /** @enum {string} */
                                 status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
                                 /** @enum {string} */
@@ -11907,6 +11924,219 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bedrock versions available to install (catalogued by an administrator) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            versions: string[];
+                            image: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/bedrock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a native Bedrock server (UDP; downloads and verifies the Bedrock server, then starts it) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        version?: string;
+                        customDownload?: {
+                            /** Format: uri */
+                            url: string;
+                            sha256: string;
+                        };
+                        memoryBytes: number;
+                        cpuMillis: number;
+                        port?: number;
+                        /** Format: uuid */
+                        nodeId?: string;
+                        /** @default {} */
+                        properties?: {
+                            [key: string]: string;
+                        };
+                        /** @enum {boolean} */
+                        acceptEula: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            /** @enum {string} */
+                            kind: "server" | "proxy";
+                            /** @enum {string} */
+                            edition: "java" | "bedrock";
+                            network: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                backendName: string | null;
+                            } | null;
+                            jar: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            } | null;
+                            software: string;
+                            softwareName: string;
+                            version: string;
+                            build: string | null;
+                            javaVersion: number | null;
+                            /** @enum {string} */
+                            status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                            /** @enum {string} */
+                            desiredState: "running" | "stopped";
+                            pendingAction: string | null;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            } | null;
+                            port: number | null;
+                            address: string | null;
+                            memoryBytes: number;
+                            cpuMillis: number;
+                            /** @enum {string} */
+                            jvmPreset: "aikar" | "none";
+                            jvmExtraArgs: string;
+                            properties: {
+                                [key: string]: string;
+                            };
+                            playersOnline: number | null;
+                            playersMax: number | null;
+                            reportedVersion: string | null;
+                            lastError: string | null;
+                            startedAt: string | null;
+                            restartRequired: boolean;
+                            eulaAcceptedAt: string;
+                            resourceVersion: number;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
