@@ -2,7 +2,7 @@
 
 **by Anchorlight** — a self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.6.0, Milestone 4 + agent auto-updates.** Velocity networks: a proxy in front of private backends, generated forwarding secret, topology view and connection checks. Everything from M0–M2 (identity, real nodes over mutual TLS, web services from Git with zero-downtime deploys) plus **Minecraft servers**: Paper, Purpur, Vanilla or a custom jar, verified downloads, automatic Java selection, live console, file manager, live backups and restore, and player/CPU/memory metrics. Proxies/networks, databases and off-node backups are **not implemented yet**.
+> **Status: 0.1.0 (version pinned). Milestone 4 + agent auto-updates + granular access control.** Velocity networks: a proxy in front of private backends, generated forwarding secret, topology view and connection checks. Everything from M0–M2 (identity, real nodes over mutual TLS, web services from Git with zero-downtime deploys) plus **Minecraft servers**: Paper, Purpur, Vanilla or a custom jar, verified downloads, automatic Java selection, live console, file manager, live backups and restore, and player/CPU/memory metrics. Proxies/networks, databases and off-node backups are **not implemented yet**.
 
 ## What works today
 
@@ -11,6 +11,7 @@
 | First-run bootstrap (one-time console token, no default credentials) | ✅ |
 | Sign-in: Argon2id, sessions, lockout, Redis rate limit, session revocation | ✅ |
 | Organisations, roles (owner/admin/org admin/operator/developer/viewer) | ✅ |
+| Granular access (§6): permission groups, custom roles, scoped grants with inheritance, Effective Permissions | ✅ |
 | Projects: create, search, filter, paginate, edit (optimistic concurrency), archive | ✅ |
 | Invitations (link-based) and role changes, with last-admin protection | ✅ |
 | Audit log, with secret redaction | ✅ |
@@ -30,7 +31,8 @@
 | Databases, backups, alerts, monitoring | ⏳ Milestone 5 |
 | WireGuard multi-node networking | ⏳ Milestone 6 |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
-| MFA, OIDC/Entra ID, hardening | ⏳ Milestone 7 |
+| MFA (TOTP + recovery codes) | ✅ |
+| OIDC/Entra ID, further hardening | ⏳ Milestone 7 |
 
 ## Repository layout
 

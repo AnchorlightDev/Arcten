@@ -1,6 +1,6 @@
 {
   "name": "@lodestar/agent",
-  "version": "0.6.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Lodestar Agent — runs on each hosting node and dials out to the control plane over mutual TLS.",

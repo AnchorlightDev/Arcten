@@ -1,5 +1,62 @@
 # Changelog
 
+> The project version stays pinned at **0.1.0**; entries below the first heading
+> are the original milestone history and keep their old version labels.
+
+## 0.1.0 — Multi-factor authentication (spec §7)
+
+### Added
+- Migration `0009_mfa`: `mfa_recovery_codes` (the `mfa_credentials` TOTP table
+  already existed from 0001).
+- TOTP implemented on `node:crypto` (`apps/api/src/mfa.ts`): base32, RFC 6238
+  (SHA-1, 6 digits, 30 s, ±1 step drift), one-time recovery codes. No new
+  dependency.
+- API: `/auth/mfa` (status), `/auth/mfa/setup`, `/auth/mfa/confirm` (returns 10
+  one-time recovery codes), `/auth/mfa/recovery-codes` (regenerate), and
+  `DELETE /auth/mfa` (disable, password-gated). The TOTP secret is encrypted at
+  rest under the master key (AAD `mfa:<userId>`).
+- Login now requires a second factor when the account has confirmed TOTP: a
+  missing code returns `403 mfa_required`, and a TOTP **or** a recovery code
+  completes sign-in (recovery codes are single-use). All MFA changes are audited.
+- Panel: Settings → Sessions & security MFA card (enrol with secret + otpauth
+  link, confirm, show recovery codes, disable) and a code challenge on the login
+  page.
+- Tests: 5 (base32/TOTP/recovery-code unit tests, plus enrol → confirm → login
+  with a code and with a single-use recovery code, and password-gated disable).
+
+## 0.1.0 — Granular access control (spec §6)
+
+### Added
+- Migration `0008_rbac`: `custom_roles`, `permission_groups`, `permission_group_members`
+  and `role_grants` (a subject — a user or a group — bound to a role — a built-in
+  key or a custom role — at a resource scope).
+- Access model (`apps/api/src/access.ts`): the §6.5 permission catalogue, the
+  nine built-in roles (§6.2), resource-scope resolution across
+  organisation → project → (service | Minecraft server | Minecraft network), and
+  an effective-permission resolver with provenance. Grants on a parent scope
+  inherit to descendants; a network grant flows to member servers when it opts in.
+  Everything resolves per request, so revoking a grant or group membership takes
+  effect immediately.
+- API `/organizations/:orgId/access/*`: permission catalogue, list/create/update/
+  delete custom roles, permission groups and their members, list/create/revoke
+  grants, and an Effective Permissions view (`§6.4`). Managing access config needs
+  org-admin/platform or an explicit `roles.manage` grant; a user may always inspect
+  their own effective access. Every change is audited.
+- Panel: **Settings → Access control** — roles (with a grouped permission editor),
+  permission groups, grants, and an Effective Permissions inspector.
+- Tests: 8 API integration tests (catalogue, custom roles, groups, grant
+  inheritance to a child service, self-service, platform-wide owner).
+
+### Fixed
+- `LODESTAR_MIGRATIONS_DIR` default used `URL.pathname`, which produced an invalid
+  `C:\C:\…` path on Windows; it now uses `fileURLToPath`.
+
+### Changed
+- Pinned every workspace package, the API/agent/CLI version constants and the
+  OpenAPI contract to `0.1.0`.
+
+---
+
 ## 0.6.1 — Jar library (2026-10-15)
 
 ### Added

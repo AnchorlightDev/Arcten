@@ -8,6 +8,7 @@ import { cx, PageHeader } from "@/components/ui";
 const TABS = [
   ["/settings", "Organisation"],
   ["/settings/members", "Members"],
+  ["/settings/access", "Access control"],
   ["/settings/integrations", "Integrations"],
   ["/settings/security", "Sessions & security"],
 ] as const;

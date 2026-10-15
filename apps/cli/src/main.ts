@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createPackage, generateSigningKey, RELEASE_FILES, type Channel } from "./release-format.js";
-const VERSION = "0.6.1";
+const VERSION = "0.1.0";
 const api = (process.env.LODESTAR_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
 const argv = process.argv.slice(2);

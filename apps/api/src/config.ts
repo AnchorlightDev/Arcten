@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { fileURLToPath } from "node:url";
+
+// Cross-platform: URL.pathname yields "/C:/…" on Windows, which fs then
+// resolves to a bogus "C:\C:\…". fileURLToPath produces a native path.
+const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL("../../../database/migrations", import.meta.url));
 
 const durationMs = (def: number) =>
   z.coerce.number().int().positive().default(def);
@@ -9,7 +14,7 @@ const schema = z.object({
   LODESTAR_API_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LODESTAR_DATABASE_URL: z.string().min(1, "LODESTAR_DATABASE_URL is required"),
   LODESTAR_REDIS_URL: z.string().default("redis://localhost:6379/0"),
-  LODESTAR_MIGRATIONS_DIR: z.string().default(new URL("../../../database/migrations", import.meta.url).pathname),
+  LODESTAR_MIGRATIONS_DIR: z.string().default(DEFAULT_MIGRATIONS_DIR),
   /** Public URL of the web panel. Used for Origin checks and invitation links. */
   LODESTAR_PUBLIC_URL: z.string().url().default("http://localhost:3000"),
   LODESTAR_COOKIE_SECURE: z.enum(["true", "false"]).optional(),

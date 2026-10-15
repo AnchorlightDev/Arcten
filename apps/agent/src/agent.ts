@@ -13,7 +13,7 @@ import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
 import { facts, metricsSampler } from "./system.js";
 import { RESTART_EXIT_CODE, Updater } from "./updates.js";
 
-export const AGENT_VERSION = "0.6.1";
+export const AGENT_VERSION = "0.1.0";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 

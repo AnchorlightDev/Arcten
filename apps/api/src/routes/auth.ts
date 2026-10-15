@@ -6,9 +6,10 @@ import { permissionsOf, type OrgRole, type PlatformRole } from "../rbac.js";
 import { Email, Id, Organization, Session, User, iso, isoReq } from "../schemas.js";
 import { burnVerify, verifyPassword } from "../security.js";
 import { clearSessionCookie, rateLimit, startSession } from "../sessions.js";
+import { hasConfirmedMfa, verifySecondFactor } from "./mfa.js";
 
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { sql, config, redis } = app.deps;
+  const { sql, config, redis, mk } = app.deps;
 
   app.post(
     "/auth/login",
@@ -17,8 +18,8 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ["Authentication"],
         summary: "Sign in with email and password",
         security: [],
-        body: z.object({ email: Email, password: z.string().min(1).max(256) }),
-        response: { 204: z.null(), 401: ErrorBody, 423: ErrorBody, 429: ErrorBody },
+        body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional() }),
+        response: { 204: z.null(), 401: ErrorBody, 403: ErrorBody, 423: ErrorBody, 429: ErrorBody },
       },
     },
     async (req, reply) => {
@@ -49,6 +50,18 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
                                 THEN now() + ${config.lockoutMs + " milliseconds"}::interval ELSE locked_until END
           WHERE id = ${user.id}`;
         throw await fail(user.disabled ? "disabled" : "bad_password");
+      }
+
+      // Second factor, if the account has confirmed TOTP.
+      if (await hasConfirmedMfa(sql, user.id)) {
+        if (!req.body.totp) {
+          await audit(sql, req, { action: "auth.login", targetType: "user", targetId: user.id, outcome: "denied", metadata: { reason: "mfa_required" } });
+          throw new ApiError(403, "mfa_required", "Enter your authenticator code to finish signing in.");
+        }
+        if (!(await verifySecondFactor(sql, mk, user.id, req.body.totp))) {
+          await sql`UPDATE users SET failed_login_count = failed_login_count + 1 WHERE id = ${user.id}`;
+          throw await fail("bad_totp");
+        }
       }
 
       await startSession(sql, config, req, reply, user.id);

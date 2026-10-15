@@ -16,7 +16,7 @@ export class ApiError extends Error {
 }
 
 export const notFound = (what = "Resource") => new ApiError(404, "not_found", `${what} not found`);
-export const forbidden = (perm?: Permission) =>
+export const forbidden = (perm?: Permission | string) =>
   new ApiError(403, "forbidden", perm ? `You don't have permission to do this (${perm}).` : "Forbidden");
 export const unauthorized = () => new ApiError(401, "unauthenticated", "Sign in to continue.");
 

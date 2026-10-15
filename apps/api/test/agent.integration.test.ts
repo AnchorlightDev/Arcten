@@ -129,7 +129,7 @@ describe("agent session", () => {
     });
     expect(n.facts.dockerVersion).toBe("27.0-test");
     expect(n.facts.cpuCores).toBeGreaterThan(0);
-    expect(n.agentVersion).toBe("0.6.0");
+    expect(n.agentVersion).toBe("0.1.0");
     expect(n.allocatable.memoryBytes).toBeGreaterThan(0);
     expect(n.containerList[0]).toMatchObject({ name: "web-demo", managed: true });
     expect(n.certificates[0]).toMatchObject({ issuedReason: "enrollment", revokedAt: null });

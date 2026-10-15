@@ -29,12 +29,14 @@ import { minecraftRoutes } from "./routes/minecraft.js";
 import { updateRoutes } from "./routes/updates.js";
 import { networkRoutes } from "./routes/networks.js";
 import { jarRoutes } from "./routes/jars.js";
+import { accessRoutes } from "./routes/access.js";
+import { mfaRoutes } from "./routes/mfa.js";
 import type { Bus } from "./bus.js";
 import type { CA } from "./pki.js";
 
 export const SESSION_COOKIE = "lodestar_session";
 export const CSRF_HEADER = "x-lodestar-csrf";
-export const VERSION = "0.6.1";
+export const VERSION = "0.1.0";
 
 export interface Deps {
   config: Config;
@@ -185,6 +187,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(systemRoutes);
       await v1.register(setupRoutes);
       await v1.register(authRoutes);
+      await v1.register(mfaRoutes);
       await v1.register(orgRoutes);
       await v1.register(projectRoutes);
       await v1.register(memberRoutes);
@@ -196,6 +199,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(updateRoutes);
       await v1.register(networkRoutes);
       await v1.register(jarRoutes);
+      await v1.register(accessRoutes);
     },
     { prefix: "/api/v1" },
   );
