@@ -8,7 +8,7 @@
     "lodestar-agent": "./dist/lodestar-agent.mjs"
   },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/lodestar-agent.mjs --banner:js=\"#!/usr/bin/env node\nimport { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);\" && cp ../../packages/contracts/agent.proto dist/agent.proto",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/lodestar-agent.mjs --external:cpu-features --external:*.node --banner:js=\"#!/usr/bin/env node\nimport { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);\" && cp ../../packages/contracts/agent.proto dist/agent.proto",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "tsx src/main.ts"
@@ -16,6 +16,7 @@
   "devDependencies": {
     "@types/node": "22",
     "@types/node-forge": "1",
+    "@types/ssh2": "1",
     "esbuild": "0.25",
     "tsx": "4",
     "typescript": "5.8",
@@ -25,6 +26,7 @@
     "@grpc/grpc-js": "1.14",
     "@grpc/proto-loader": "0.8",
     "node-forge": "1.4",
+    "ssh2": "1.16.0",
     "yaml": "2.8.1"
   }
 }

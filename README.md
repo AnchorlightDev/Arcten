@@ -32,6 +32,7 @@
 | WireGuard multi-node networking | ⏳ Milestone 6 |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | MFA (TOTP + recovery codes) | ✅ |
+| Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft servers) |
 | OIDC/Entra ID, further hardening | ⏳ Milestone 7 |
 
 ## Repository layout

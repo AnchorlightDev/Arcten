@@ -12,6 +12,7 @@ import { Executor } from "./operations.js";
 import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
 import { facts, metricsSampler } from "./system.js";
 import { RESTART_EXIT_CODE, Updater } from "./updates.js";
+import { generateHostKey, SftpGateway } from "./sftp.js";
 
 export const AGENT_VERSION = "0.1.0";
 
@@ -85,7 +86,24 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     }
   };
   const minecraft = new Minecraft(runtime, o.state.dir, { allowHttpDownloads: process.env.LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS === "1", controlPlaneUrl: identity.controlPlaneUrl, onConsole: sendConsole });
-  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft);
+
+  // Per-node SFTP gateway. Its host key is generated once and persisted so the
+  // fingerprint is stable. A failure to bind never stops the agent.
+  let sftp: SftpGateway | undefined;
+  let sftpPort = 0;
+  if (process.env.LODESTAR_AGENT_SFTP !== "0") {
+    try {
+      if (!o.state.read("sftp-host-key.pem")) o.state.write("sftp-host-key.pem", generateHostKey(), 0o600);
+      const g = new SftpGateway({ hostKeyPem: o.state.read("sftp-host-key.pem")!, rootFor: (id) => minecraft.dataDir(id), log: (m) => log(m) });
+      sftpPort = await g.listen(Number(process.env.LODESTAR_AGENT_SFTP_PORT ?? 2022), process.env.LODESTAR_AGENT_SFTP_HOST ?? "0.0.0.0");
+      sftp = g;
+      log("sftp gateway listening", { port: sftpPort, fingerprint: g.fingerprint() });
+    } catch (e) {
+      log("sftp gateway failed to start", { error: (e as Error).message });
+    }
+  }
+
+  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp);
   const sample = metricsSampler(o.diskPath);
   let backoff = 1000;
 
@@ -144,7 +162,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           } catch (e) {
             runtimeError = (e as Error).message;
           }
-          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length, lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "" };
+          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length, lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
           s.write({ hello: { agentVersion: AGENT_VERSION, facts: f, completedOperationIds: executor.completedIds().slice(-100) } });
           for (const b of consoleBacklog.splice(0)) s.write({ consoleOutput: b });
           await sendHeartbeat();

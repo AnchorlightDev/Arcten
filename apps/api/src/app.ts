@@ -31,6 +31,7 @@ import { networkRoutes } from "./routes/networks.js";
 import { jarRoutes } from "./routes/jars.js";
 import { accessRoutes } from "./routes/access.js";
 import { mfaRoutes } from "./routes/mfa.js";
+import { sftpRoutes } from "./routes/sftp.js";
 import type { Bus } from "./bus.js";
 import type { CA } from "./pki.js";
 
@@ -200,6 +201,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(networkRoutes);
       await v1.register(jarRoutes);
       await v1.register(accessRoutes);
+      await v1.register(sftpRoutes);
     },
     { prefix: "/api/v1" },
   );

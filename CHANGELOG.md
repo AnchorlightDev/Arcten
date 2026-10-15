@@ -3,6 +3,38 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Managed SFTP (spec §16)
+
+### Added
+- Per-node SFTP gateway in the agent (`apps/agent/src/sftp.ts`, `ssh2`): one SSH
+  server per node, shared by every service, with no shell and no command
+  execution. Each session is confined to one server's storage root — traversal
+  and symlink escapes are refused — and read-only credentials can browse and
+  download but not write. Password auth verifies SHA-256 of a system-issued,
+  high-entropy password (no Argon2 in the agent); public-key auth matches the
+  credential's authorized keys. A persisted Ed25519 host key gives a stable
+  fingerprint. The agent falls back to ssh2's pure-JS crypto when native bindings
+  aren't present (so the single-file bundle works).
+- Agent operations `sftp.sync` (replace the node's credential set) and
+  `sftp.status` (live sessions + fingerprint); SFTP port and fingerprint are
+  reported in node facts.
+- Migration `0010_sftp`: `sftp_credentials` (per server: username, SHA-256
+  password and/or authorized keys, read-only, expiry, revocation).
+- API `/organizations/:orgId/minecraft/:serverId/sftp*`: access details
+  (host, port, host-key fingerprint, live sessions), create a credential
+  (password returned once), and revoke. Opening the page re-pushes the credential
+  set to the node. Enforced through the §6 access resolver: `sftp.access` to view,
+  `sftp.manage` to change — a grant at the server scope is enough.
+- Panel: an **SFTP** tab on each Minecraft server (connection details with
+  host-key fingerprint, credential list, create/revoke, active sessions).
+- Tests: 7 agent (real ssh2 loopback: list/read/write/delete, traversal refused,
+  read-only enforced, session tracking, expiry) and 4 API (lifecycle, hash-only
+  storage, RBAC via a server-scoped grant).
+
+### Notes
+- SFTP applies to Minecraft servers first (they have a concrete storage root);
+  web-service SFTP and cross-node reconcile-on-connect are follow-ups.
+
 ## 0.1.0 — Multi-factor authentication (spec §7)
 
 ### Added

@@ -4,7 +4,7 @@
 #   docker build -f deploy/docker/Dockerfile --target web    -t lodestar/web .
 
 FROM node:22-alpine AS base
-RUN npm install -g pnpm@10.0.0 && apk add --no-cache tini
+RUN npm install -g pnpm@10.18.0 && apk add --no-cache tini
 WORKDIR /repo
 
 FROM base AS deps

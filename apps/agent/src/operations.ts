@@ -11,6 +11,7 @@ import type { Workloads, Log } from "./workloads.js";
 import type { State } from "./state.js";
 import type { Minecraft } from "./minecraft.js";
 import type { ReleasePackage } from "./release-format.js";
+import type { SftpCredential, SftpGateway } from "./sftp.js";
 
 export interface OpRequest {
   id: string;
@@ -42,6 +43,7 @@ export class Executor {
     private hooks: { rotateCertificate: () => Promise<string>; stageUpdate?: (pkg: ReleasePackage) => { version: string; from: string } },
     private workloads?: Workloads,
     private minecraft?: Minecraft,
+    private sftp?: SftpGateway,
   ) {
     const raw = state.read(JOURNAL);
     this.journal = new Map(raw ? (JSON.parse(raw) as [string, OpResult][]) : []);
@@ -111,6 +113,7 @@ export class Executor {
       if (!w) throw new Error("Workload support is not enabled on this agent.");
     }
     if (kind.startsWith("mc.")) return this.runMinecraft(kind, p, log);
+    if (kind.startsWith("sftp.")) return this.runSftp(kind, p);
     switch (kind) {
       case "image.build": {
         sid();
@@ -179,6 +182,25 @@ export class Executor {
       }
       default:
         throw new Error(`Unsupported operation "${kind}" for agent ${process.env.npm_package_version ?? ""}`.trim());
+    }
+  }
+
+  private async runSftp(kind: string, p: Record<string, unknown>): Promise<{ message: string; data?: unknown }> {
+    const g = this.sftp;
+    if (!g) throw new Error("SFTP is not enabled on this agent.");
+    switch (kind) {
+      case "sftp.sync": {
+        const creds = Array.isArray(p.credentials) ? (p.credentials as SftpCredential[]) : [];
+        g.configure(creds);
+        return { message: `Synced ${creds.length} SFTP credentials`, data: { count: creds.length, port: g.port(), fingerprint: g.fingerprint() } };
+      }
+      case "sftp.status": {
+        const serverId = typeof p.serverId === "string" ? p.serverId : null;
+        const sessions = g.activeSessions().filter((s) => !serverId || s.serverId === serverId);
+        return { message: "SFTP status", data: { port: g.port(), fingerprint: g.fingerprint(), sessions } };
+      }
+      default:
+        throw new Error(`Unsupported operation "${kind}"`);
     }
   }
 

@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Lodestar by Anchorlight — self-hosted application, game server and infrastructure hosting platform",
-  "packageManager": "pnpm@10.0.0",
+  "packageManager": "pnpm@10.18.0",
   "engines": { "node": ">=22" },
   "scripts": {
     "dev": "pnpm -r --parallel --filter ./apps/api --filter ./apps/web --filter ./apps/worker dev",
