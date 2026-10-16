@@ -14661,6 +14661,9 @@
                           "serverName": {
                             "type": "string"
                           },
+                          "sourceDeleted": {
+                            "type": "boolean"
+                          },
                           "edition": {
                             "type": "string",
                             "enum": [
@@ -14715,6 +14718,7 @@
                           "backupId",
                           "serverId",
                           "serverName",
+                          "sourceDeleted",
                           "edition",
                           "kind",
                           "software",
@@ -16825,6 +16829,43 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {

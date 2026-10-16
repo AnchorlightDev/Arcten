@@ -147,7 +147,7 @@ export default function MinecraftSettings() {
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-[13px] font-semibold">Delete server</h2>
-              <p className="mt-0.5 text-xs text-muted">Stops it and deletes its world, files and backups from {s.node?.name ?? "the node"}. This can&apos;t be undone.</p>
+              <p className="mt-0.5 text-xs text-muted">Stops it and deletes its world, files and local backups from {s.node?.name ?? "the node"}. Delete any off-node backups first so they don&apos;t become detached from their recovery controls.</p>
             </div>
             <Button variant="danger" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setConfirmDelete(true)}>Delete server</Button>
           </div>
@@ -155,7 +155,7 @@ export default function MinecraftSettings() {
       )}
 
       <Modal open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${s.name}?`}
-        description="The world, every file and every backup on the node are deleted. Download anything you want to keep first."
+        description="The world, every file and every local backup on the node are deleted. Delete off-node backups separately before continuing. Download anything else you want to keep first."
         footer={<><Button variant="ghost" onClick={() => setConfirmDelete(false)}>Cancel</Button><Button variant="danger" loading={deleting} disabled={slug !== s.slug} onClick={del}>Delete forever</Button></>}>
         <Field label={`Type ${s.slug} to confirm`} htmlFor="ms-confirm"><input id="ms-confirm" className="input font-mono text-xs" value={slug} onChange={(e) => setSlug(e.target.value)} autoComplete="off" /></Field>
         {error && <div className="mt-3"><ErrorBanner message={error} /></div>}

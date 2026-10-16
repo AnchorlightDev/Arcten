@@ -27,16 +27,16 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/minecraft-backups", {
     schema: { tags: ["Minecraft backups"], summary: "List off-node Minecraft backups available for recovery", params: OrgParams,
-      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serverId: Id, serverName: z.string(), edition: z.enum(["java", "bedrock"]), kind: z.enum(["server", "proxy"]), software: z.string(), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), networkId: Id.nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }) } },
+      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serverId: Id, serverName: z.string(), sourceDeleted: z.boolean(), edition: z.enum(["java", "bedrock"]), kind: z.enum(["server", "proxy"]), software: z.string(), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), networkId: Id.nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }) } },
   }, async (req) => {
     demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
-    const rows = await sql<{ backup_id: string; server_id: string; server_name: string; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; node_id: string | null; node_name: string | null; network_id: string | null; size_bytes: string | null; created_at: Date }[]>`
-      SELECT b.id AS backup_id, m.id AS server_id, m.name AS server_name, m.edition, m.kind, m.software, m.mc_version AS version,
+    const rows = await sql<{ backup_id: string; server_id: string; server_name: string; source_deleted: boolean; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; node_id: string | null; node_name: string | null; network_id: string | null; size_bytes: string | null; created_at: Date }[]>`
+      SELECT b.id AS backup_id, m.id AS server_id, m.name AS server_name, m.deleted_at IS NOT NULL AS source_deleted, m.edition, m.kind, m.software, m.mc_version AS version,
              m.node_id, n.name AS node_name, m.network_id, b.size_bytes, b.created_at
       FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
-      WHERE m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
+      WHERE m.organization_id = ${req.params.orgId} AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
       ORDER BY b.created_at DESC LIMIT 200`;
-    return { items: rows.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
+    return { items: rows.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, sourceDeleted: x.source_deleted, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
   });
 
   // ── Catalogue ───────────────────────────────────────────────────────────────
@@ -271,7 +271,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete("/organizations/:orgId/minecraft/servers/:serverId", {
     schema: {
       tags: ["Minecraft"], summary: "Delete a server: stops it, removes the container, and deletes its files and backups from the node",
-      params: SrvParams, body: z.object({ confirmSlug: z.string() }), response: { 204: z.null(), 400: ErrorBody, 404: ErrorBody },
+      params: SrvParams, body: z.object({ confirmSlug: z.string() }), response: { 204: z.null(), 400: ErrorBody, 404: ErrorBody, 409: ErrorBody },
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
@@ -285,6 +285,10 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!active) throw notFound("Server");
       const [restorePending] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
       if (restorePending) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before deleting this server.");
+      const [backupPending] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running', 'deleting') LIMIT 1`;
+      if (backupPending) throw new ApiError(409, "backup_in_progress", "Wait for active backup or cleanup work to finish before deleting this server.");
+      const [offsiteBackup] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND storage_key IS NOT NULL AND status <> 'deleted' LIMIT 1`;
+      if (offsiteBackup) throw new ApiError(409, "offsite_backups_exist", "Delete this server's off-node backups first. Removing the server would otherwise orphan recoverable data in backup storage.");
       await tx`UPDATE minecraft_servers SET deleted_at = now(), desired_state = 'stopped', updated_at = now() WHERE id = ${r.id}`;
       await tx`DELETE FROM resource_reservations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
       await tx`DELETE FROM port_allocations WHERE owner_id = ${r.id} AND owner_type IN ('minecraft_server', 'mc_extra')`;
@@ -573,14 +577,17 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       throw new ApiError(409, "target_unavailable", "Prepare the recovery server on a connected node and leave it stopped. The recovered copy must stay offline until the source is fenced.");
     }
     if (target.kind !== "server" || target.network_id) throw new ApiError(409, "unsupported_recovery_target", "Cross-node recovery currently supports standalone Minecraft servers, not proxies or network members.");
-    const [source] = await sql<{ id: string; server_id: string; sha256: string | null; status: string; storage_key: string | null; node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; network_id: string | null }[]>`
+    const [source] = await sql<{ id: string; server_id: string; sha256: string | null; status: string; storage_key: string | null; node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; deleted_at: Date | null; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; network_id: string | null }[]>`
       SELECT b.id, b.server_id, b.sha256, b.status, b.storage_key, m.node_id, n.connection_state = 'connected' AS node_connected,
-             m.observed_state, m.desired_state, m.pending_action, m.edition, m.kind, m.software, m.mc_version AS version, m.network_id
+             m.observed_state, m.desired_state, m.pending_action, m.deleted_at, m.edition, m.kind, m.software, m.mc_version AS version, m.network_id
       FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
-      WHERE b.id = ${req.body.sourceBackupId} AND m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL`;
+      WHERE b.id = ${req.body.sourceBackupId} AND m.organization_id = ${req.params.orgId}`;
     if (!source || source.status === "deleted") throw notFound("Source backup");
     if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
-    if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
+    if (source.node_connected && source.deleted_at) {
+      const [removed] = await sql`SELECT 1 FROM operations WHERE node_id = ${source.node_id} AND kind = 'mc.remove' AND status = 'succeeded' AND params->>'serverId' = ${source.server_id} AND params->>'deleteData' = 'true' LIMIT 1`;
+      if (!removed) throw new ApiError(409, "source_removal_unconfirmed", "The deleted source still needs a confirmed node removal before its backup can be recovered.");
+    } else if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
       throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Lodestar reports it stopped before recovery. If its node is unreachable, fence the source host outside Lodestar first.");
     }
     if (source.node_id === target.node_id || source.server_id === target.id) throw new ApiError(409, "same_node_recovery", "Choose a backup from a server on a different node.");
@@ -604,8 +611,11 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       const [liveSource] = await tx<{ node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; deleted_at: Date | null }[]>`
         SELECT m.node_id, n.connection_state = 'connected' AS node_connected, m.observed_state, m.desired_state, m.pending_action, m.deleted_at
         FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id WHERE m.id = ${source.server_id} FOR UPDATE OF m`;
-      if (!liveSource || liveSource.deleted_at) throw new ApiError(409, "source_unavailable", "The source server was removed while recovery was being prepared.");
-      if (liveSource.node_connected && (liveSource.desired_state !== "stopped" || liveSource.observed_state !== "stopped" || liveSource.pending_action)) {
+      if (!liveSource) throw new ApiError(409, "source_unavailable", "The source server record is no longer available.");
+      if (liveSource.node_connected && liveSource.deleted_at) {
+        const [removed] = await tx`SELECT 1 FROM operations WHERE node_id = ${liveSource.node_id} AND kind = 'mc.remove' AND status = 'succeeded' AND params->>'serverId' = ${source.server_id} AND params->>'deleteData' = 'true' LIMIT 1`;
+        if (!removed) throw new ApiError(409, "source_removal_unconfirmed", "The deleted source still needs a confirmed node removal before its backup can be recovered.");
+      } else if (liveSource.node_connected && (liveSource.desired_state !== "stopped" || liveSource.observed_state !== "stopped" || liveSource.pending_action)) {
         throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Lodestar reports it stopped before recovery. If its node is unreachable, fence the source host outside Lodestar first.");
       }
       const [liveBackup] = await tx<{ status: string; sha256: string | null; storage_key: string | null }[]>`

@@ -211,7 +211,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
           FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
         const incompatible = await sql<{ node_id: string }[]>`SELECT node_id FROM database_servers WHERE engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL`;
         const incompatibleIds = new Set(incompatible.map((row) => row.node_id));
-        const candidates = nodes.filter((node) => !incompatibleIds.has(node.nodeId));
+        const candidates = nodes.filter((node) => !incompatibleIds.has(node.id));
         placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: [], preferredRoles: ["database", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, candidates);
         if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
         nodeId = placement.chosen.nodeId;
@@ -268,7 +268,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         });
       } catch (err) {
         const e = err as { code?: string; constraint_name?: string };
-        if (e.code === "23505") throw e.constraint_name?.startsWith("port_allocations") ? new ApiError(409, "port_taken", `Port ${port} is already used.`) : new ApiError(409, "slug_taken", `A database called "${slug}" already exists in this project.`);
+        if (e.code === "23505") throw e.constraint_name?.startsWith("port_allocations") ? new ApiError(409, "port_taken", `Port ${serverPort} is already used.`) : new ApiError(409, "slug_taken", `A database called "${slug}" already exists in this project.`);
         throw err;
       }
       await bus().publish(nodeId, { type: "dispatch" });

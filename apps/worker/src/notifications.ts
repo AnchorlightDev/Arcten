@@ -18,14 +18,55 @@ function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
 
 function publicAddress(address: string) {
   if (isIP(address) === 4) {
-    const [a, b] = address.split(".").map(Number);
-    const c = Number(address.split(".")[2]);
-    return !(a === 0 || a === 10 || a === 127 || a >= 224 || a === 169 && b === 254 || a === 172 && b! >= 16 && b! <= 31 || a === 192 && (b === 168 || b === 0 && c === 0 || b === 0 && c === 2 || b === 88 && c === 99) || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100) || a === 203 && b === 0 && c === 113 || a === 100 && b! >= 64 && b! <= 127);
+    const octets = address.split(".").map(Number);
+    const value = octets.reduce((n, octet) => (n * 256 + octet) >>> 0, 0);
+    const blocked: readonly [number, number][] = [
+      [0x00000000, 8], // this network
+      [0x0a000000, 8], // private use
+      [0x64400000, 10], // shared address space
+      [0x7f000000, 8], // loopback
+      [0xa9fe0000, 16], // link local
+      [0xac100000, 12], // private use
+      [0xc0000000, 24], // IETF protocol assignments
+      [0xc0000200, 24], // documentation
+      [0xc0586300, 24], // deprecated 6to4 relay anycast
+      [0xc0a80000, 16], // private use
+      [0xc6120000, 15], // benchmarking
+      [0xc6336400, 24], // documentation
+      [0xcb007100, 24], // documentation
+      [0xe0000000, 4], // multicast
+      [0xf0000000, 4], // reserved and limited broadcast
+    ];
+    return !blocked.some(([network, bits]) => (value >>> (32 - bits)) === (network >>> (32 - bits)));
   }
-  const ip = address.toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
-  if (mapped) return publicAddress(mapped[1]!);
-  return (/^[23]/.test(ip) && !ip.startsWith("2001:db8:") && !ip.startsWith("2001:10:") && !ip.startsWith("2001:20:") );
+  if (isIP(address) !== 6) return false;
+  let ip = address.toLowerCase();
+  const dottedTail = /(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (dottedTail) {
+    if (isIP(dottedTail[1]!) !== 4) return false;
+    const octets = dottedTail[1]!.split(".").map(Number);
+    ip = ip.slice(0, -dottedTail[1]!.length) + `${((octets[0]! << 8) | octets[1]!).toString(16)}:${((octets[2]! << 8) | octets[3]!).toString(16)}`;
+  }
+  const halves = ip.split("::");
+  if (halves.length > 2) return false;
+  const left = halves[0] ? halves[0]!.split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1]!.split(":").filter(Boolean) : [];
+  const fill = 8 - left.length - right.length;
+  if (fill < 0 || halves.length === 1 && fill !== 0) return false;
+  const words = [...left, ...Array(fill).fill("0"), ...right].map((part) => Number.parseInt(part, 16));
+  if (words.length !== 8 || words.some((part) => !Number.isInteger(part) || part < 0 || part > 0xffff)) return false;
+  const value = words.reduce((n, word) => (n << 16n) | BigInt(word), 0n);
+  const inPrefix = (network: bigint, bits: number) => value >> BigInt(128 - bits) === network >> BigInt(128 - bits);
+  // Permit only global-unicast space. Exclude special-purpose, transition,
+  // benchmarking, and documentation ranges within that allocation as well.
+  return inPrefix(0x20000000000000000000000000000000n, 3)
+    && !inPrefix(0x20010000000000000000000000000000n, 23) // IETF assignments / Teredo
+    && !inPrefix(0x20010200000000000000000000000000n, 48) // benchmarking
+    && !inPrefix(0x20011000000000000000000000000000n, 28) // ORCHID
+    && !inPrefix(0x20012000000000000000000000000000n, 28) // ORCHIDv2
+    && !inPrefix(0x20010db8000000000000000000000000n, 32) // documentation
+    && !inPrefix(0x20020000000000000000000000000000n, 16) // 6to4
+    && !inPrefix(0x3fff0000000000000000000000000000n, 20); // documentation
 }
 
 async function postWebhook(raw: string, signingSecret: string, eventId: string, event: string, payload: unknown, channelType: "webhook" | "discord") {
@@ -182,7 +223,7 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
     `);
     let delivered = 0;
     let retried = 0;
-    const byChannel = new Map<string, typeof due>();
+    const byChannel = new Map<string, Array<(typeof due)[number]>>();
     for (const delivery of due) {
       const channel = byChannel.get(delivery.webhook_id) ?? [];
       channel.push(delivery);

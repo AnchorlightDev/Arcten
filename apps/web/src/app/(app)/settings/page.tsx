@@ -94,7 +94,7 @@ const PERM_LABEL: Record<string, string> = {
 };
 
 const LATER = [
-  ["Authentication", "MFA (TOTP), recovery codes and Microsoft Entra ID via OIDC", "Planned"],
+  ["Single sign-on", "Microsoft Entra ID via OIDC", "Planned"],
   ["More integrations", "Cloudflare DNS, Sentry", "Planned"],
 ] as const;
 
@@ -133,7 +133,7 @@ export default function OrgSettings() {
       </section>
 
       <section className="card lg:col-span-2">
-        <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Coming in later milestones</h2>
+        <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Planned capabilities</h2>
         <ul className="divide-y divide-line">
           {LATER.map(([t, d, m]) => (
             <li key={t} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">

@@ -298,13 +298,13 @@ export default function NodePage() {
             </dl>
           </section>
           {n && <UpdatesCard node={n} />}
-          <section className="card p-4">
+          {n && <section className="card p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div><h2 className="text-[13px] font-semibold">Shared ingress fence</h2><p className="mt-1 max-w-xl text-xs text-muted">{n.ingressFenced ? `This node is attested for ingress source ${n.ingressFencedSourceIp ?? "unknown"}.` : "Failover stays disabled until this node's firewall blocks direct web traffic."}</p></div>
               <Button size="sm" variant={n.ingressFenced ? "secondary" : "primary"} onClick={() => void patch({ ingressFenced: !n.ingressFenced })}>{n.ingressFenced ? "Clear attestation" : "Attest firewall rule"}</Button>
             </div>
             <p className="mt-2 text-2xs text-subtle">Before attesting, restrict inbound TCP 80 and 443 on this node to the configured Lodestar ingress source IP{n.ingressFencedSourceIp ? ` (${n.ingressFencedSourceIp})` : ""}. Keep agent gateway traffic unaffected. This is your firewall assertion; Lodestar cannot verify provider rules. The attestation is invalidated if that IP changes.</p>
-          </section>
+          </section>}
           <section aria-labelledby="certs">
             <h2 id="certs" className="mb-2 text-[13px] font-semibold">Certificates</h2>
             <div className="card divide-y divide-line">

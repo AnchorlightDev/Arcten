@@ -40,7 +40,7 @@ export default function ServicesPage() {
           <EmptyState
             icon={<Boxes className="h-5 w-5" />}
             title="No services yet"
-            body="Deploy a web app or API from a Git repository. Minecraft servers live under Minecraft Servers; databases arrive in a later milestone."
+            body="Deploy a web app or API from a Git repository. Manage Minecraft servers under Minecraft Servers and logical databases under Databases."
             action={can("project.update") && <Link href="/services/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New service</Button></Link>}
           />
         ) : (

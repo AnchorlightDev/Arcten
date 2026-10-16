@@ -113,7 +113,7 @@ export default function MinecraftBackups() {
           <div className="flex-1"><Field label="Recover from an off-node backup" htmlFor="mc-recovery-source" hint="Prepare a compatible standalone server on this node and keep it stopped until the source is fenced.">
             <select id="mc-recovery-source" className="input" value={recoveryId} onChange={(e) => setRecoveryId(e.target.value)}>
               <option value="">Choose a compatible backup</option>
-              {recoveryList.data?.items.filter((b) => b.serverId !== s.id && b.nodeId !== s.node?.id && b.kind === "server" && !b.networkId && b.edition === s.edition && b.software === s.software && b.version === s.version).map((b) => <option key={b.backupId} value={b.backupId}>{b.serverName} · {b.nodeName ?? "source node"} · {new Date(b.createdAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}</option>)}
+              {recoveryList.data?.items.filter((b) => b.serverId !== s.id && b.nodeId !== s.node?.id && b.kind === "server" && !b.networkId && b.edition === s.edition && b.software === s.software && b.version === s.version).map((b) => <option key={b.backupId} value={b.backupId}>{b.serverName}{b.sourceDeleted ? " · source removed" : ""} · {b.nodeName ?? "source node"} · {new Date(b.createdAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}</option>)}
             </select>
           </Field></div>
           <Button variant="secondary" icon={<RotateCcw className="h-3.5 w-3.5" />} disabled={!recoveryId || restoring || running} onClick={() => setConfirmRecovery(true)}>Recover onto this node</Button>
@@ -146,7 +146,7 @@ export default function MinecraftBackups() {
                     <td className="px-4 py-2.5">
                       {b.status === "running" ? <Badge tone="accent"><Loader2 className="h-3 w-3 animate-spin" />Running</Badge>
                         : b.status === "deleting" ? <Badge tone="accent"><Loader2 className="h-3 w-3 animate-spin" />Applying retention</Badge>
-                        : b.status === "succeeded" ? <Badge tone={b.error ? "warn" : "ok"} title={b.error ?? undefined}>{b.error ? "Complete · cleanup issue" : "Complete"}</Badge>
+                        : b.status === "succeeded" ? <span title={b.error ?? undefined}><Badge tone={b.error ? "warn" : "ok"}>{b.error ? "Complete · cleanup issue" : "Complete"}</Badge></span>
                         : <Badge tone="danger" className="max-w-[260px]"><span className="truncate" title={b.error ?? ""}>Failed{b.error ? `: ${b.error}` : ""}</span></Badge>}
                     </td>
                     <td className="px-4 py-2.5"><Badge tone={b.offsite ? "ok" : "neutral"}>{b.offsite ? "Node + off-node" : "Node only"}</Badge></td>
@@ -176,7 +176,7 @@ export default function MinecraftBackups() {
         <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={restoreConsumersStopped} onChange={(e) => setRestoreConsumersStopped(e.target.checked)} /><span>I have stopped applications and players from using this server during recovery.</span></label>
       </Modal>
       <Modal open={confirmRecovery} onOpenChange={(open) => { setConfirmRecovery(open); if (!open) setSourceFenced(false); }} title="Recover this world onto this node?"
-        description={`This replaces all files on ${s.name} with the verified off-node backup from ${recoverySource?.serverName ?? "the selected server"}. The recovered target remains stopped. Fence or stop the source and switch player traffic before you start the target.`}
+        description={`This replaces all files on ${s.name} with the verified off-node backup from ${recoverySource?.serverName ?? "the selected server"}${recoverySource?.sourceDeleted ? ", whose original server has been removed" : ""}. The recovered target remains stopped. Fence or stop the source and switch player traffic before you start the target.`}
         footer={<><Button variant="ghost" onClick={() => { setConfirmRecovery(false); setSourceFenced(false); }}>Cancel</Button><Button variant="danger" loading={busy === "cross-restore"} disabled={!sourceFenced} onClick={async () => { if (await act("cross-restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/restore-from-backup", { params, body: { sourceBackupId: recoveryId, confirm: true, sourceFenced: true } })))) { setConfirmRecovery(false); setSourceFenced(false); } }}>Recover world</Button></>}>
         <p className="text-[13px] text-muted">The target must already be stopped and will remain stopped after restore. Its game address may differ from the original server.</p>
         <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={sourceFenced} onChange={(e) => setSourceFenced(e.target.checked)} /><span>I have stopped the source or confirmed its node is fenced, and redirected player traffic away from it.</span></label>
