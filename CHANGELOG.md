@@ -3,6 +3,33 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Minecraft plugins & mods via Modrinth (spec §11.6)
+
+### Added
+- Install plugins/mods onto a Minecraft server from **Modrinth**, list what's
+  installed, upload a jar, and remove them. Files go to the right folder for the
+  software — `plugins/` for Paper/Purpur/Velocity, `mods/` for Fabric/Forge/
+  NeoForge; Vanilla reports no plugin support.
+- API (`modrinth.ts` + `routes/mc-plugins.ts`): search Modrinth filtered to the
+  server's loaders and version, list a project's compatible versions, install by
+  version (the node downloads the jar and verifies its **sha512**), upload a jar,
+  list installed, and remove. Install/upload/remove require `mc.plugins.manage`
+  (via the §6 resolver); browsing/listing is open to members. All changes audited.
+- Agent (`minecraft.ts`): `mc.plugins.list` / `mc.plugins.install` (checksum-
+  verified download into the plugin dir) / `mc.plugins.delete`, confined to the
+  server's `plugins/`·`mods/` folder with filename validation; on the fast op lane
+  so they don't queue behind backups.
+- Panel: a **Plugins** tab on each Minecraft server — search Modrinth with icons
+  and install, see installed jars, upload a jar, and remove, with restart notices.
+- Tests: 4 agent unit (list/remove/validation), API unit (loader/dir mapping),
+  and 4 API integration (vanilla unsupported, install refused on vanilla, dispatch
+  to an offline node, and `mc.plugins.manage` enforcement via a server grant).
+
+### Notes
+- Modrinth search/version calls hit `api.modrinth.com` (configurable via
+  `LODESTAR_MODRINTH_API`); covered by mapping unit tests, with the live calls
+  exercised in use. Hangar support can follow behind the same provider shape.
+
 ## 0.1.0 — Build engine: Node.js and static sites without a Dockerfile (spec §10.2)
 
 ### Added

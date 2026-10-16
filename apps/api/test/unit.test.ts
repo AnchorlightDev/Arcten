@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { parsePeerIp, reachableIp } from "../src/http.js";
+import { modrinthLoaders, pluginDir, supportsPlugins } from "../src/modrinth.js";
 import { can, canAssignRole, permissionsOf } from "../src/rbac.js";
 import { hashPassword, hashToken, newToken, slugify, verifyPassword, SLUG_RE } from "../src/security.js";
 import { loadConfig } from "../src/config.js";
+
+describe("modrinth mapping", () => {
+  it("maps software to the right directory, loaders and plugin support", () => {
+    expect(pluginDir("paper")).toBe("plugins");
+    expect(pluginDir("fabric")).toBe("mods");
+    expect(pluginDir("neoforge")).toBe("mods");
+    expect(modrinthLoaders("purpur")).toContain("paper");
+    expect(modrinthLoaders("velocity")).toEqual(["velocity"]);
+    expect(modrinthLoaders("fabric")).toEqual(["fabric"]);
+    expect(supportsPlugins("vanilla")).toBe(false);
+    expect(supportsPlugins("paper")).toBe(true);
+  });
+});
 
 describe("public IP detection", () => {
   it("keeps routable addresses (incl. LAN) and drops loopback/unspecified", () => {

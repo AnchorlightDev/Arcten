@@ -28,6 +28,7 @@
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
 | GitHub App: private repos, push-to-deploy | ✅ (needs a real GitHub App to try; see M2 report) |
 | Minecraft servers (Paper/Purpur/Vanilla/custom jar), console, files, backups, metrics | ✅ (Paper download path untested here; see M3 report) |
+| Minecraft plugins & mods (§11.6): Modrinth search/install, upload, list, remove | ✅ |
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Databases, backups, alerts, monitoring | ⏳ Milestone 5 |

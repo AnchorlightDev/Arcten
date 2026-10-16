@@ -279,6 +279,66 @@ export class Minecraft {
     extractBedrock(zipPath, data);
   }
 
+  // ── Plugins / mods (spec §11.6) ──────────────────────────────────────────────
+
+  /** Absolute path to a server's plugin/mod directory, or a file within it. */
+  private pluginTarget(serverId: string, dir: string, filename?: string): string {
+    if (dir !== "plugins" && dir !== "mods") throw new Error("Invalid plugin directory.");
+    const base = path.join(this.dataDir(serverId), dir);
+    if (filename === undefined) return base;
+    if (!/^[\w.\-+ ()]{1,120}\.jar$/i.test(filename)) throw new Error("Invalid plugin filename (must be a .jar).");
+    return path.join(base, filename);
+  }
+
+  listPlugins(serverId: string, dir: string): { plugins: FileEntry[] } {
+    const d = this.pluginTarget(serverId, dir);
+    if (!existsSync(d)) return { plugins: [] };
+    const plugins = readdirSync(d, { withFileTypes: true })
+      .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".jar"))
+      .map((e) => {
+        const s = statSync(path.join(d, e.name));
+        return { name: e.name, type: "file" as const, size: s.size, modifiedUnixMs: Math.floor(s.mtimeMs) };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { plugins };
+  }
+
+  async installPlugin(serverId: string, dir: string, url: string, checksum: string, filename: string, log: Log) {
+    const target = this.pluginTarget(serverId, dir, filename);
+    mkdirSync(path.dirname(target), { recursive: true, mode: 0o750 });
+    await this.downloadVerified(url, checksum, target, log);
+    return { filename, size: statSync(target).size };
+  }
+
+  deletePlugin(serverId: string, dir: string, filename: string) {
+    const target = this.pluginTarget(serverId, dir, filename);
+    if (existsSync(target)) rmSync(target, { force: true });
+    return { deleted: true };
+  }
+
+  /** Downloads a file over https and refuses it unless the checksum matches. */
+  private async downloadVerified(url: string, checksum: string, target: string, log: Log): Promise<void> {
+    const m = /^(sha512|sha256|sha1|md5):([0-9a-fA-F]{32,128})$/.exec(checksum);
+    if (!m) throw new Error("A checksum (sha512, sha256, sha1 or md5) is required.");
+    const [, algo, hexRaw] = m as unknown as [string, string, string];
+    const hex = hexRaw.toLowerCase();
+    const u = new URL(url);
+    if (u.protocol !== "https:" && !(this.opts.allowHttpDownloads && u.protocol === "http:")) throw new Error("Downloads must use https://.");
+    if (u.username || u.password) throw new Error("Download URLs can't contain credentials.");
+    log(`Downloading ${u.origin}${u.pathname}`, "system");
+    const res = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(300_000) });
+    if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`);
+    const tmp = `${target}.part`;
+    await pipeline(Readable.fromWeb(res.body as never), createWriteStream(tmp, { mode: 0o640 }));
+    const got = await hashFile(tmp, algo);
+    if (got !== hex) {
+      rmSync(tmp, { force: true });
+      throw new Error(`Checksum mismatch (expected ${algo} ${hex.slice(0, 16)}…, got ${got.slice(0, 16)}…). Nothing was changed.`);
+    }
+    renameSync(tmp, target);
+    log(`Verified ${algo} ${hex.slice(0, 16)}…`, "system");
+  }
+
   private writeProxyConfig(data: string, o: VelocityOptions, secret: string) {
     writeFileSync(path.join(data, "velocity.toml"), velocityToml(o), { mode: 0o640 });
     writeFileSync(path.join(data, "forwarding.secret"), secret, { mode: 0o600 });

@@ -15,6 +15,7 @@ const TABS = [
   ["", "Overview"],
   ["/console", "Console"],
   ["/files", "Files"],
+  ["/plugins", "Plugins"],
   ["/sftp", "SFTP"],
   ["/ports", "Network"],
   ["/backups", "Backups"],

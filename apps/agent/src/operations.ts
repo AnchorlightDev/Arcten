@@ -72,7 +72,7 @@ export class Executor {
       const prm = JSON.parse(op.paramsJson || "{}");
       if (typeof prm.serviceId === "string") lane = `service:${prm.serviceId}`;
       // Console commands and file reads shouldn't queue behind a long backup; everything else on a server is ordered.
-      else if (typeof prm.serverId === "string") lane = op.kind === "mc.command" || op.kind.startsWith("mc.files.") ? `mcfast:${prm.serverId}` : `mc:${prm.serverId}`;
+      else if (typeof prm.serverId === "string") lane = op.kind === "mc.command" || op.kind.startsWith("mc.files.") || op.kind.startsWith("mc.plugins.") ? `mcfast:${prm.serverId}` : `mc:${prm.serverId}`;
       else if (typeof prm.containerId === "string") lane = `container:${prm.containerId.slice(0, 12)}`;
     } catch {
       /* validated below */
@@ -230,6 +230,9 @@ export class Executor {
       case "mc.network.diagnose": return { message: "Checks complete", data: await mc.diagnose({ ...(p as Record<string, unknown>), proxyId: id } as never) };
       case "mc.network.remove": return { message: "Network removed", data: await mc.removeNetwork(str("dockerNetwork")) };
       case "mc.backup.delete": return { message: "Backup deleted", data: mc.deleteBackup(id, str("backupId")) };
+      case "mc.plugins.list": return { message: "Listed", data: mc.listPlugins(id, str("dir")) };
+      case "mc.plugins.install": return { message: "Installed", data: await mc.installPlugin(id, str("dir"), str("url"), str("checksum"), str("filename"), log) };
+      case "mc.plugins.delete": return { message: "Removed", data: mc.deletePlugin(id, str("dir"), str("filename")) };
       default: throw new Error(`Unsupported operation "${kind}"`);
     }
   }
