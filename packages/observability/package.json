@@ -1,0 +1,12 @@
+{
+  "name": "@lodestar/observability",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./sentry": {
+      "types": "./sentry.d.ts",
+      "import": "./sentry.mjs"
+    }
+  }
+}

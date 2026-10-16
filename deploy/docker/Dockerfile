@@ -16,6 +16,7 @@ COPY apps/cli/package.json apps/cli/
 COPY apps/agent/package.json apps/agent/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/observability/package.json packages/observability/
 COPY tests/e2e/package.json tests/e2e/
 RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile --filter "./apps/**" --filter "./packages/**"
 

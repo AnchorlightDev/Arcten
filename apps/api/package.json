@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@lodestar/observability": "workspace:*",
     "@fastify/cookie": "11",
     "@fastify/helmet": "13",
     "@fastify/swagger": "9",

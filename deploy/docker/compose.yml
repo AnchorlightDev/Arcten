@@ -42,6 +42,7 @@ services:
       LODESTAR_IMAGE_REGISTRY_NAMESPACE: ${LODESTAR_IMAGE_REGISTRY_NAMESPACE:-lodestar}
       LODESTAR_IMAGE_REGISTRY_USERNAME: ${LODESTAR_IMAGE_REGISTRY_USERNAME:-}
       LODESTAR_IMAGE_REGISTRY_PASSWORD: ${LODESTAR_IMAGE_REGISTRY_PASSWORD:-}
+      LODESTAR_SENTRY_DSN: ${LODESTAR_SENTRY_DSN:-}
     # Agents dial this port with mutual TLS. Must be reachable from every node.
     ports: ["${LODESTAR_GATEWAY_BIND:-0.0.0.0:8443}:8443"]
     networks: [internal]
@@ -65,6 +66,7 @@ services:
       LODESTAR_SMTP_USER: ${LODESTAR_SMTP_USER:-}
       LODESTAR_SMTP_PASSWORD: ${LODESTAR_SMTP_PASSWORD:-}
       LODESTAR_SMTP_FROM: ${LODESTAR_SMTP_FROM:-}
+      LODESTAR_SENTRY_DSN: ${LODESTAR_SENTRY_DSN:-}
     volumes: [ingressdata:/var/lib/lodestar/ingress]
     networks: [internal]
 

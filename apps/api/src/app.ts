@@ -15,6 +15,7 @@ import type { Config } from "./config.js";
 import type { Sql } from "./db.js";
 import { ApiError } from "./http.js";
 import { hashToken } from "./security.js";
+import { captureException } from "@lodestar/observability/sentry";
 import { setupRoutes } from "./routes/setup.js";
 import { authRoutes } from "./routes/auth.js";
 import { orgRoutes } from "./routes/organizations.js";
@@ -206,6 +207,7 @@ export async function buildApp(deps: Deps) {
       return reply.code(e.statusCode).send({ error: { code: "bad_request", message: e.message ?? "Bad request", correlationId } });
     }
     req.log.error({ err }, "unhandled error");
+    void captureException(config.sentryDsn, "api", err);
     return reply.code(500).send({
       error: { code: "internal", message: "Something went wrong. Quote the correlation ID when reporting this.", correlationId },
     });

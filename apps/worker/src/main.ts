@@ -21,6 +21,7 @@ import { sharedRedisAclReconciler } from "./shared-redis-acls.js";
 import { sharedIngressReconciler } from "./shared-ingress.js";
 import { serviceFailoverWorker } from "./service-failover.js";
 import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
+import { captureException } from "@lodestar/observability/sentry";
 
 const DATABASE_URL = process.env.LODESTAR_DATABASE_URL;
 if (!DATABASE_URL) {
@@ -31,9 +32,14 @@ const sql = postgres(DATABASE_URL, { max: 4, onnotice: () => {} });
 const redis = new Redis(process.env.LODESTAR_REDIS_URL ?? "redis://localhost:6379/0", { lazyConnect: true, maxRetriesPerRequest: 1 });
 redis.on("error", () => {});
 const workerId = `worker-${randomUUID().slice(0, 8)}`;
+const sentryDsn = process.env.LODESTAR_SENTRY_DSN || null;
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
 const deliverNotifications = alertNotificationDelivery(sql, notificationMasterKey(process.env.LODESTAR_MASTER_KEY));
+const reportWorkerError = (message: string, error: Error) => {
+  log(message, { error: error.message });
+  void captureException(sentryDsn, "worker", error);
+};
 
 interface Job {
   name: string;
@@ -156,6 +162,7 @@ async function runJob(job: Job) {
       log("job complete", { job: job.name, ms: Date.now() - started, ...result });
     } catch (err) {
       log("job failed", { job: job.name, error: (err as Error).message });
+      void captureException(sentryDsn, "worker", err);
     }
   });
 }
@@ -171,6 +178,7 @@ async function runDeployments(tick: () => Promise<void>) {
     await tick();
   } catch (err) {
     log("deployment loop error", { error: (err as Error).message });
+    void captureException(sentryDsn, "worker", err);
   } finally {
     deploying = false;
   }
@@ -198,18 +206,18 @@ async function main() {
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const ingressTick = sharedIngressReconciler(sql, log);
   const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
-  const runBackups = () => void backupTick().catch((err) => log("scheduled backup tick failed", { error: err.message }));
+  const runBackups = () => void backupTick().catch((err) => reportWorkerError("scheduled backup tick failed", err));
   runBackups();
   timers.push(setInterval(runBackups, 60_000));
-  const runDatabaseBackups = () => void databaseBackupTick().catch((err) => log("scheduled database backup tick failed", { error: err.message }));
+  const runDatabaseBackups = () => void databaseBackupTick().catch((err) => reportWorkerError("scheduled database backup tick failed", err));
   runDatabaseBackups();
   timers.push(setInterval(runDatabaseBackups, 60_000));
-  const runServiceJobs = () => void serviceJobTick().catch((err) => log("scheduled application jobs tick failed", { error: err.message }));
+  const runServiceJobs = () => void serviceJobTick().catch((err) => reportWorkerError("scheduled application jobs tick failed", err));
   runServiceJobs();
   timers.push(setInterval(runServiceJobs, 15_000));
   void runJob(redisAclJob);
   timers.push(setInterval(() => !stopping && void runJob(redisAclJob), redisAclJob.everyMs));
-  const runIngress = () => void ingressTick().catch((err) => log("shared ingress reconciliation failed", { error: err.message }));
+  const runIngress = () => void ingressTick().catch((err) => reportWorkerError("shared ingress reconciliation failed", err));
   runIngress();
   timers.push(setInterval(runIngress, 5_000));
   const failoverJob: Job = { name: "stateless-service-cold-failover", everyMs: 30_000, timeoutMs: 25_000, run: failoverTick };
@@ -238,7 +246,8 @@ async function shutdown(signal: string) {
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error(err.message);
+  await captureException(sentryDsn, "worker", err);
   process.exit(1);
 });

@@ -39,6 +39,7 @@ const schema = z.object({
   LODESTAR_ENROLL_TTL_MS: durationMs(60 * 60 * 1000),
   LODESTAR_HEARTBEAT_INTERVAL_S: z.coerce.number().int().min(2).max(120).default(10),
   LODESTAR_LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+  LODESTAR_SENTRY_DSN: z.union([z.literal(""), z.string().url().refine((value) => value.startsWith("https://"), "Must be an HTTPS Sentry DSN")]).default(""),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -75,6 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     lockoutAttempts: e.LODESTAR_LOCKOUT_ATTEMPTS,
     lockoutMs: e.LODESTAR_LOCKOUT_MS,
     logLevel: e.LODESTAR_LOG_LEVEL,
+    sentryDsn: e.LODESTAR_SENTRY_DSN || null,
     masterKey: e.LODESTAR_MASTER_KEY,
     dataDir: e.LODESTAR_DATA_DIR,
     gatewayPort: e.LODESTAR_AGENT_GATEWAY_PORT,

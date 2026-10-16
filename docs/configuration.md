@@ -37,12 +37,13 @@
 | `LODESTAR_ALLOW_HTTP_DOWNLOADS` | off | Tests only: allow `http://` custom server jars |
 | `LODESTAR_PAPER_API` / `LODESTAR_PURPUR_API` / `LODESTAR_MOJANG_MANIFEST` | official endpoints | Upstreams for Paper, Purpur and Vanilla (mirrors, tests) |
 | `LODESTAR_GITHUB_API` | `https://api.github.com` | GitHub API base (GitHub Enterprise or tests) |
+| `LODESTAR_SENTRY_DSN` | unset | Optional HTTPS Sentry DSN for API and worker exceptions. Arcten sends exception type and stack frames only; messages, request data, locals, and customer data are omitted. Reporting failures never block normal service handling. |
 
 Edge proxy settings (image, HTTP/HTTPS ports, Let's Encrypt email, staging) live in the database and are edited under **Settings → Integrations** (`PUT /api/v1/settings/edge`). Minecraft Java images (per Java version) and the game port range are set there too (`PUT /api/v1/settings/minecraft`). The GitHub App (ID, slug, private key, webhook secret) is set there too; the key and secret are stored encrypted.
 
 The Docker Compose stack runs a shared Traefik ingress that serves the panel and routes service domains to the current node through that node's edge proxy. The worker reconciles its dynamic route file from current service placements. Point service A records at `LODESTAR_SHARED_INGRESS_IP`, allow TCP 80 on web nodes only from `LODESTAR_INGRESS_SOURCE_IP`, and block direct public access to node web ports. This shared ingress host is a single ingress failure domain.
 
-The monitoring worker raises node warnings when five-minute CPU average or peak memory use reaches 90%, and a critical alert when free disk reaches 10% or less. It also reports a failed latest deployment or workload backup for 24 hours, alongside node/workload down alerts. Thresholds are currently fixed defaults; per-organisation policy editing, workload-level usage thresholds, Minecraft TPS/MSPT, and Sentry remain future work.
+The monitoring worker raises node warnings when five-minute CPU average or peak memory use reaches 90%, and a critical alert when free disk reaches 10% or less. It also reports a failed latest deployment or workload backup for 24 hours, alongside node/workload down alerts. Thresholds are currently fixed defaults; per-organisation policy editing, workload-level usage thresholds, and Minecraft TPS/MSPT remain future work. Optional Sentry reporting is configured with `LODESTAR_SENTRY_DSN`.
 
 When a registry is configured, Arcten pushes each successful service build to a unique tag, resolves the registry's immutable `repository@sha256:…` reference, and uses that reference for later deployments. Public registries can omit credentials. Only builds made after registry configuration are available for cross-node pulls; rebuild services to publish existing revisions.
 
