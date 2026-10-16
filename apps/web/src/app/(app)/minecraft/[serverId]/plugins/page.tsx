@@ -7,13 +7,15 @@ import { useRef, useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 export default function PluginsPage() {
   const { serverId } = useParams<{ serverId: string }>();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const qc = useQueryClient();
   const path = { orgId: org.id, serverId };
-  const manage = can("service.operate");
+  const access = useResourceAccess("minecraft_server", serverId);
+  const manage = access.has("mc.plugins.manage");
   const key = ["mc-plugins", org.id, serverId];
   const installed = useQuery({ queryKey: key, queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/plugins", { params: { path } })) });
   const [rowError, setRowError] = useState<string | null>(null);

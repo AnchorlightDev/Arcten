@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
-import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
@@ -26,23 +26,40 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const { select, load, settings, queueOp, runOp, provision, reloadProxy, uploadedJar } = mcHelpers(app);
 
-  async function requireServerAccess(userId: string, platformRole: import("../rbac.js").PlatformRole, orgId: string, serverId: string, permission: string) {
-    if (await hasAccess(sql, { userId, platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission })) return;
-    throw new ApiError(403, "forbidden", `Missing permission: ${permission}.`);
+  async function canServerAccess(auth: AuthContext, orgId: string, serverId: string, permission: string) {
+    const subject = await orgSubject(sql, auth, orgId);
+    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return true;
+    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission });
+  }
+
+  async function requireServerAccess(auth: AuthContext, orgId: string, serverId: string, permission: string) {
+    if (await canServerAccess(auth, orgId, serverId, permission)) return;
+    throw forbidden(permission);
+  }
+
+  async function requireProjectAccess(auth: AuthContext, orgId: string, projectId: string, permission: string) {
+    const subject = await orgSubject(sql, auth, orgId);
+    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return;
+    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "project", id: projectId }, permission })) return;
+    throw forbidden(permission);
   }
 
   app.get("/organizations/:orgId/minecraft-backups", {
     schema: { tags: ["Minecraft backups"], summary: "List off-node Minecraft backups available for recovery", params: OrgParams,
       response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serverId: Id, serverName: z.string(), sourceDeleted: z.boolean(), edition: z.enum(["java", "bedrock"]), kind: z.enum(["server", "proxy"]), software: z.string(), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), networkId: Id.nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }) } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
     const rows = await sql<{ backup_id: string; server_id: string; server_name: string; source_deleted: boolean; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; node_id: string | null; node_name: string | null; network_id: string | null; size_bytes: string | null; created_at: Date }[]>`
       SELECT b.id AS backup_id, m.id AS server_id, m.name AS server_name, m.deleted_at IS NOT NULL AS source_deleted, m.edition, m.kind, m.software, m.mc_version AS version,
              m.node_id, n.name AS node_name, m.network_id, b.size_bytes, b.created_at
       FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
       WHERE m.organization_id = ${req.params.orgId} AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
       ORDER BY b.created_at DESC LIMIT 200`;
-    return { items: rows.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, sourceDeleted: x.source_deleted, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
+    const visible = subject.platformRole !== "none" || subject.orgRole === "org_admin"
+      ? rows
+      : (await Promise.all(rows.map(async (row) => await canServerAccess(auth, req.params.orgId, row.server_id, "service.view") ? row : null))).filter((row): row is (typeof rows)[number] => row !== null);
+    return { items: visible.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, sourceDeleted: x.source_deleted, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
   });
 
   // ── Catalogue ───────────────────────────────────────────────────────────────
@@ -71,9 +88,13 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft"], summary: "List Minecraft servers", params: OrgParams, querystring: z.object({ projectId: Id.optional() }),
       response: { 200: z.object({ items: z.array(ServerOut) }) } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
     const rows = await select(req.query.projectId ? sql`m.organization_id = ${req.params.orgId} AND m.project_id = ${req.query.projectId}` : sql`m.organization_id = ${req.params.orgId}`);
-    return { items: rows.map(toOut) };
+    const items = subject.platformRole !== "none" || subject.orgRole === "org_admin"
+      ? rows
+      : (await Promise.all(rows.map(async (row) => await canServerAccess(auth, req.params.orgId, row.id, "service.view") ? row : null))).filter((row): row is (typeof rows)[number] => row !== null);
+    return { items: items.map(toOut) };
   });
 
   app.post("/organizations/:orgId/projects/:projectId/minecraft/servers", {
@@ -105,10 +126,11 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
+    await orgSubject(sql, auth, req.params.orgId);
     const b = req.body;
     const [project] = await sql`SELECT id FROM projects WHERE id = ${req.params.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
     if (!project) throw notFound("Project");
+    await requireProjectAccess(auth, req.params.orgId, project.id, "service.deploy");
     const slug = slugify(b.name).slice(0, 40).replace(/-$/, "");
     if (!slug) throw new ApiError(400, "validation_failed", "Choose a name with letters or numbers.");
     if (b.jarId && b.software !== "custom") throw new ApiError(400, "validation_failed", "Uploaded jars use software \"custom\".");
@@ -174,7 +196,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/minecraft/servers/:serverId", {
     schema: { tags: ["Minecraft"], summary: "Get a Minecraft server", params: SrvParams, response: { 200: ServerOut, 404: ErrorBody } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.view");
     return toOut(await load(req.params.orgId, req.params.serverId));
   });
 
@@ -199,9 +222,10 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
     const r = await load(req.params.orgId, req.params.serverId);
     const b = req.body;
+    await requireServerAccess(auth, req.params.orgId, r.id, "service.settings.edit");
+    if (b.jarId || b.version || b.javaVersion !== undefined) await requireServerAccess(auth, req.params.orgId, r.id, "service.deploy");
     let jar: { url: string; checksum: string; build: string | null; java: number; jarId?: string; version?: string } | null = null;
     if (b.jarId) {
       const u = await uploadedJar(req.params.orgId, b.jarId, r.kind);
@@ -259,7 +283,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const r = await load(req.params.orgId, req.params.serverId);
     const permission = req.params.action === "apply" ? "service.deploy" : req.params.action === "restart" ? "service.restart" : req.params.action === "start" ? "service.start" : "service.stop";
-    await requireServerAccess(auth.userId, auth.platformRole, req.params.orgId, r.id, permission);
+    await requireServerAccess(auth, req.params.orgId, r.id, permission);
     if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
     const [restorePending] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
     if (restorePending) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before changing server state.");
@@ -284,8 +308,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
     const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "service.delete");
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
     await sql.begin(async (tx) => {
@@ -324,7 +348,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    await requireServerAccess(auth.userId, auth.platformRole, req.params.orgId, req.params.serverId, "service.logs.view");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.logs.view");
     const r = await load(req.params.orgId, req.params.serverId);
     const rows = req.query.after === undefined
       // First load: the most recent lines.
@@ -344,7 +368,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    await requireServerAccess(auth.userId, auth.platformRole, req.params.orgId, req.params.serverId, "service.console");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.console");
     const r = await load(req.params.orgId, req.params.serverId);
     const cmd = req.body.command.replace(/^\//, "");
     try {
@@ -366,7 +390,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: z.object({ path: z.string(), entries: z.array(Entry) }), 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.view");
     const r = await load(req.params.orgId, req.params.serverId);
     const res = await runOp<{ path: string; entries: { name: string; type: "file" | "dir"; size: number; modifiedUnixMs: number }[] }>(r, "mc.files.list", { path: req.query.path }, auth.userId);
     return { path: res.path, entries: res.entries.map((e) => ({ name: e.name, type: e.type, size: e.size, modifiedAt: new Date(e.modifiedUnixMs).toISOString() })) };
@@ -377,7 +401,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: z.object({ path: z.string(), size: z.number(), binary: z.boolean(), text: z.string().nullable(), modifiedUnixMs: z.number() }), 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.view");
     const r = await load(req.params.orgId, req.params.serverId);
     const res = await runOp<{ size: number; binary: boolean; text: string | null; modifiedUnixMs: number }>(r, "mc.files.read", { path: req.query.path }, auth.userId, { scrub: true });
     return { path: req.query.path, ...res };
@@ -390,7 +414,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: z.object({ size: z.number(), modifiedUnixMs: z.number() }), 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.edit");
     const r = await load(req.params.orgId, req.params.serverId);
     const res = await runOp<{ size: number; modifiedUnixMs: number }>(r, "mc.files.write", { path: req.body.path, text: req.body.text, expectedModifiedUnixMs: req.body.expectedModifiedUnixMs }, auth.userId, { scrub: true });
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.write", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.body.path, size: res.size } });
@@ -404,7 +428,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: z.object({ size: z.number(), modifiedUnixMs: z.number() }), 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.upload");
     const r = await load(req.params.orgId, req.params.serverId);
     const res = await runOp<{ size: number; modifiedUnixMs: number }>(r, "mc.files.write", { path: req.body.path, base64: req.body.base64 }, auth.userId, { scrub: true, timeoutS: 60 });
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.upload", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.body.path, size: res.size } });
@@ -415,7 +439,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft files"], summary: "Download a file (up to 48 MiB)", params: SrvParams, querystring: z.object({ path: RelPath.min(1) }) },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.view");
     const r = await load(req.params.orgId, req.params.serverId);
     const res = await runOp<{ base64: string }>(r, "mc.files.read", { path: req.query.path, base64: true }, auth.userId, { scrub: true, timeoutS: 60 });
     const name = req.query.path.split("/").pop()!.replace(/[^\w.\-]/g, "_");
@@ -427,7 +451,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft files"], summary: "Create a folder", params: SrvParams, body: z.object({ path: RelPath.min(1) }), response: { 204: z.null(), 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.edit");
     await runOp(await load(req.params.orgId, req.params.serverId), "mc.files.mkdir", { path: req.body.path }, auth.userId);
     return noContent(reply);
   });
@@ -436,7 +460,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft files"], summary: "Rename or move a file or folder", params: SrvParams, body: z.object({ from: RelPath.min(1), to: RelPath.min(1) }), response: { 204: z.null(), 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.edit");
     const r = await load(req.params.orgId, req.params.serverId);
     await runOp(r, "mc.files.rename", { from: req.body.from, to: req.body.to }, auth.userId);
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.rename", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, from: req.body.from, to: req.body.to } });
@@ -447,7 +471,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft files"], summary: "Delete a file or folder (recursive)", params: SrvParams, querystring: z.object({ path: RelPath.min(1) }), response: { 204: z.null(), 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.delete");
     const r = await load(req.params.orgId, req.params.serverId);
     await runOp(r, "mc.files.delete", { path: req.query.path }, auth.userId);
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.query.path } });
@@ -474,7 +498,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft backups"], summary: "List Minecraft backups and off-node storage status", params: SrvParams,
       response: { 200: z.object({ items: z.array(Backup), schedule: BackupSchedule.nullable(), lastRestore: z.object({ status: z.string(), error: z.string().nullable(), finishedAt: z.string().nullable(), createdAt: z.string() }).nullable() }) } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.view");
     const r = await load(req.params.orgId, req.params.serverId);
     const [schedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null }[]>`
       SELECT enabled, interval_hours, retention_count, next_run_at FROM minecraft_backup_schedules WHERE server_id = ${r.id}`;
@@ -493,8 +518,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: BackupSchedule, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "backups.manage");
     const [schedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null }[]>`
       INSERT INTO minecraft_backup_schedules (server_id, enabled, interval_hours, retention_count, next_run_at, updated_by)
       VALUES (${r.id}, ${req.body.enabled}, ${req.body.intervalHours}, ${req.body.retentionCount},
@@ -511,8 +536,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({ note: z.string().trim().max(200).optional() }), response: { 202: Backup, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "backups.manage");
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The server node must be connected to create a backup.");
     const id = newId();
     const opId = newId();
@@ -541,8 +566,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({ confirm: z.literal(true), targetConsumersStopped: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "backups.restore");
     const [b] = await sql<{ id: string; sha256: string | null; status: string; storage_key: string | null }[]>`SELECT id, sha256, status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
     if (!b || b.status === "deleted") throw notFound("Backup");
     if (b.status !== "succeeded" || !b.sha256) throw new ApiError(409, "backup_not_ready", "Only completed backups can be restored.");
@@ -581,8 +606,9 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({ sourceBackupId: Id, confirm: z.literal(true), sourceFenced: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
+    await orgSubject(sql, auth, req.params.orgId);
     const target = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, target.id, "backups.restore");
     if (!target.node_id || !target.node_connected || target.observed_state !== "stopped" || target.desired_state !== "stopped" || target.pending_action) {
       throw new ApiError(409, "target_unavailable", "Prepare the recovery server on a connected node and leave it stopped. The recovered copy must stay offline until the source is fenced.");
     }
@@ -593,6 +619,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
       WHERE b.id = ${req.body.sourceBackupId} AND m.organization_id = ${req.params.orgId}`;
     if (!source || source.status === "deleted") throw notFound("Source backup");
+    await requireServerAccess(auth, req.params.orgId, source.server_id, "backups.restore");
     if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
     if (source.node_connected && source.deleted_at) {
       const [removed] = await sql`SELECT 1 FROM operations WHERE node_id = ${source.node_id} AND kind = 'mc.remove' AND status = 'succeeded' AND params->>'serverId' = ${source.server_id} AND params->>'deleteData' = 'true' LIMIT 1`;
@@ -652,8 +679,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Minecraft backups"], summary: "Delete a backup from the node", params: SrvParams.extend({ backupId: Id }), response: { 204: z.null(), 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "backups.manage");
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The server node must be connected to remove its backup.");
     const operationId = newId();
     await sql.begin(async (tx) => {
@@ -680,14 +707,15 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/minecraft/servers/:serverId/metrics", {
     schema: { tags: ["Minecraft"], summary: "Players, CPU, memory and supported Java server tick metrics (kept 24 h)", params: SrvParams,
       querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
-      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), tps1m: z.number().nullable(), msptMean: z.number().nullable(), msptP95: z.number().nullable() })) }) } },
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(), msptMean: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable() })) }) } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.metrics.view");
     const r = await load(req.params.orgId, req.params.serverId);
-    const rows = await sql<{ sampled_at: Date; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; tps_1m: number | null; mspt_mean: number | null; mspt_p95: number | null }[]>`
-      SELECT sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean, mspt_p95 FROM minecraft_metrics
+    const rows = await sql<{ sampled_at: Date; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; tps_1m: number | null; tps_5m: number | null; tps_15m: number | null; mspt_mean: number | null; mspt_median: number | null; mspt_p95: number | null }[]>`
+      SELECT sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95 FROM minecraft_metrics
       WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
-    return { points: rows.map((x) => ({ at: isoReq(x.sampled_at), players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), tps1m: x.tps_1m, msptMean: x.mspt_mean, msptP95: x.mspt_p95 })) };
+    return { points: rows.map((x) => ({ at: isoReq(x.sampled_at), players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), tps1m: x.tps_1m, tps5m: x.tps_5m, tps15m: x.tps_15m, msptMean: x.mspt_mean, msptMedian: x.mspt_median, msptP95: x.mspt_p95 })) };
   });
 
   // ── Platform settings ───────────────────────────────────────────────────────

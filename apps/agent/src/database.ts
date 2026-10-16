@@ -6,7 +6,7 @@
  */
 import type { Runtime } from "./docker.js";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, mkdtempSync, rmSync, statSync } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { request as httpsRequest } from "node:https";
@@ -88,9 +88,15 @@ export interface DbProvisionParams {
 
 export interface SharedDbServerParams {
   serverId: string; slug: string; engine: DbEngine; version: string; image: string;
-  adminUsername: string; adminPassword: string; hostPort: number; cpuMillis: number; memoryBytes: number;
+  adminUsername: string; adminPassword: string; hostPort: number; bindIp?: string; cpuMillis: number; memoryBytes: number;
 }
 export interface SharedDbInstanceParams { serverId: string; databaseId: string; engine: DbEngine; dbName: string; username: string; password: string }
+export interface PostgresPrimaryReplicationParams { serverId: string; adminUsername: string; adminPassword: string; targetAddress: string; replicationUsername: string; replicationPassword: string; slotName: string }
+export interface PostgresReplicaParams {
+  serverId: string; sourceAddress: string; sourcePort: number; sourceUsername: string;
+  replicationUsername: string; replicationPassword: string; slotName: string; image: string; hostPort: number;
+  bindIp: string; cpuMillis: number; memoryBytes: number;
+}
 export interface DatabaseBackupParams { databaseId: string; serverId?: string; engine: DbEngine; dbName: string; username: string; password: string; keyPrefix?: string; backupId: string; remote: { key: string; uploadUrl?: string } }
 export type DatabaseRestoreParams = Omit<DatabaseBackupParams, "remote"> & { sourceKeyPrefix?: string; sha256: string; remote: { key: string; downloadUrl?: string } };
 export interface DatabaseBackupDeleteParams { remote: { key: string; deleteUrl?: string } }
@@ -105,9 +111,13 @@ export interface DbStatus {
 }
 
 export class Databases {
-  constructor(private runtime: Runtime) {}
+  constructor(private runtime: Runtime, private stateDir = process.env.ARCTEN_AGENT_STATE ?? "/var/lib/arcten-agent") {}
 
-  private bindIp(): string {
+  private bindIp(override?: string): string {
+    if (override) {
+      if (!isPrivateIpv4(override)) throw new Error("The database bind address must be a private IPv4 address.");
+      return override;
+    }
     const configured = process.env.ARCTEN_AGENT_DATABASE_BIND_IP?.trim();
     if (configured) return configured;
     const privateIp = Object.values(os.networkInterfaces()).flat().find((i) => i && !i.internal && i.family === "IPv4" && isPrivateIpv4(i.address))?.address;
@@ -176,7 +186,7 @@ export class Databases {
         name: sharedDbContainerName(p.serverId), image: p.image, cmd: cfg.cmd, env: cfg.env,
         labels: { "arcten.db.server": p.serverId, "arcten.db.engine": p.engine, "arcten.db.mode": "shared" },
         network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
-        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: this.bindIp() }],
+        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: this.bindIp(p.bindIp) }],
         mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
       });
       await this.runtime.start(containerId);
@@ -229,6 +239,200 @@ export class Databases {
     const ins = await this.runtime.inspect(c.id);
     const usage = c.state === "running" ? await this.runtime.stats(c.id).catch(() => null) : null;
     return { databaseId: serverId, state: c.state, cpuPercent: usage?.cpuPercent ?? 0, memoryUsedBytes: usage?.memoryUsedBytes ?? 0, exitCode: ins?.state.exitCode ?? 0, restartCount: ins?.state.restartCount ?? 0 };
+  }
+
+  async stopSharedServer(serverId: string) {
+    if (!ID.test(serverId)) throw new Error("Invalid shared database server ID.");
+    const c = await this.sharedContainer(serverId);
+    if (!c) return { serverId, state: "absent" };
+    await this.runtime.setRestartPolicy(c.id, "no").catch(() => {});
+    if (c.state === "running" || c.state === "restarting") await this.runtime.stop(c.id, 60);
+    const stopped = await this.sharedContainer(serverId);
+    if (stopped?.state === "running") throw new Error("The shared database server did not stop.");
+    return { serverId, state: stopped?.state ?? "absent" };
+  }
+
+  async startSharedServer(serverId: string) {
+    if (!ID.test(serverId)) throw new Error("Invalid shared database server ID.");
+    const c = await this.sharedContainer(serverId);
+    if (!c) throw new Error("The shared database server is absent.");
+    await this.runtime.setRestartPolicy(c.id, "unless-stopped");
+    if (c.state !== "running") await this.runtime.start(c.id);
+    return { serverId, state: "running" };
+  }
+
+  async sharedPostgresSize(serverId: string, adminUsername: string, adminPassword: string) {
+    if (!ID.test(serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(adminUsername) || !adminPassword) throw new Error("Invalid PostgreSQL size request.");
+    const c = await this.sharedContainer(serverId);
+    if (!c || c.state !== "running") throw new Error("The shared PostgreSQL server is not running.");
+    const raw = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", adminUsername, "-d", "postgres", "-c", "SELECT coalesce(sum(pg_database_size(datname)), 0) FROM pg_database WHERE datallowconn AND NOT datistemplate"], () => {}, {
+      capture: true, timeoutMs: 30_000, env: { ...(process.env as Record<string, string>), PGPASSWORD: adminPassword },
+    });
+    const sizeBytes = Number(raw.trim());
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) throw new Error("PostgreSQL returned an invalid server data size.");
+    return { serverId, sizeBytes };
+  }
+
+  async postgresPrimaryReplicationStatus(serverId: string, adminUsername: string, adminPassword: string, slotName: string) {
+    if (!ID.test(serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(adminUsername) || !/^[a-z0-9_]{1,63}$/.test(slotName) || !adminPassword) throw new Error("Invalid PostgreSQL replication status request.");
+    const c = await this.sharedContainer(serverId);
+    if (!c || c.state !== "running") throw new Error("The PostgreSQL primary server is not running.");
+    const raw = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-F", "|", "-U", adminUsername, "-d", "postgres", "-c",
+      `SELECT state, coalesce(pg_wal_lsn_diff(sent_lsn, replay_lsn)::bigint, 0) FROM pg_stat_replication WHERE slot_name = '${quoteSqlLiteral(slotName)}'`], () => {}, {
+      capture: true, timeoutMs: 15_000, env: { ...(process.env as Record<string, string>), PGPASSWORD: adminPassword },
+    });
+    const [state, lag] = raw.trim().split("|");
+    const lagBytes = Number(lag);
+    return { serverId, state: state ?? "disconnected", lagBytes: Number.isSafeInteger(lagBytes) && lagBytes >= 0 ? lagBytes : null };
+  }
+
+  /** Enables a narrowly scoped physical replication user and slot on a shared PostgreSQL primary. */
+  async configurePostgresPrimaryReplication(p: PostgresPrimaryReplicationParams, log: Log) {
+    if (!ID.test(p.serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.adminUsername) || !p.adminPassword || !isPrivateIpv4(p.targetAddress) || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.replicationUsername) || !/^[a-z0-9_]{1,63}$/.test(p.slotName) || !p.replicationPassword) throw new Error("Invalid PostgreSQL replication settings.");
+    const c = await this.sharedContainer(p.serverId);
+    if (!c || c.state !== "running") throw new Error("The PostgreSQL primary server is not running.");
+    const env = { ...(process.env as Record<string, string>), PGPASSWORD: p.adminPassword };
+    const preflight = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", p.adminUsername, "-d", "postgres", "-c", "SELECT current_setting('wal_level') || '|' || current_setting('max_wal_senders')"], () => {}, { capture: true, timeoutMs: 15_000, env });
+    const [walLevel, maxSenders] = preflight.trim().split("|");
+    if ((walLevel !== "replica" && walLevel !== "logical") || Number(maxSenders) < 1) throw new Error(`PostgreSQL replication prerequisites aren't met (wal_level=${walLevel ?? "unknown"}, max_wal_senders=${maxSenders ?? "unknown"}).`);
+    await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-v", "ON_ERROR_STOP=1", "-U", p.adminUsername, "-d", "postgres", "-c", "ALTER SYSTEM SET max_slot_wal_keep_size = '4096MB'"], () => {}, { timeoutMs: 15_000, env });
+    const role = quoteSqlIdentifier(p.replicationUsername);
+    const password = quoteSqlLiteral(p.replicationPassword);
+    const hbaRule = `host replication ${p.replicationUsername} ${p.targetAddress}/32 scram-sha-256 # arcten-replication:${p.serverId}`;
+    const sql = `DO $arcten$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${quoteSqlLiteral(p.replicationUsername)}') THEN ALTER ROLE ${role} WITH LOGIN REPLICATION PASSWORD '${password}'; ELSE CREATE ROLE ${role} WITH LOGIN REPLICATION PASSWORD '${password}'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = '${quoteSqlLiteral(p.slotName)}') THEN PERFORM pg_create_physical_replication_slot('${quoteSqlLiteral(p.slotName)}'); END IF; END $arcten$;`;
+    await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-v", "ON_ERROR_STOP=1", "-U", p.adminUsername, "-d", "postgres", "-c", sql], () => {}, {
+      timeoutMs: 30_000, env,
+    });
+    const hba = "/var/lib/postgresql/data/pgdata/pg_hba.conf";
+    const command = `grep -Fqx ${shellQuote(hbaRule)} ${shellQuote(hba)} || printf '%s\\n' ${shellQuote(hbaRule)} >> ${shellQuote(hba)}; psql -v ON_ERROR_STOP=1 -U ${shellQuote(p.adminUsername)} -d postgres -c 'SELECT pg_reload_conf()'`;
+    await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "sh", "-lc", command], () => {}, { timeoutMs: 30_000, env });
+    const wal = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", p.adminUsername, "-d", "postgres", "-c", "SHOW wal_level"], () => {}, {
+      capture: true, timeoutMs: 15_000, env,
+    });
+    if (wal.trim() !== "replica" && wal.trim() !== "logical") throw new Error(`PostgreSQL wal_level is ${wal.trim() || "unknown"}; physical replication requires replica or logical.`);
+    log(`Configured PostgreSQL physical replication for peer ${p.targetAddress}`, "system");
+    return { ready: true, slotName: p.slotName, walLevel: wal.trim() };
+  }
+
+  /** Removes only the replication role, inactive slot, and tagged pg_hba rule for one failed standby. */
+  async removePostgresPrimaryReplication(p: PostgresPrimaryReplicationParams, log: Log) {
+    if (!ID.test(p.serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.adminUsername) || !p.adminPassword || !isPrivateIpv4(p.targetAddress) || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.replicationUsername) || !/^[a-z0-9_]{1,63}$/.test(p.slotName)) throw new Error("Invalid PostgreSQL replication cleanup settings.");
+    const c = await this.sharedContainer(p.serverId);
+    if (!c || c.state !== "running") throw new Error("The PostgreSQL primary must be running to safely remove its replication configuration.");
+    const env = { ...(process.env as Record<string, string>), PGPASSWORD: p.adminPassword };
+    const active = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", p.adminUsername, "-d", "postgres", "-c",
+      `SELECT coalesce(active, false) FROM pg_replication_slots WHERE slot_name = '${quoteSqlLiteral(p.slotName)}'`], () => {}, { capture: true, timeoutMs: 15_000, env });
+    if (active.trim() === "t") throw new Error("The replication slot is still active; refusing to detach a connected standby.");
+    const sql = `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${quoteSqlLiteral(p.slotName)}'; DROP ROLE IF EXISTS ${quoteSqlIdentifier(p.replicationUsername)};`;
+    await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-v", "ON_ERROR_STOP=1", "-U", p.adminUsername, "-d", "postgres", "-c", sql], () => {}, { timeoutMs: 30_000, env });
+    const hba = "/var/lib/postgresql/data/pgdata/pg_hba.conf";
+    const marker = `# arcten-replication:${p.serverId}`;
+    const command = `if grep -Fq ${shellQuote(marker)} ${shellQuote(hba)}; then tmp=$(mktemp); grep -Fv ${shellQuote(marker)} ${shellQuote(hba)} > "$tmp"; cat "$tmp" > ${shellQuote(hba)}; rm -f "$tmp"; fi; psql -v ON_ERROR_STOP=1 -U ${shellQuote(p.adminUsername)} -d postgres -c 'SELECT pg_reload_conf()'`;
+    await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "sh", "-lc", command], () => {}, { timeoutMs: 30_000, env });
+    log(`Removed PostgreSQL replication configuration for standby ${p.slotName}`, "system");
+    return { removed: true };
+  }
+
+  /** Deletes a standby's own container and volume. The primary is never touched. */
+  async discardPostgresReplica(serverId: string, log: Log) {
+    if (!ID.test(serverId)) throw new Error("Invalid PostgreSQL standby server ID.");
+    const existing = await this.sharedContainer(serverId);
+    if (existing) {
+      const inspect = await this.runtime.inspect(existing.id);
+      if (inspect?.labels["arcten.db.replica"] !== serverId) throw new Error("Refusing to remove a shared database container that isn't labelled as this standby.");
+      await this.runtime.setRestartPolicy(existing.id, "no").catch(() => {});
+      if (inspect.state.running || existing.state === "restarting") await this.runtime.stop(existing.id, 60);
+      await this.runtime.remove(existing.id);
+    }
+    const volume = dbVolumeName(serverId);
+    const listed = await run("docker", ["volume", "ls", "-q"], () => {}, { capture: true, timeoutMs: 15_000 });
+    if (listed.trim().split(/\r?\n/).includes(volume)) await run("docker", ["volume", "rm", volume], () => {}, { timeoutMs: 30_000 });
+    rmSync(path.join(this.stateDir, "database-replication", serverId), { recursive: true, force: true });
+    log("Removed the failed PostgreSQL standby container and its private data volume", "system");
+    return { serverId, removed: true };
+  }
+
+  /** Seeds a fresh standby volume with pg_basebackup, then runs it in hot-standby mode. */
+  async provisionPostgresReplica(p: PostgresReplicaParams, log: Log) {
+    if (!ID.test(p.serverId) || !isPrivateIpv4(p.sourceAddress) || !isPrivateIpv4(p.bindIp) || !Number.isInteger(p.sourcePort) || p.sourcePort < 1024 || p.sourcePort > 65535 || !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535 || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.sourceUsername) || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.replicationUsername) || !/^[a-z0-9_]{1,63}$/.test(p.slotName) || !/^[\w.\-/:@]+$/.test(p.image)) throw new Error("Invalid PostgreSQL standby settings.");
+    if (!p.replicationPassword || p.memoryBytes < 64 * 1024 * 1024) throw new Error("PostgreSQL standby credentials or resources are invalid.");
+    const existing = await this.sharedContainer(p.serverId);
+    if (existing?.state === "running") {
+      await this.waitReplicaStreaming(existing.id, p.sourceUsername, log);
+      return { serverId: p.serverId, containerId: existing.id, state: "streaming", alreadyProvisioned: true };
+    }
+    if (existing) throw new Error("A stopped PostgreSQL standby container already exists; refusing to replace its data volume.");
+    if (!(await this.runtime.imageExists(p.image))) {
+      log(`Pulling ${p.image}`, "system");
+      await run("docker", ["pull", p.image], (text) => log(text, "stdout"), { timeoutMs: 600_000 });
+    }
+    const secretDir = path.join(this.stateDir, "database-replication", p.serverId);
+    mkdirSync(secretDir, { recursive: true, mode: 0o700 });
+    const passFile = path.join(secretDir, "pgpass");
+    const passLine = `${p.sourceAddress}:${p.sourcePort}:replication:${p.replicationUsername}:${p.replicationPassword.replace(/\\/g, "\\\\").replace(/:/g, "\\:")}\n`;
+    writeFileSync(passFile, passLine, { mode: 0o600 });
+    const pgdata = "/var/lib/postgresql/data/pgdata";
+    const script = `set -eu; cp /run/arcten/pgpass /var/lib/postgresql/.pgpass; chown postgres:postgres /var/lib/postgresql/.pgpass; chmod 600 /var/lib/postgresql/.pgpass; if [ ! -s ${shellQuote(`${pgdata}/PG_VERSION`)} ]; then pg_basebackup -D ${shellQuote(pgdata)} -h ${shellQuote(p.sourceAddress)} -p ${p.sourcePort} -U ${shellQuote(p.replicationUsername)} -Fp -Xs -P -R -S ${shellQuote(p.slotName)}; fi; chown -R postgres:postgres ${shellQuote(pgdata)}; exec gosu postgres postgres -D ${shellQuote(pgdata)} -c hot_standby=on`;
+    const id = await this.runtime.create({
+      name: sharedDbContainerName(p.serverId), image: p.image, entrypoint: ["/bin/sh"], cmd: ["-lc", script],
+      env: { PGDATA: pgdata, POSTGRES_USER: p.sourceUsername, PGPASSFILE: "/var/lib/postgresql/.pgpass" },
+      labels: { "arcten.db.server": p.serverId, "arcten.db.engine": "postgres", "arcten.db.mode": "shared", "arcten.db.replica": p.serverId },
+      network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
+      ports: [{ container: 5432, host: p.hostPort, protocol: "tcp", hostIp: p.bindIp }],
+      mounts: [{ source: dbVolumeName(p.serverId), target: "/var/lib/postgresql/data", readOnly: false }, { source: passFile, target: "/run/arcten/pgpass", readOnly: true }],
+      user: "0:0", capAdd: ["CHOWN", "SETUID", "SETGID"], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
+    });
+    try {
+      await this.runtime.start(id);
+      await this.waitSharedReady(id, "postgres", log);
+      await this.waitReplicaStreaming(id, p.sourceUsername, log);
+    } catch (error) {
+      // Preserve a seeded standby volume if connectivity is interrupted. The
+      // operator can retry after restoring the overlay; never discard copied data.
+      if (!(await this.runtime.inspect(id).catch(() => null))?.state.running) await this.runtime.remove(id).catch(() => {});
+      throw error;
+    }
+    log(`Seeded PostgreSQL standby from ${p.sourceAddress}:${p.sourcePort}`, "system");
+    return { serverId: p.serverId, containerId: id, state: "streaming" };
+  }
+
+  private async waitReplicaStreaming(containerId: string, adminUsername: string, log: Log) {
+    log("Waiting for PostgreSQL standby to receive WAL", "system");
+    const deadline = Date.now() + 120_000;
+    let lastError = "no WAL receiver is active";
+    while (Date.now() < deadline) {
+      try {
+        const status = await run("docker", ["exec", containerId, "psql", "-At", "-U", adminUsername, "-d", "postgres", "-c", "SELECT status FROM pg_stat_wal_receiver"], () => {}, { capture: true, timeoutMs: 10_000 });
+        if (status.trim() === "streaming") return;
+        lastError = status.trim() ? `WAL receiver status is ${status.trim()}` : "no WAL receiver is active";
+      } catch (error) { lastError = (error as Error).message.slice(0, 300); }
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    throw new Error(`PostgreSQL standby did not start streaming within 120 seconds (${lastError}).`);
+  }
+
+  async promotePostgresReplica(serverId: string, adminUsername: string, adminPassword: string) {
+    if (!ID.test(serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(adminUsername) || !adminPassword) throw new Error("Invalid PostgreSQL promotion request.");
+    const c = await this.sharedContainer(serverId);
+    if (!c || c.state !== "running") throw new Error("The PostgreSQL standby server is not running.");
+    const env = { ...(process.env as Record<string, string>), PGPASSWORD: adminPassword };
+    const before = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", adminUsername, "-d", "postgres", "-c", "SELECT pg_is_in_recovery()"], () => {}, { capture: true, timeoutMs: 15_000, env });
+    if (before.trim() !== "t") throw new Error("This PostgreSQL server is not in recovery; refusing to promote it as a standby.");
+    await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-v", "ON_ERROR_STOP=1", "-U", adminUsername, "-d", "postgres", "-c", "SELECT pg_promote(true, 60)"], () => {}, { timeoutMs: 75_000, env });
+    const after = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", adminUsername, "-d", "postgres", "-c", "SELECT pg_is_in_recovery()"], () => {}, { capture: true, timeoutMs: 15_000, env });
+    if (after.trim() !== "f") throw new Error("PostgreSQL did not leave recovery after promotion.");
+    return { serverId, state: "primary" };
+  }
+
+  async checkPostgresReplicaReady(serverId: string, adminUsername: string, adminPassword: string) {
+    if (!ID.test(serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(adminUsername) || !adminPassword) throw new Error("Invalid PostgreSQL replica readiness request.");
+    const c = await this.sharedContainer(serverId);
+    if (!c || c.state !== "running") throw new Error("The PostgreSQL standby server is not running.");
+    const env = { ...(process.env as Record<string, string>), PGPASSWORD: adminPassword };
+    const raw = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-F", "|", "-U", adminUsername, "-d", "postgres", "-c",
+      "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn(), false)"], () => {}, { capture: true, timeoutMs: 15_000, env });
+    const [recovering, caughtUp] = raw.trim().split("|");
+    return { serverId, inRecovery: recovering === "t", caughtUp: caughtUp === "t" };
   }
 
   /** Creates a consistent logical dump and uploads only the compressed artifact off-node. */
@@ -633,3 +837,7 @@ function isPrivateIpv4(address: string): boolean {
   if (parts.length !== 4 || parts.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return false;
   return parts[0] === 10 || parts[0] === 192 && parts[1] === 168 || parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31;
 }
+
+function quoteSqlIdentifier(value: string) { return `"${value.replaceAll('"', '""')}"`; }
+function quoteSqlLiteral(value: string) { return value.replaceAll("'", "''"); }
+function shellQuote(value: string) { return `'${value.replaceAll("'", "'\\''")}'`; }

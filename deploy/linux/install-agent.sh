@@ -46,6 +46,31 @@ if ! command -v docker >/dev/null 2>&1; then
   warn "Docker isn't installed. The node will enroll but report its runtime as unavailable."
 fi
 
+# WireGuard changes host interfaces and routes. It remains disabled unless the
+# operator explicitly opts in; the service then receives only CAP_NET_ADMIN.
+WG_SERVICE_SETTINGS=""
+if [ "${ARCTEN_AGENT_WIREGUARD:-0}" = "1" ]; then
+  command -v wg >/dev/null 2>&1 || die "ARCTEN_AGENT_WIREGUARD=1 requires wireguard-tools (wg)."
+  command -v ip >/dev/null 2>&1 || die "ARCTEN_AGENT_WIREGUARD=1 requires iproute2 (ip)."
+  WG_ROUTING_ENV=""
+  if [ "${ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING:-0}" = "1" ]; then
+    command -v iptables >/dev/null 2>&1 || die "ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING=1 requires iptables."
+    command -v sysctl >/dev/null 2>&1 || die "ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING=1 requires sysctl."
+    WG_ROUTING_ENV="Environment=ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING=1
+ReadWritePaths=/proc/sys/net/ipv4/ip_forward
+"
+  fi
+  PROBE_IF="awp$$"
+  ip link show dev "$PROBE_IF" >/dev/null 2>&1 && die "Temporary WireGuard probe interface $PROBE_IF already exists. Remove it and retry."
+  ip link add dev "$PROBE_IF" type wireguard >/dev/null 2>&1 || die "The kernel WireGuard interface isn't available. Load the wireguard module and retry."
+  ip link delete dev "$PROBE_IF" || die "Couldn't remove the temporary WireGuard capability probe interface."
+  WG_SERVICE_SETTINGS="Environment=ARCTEN_AGENT_WIREGUARD=1
+${WG_ROUTING_ENV}AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN"
+elif [ "${ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING:-0}" = "1" ]; then
+  die "ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING=1 requires ARCTEN_AGENT_WIREGUARD=1."
+fi
+
 # 2. Service user. NOTE: docker group membership is root-equivalent on this host.
 if ! id "$SVC_USER" >/dev/null 2>&1; then
   say "Creating system user $SVC_USER"
@@ -112,6 +137,7 @@ RestartSec=5
 RestartPreventExitStatus=3
 # Hardening. Workloads run in Docker, not under this unit, so they keep running if the agent stops.
 NoNewPrivileges=true
+${WG_SERVICE_SETTINGS}
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=$STATE

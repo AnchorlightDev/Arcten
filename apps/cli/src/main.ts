@@ -202,6 +202,50 @@ async function services() {
 
 async function databases() {
   const subcommand = argv[1];
+  if (["replication", "promote-replica", "replicate", "discard-replica"].includes(subcommand ?? "")) {
+    const databaseId = argv[2];
+    if (!databaseId) throw new Error(`Usage: arcten databases ${subcommand} <database-id> [--org <slug|id>]`);
+    const org = await selectedOrganization();
+    const endpoint = `/organizations/${org.id}/databases/${encodeURIComponent(databaseId)}/replicas`;
+    if (subcommand === "replication") {
+      const { replica } = await api<{ replica: { status: string; primaryNodeName: string; replicaNodeName: string; address: string | null; port: number; lagBytes: number | null; lastError: string | null; updatedAt: string } | null }>(endpoint);
+      if (!replica) { console.log(`No PostgreSQL standby is configured for ${databaseId}.`); return 0; }
+      const lag = replica.lagBytes == null ? "unknown" : `${replica.lagBytes} bytes`;
+      console.log(`PostgreSQL replication · ${databaseId}`);
+      console.log(`Status       ${replica.status}`);
+      console.log(`Primary      ${replica.primaryNodeName}`);
+      console.log(`Standby      ${replica.replicaNodeName}`);
+      console.log(`Lag          ${lag}`);
+      console.log(`Endpoint     ${replica.address ? `${replica.address}:${replica.port}` : "not available"}`);
+      console.log(`Updated      ${replica.updatedAt}`);
+      if (replica.lastError) console.log(`Last error   ${replica.lastError}`);
+      return 0;
+    }
+    if (subcommand === "replicate") {
+      const targetNodeId = argv[3];
+      if (!targetNodeId) throw new Error("Usage: arcten databases replicate <database-id> <target-node-id> [--org <slug|id>]");
+      const result = await api<{ replicationId: string; operationId: string; status: string }>(endpoint, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ targetNodeId }),
+      });
+      console.log(`PostgreSQL standby preparation queued (${result.status}, operation ${result.operationId}, replication ${result.replicationId}).`);
+      return 0;
+    }
+    if (subcommand === "discard-replica") {
+      if (!argv.includes("--confirm")) throw new Error("Discarding a failed standby requires --confirm. This removes the standby container and its data volume, while leaving the primary database intact.");
+      await api(endpoint + "/discard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: true }) });
+      console.log(`Failed PostgreSQL standby discarded for ${databaseId}; primary data was left in place.`);
+      return 0;
+    }
+    if (!argv.includes("--confirm-source-fenced") || !argv.includes("--accept-possible-data-loss")) {
+      throw new Error("Promotion requires --confirm-source-fenced and --accept-possible-data-loss. Fence the old primary externally if its node is unreachable; asynchronous replication may have lost recent writes.");
+    }
+    const result = await api<{ replicationId: string; operationId: string; status: string }>(`${endpoint}/promote`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sourceFenced: true, acceptPossibleDataLoss: true }),
+    });
+    console.log(`PostgreSQL standby promotion queued (${result.status}, operation ${result.operationId}, replication ${result.replicationId}).`);
+    return 0;
+  }
   if (["start", "stop", "restart"].includes(subcommand ?? "")) {
     const databaseId = argv[2];
     if (!databaseId) throw new Error(`Usage: arcten databases ${subcommand} <database-id> [--org <slug|id>]`);
@@ -210,7 +254,7 @@ async function databases() {
     console.log(`Database ${subcommand} queued (${result.operationId}).`);
     return 0;
   }
-  if (subcommand !== "list") throw new Error("Usage: arcten databases <list|start|stop|restart> …");
+  if (subcommand !== "list") throw new Error("Usage: arcten databases <list|start|stop|restart|replication|replicate|promote-replica|discard-replica> …");
   const org = await selectedOrganization();
   const result = await api<{ items: { id: string; name: string; engineName: string; version: string; status: string; node: { name: string } | null; address: string | null }[] }>("/organizations/" + org.id + "/databases");
   console.log("Databases · " + org.name);
@@ -220,7 +264,33 @@ async function databases() {
 }
 
 async function minecraft() {
-  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft list [--org <slug|id>]");
+  if (argv[1] === "metrics") {
+    const serverId = argv[2];
+    if (!serverId) throw new Error("Usage: arcten minecraft metrics <server-id> [--minutes 5-1440] [--org <slug|id>]");
+    const rawMinutes = flag("minutes") ?? "60";
+    if (!/^\d+$/.test(rawMinutes) || Number(rawMinutes) < 5 || Number(rawMinutes) > 1440) throw new Error("--minutes must be a number from 5 to 1440.");
+    const org = await selectedOrganization();
+    const result = await api<{ points: { at: string; players: number | null; cpuPercent: number | null; memoryUsedBytes: number | null; tps1m: number | null; tps5m: number | null; tps15m: number | null; msptMean: number | null; msptMedian: number | null; msptP95: number | null }[] }>(
+      `/organizations/${org.id}/minecraft/servers/${encodeURIComponent(serverId)}/metrics?minutes=${rawMinutes}`,
+    );
+    console.log(`Minecraft metrics · ${serverId} · last ${rawMinutes} minutes`);
+    console.log("timestamp\tplayers\tcpu%\tmemoryBytes\ttps1m\ttps5mSpark\ttps15mSpark\tmsptMean\tmsptMedianSpark\tmsptP95Spark");
+    for (const p of result.points) console.log([
+      p.at,
+      p.players ?? "",
+      p.cpuPercent == null ? "" : p.cpuPercent.toFixed(1),
+      p.memoryUsedBytes ?? "",
+      p.tps1m == null ? "" : p.tps1m.toFixed(2),
+      p.tps5m == null ? "" : p.tps5m.toFixed(2),
+      p.tps15m == null ? "" : p.tps15m.toFixed(2),
+      p.msptMean == null ? "" : p.msptMean.toFixed(2),
+      p.msptMedian == null ? "" : p.msptMedian.toFixed(2),
+      p.msptP95 == null ? "" : p.msptP95.toFixed(2),
+    ].join("\t"));
+    if (!result.points.length) console.log("No samples in this time window.");
+    return 0;
+  }
+  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft <list|metrics> …");
   const org = await selectedOrganization();
   const result = await api<{ items: { id: string; name: string; kind: string; edition: string; softwareName: string; version: string; status: string; node: { name: string } | null; address: string | null; playersOnline: number | null; playersMax: number | null }[] }>("/organizations/" + org.id + "/minecraft/servers");
   console.log("Minecraft servers · " + org.name);
@@ -255,6 +325,15 @@ async function backups() {
 
 async function nodes() {
   const sub = argv[1];
+  if (sub === "wireguard" && argv[2] === "reconcile") {
+    const result = await api<{ batchId: string; overlayCidr: string; listenPort: number; items: { nodeId: string; nodeName: string; address: string; operationId: string; peers: number }[]; warning: string }>(
+      "/nodes/wireguard/reconcile", { method: "POST" },
+    );
+    console.log(`WireGuard mesh update queued · ${result.overlayCidr} · UDP ${result.listenPort} · batch ${result.batchId}`);
+    for (const item of result.items) console.log(`${item.nodeName}\t${item.address}\t${item.peers} peers\toperation ${item.operationId}`);
+    console.log(result.warning);
+    return 0;
+  }
   if (sub === "list") {
     const result = await api<{ items: { name: string; status: string; publicIp: string | null; roles: string[]; agentVersion: string | null }[] }>("/nodes");
     console.log("Nodes");
@@ -263,7 +342,7 @@ async function nodes() {
     return 0;
   }
   if (!["maintenance", "drain", "undrain", "hold", "channel"].includes(sub ?? "")) {
-    throw new Error("Usage: arcten nodes <list|maintenance|drain|undrain|hold|channel> …");
+    throw new Error("Usage: arcten nodes <list|maintenance|drain|undrain|hold|channel|wireguard> …");
   }
   const nodeId = argv[2];
   if (!nodeId) throw new Error(`Usage: arcten nodes ${sub} <node-id>${sub === "maintenance" || sub === "hold" ? " <on|off>" : sub === "channel" ? " <stable|beta>" : ""}`);
@@ -351,7 +430,7 @@ const commands: Record<string, () => Promise<number>> = {
 
 const cmd = argv[0] ?? "help";
 if (!commands[cmd]) {
-  console.log(`Usage: arcten <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services start <id>      Start a service\n  services stop <id>       Stop a service\n  services restart <id>    Restart a service\n  services logs <id>       Show recent runtime logs (--tail 1-2000)\n  services revisions <id>  List deployable revisions\n  services rollback <id> <revision>  Roll back to a revision\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  minecraft list           List Minecraft servers\n  networks list            List Minecraft networks\n  backups list             List off-node backups\n  nodes list               List nodes\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
+  console.log(`Usage: arcten <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services start <id>      Start a service\n  services stop <id>       Stop a service\n  services restart <id>    Restart a service\n  services logs <id>       Show recent runtime logs (--tail 1-2000)\n  services revisions <id>  List deployable revisions\n  services rollback <id> <revision>  Roll back to a revision\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  databases replication <id>  Show PostgreSQL standby status and lag\n  databases replicate <id> <node-id>  Create a PostgreSQL standby on another node\n  databases promote-replica <id> --confirm-source-fenced --accept-possible-data-loss  Promote a standby\n  databases discard-replica <id> --confirm  Remove a failed standby\n  minecraft list           List Minecraft servers\n  minecraft metrics <id>   Show TPS, mean/median MSPT and Spark p95 (--minutes 5-1440)\n  networks list            List Minecraft networks\n  backups list             List off-node backups\n  nodes list               List nodes\n  nodes wireguard reconcile  Allocate addresses and queue opted-in mesh peers\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
 try { process.exit(await commands[cmd]!()); }

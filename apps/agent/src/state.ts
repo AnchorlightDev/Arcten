@@ -4,7 +4,7 @@
  */
 import forge from "node-forge";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export interface Identity {
@@ -30,11 +30,16 @@ export class State {
   write(name: string, data: string, mode = 0o600) {
     const tmp = this.p(`${name}.tmp`);
     writeFileSync(tmp, data, { mode });
+    chmodSync(tmp, mode);
     renameSync(tmp, this.p(name));
   }
 
   read(name: string): string | null {
     return existsSync(this.p(name)) ? readFileSync(this.p(name), "utf8") : null;
+  }
+
+  remove(name: string) {
+    try { unlinkSync(this.p(name)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
 
   identity(): Identity | null {

@@ -90,6 +90,7 @@ export const mcPortRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node yet.");
       const nodeId = r.node_id;
       const b = req.body;
+      if (r.network_id && b.exposure === "public") throw new ApiError(409, "network_backend_public_port", "Additional ports on a Velocity backend must be private so players cannot bypass proxy authentication.");
 
       const id = newId();
       const hostPort = await sql.begin(async (tx) => {

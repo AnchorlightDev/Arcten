@@ -27,6 +27,8 @@ export interface ContainerInspect {
   image: string;
   /** "25565/tcp" → host port, from the container's port bindings. */
   hostPorts: Record<string, number>;
+  /** Published host bindings, including the interface on which each port listens. */
+  hostPortBindings: Record<string, { hostPort: number; hostIp: string }[]>;
   /** Docker networks the container is attached to, with its IP on each. */
   networks: Record<string, string>;
 }
@@ -34,6 +36,7 @@ export interface ContainerInspect {
 export interface CreateSpec {
   name: string;
   image: string;
+  entrypoint?: string[];
   cmd?: string[];
   env: Record<string, string>;
   labels: Record<string, string>;
@@ -195,7 +198,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           Id: string; Name: string; Image: string; RestartCount: number;
           State: { Status: string; Running: boolean; ExitCode: number; StartedAt: string; Health?: { Status: string } };
           Config: { Labels: Record<string, string> | null };
-          HostConfig?: { PortBindings?: Record<string, { HostPort: string }[] | null> | null };
+          HostConfig?: { PortBindings?: Record<string, { HostPort: string; HostIp?: string }[] | null> | null };
           NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
         }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
         const nets = Object.values(c.NetworkSettings.Networks ?? {});
@@ -208,6 +211,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           labels: c.Config.Labels ?? {},
           networks: Object.fromEntries(Object.entries(c.NetworkSettings.Networks ?? {}).map(([k, v]) => [k, v.IPAddress])),
           hostPorts: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, Number(v?.[0]?.HostPort ?? 0)])),
+          hostPortBindings: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, (v ?? []).map((binding) => ({ hostPort: Number(binding.HostPort), hostIp: binding.HostIp ?? "0.0.0.0" }))])),
         };
       } catch (e) {
         if (e instanceof DockerError && e.status === 404) return null;
@@ -225,6 +229,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
       }
       const res = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(spec.name)}`, {
         Image: spec.image,
+        ...(spec.entrypoint ? { Entrypoint: spec.entrypoint } : {}),
         ...(spec.cmd ? { Cmd: spec.cmd } : {}),
         Env: Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
         ...(spec.openStdin ? { OpenStdin: true, StdinOnce: false, AttachStdin: false, Tty: false } : {}),

@@ -16,6 +16,7 @@ import { deploymentOrchestrator } from "./deployments.js";
 import { scheduledMinecraftBackups } from "./scheduled-backups.js";
 import { alertNotificationDelivery, notificationMasterKey } from "./notifications.js";
 import { databaseReconciler } from "./databases.js";
+import { databaseReplicationMonitor } from "./database-replication-monitor.js";
 import { scheduledDatabaseBackups } from "./scheduled-database-backups.js";
 import { sharedRedisAclReconciler } from "./shared-redis-acls.js";
 import { sharedIngressReconciler } from "./shared-ingress.js";
@@ -204,6 +205,8 @@ async function main() {
   const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
+  const replicationMonitorTick = databaseReplicationMonitor(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const replicationMonitorJob: Job = { name: "monitor-database-replication", everyMs: 30_000, timeoutMs: 15_000, run: replicationMonitorTick };
   const ingressTick = sharedIngressReconciler(sql, log);
   const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => reportWorkerError("scheduled backup tick failed", err));
@@ -217,6 +220,8 @@ async function main() {
   timers.push(setInterval(runServiceJobs, 15_000));
   void runJob(redisAclJob);
   timers.push(setInterval(() => !stopping && void runJob(redisAclJob), redisAclJob.everyMs));
+  void runJob(replicationMonitorJob);
+  timers.push(setInterval(() => !stopping && void runJob(replicationMonitorJob), replicationMonitorJob.everyMs));
   const runIngress = () => void ingressTick().catch((err) => reportWorkerError("shared ingress reconciliation failed", err));
   runIngress();
   timers.push(setInterval(runIngress, 5_000));

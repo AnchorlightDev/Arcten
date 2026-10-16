@@ -21,6 +21,7 @@ export default function MinecraftOverview() {
     refetchInterval: 10_000,
   });
   const pts = metrics.data?.points ?? [];
+  const latestTick = [...pts].reverse().find((point) => point.tps1m != null || point.tps5m != null || point.tps15m != null || point.msptMean != null || point.msptMedian != null || point.msptP95 != null);
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -51,6 +52,30 @@ export default function MinecraftOverview() {
           ))}
         </section>
 
+        {latestTick && (
+          <section className="card px-4 py-3" aria-label="Latest tick performance">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-[13px] font-semibold">Latest tick performance</h2>
+              <span className="text-2xs text-subtle">Sampled {timeAgo(latestTick.at)}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {[
+                ["TPS · 1m", latestTick.tps1m, (value: number) => value.toFixed(1)],
+                ["TPS · 5m Spark", latestTick.tps5m, (value: number) => value.toFixed(1)],
+                ["TPS · 15m Spark", latestTick.tps15m, (value: number) => value.toFixed(1)],
+                ["Mean MSPT", latestTick.msptMean, (value: number) => `${value.toFixed(1)} ms`],
+                ["Median MSPT · Spark", latestTick.msptMedian, (value: number) => `${value.toFixed(1)} ms`],
+                ["P95 MSPT · Spark", latestTick.msptP95, (value: number) => `${value.toFixed(1)} ms`],
+              ].filter((item): item is [string, number, (value: number) => string] => item[1] != null).map(([label, value, format]) => (
+                <div key={label}>
+                  <div className="text-xs text-muted">{label}</div>
+                  <div className="mt-0.5 text-lg font-semibold tabular-nums">{format(value)}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="card">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h2 className="text-[13px] font-semibold">Activity</h2>
@@ -71,11 +96,14 @@ export default function MinecraftOverview() {
               <TimeChart title="CPU (% of one core)" points={pts.map((p) => ({ t: p.at, v: p.cpuPercent }))} format={fmtPct} />
               <TimeChart title="Memory" points={pts.map((p) => ({ t: p.at, v: p.memoryUsedBytes }))} format={fmtBytes} max={s.memoryBytes} />
               {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes, Spark)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes, Spark)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}
               {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMedian != null) && <TimeChart title="MSPT median (1 minute, Spark)" points={pts.filter((p) => p.msptMedian != null).map((p) => ({ t: p.at, v: p.msptMedian! }))} format={(v) => `${v.toFixed(1)} ms`} />}
               {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, 1 minute)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
             </div>
           )}
-          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report TPS and mean MSPT, with Spark providing one-minute p95 tick duration when available. Other server software does not report tick metrics here.</p>
+          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report one-minute TPS and mean MSPT. Spark adds five- and fifteen-minute TPS plus one-minute median and p95 tick duration when available. Custom Java jars can report Spark metrics when their console supports the Spark commands.</p>
         </section>
       </div>
 

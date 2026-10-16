@@ -7,7 +7,73 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
+
+function RegistryCredentialsCard({ orgId, serviceId }: { orgId: string; serviceId: string }) {
+  const qc = useQueryClient();
+  const access = useResourceAccess("service", serviceId);
+  const [host, setHost] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const query = useQuery({
+    queryKey: ["service-registry-credentials", orgId, serviceId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/registry-credentials", { params: { path: { orgId, serviceId } } })),
+  });
+  useEffect(() => {
+    if (query.data) { setHost(query.data.host ?? ""); setUsername(query.data.username ?? ""); }
+  }, [query.data]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(null); setSaved(false);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/registry-credentials", {
+        params: { path: { orgId, serviceId } }, body: { host, username, password },
+      }));
+      setPassword(""); setSaved(true);
+      await qc.invalidateQueries({ queryKey: ["service-registry-credentials", orgId, serviceId] });
+    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  async function remove() {
+    setBusy(true); setError(null);
+    try {
+      await unwrap(api.DELETE("/api/v1/organizations/{orgId}/services/{serviceId}/registry-credentials", { params: { path: { orgId, serviceId } } }));
+      setPassword(""); setHost(""); setUsername(""); setRemoveOpen(false);
+      await qc.invalidateQueries({ queryKey: ["service-registry-credentials", orgId, serviceId] });
+    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="card p-4">
+      <h2 className="text-[13px] font-semibold">Private image registry</h2>
+      <p className="mt-1 text-xs text-muted">Credentials are encrypted at rest and sent only to the matching service deployment. The password is never shown again. Changes apply on the next deploy or rollback.</p>
+      {query.isError && <div className="mt-3"><ErrorBanner message={errorMessage(query.error)} /></div>}
+      {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
+      {saved && <div className="mt-3 rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Registry credentials saved.</div>}
+      {query.data?.configured && <p className="mt-3 text-xs text-ok">Credentials configured for <span className="font-mono">{query.data.host}</span> as <span className="font-mono">{query.data.username}</span>.</p>}
+      <form onSubmit={save} className="mt-4 grid gap-3 sm:grid-cols-2">
+        <Field label="Registry host" htmlFor="registry-host" hint="For example registry.example.com:5000. Do not include https:// or a repository path.">
+          <input id="registry-host" className="input font-mono text-xs" value={host} onChange={(event) => setHost(event.target.value)} required maxLength={255} disabled={!access.has("service.secrets.manage")} />
+        </Field>
+        <Field label="Username" htmlFor="registry-username"><input id="registry-username" className="input" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={256} autoComplete="username" disabled={!access.has("service.secrets.manage")} /></Field>
+        <Field label="Password or access token" htmlFor="registry-password" hint="Re-enter to replace the saved credential."><input id="registry-password" className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={4096} autoComplete="new-password" disabled={!access.has("service.secrets.manage")} /></Field>
+        {access.has("service.secrets.manage") && <div className="flex items-end gap-2">
+          <Button variant="primary" type="submit" loading={busy} disabled={query.isLoading || query.isError || !host.trim() || !username.trim() || !password}>Save credential</Button>
+          {query.data?.configured && <Button type="button" variant="danger" disabled={busy} onClick={() => setRemoveOpen(true)}>Remove</Button>}
+        </div>}
+      </form>
+      {!access.has("service.secrets.manage") && <p className="mt-3 text-xs text-subtle">You need the service secrets permission to change registry credentials.</p>}
+      <Modal open={removeOpen} onOpenChange={setRemoveOpen} title="Remove registry credentials?" description="The next deployment will use public access or matching platform registry credentials.">
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setRemoveOpen(false)}>Cancel</Button><Button variant="danger" loading={busy} onClick={() => void remove()}>Remove credentials</Button></div>
+      </Modal>
+    </section>
+  );
+}
 
 export default function SettingsTab() {
   const { service: s, refresh } = useService();
@@ -111,6 +177,7 @@ export default function SettingsTab() {
           </div>}
         </>}
       </section>}
+      {s.source.type === "image" && <RegistryCredentialsCard orgId={org.id} serviceId={s.id} />}
       <form onSubmit={save} className="card divide-y divide-line">
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>
           <legend className="sr-only">General</legend>

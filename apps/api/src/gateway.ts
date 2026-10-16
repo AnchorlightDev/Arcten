@@ -35,7 +35,7 @@ type Metrics = {
 };
 type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
-  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; msptMean: number; msptP95: number; msptP95Available: boolean; tickMetricsAvailable: boolean;
+  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; tpsFiveMinutes: number; tpsFifteenMinutes: number; msptMean: number; msptMedian: number; msptMedianAvailable: boolean; msptP95: number; msptP95Available: boolean; tickMetricsAvailable: boolean;
 };
 type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string };
 type ControlMessage =
@@ -231,9 +231,17 @@ export class AgentGateway {
         result = { raw: r.resultJson.slice(0, 2000) };
       }
       // Scoped to this node so an agent can't complete another node's operations.
-      await sql`UPDATE operations SET status = ${r.success ? "succeeded" : "failed"}, finished_at = now(),
+      const [completed] = await sql<{ kind: string; params: Record<string, unknown>; requested_by: string | null }[]>`UPDATE operations SET status = ${r.success ? "succeeded" : "failed"}, finished_at = now(),
                 result = ${sql.json(result as never)}, error = ${r.success ? null : r.message.slice(0, 2000)}
-                WHERE id = ${r.operationId} AND node_id = ${s.nodeId} AND status IN ('queued', 'dispatched')`;
+                WHERE id = ${r.operationId} AND node_id = ${s.nodeId} AND status IN ('queued', 'dispatched')
+                RETURNING kind, params, requested_by`;
+      if (completed?.kind === "db.shared.replication.prepare-primary") {
+        await this.advancePostgresReplication(s.nodeId, completed.params, completed.requested_by, r.success, r.message);
+      } else if (completed?.kind === "db.shared.replication.provision-standby") {
+        await this.finishPostgresReplicaProvision(completed.params, r.success, r.message);
+      } else if (completed?.kind === "db.shared.replication.promote") {
+        await this.finishPostgresReplicaPromotion(completed.params, r.success, r.message);
+      }
     } else if (m.renewRequest) {
       try {
         const issued = signNodeCsr(ca, m.renewRequest.csrPem, s.nodeId, config.nodeCertTtlMs);
@@ -245,6 +253,91 @@ export class AgentGateway {
         s.stream.write({ renewResponse: { certificatePem: "", error: (err as Error).message } });
       }
     }
+  }
+
+  private async advancePostgresReplication(sourceNodeId: string, params: Record<string, unknown>, requestedBy: string | null, success: boolean, message: string) {
+    const { sql, bus } = this.deps;
+    const replicationId = String(params.replicationId ?? "");
+    if (!/^[0-9a-f-]{36}$/.test(replicationId)) return;
+    if (!success) {
+      await sql`UPDATE database_server_replications SET status = 'failed', last_error = ${message.slice(0, 2000)}, updated_at = now() WHERE id = ${replicationId} AND status = 'preparing'`;
+      return;
+    }
+    const [replica] = await sql<{
+      id: string; primary_server_id: string; replica_server_id: string; replication_username: string; slot_name: string;
+      source_address: string; source_port: number; source_username: string; image: string; host_port: number; bind_ip: string;
+      cpu_millis: number; memory_bytes: string; target_node_id: string;
+    }[]>`
+      SELECT r.id, r.primary_server_id, r.replica_server_id, r.replication_username, r.slot_name,
+             host(p.bind_ip) AS source_address, p.port AS source_port, p.admin_username AS source_username,
+             q.image, q.port AS host_port, host(q.bind_ip) AS bind_ip, q.cpu_millis, q.memory_bytes, q.node_id AS target_node_id
+      FROM database_server_replications r
+      JOIN database_servers p ON p.id = r.primary_server_id
+      JOIN database_servers q ON q.id = r.replica_server_id
+      WHERE r.id = ${replicationId} AND r.status = 'preparing' AND p.node_id = ${sourceNodeId}`;
+    if (!replica || !replica.source_address || !replica.bind_ip) {
+      await sql`UPDATE database_server_replications SET status = 'failed', last_error = 'Replication endpoint metadata became unavailable after primary preparation.', updated_at = now() WHERE id = ${replicationId} AND status = 'preparing'`;
+      return;
+    }
+    const operationId = newId();
+    await sql.begin(async (tx) => {
+      const changed = await tx`UPDATE database_server_replications SET status = 'seeding', replica_operation_id = ${operationId}, updated_at = now() WHERE id = ${replicationId} AND status = 'preparing' RETURNING id`;
+      if (!changed.length) return;
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${replica.target_node_id}, 'db.shared.replication.provision-standby', ${tx.json({
+          databaseId: replica.replica_server_id, serverId: replica.replica_server_id, sourceAddress: replica.source_address,
+          sourcePort: replica.source_port, sourceUsername: replica.source_username, replicationUsername: replica.replication_username,
+          slotName: replica.slot_name, image: replica.image, hostPort: replica.host_port, bindIp: replica.bind_ip,
+          cpuMillis: replica.cpu_millis, memoryBytes: Number(replica.memory_bytes), replicationId,
+          $inject: { dbReplicationSecret: { replicationId } },
+        } as never)}, ${requestedBy}, now() + interval '2 hours')`;
+    });
+    await bus.publish(replica.target_node_id, { type: "dispatch" });
+  }
+
+  private async finishPostgresReplicaProvision(params: Record<string, unknown>, success: boolean, message: string) {
+    const { sql } = this.deps;
+    const replicationId = String(params.replicationId ?? "");
+    if (!/^[0-9a-f-]{36}$/.test(replicationId)) return;
+    if (success) {
+      await sql.begin(async (tx) => {
+        const changed = await tx<{ replica_server_id: string }[]>`UPDATE database_server_replications SET status = 'streaming', last_error = NULL, updated_at = now()
+          WHERE id = ${replicationId} AND status = 'seeding' RETURNING replica_server_id`;
+        if (changed[0]) await tx`UPDATE database_servers SET observed_state = 'running', updated_at = now() WHERE id = ${changed[0].replica_server_id}`;
+      });
+    } else {
+      await sql`UPDATE database_server_replications SET status = 'failed', last_error = ${message.slice(0, 2000)}, updated_at = now() WHERE id = ${replicationId} AND status = 'seeding'`;
+    }
+  }
+
+  private async finishPostgresReplicaPromotion(params: Record<string, unknown>, success: boolean, message: string) {
+    const { sql } = this.deps;
+    const replicationId = String(params.replicationId ?? "");
+    if (!/^[0-9a-f-]{36}$/.test(replicationId)) return;
+    if (!success) {
+      await sql`UPDATE database_server_replications SET status = 'failed', last_error = ${message.slice(0, 2000)}, updated_at = now() WHERE id = ${replicationId} AND status = 'promoting'`;
+      return;
+    }
+    await sql.begin(async (tx) => {
+      const [replica] = await tx<{ primary_server_id: string; replica_server_id: string; replica_node_id: string; replica_port: number; reserved_disk_bytes: string }[]>`
+        SELECT r.primary_server_id, r.replica_server_id, s.node_id AS replica_node_id, s.port AS replica_port, r.reserved_disk_bytes::text
+        FROM database_server_replications r JOIN database_servers s ON s.id = r.replica_server_id
+        WHERE r.id = ${replicationId} AND r.status = 'promoting' FOR UPDATE OF r, s`;
+      if (!replica) return;
+      const [dbReservations] = await tx<{ bytes: string }[]>`
+        SELECT coalesce(sum(rr.disk_bytes), 0)::text AS bytes FROM resource_reservations rr
+        JOIN managed_databases d ON d.id = rr.owner_id
+        WHERE rr.owner_type = 'database' AND d.server_id = ${replica.primary_server_id} AND d.deleted_at IS NULL`;
+      const poolDiskBytes = Math.max(1024 * 1024 * 1024, Number(replica.reserved_disk_bytes) - Number(dbReservations?.bytes ?? 0));
+      await tx`UPDATE database_servers SET replication_role = 'retired', observed_state = 'stopped', updated_at = now() WHERE id = ${replica.primary_server_id}`;
+      await tx`UPDATE database_servers SET replication_role = 'primary', observed_state = 'running', updated_at = now() WHERE id = ${replica.replica_server_id}`;
+      await tx`UPDATE resource_reservations SET node_id = ${replica.replica_node_id}
+        WHERE owner_type = 'database' AND owner_id IN (SELECT id FROM managed_databases WHERE server_id = ${replica.primary_server_id} AND deleted_at IS NULL)`;
+      await tx`UPDATE resource_reservations SET disk_bytes = ${poolDiskBytes} WHERE owner_type = 'database_server' AND owner_id = ${replica.replica_server_id}`;
+      await tx`UPDATE managed_databases SET server_id = ${replica.replica_server_id}, node_id = ${replica.replica_node_id}, port = ${replica.replica_port}, updated_at = now()
+        WHERE server_id = ${replica.primary_server_id} AND deleted_at IS NULL`;
+      await tx`UPDATE database_server_replications SET status = 'promoted', lag_bytes = NULL, last_error = NULL, updated_at = now() WHERE id = ${replicationId}`;
+    });
   }
 
   /** Observed Minecraft state, from what's actually running on the node. */
@@ -277,8 +370,8 @@ export class AgentGateway {
         WHERE id = ${m.serverId} AND node_id = ${nodeId} AND deleted_at IS NULL
         RETURNING id`;
       if (r.length && running) {
-        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean, mspt_p95)
-                  VALUES (${m.serverId}, now(), ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null}, ${m.msptP95Available && m.msptP95 >= 0 ? m.msptP95 : null})
+        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95)
+                  VALUES (${m.serverId}, now(), ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${m.tickMetricsAvailable && m.tpsFiveMinutes >= 0 ? m.tpsFiveMinutes : null}, ${m.tickMetricsAvailable && m.tpsFifteenMinutes >= 0 ? m.tpsFifteenMinutes : null}, ${m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null}, ${m.msptMedianAvailable && m.msptMedian >= 0 ? m.msptMedian : null}, ${m.msptP95Available && m.msptP95 >= 0 ? m.msptP95 : null})
                   ON CONFLICT DO NOTHING`;
       }
     }

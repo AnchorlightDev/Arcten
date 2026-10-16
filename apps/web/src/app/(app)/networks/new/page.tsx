@@ -9,22 +9,25 @@ import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
 import { JarPicker } from "@/components/jar-picker";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
-type Backend = { backendName: string; software: "paper" | "purpur" | "custom" | "upload"; version: string; memGiB: string; cpu: string; customUrl: string; customSha: string; jarId: string };
+type Backend = { backendName: string; nodeId: string; software: "paper" | "purpur" | "custom" | "upload"; version: string; memGiB: string; cpu: string; customUrl: string; customSha: string; jarId: string };
 const STEPS = ["Network", "Proxy", "Backends", "Review"] as const;
-const blank = (name: string, version: string): Backend => ({ backendName: name, software: "paper", version, memGiB: "2", cpu: "1", customUrl: "", customSha: "", jarId: "" });
+const blank = (name: string, version: string): Backend => ({ backendName: name, nodeId: "", software: "paper", version, memGiB: "2", cpu: "1", customUrl: "", customSha: "", jarId: "" });
 
 export default function NewNetworkPage() {
-  const { org } = useOrg();
+  const { org, can } = useOrg();
   const router = useRouter();
   const qc = useQueryClient();
   const [step, setStep] = useState(0);
   const projects = useQuery({ queryKey: ["projects", org.id, "all"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })) });
   const velocity = useQuery({ queryKey: ["mc-versions", org.id, "velocity"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: "velocity" } } })), retry: false });
   const paper = useQuery({ queryKey: ["mc-versions", org.id, "paper"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: "paper" } } })), retry: false });
+  const nodes = useQuery({ queryKey: ["minecraft-network-nodes", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/network-nodes", { params: { path: { orgId: org.id } } })) });
 
   const [name, setName] = useState("");
   const [projectId, setProjectId] = useState("");
+  const [proxyNodeId, setProxyNodeId] = useState("");
   const [motd, setMotd] = useState("");
   const [maxPlayers, setMaxPlayers] = useState("500");
   const [proxyVersion, setProxyVersion] = useState("");
@@ -53,6 +56,8 @@ export default function NewNetworkPage() {
   useEffect(() => { if (velocity.isError) setProxySource((s) => (s === "papermc" ? "upload" : s)); }, [velocity.isError]);
 
   const pid = projectId || projects.data?.items[0]?.id || "__ungrouped__";
+  const projectAccess = useResourceAccess("project", pid === "__ungrouped__" ? "" : pid);
+  const mayCreateNetwork = projectAccess.has("network.manage");
   async function resolveProjectId(): Promise<string> {
     if (pid && pid !== "__ungrouped__") return pid;
     return (await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/ensure-ungrouped", { params: { path: { orgId: org.id } } }))).id;
@@ -75,6 +80,7 @@ export default function NewNetworkPage() {
         params: { path: { orgId: org.id, projectId } },
         body: {
           name: name.trim(),
+          ...(proxyNodeId ? { nodeId: proxyNodeId } : {}),
           proxy: {
             ...(proxySource === "upload" ? { jarId: proxyJarId } : { version: proxyVersion.trim() }), memoryBytes: Math.round(Number(proxyMem) * 1024) * 1024 * 1024, cpuMillis: Math.round(Number(proxyCpu) * 1000),
             ...(port.trim() ? { port: Number(port) } : {}), motd: motd.trim() || name.trim(), maxPlayers: Number(maxPlayers) || 500,
@@ -82,6 +88,7 @@ export default function NewNetworkPage() {
           },
           backends: backends.map((b) => ({
             backendName: b.backendName, software: b.software === "upload" ? "custom" : b.software,
+            ...(b.nodeId ? { nodeId: b.nodeId } : {}),
             ...(b.software === "upload" ? { jarId: b.jarId } : { version: b.version.trim() }),
             memoryBytes: Math.round(Number(b.memGiB) * 1024) * 1024 * 1024, cpuMillis: Math.round(Number(b.cpu) * 1000),
             ...(b.software === "custom" ? { customJar: { url: b.customUrl.trim(), sha256: b.customSha.trim().toLowerCase() } } : {}),
@@ -124,7 +131,10 @@ export default function NewNetworkPage() {
               <select id="n-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}><option value="__ungrouped__">Ungrouped (no project)</option>{projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
             </Field>
           </div>
-          <p className="text-xs text-muted">The proxy and all backends run on one node, chosen automatically to fit them all. Spreading a network across nodes comes with multi-node networking (Milestone 6).</p>
+          <Field label="Proxy node" htmlFor="n-node" hint="Choose a node to anchor the public Velocity proxy. Leave automatic to let Arcten place it.">
+            <select id="n-node" className="input" value={proxyNodeId} onChange={(event) => setProxyNodeId(event.target.value)}><option value="">Choose automatically</option>{nodes.data?.items.map((node) => <option key={node.id} value={node.id} disabled={!node.connected}>{node.name}{node.connected ? "" : " · offline"}</option>)}</select>
+          </Field>
+          <p className="text-xs text-muted">Backends can share the proxy node or run on other nodes. Cross-node backends require active WireGuard workload routing on both nodes; their game port binds only to the private overlay address.</p>
         </>}
 
         {step === 1 && <>
@@ -166,7 +176,7 @@ export default function NewNetworkPage() {
           {backends.map((b, i) => (
             <fieldset key={i} className="space-y-3 rounded border border-line p-3">
               <legend className="sr-only">Backend {i + 1}</legend>
-              <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_1fr_auto]">
                 <Field label="Name" htmlFor={`b-name-${i}`} error={b.backendName && !nameOk(b.backendName) ? "Lowercase letters, numbers, - and _" : undefined}>
                   <input id={`b-name-${i}`} className="input font-mono text-xs" value={b.backendName} onChange={(e) => upd(i, { backendName: e.target.value.toLowerCase() })} />
                 </Field>
@@ -180,6 +190,17 @@ export default function NewNetworkPage() {
                     <select id={`b-ver-${i}`} className="input" value={b.version} onChange={(e) => upd(i, { version: e.target.value })}>{paper.data.versions.map((v) => <option key={v.id}>{v.id}</option>)}</select>
                   ) : <input id={`b-ver-${i}`} className="input font-mono text-xs" value={b.version} onChange={(e) => upd(i, { version: e.target.value })} placeholder="1.21.4" />}
                 </Field>}
+                <Field label="Run on node" htmlFor={`b-node-${i}`} hint="Same as proxy by default.">
+                  <select id={`b-node-${i}`} className="input" value={b.nodeId} onChange={(event) => upd(i, { nodeId: event.target.value })}>
+                    <option value="">Same as proxy</option>
+                    {nodes.data?.items.map((node) => {
+                      const needsOverlay = !proxyNodeId || node.id !== proxyNodeId;
+                      const proxy = nodes.data?.items.find((candidate) => candidate.id === proxyNodeId);
+                      const overlayReady = !!proxyNodeId && node.wireguardRouting && !!proxy?.wireguardRouting;
+                      return <option key={node.id} value={node.id} disabled={!node.connected || (needsOverlay && !overlayReady)}>{node.name}{!node.connected ? " · offline" : needsOverlay && !overlayReady ? " · select proxy and enable WireGuard" : ""}</option>;
+                    })}
+                  </select>
+                </Field>
                 <div className="flex items-end"><button type="button" aria-label={`Remove ${b.backendName || "backend"}`} disabled={backends.length === 1} onClick={() => setBackends(backends.filter((_, j) => j !== i))} className="grid h-9 w-9 place-items-center rounded text-subtle hover:bg-raised hover:text-danger disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" /></button></div>
               </div>
               {b.software === "upload" && <JarPicker kind="server" id={`b-jar-${i}`} value={b.jarId} onChange={(jarId) => upd(i, { jarId })} />}
@@ -231,7 +252,7 @@ export default function NewNetworkPage() {
           <Button variant="ghost" onClick={() => (step ? setStep(step - 1) : router.push("/networks"))}>{step ? "Back" : "Cancel"}</Button>
           {step < 3
             ? <Button variant="primary" disabled={!stepValid[step]} onClick={() => setStep(step + 1)}>Next</Button>
-            : <Button variant="primary" loading={busy} disabled={!stepValid[3]} onClick={create}>Create network</Button>}
+            : <Button variant="primary" loading={busy} disabled={!stepValid[3] || !mayCreateNetwork} title={!mayCreateNetwork ? "A project or network administrator grant is required." : undefined} onClick={create}>Create network</Button>}
         </div>
       </div>
     </>

@@ -39,6 +39,8 @@ export type Row = {
   players_online: number | null; players_max: number | null; reported_version: string | null; started_at: Date | null;
   config_changed_at: Date | null; applied_at: Date | null; pending_operation_id: string | null; pending_action: string | null;
   node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null;
+  node_wg_address: string | null; node_facts: Record<string, unknown> | null;
+  network_node_id: string | null; network_node_wg_address: string | null; network_node_facts: Record<string, unknown> | null;
   resource_version: string; created_at: Date; updated_at: Date;
 };
 
@@ -56,8 +58,9 @@ export function toOut(r: Row): z.infer<typeof ServerOut> {
     software: r.software, softwareName: r.edition === "bedrock" ? "Bedrock Dedicated Server" : r.jar_id ? "Uploaded JAR" : SOFTWARE_INFO[r.software as Software].name, version: r.mc_version, build: r.build, javaVersion: r.java_version,
     status: status(r), desiredState: r.desired_state, pendingAction: r.pending_action,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
-    // Network backends have no address of their own: players join through the proxy.
-    port: r.port, address: r.node_ip && r.port ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
+    // Network members are reached through their proxy. Cross-node backend
+    // bind addresses are private overlay endpoints, never public addresses.
+    port: r.port, address: !r.network_id && r.node_ip && r.port ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
     memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, diskBytes: Number(r.disk_bytes), jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
     properties: r.properties ?? {}, playersOnline: r.players_online, playersMax: r.players_max, reportedVersion: r.reported_version,
     lastError: r.last_error, startedAt: iso(r.started_at),
@@ -78,9 +81,11 @@ export function mcHelpers(app: FastifyInstance) {
 
   const select = (where: ReturnType<typeof sql>) => sql<Row[]>`
     SELECT m.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip,
+      host(n.wireguard_address) AS node_wg_address, n.facts AS node_facts,
+      nw.node_id AS network_node_id, host(pn.wireguard_address) AS network_node_wg_address, pn.facts AS network_node_facts,
       nw.name AS network_name, jr.name AS jar_name
     FROM minecraft_servers m JOIN projects p ON p.id = m.project_id LEFT JOIN nodes n ON n.id = m.node_id
-      LEFT JOIN minecraft_networks nw ON nw.id = m.network_id LEFT JOIN minecraft_jars jr ON jr.id = m.jar_id
+      LEFT JOIN minecraft_networks nw ON nw.id = m.network_id LEFT JOIN nodes pn ON pn.id = nw.node_id LEFT JOIN minecraft_jars jr ON jr.id = m.jar_id
     WHERE m.deleted_at IS NULL AND ${where} ORDER BY p.name, m.kind DESC, m.name`;
 
   async function load(orgId: string, serverId: string) {
@@ -104,6 +109,7 @@ export function mcHelpers(app: FastifyInstance) {
     const bs = await settingsBedrock();
     const extra = await sql<{ port: number; container_port: number | null; protocol: "tcp" | "udp"; exposure: "public" | "private" }[]>`
       SELECT port, container_port, protocol, exposure FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
+    if (r.network_id && extra.some((entry) => entry.exposure === "public")) throw new ApiError(409, "network_backend_public_port", "A Minecraft network backend has a public extra port. Change it to private before applying the network.");
     const opId = await queueOp(r.node_id!, "mc.provision", {
       serverId: r.id, slug: r.slug, kind: "server", edition: "bedrock", bedrockImage: bs.image,
       jarUrl: r.jar_url, jarChecksum: r.jar_checksum, memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis,
@@ -148,11 +154,18 @@ export function mcHelpers(app: FastifyInstance) {
     if (!image) throw new ApiError(409, "no_java_image", `No Java ${r.java_version} image is configured. Set one under Settings → Integrations.`);
     // Uploaded jars: the gateway swaps in a short-lived signed download link for this node at dispatch.
     const jarInject = r.jar_id ? { jarDownload: { jarId: r.jar_id, nodeId: r.node_id } } : {};
+    const remoteBackend = r.kind === "server" && !!r.network_id && !!r.network_node_id && r.node_id !== r.network_node_id;
+    if (remoteBackend) {
+      const localReady = r.node_connected && r.node_wg_address?.startsWith("10.254.") && r.node_facts?.wireguardConfigured === true && r.node_facts?.wireguardRoutingConfigured === true;
+      const proxyReady = r.network_node_wg_address?.startsWith("10.254.") && r.network_node_facts?.wireguardConfigured === true && r.network_node_facts?.wireguardRoutingConfigured === true;
+      if (!localReady || !proxyReady) throw new ApiError(409, "network_overlay_unavailable", "Cross-node Minecraft backends require active WireGuard workload routing on both the proxy node and backend node. Reconcile the mesh and enable workload routing first.");
+      if (!r.port) throw new ApiError(409, "network_backend_port_missing", "A cross-node backend needs its private WireGuard port allocation. Reattach it to the network to allocate one.");
+    }
     const net = r.network_id
       ? {
           // The forwarding secret is attached by the gateway at dispatch; it never sits in the operations table.
           $inject: { forwardingSecret: { networkId: r.network_id, at: "network" }, ...jarInject },
-          network: { dockerNetwork: dockerNetworkName(r.network_id), ...(r.kind === "proxy" ? { proxy: await proxyConfig(r.network_id) } : {}) },
+          network: { dockerNetwork: dockerNetworkName(r.network_id), ...(remoteBackend ? { bindIp: r.node_wg_address! } : {}), ...(r.kind === "proxy" ? { proxy: await proxyConfig(r.network_id) } : {}) },
         }
       : {};
     // Additional user-managed ports (spec §17), published alongside the game port.
@@ -173,10 +186,21 @@ export function mcHelpers(app: FastifyInstance) {
   /** What the proxy's velocity.toml should say right now. */
   async function proxyConfig(networkId: string) {
     const [n] = await sql<{ try_order: string[] }[]>`SELECT try_order FROM minecraft_networks WHERE id = ${networkId}`;
-    const members = await sql<{ id: string; slug: string; kind: string; backend_name: string | null; properties: Record<string, string> }[]>`
-      SELECT id, slug, kind, backend_name, properties FROM minecraft_servers WHERE network_id = ${networkId} AND deleted_at IS NULL ORDER BY created_at`;
+    const members = await sql<{ id: string; slug: string; kind: string; backend_name: string | null; properties: Record<string, string>; node_id: string; port: number | null; wg_address: string | null; connected: boolean; node_facts: Record<string, unknown> | null }[]>`
+      SELECT m.id, m.slug, m.kind, m.backend_name, m.properties, m.node_id, m.port, host(n.wireguard_address) AS wg_address,
+        n.connection_state = 'connected' AS connected, n.facts AS node_facts
+      FROM minecraft_servers m JOIN nodes n ON n.id = m.node_id WHERE m.network_id = ${networkId} AND m.deleted_at IS NULL ORDER BY m.created_at`;
     const proxy = members.find((m) => m.kind === "proxy");
-    const backends = members.filter((m) => m.kind === "server" && m.backend_name).map((m) => ({ name: m.backend_name!, address: `${containerName(m.slug, m.id)}:25565` }));
+    const backends = members.filter((m) => m.kind === "server" && m.backend_name).map((m) => {
+      if (proxy && m.node_id !== proxy.node_id) {
+        if (!m.wg_address?.startsWith("10.254.") || !m.port) throw new ApiError(409, "network_overlay_unavailable", `Backend ${m.backend_name} has no private WireGuard address and port.`);
+        const ready = (node: typeof m | undefined) => !!node?.connected && !!node.wg_address?.startsWith("10.254.")
+          && node.node_facts?.wireguardConfigured === true && node.node_facts?.wireguardRoutingConfigured === true;
+        if (!ready(proxy) || !ready(m)) throw new ApiError(409, "network_overlay_unavailable", `Cross-node backend ${m.backend_name} requires active WireGuard workload routing on the proxy and backend nodes.`);
+        return { name: m.backend_name!, address: `${m.wg_address}:${m.port}` };
+      }
+      return { name: m.backend_name!, address: `${containerName(m.slug, m.id)}:25565` };
+    });
     return {
       motd: proxy?.properties.motd ?? "An Arcten network",
       maxPlayers: Number(proxy?.properties["max-players"] ?? 500) || 500,

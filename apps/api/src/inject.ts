@@ -19,7 +19,7 @@ export interface Inject {
   env?: { serviceId: string; revisionId: string };
   buildArgs?: { serviceId: string };
   gitToken?: { installationId: number; repoFullName: string };
-  registry?: boolean | { host: string };
+  registry?: boolean | { host: string; serviceId?: string };
   /** Velocity modern-forwarding secret of a Minecraft network, placed at params.network.forwardingSecret or params.forwardingSecret. */
   forwardingSecret?: { networkId: string; at: "network" | "root" };
   /** Uploaded jar: a short-lived signed download link for this node (relative to its control plane URL). */
@@ -28,6 +28,8 @@ export interface Inject {
   dbSecret?: { databaseId: string };
   /** A shared database server's administrator password, injected only while provisioning its first instance. */
   dbServerSecret?: { serverId: string };
+  /** A PostgreSQL physical replication password, decrypted only for replication operations. */
+  dbReplicationSecret?: { replicationId: string };
   backupStorage?: { serverId?: string; databaseId?: string; backupId: string; action: "upload" | "download" | "delete"; storageKey?: string; optional?: boolean };
 }
 
@@ -91,6 +93,13 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
     out.adminPassword = openValue(mk, s.admin_password_cipher, s.admin_key_version, `db-server-password:${inj.dbServerSecret.serverId}`);
   }
 
+  if (inj.dbReplicationSecret) {
+    const [replication] = await sql<{ replication_password_cipher: Buffer; replication_key_version: number }[]>`
+      SELECT replication_password_cipher, replication_key_version FROM database_server_replications WHERE id = ${inj.dbReplicationSecret.replicationId}`;
+    if (!replication) throw new Error("Database replication credential was not found.");
+    out.replicationPassword = openValue(mk, replication.replication_password_cipher, replication.replication_key_version, `db-replication-password:${inj.dbReplicationSecret.replicationId}`);
+  }
+
   if (inj.backupStorage) {
     const { serverId, databaseId, backupId, action, storageKey } = inj.backupStorage;
     const cfg = await getBackupStorage(sql, mk);
@@ -118,15 +127,26 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
     const configuredHost = process.env.ARCTEN_IMAGE_REGISTRY?.trim().toLowerCase();
     const host = typeof inj.registry === "object" ? inj.registry.host.trim().toLowerCase() : configuredHost;
     const namespace = (process.env.ARCTEN_IMAGE_REGISTRY_NAMESPACE ?? "arcten").trim().replace(/^\/+|\/+$/g, "");
-    const username = process.env.ARCTEN_IMAGE_REGISTRY_USERNAME;
-    const password = process.env.ARCTEN_IMAGE_REGISTRY_PASSWORD;
+    let username = process.env.ARCTEN_IMAGE_REGISTRY_USERNAME;
+    let password = process.env.ARCTEN_IMAGE_REGISTRY_PASSWORD;
+    let serviceCredentialMatched = false;
     if (host) {
       if (!/^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[0-9]{1,5})?$/.test(host)) throw new Error("The image registry must be a host, without a URL scheme or path.");
       const matchingConfiguredRegistry = configuredHost === host;
       const resolvedNamespace = typeof inj.registry === "object" && !matchingConfiguredRegistry ? "" : namespace;
+      if (typeof inj.registry === "object" && inj.registry.serviceId) {
+        const [credential] = await sql<{ host: string; username: string; password_cipher: Buffer; key_version: number }[]>`
+          SELECT host, username, password_cipher, key_version FROM service_registry_credentials WHERE service_id = ${inj.registry.serviceId}`;
+        if (credential?.host === host) {
+          username = credential.username;
+          password = openValue(mk, credential.password_cipher, credential.key_version, `service-registry:${inj.registry.serviceId}`);
+          serviceCredentialMatched = true;
+        }
+      }
       if (resolvedNamespace && !/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(resolvedNamespace)) throw new Error("ARCTEN_IMAGE_REGISTRY_NAMESPACE must contain lowercase OCI path components.");
-      if (matchingConfiguredRegistry && !!username !== !!password) throw new Error("Both ARCTEN_IMAGE_REGISTRY_USERNAME and ARCTEN_IMAGE_REGISTRY_PASSWORD must be configured together.");
-      out.registry = { host, namespace: resolvedNamespace, ...(matchingConfiguredRegistry && username && password ? { username, password } : {}) };
+      if (matchingConfiguredRegistry && !serviceCredentialMatched && !!process.env.ARCTEN_IMAGE_REGISTRY_USERNAME !== !!process.env.ARCTEN_IMAGE_REGISTRY_PASSWORD) throw new Error("Both ARCTEN_IMAGE_REGISTRY_USERNAME and ARCTEN_IMAGE_REGISTRY_PASSWORD must be configured together.");
+      const canUsePlatformCredentials = matchingConfiguredRegistry && !!username && !!password;
+      out.registry = { host, namespace: resolvedNamespace, ...((serviceCredentialMatched || canUsePlatformCredentials) && username && password ? { username, password } : {}) };
     } else if (username || password) {
       throw new Error("Set ARCTEN_IMAGE_REGISTRY when configuring registry credentials.");
     }

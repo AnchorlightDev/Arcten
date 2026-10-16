@@ -12,13 +12,13 @@ const TONE: Record<string, "ok" | "warn" | "danger" | "accent" | undefined> = {
 };
 
 export default function DatabasesPage() {
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const q = useQuery({ queryKey: ["databases", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases", { params: { path: { orgId: org.id } } })), refetchInterval: 5000 });
 
   return (
     <>
       <PageHeader title="Databases" description="App databases and credentials share an engine server on each node; legacy dedicated instances remain supported."
-        actions={can("service.deploy") ? <Link href="/databases/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New database</Button></Link> : undefined} />
+        actions={<Link href="/databases/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New database</Button></Link>} />
       {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />}
       {!q.data ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24" />)}</div>
         : q.data.items.length === 0 ? <EmptyState icon={<Database className="h-5 w-5" />} title="No databases yet" body="Create a managed database to back your apps." />

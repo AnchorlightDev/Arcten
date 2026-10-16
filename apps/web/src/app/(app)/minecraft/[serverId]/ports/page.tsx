@@ -7,14 +7,16 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 export default function PortsPage() {
   const { serverId } = useParams<{ serverId: string }>();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const qc = useQueryClient();
   const key = ["mc-ports", org.id, serverId];
   const q = useQuery({ queryKey: key, queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/{serverId}/ports", { params: { path: { orgId: org.id, serverId } } })) });
-  const manage = can("service.operate");
+  const access = useResourceAccess("minecraft_server", serverId);
+  const manage = access.has("ports.allocate");
   const [adding, setAdding] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: key });

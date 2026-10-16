@@ -8,13 +8,15 @@ import { Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/componen
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 const TEXT_EXT = /\.(txt|properties|ya?ml|json|toml|conf|cfg|ini|log|md|sk|csv|xml|mcmeta|sh)$/i;
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 export default function MinecraftFiles() {
   const { server: s } = useMcServer();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("minecraft_server", s.id);
   const qc = useQueryClient();
   const [dir, setDir] = useState("");
   const [editing, setEditing] = useState<{ path: string; text: string; original: string; modifiedUnixMs: number } | null>(null);
@@ -106,7 +108,7 @@ export default function MinecraftFiles() {
     if (ok) { setDialog(null); reload(); }
   }
 
-  if (!can("service.operate")) return <ErrorBanner message="You need the Operator role (or higher) to manage files." />;
+  if (!access.has("files.view")) return <ErrorBanner message="You don’t have permission to view this server’s files." />;
 
   const crumbs = dir ? dir.split("/") : [];
   const dirty = editing && editing.text !== editing.original;
@@ -120,12 +122,12 @@ export default function MinecraftFiles() {
           {dirty && <span className="text-2xs text-warn">Unsaved changes</span>}
           <div className="ml-auto flex gap-1">
             <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => (dirty && !discard ? setDiscard(true) : (setEditing(null), setDiscard(false)))}>{dirty && discard ? "Discard changes" : "Close"}</Button>
-            <Button size="sm" variant="primary" icon={<Save className="h-3.5 w-3.5" />} loading={busy === "save"} disabled={!dirty} onClick={save}>Save</Button>
+            {access.has("files.edit") && <Button size="sm" variant="primary" icon={<Save className="h-3.5 w-3.5" />} loading={busy === "save"} disabled={!dirty} onClick={save}>Save</Button>}
           </div>
         </div>
         {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
         <textarea className="block h-[60vh] w-full resize-none bg-[rgb(6_9_15)] p-3 font-mono text-[12px] leading-[1.6] text-[rgb(205_213_226)] focus:outline-none" spellCheck={false}
-          value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} aria-label={`Contents of ${editing.path}`}
+          value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} readOnly={!access.has("files.edit")} aria-label={`Contents of ${editing.path}`}
           onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }} />
         <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. Arcten won&apos;t overwrite a file that changed since you opened it.</p>
       </div>
@@ -144,9 +146,9 @@ export default function MinecraftFiles() {
             </span>
           ))}
         </nav>
-        <Button size="sm" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => { setNameInput(""); setDialog({ kind: "mkdir" }); }}>New folder</Button>
-        <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} loading={busy === "upload"} onClick={() => upload.current?.click()}>Upload</Button>
-        <input ref={upload} type="file" className="hidden" onChange={(e) => void onUpload(e.target.files)} aria-label="Upload a file" />
+        {access.has("files.edit") && <Button size="sm" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => { setNameInput(""); setDialog({ kind: "mkdir" }); }}>New folder</Button>}
+        {access.has("files.upload") && <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} loading={busy === "upload"} onClick={() => upload.current?.click()}>Upload</Button>}
+        {access.has("files.upload") && <input ref={upload} type="file" className="hidden" onChange={(e) => void onUpload(e.target.files)} aria-label="Upload a file" />}
       </div>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       <div className="card overflow-x-auto">
@@ -178,9 +180,9 @@ export default function MinecraftFiles() {
                       <td className="px-2 py-1">
                         <div className="flex justify-end gap-0.5">
                           {e.type === "file" && <IconBtn label={`Download ${e.name}`} onClick={() => void download(p)}><Download className="h-3.5 w-3.5" /></IconBtn>}
-                          {editable && <IconBtn label={`Edit ${e.name}`} onClick={() => void open(p)}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
-                          <IconBtn label={`Rename ${e.name}`} onClick={() => { setNameInput(e.name); setDialog({ kind: "rename", from: p }); }}><span className="text-[10px] font-semibold">Aa</span></IconBtn>
-                          <IconBtn label={`Delete ${e.name}`} danger onClick={() => setDialog({ kind: "delete", path: p, isDir: e.type === "dir" })}><Trash2 className="h-3.5 w-3.5" /></IconBtn>
+                          {editable && access.has("files.edit") && <IconBtn label={`Edit ${e.name}`} onClick={() => void open(p)}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
+                          {access.has("files.edit") && <IconBtn label={`Rename ${e.name}`} onClick={() => { setNameInput(e.name); setDialog({ kind: "rename", from: p }); }}><span className="text-[10px] font-semibold">Aa</span></IconBtn>}
+                          {access.has("files.delete") && <IconBtn label={`Delete ${e.name}`} danger onClick={() => setDialog({ kind: "delete", path: p, isDir: e.type === "dir" })}><Trash2 className="h-3.5 w-3.5" /></IconBtn>}
                         </div>
                       </td>
                     </tr>

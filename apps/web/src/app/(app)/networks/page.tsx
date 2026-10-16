@@ -9,13 +9,13 @@ import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 export default function NetworksPage() {
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const list = useQuery({
     queryKey: ["mc-networks", org.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/networks", { params: { path: { orgId: org.id } } })),
     refetchInterval: (q) => (q.state.data?.items.some((n) => [n.proxy, ...n.backends].some((m) => m && MC_BUSY.includes(m.status))) ? 2000 : 10_000),
   });
-  const create = can("service.deploy") && <Link href="/networks/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New network</Button></Link>;
+  const create = <Link href="/networks/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New network</Button></Link>;
   return (
     <>
       <PageHeader title="Minecraft Networks" description="A Velocity proxy in front of your servers: one address for players, private backends, secure forwarding." actions={create} />

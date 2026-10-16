@@ -2,7 +2,7 @@
 
 A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Arcten includes identity and access controls, mutual-TLS nodes, Git and digest-pinned OCI web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. Database replication failover and WireGuard networking remain incomplete.
+> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Arcten includes identity and access controls, mutual-TLS nodes, Git and digest-pinned OCI web deployments, Minecraft Java and Bedrock servers, Velocity networks with WireGuard-connected backends, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. PostgreSQL standby health is checked in the background; promotion remains manual and requires fencing the old primary.
 
 ## What works today
 
@@ -17,9 +17,10 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Audit log, with secret redaction | ✅ |
 | OpenAPI 3.1 contract + generated TypeScript client | ✅ |
 | Web panel (dark/light, desktop/mobile, WCAG AA checked) | ✅ |
+| Global search (projects, services, Minecraft servers/networks and databases) | ✅ (organisation scoped; only resources visible to the signed-in user are returned) |
 | PWA install, offline notice and prompted app updates | ✅ (network-only; no dashboard data or actions cached) |
 | Maintenance worker (session/token cleanup, lockout expiry) | ✅ |
-| `arcten` CLI: login/logout, status, resource lists, service deploy/actions/logs/revisions/rollback, dedicated database actions, node maintenance/drain/update controls, version | ✅ |
+| `arcten` CLI: login/logout, status, resource lists, Minecraft TPS/MSPT/Spark median/p95 metrics, service deploy/actions/logs/revisions/rollback, database lifecycle and PostgreSQL standby create/status/promote/discard commands with explicit safety acknowledgements, node maintenance/drain/update controls and WireGuard mesh reconciliation, version | ✅ |
 | Node agent: enrollment, mTLS, heartbeats, metrics, cert rotation and revocation | ✅ |
 | Container lifecycle operations (managed containers only), operation history | ✅ |
 | Resource-aware scheduler with explanations; maintenance and drain | ✅ |
@@ -27,7 +28,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
 | Background workers and scheduled workloads (IANA timezone cron, immutable prepared images, isolated one-shot runs, optional persistent data mounts, resource reservation, run history) | ✅ (persistent data is node-local and unbounded; parallel runs remain disabled) |
 | Build engine (§10.2): auto-detected Node.js, Python, PHP, Go, Java, static-site and custom Dockerfile providers | ✅ (new language presets need real-project deployment verification) |
-| Optional OCI registry and digest-pinned prebuilt images | ✅ (per-service registry credentials remain incomplete) |
+| Optional OCI registry and digest-pinned prebuilt images | ✅ (encrypted per-service credentials for prebuilt image pulls; build pushes use platform registry settings) |
 | Shared control-plane ingress routes panel and service domains to nodes | ✅ |
 | Stateless web cold failover with capacity reservation and ingress fencing | ✅ (opt-in; requires operator firewall setup and stable ingress host) |
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
@@ -35,16 +36,16 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Minecraft servers (Paper/Purpur/Vanilla/custom jar), console, files, backups, metrics | ✅ (Paper download path untested here; see M3 report) |
 | Minecraft plugins & mods (§11.6): Modrinth search/install, upload, list, remove | ✅ |
 | Scheduled Minecraft backups with on-node retention | ✅ |
-| Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
+| Velocity + Minecraft networks (single-node Docker bridge or cross-node WireGuard backends) | ✅ (cross-node player login and firewall behavior need live-node verification) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
-| Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (automatic replication/failover remains planned) |
-| Monitoring & alerts (M5): health overview, Prometheus scrape, Minecraft TPS/MSPT and Spark p95 tick duration for Paper/Purpur, auto-resolving alerts (node/workload failures, sustained node CPU/memory pressure, low disk, low Minecraft TPS/high MSPT, deployment/backup failure) | ✅ (90% CPU/memory, 10% free-disk, 18 TPS and 50 ms MSPT defaults; optional privacy-minimized Sentry error reporting) |
+| Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (PostgreSQL standby monitoring and manual promotion; automatic failover remains planned) |
+| Monitoring & alerts (M5): health overview, Prometheus scrape, Minecraft TPS/MSPT and Spark median/p95 tick duration for Paper/Purpur and Spark-capable custom Java servers, auto-resolving alerts (node/workload failures, sustained node CPU/memory pressure, low disk, low Minecraft TPS/high MSPT, deployment/backup failure) | ✅ (90% CPU/memory, 10% free-disk, 18 TPS and 50 ms MSPT defaults, with per-organisation Minecraft thresholds; optional privacy-minimized Sentry error reporting) |
 | Alert notifications: signed webhooks, Discord and email (encrypted destinations, durable retries) | ✅ (platform-wide; email requires worker SMTP settings) |
 | Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ (cross-node restore targets stay stopped for operator-fenced cutover) |
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
 | Encrypted control-plane database + master-key backup/restore scripts | ✅ (daily systemd timer and rclone off-host upload available) |
 | Per-node port bind address (`ARCTEN_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
-| WireGuard multi-node networking | ⏳ Deferred — only needed for private cross-node traffic (single/LAN installs don't) |
+| WireGuard multi-node networking | ⏳ In progress: optional agent interface, persisted 10.254.0.0/16 addresses, explicit platform-admin mesh reconciliation, overlay-bound shared-database and Minecraft backend ports, opt-in workload routing; automatic database failover remains incomplete |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | Agent release publishing from CI + verified public GitHub Release import | ✅ |
 | MFA (TOTP + recovery codes) | ✅ |

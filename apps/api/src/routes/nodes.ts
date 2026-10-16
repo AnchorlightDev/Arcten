@@ -1,5 +1,6 @@
 import { compareVersions, isVersion } from "../release-format.js";
 import { trustedReleaseKeys } from "../updates.js";
+import { isIP } from "node:net";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
@@ -18,21 +19,42 @@ function requirePlatform(auth: AuthContext) {
 const Role = z.enum(NODE_ROLES);
 const Label = z.string().regex(/^[a-z0-9]([a-z0-9._/-]{0,62}[a-z0-9])?$/, "Labels use lowercase letters, numbers, . _ / -");
 const PublicIp = z.string().ip().nullable();
+const PrivateIpv4Cidr = z.string().regex(/^(?:\d{1,3}\.){3}\d{1,3}\/32$/).refine((value) => {
+  const ip = value.slice(0, -3);
+  const octets = ip.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((octet) => octet < 0 || octet > 255)) return false;
+  const [a, b] = octets;
+  return a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
+}, "WireGuard addresses must use RFC1918 private IPv4 space");
 
-export const OPERATION_KINDS = ["runtime.info", "container.start", "container.stop", "container.restart", "agent.rotate-certificate"] as const;
+export const OPERATION_KINDS = ["runtime.info", "container.start", "container.stop", "container.restart", "agent.rotate-certificate", "network.wireguard.apply"] as const;
 const ContainerRef = z.object({ containerId: z.string().regex(/^[a-f0-9]{12,64}$/, "Container ID must be 12–64 hex characters") });
+const WireGuardPeer = z.object({
+  publicKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+  allowedIp: PrivateIpv4Cidr,
+  endpoint: z.string().max(260).regex(/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i).optional(),
+  keepaliveSeconds: z.number().int().min(1).max(120).optional(),
+});
+const WireGuardConfig = z.object({
+  address: PrivateIpv4Cidr,
+  listenPort: z.number().int().min(1).max(65535),
+  peers: z.array(WireGuardPeer).max(256),
+});
 const OperationBody = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("runtime.info"), params: z.object({}).default({}) }),
   z.object({ kind: z.literal("container.start"), params: ContainerRef }),
   z.object({ kind: z.literal("container.stop"), params: ContainerRef.extend({ timeoutSeconds: z.number().int().min(0).max(300).default(30) }) }),
   z.object({ kind: z.literal("container.restart"), params: ContainerRef.extend({ timeoutSeconds: z.number().int().min(0).max(300).default(30) }) }),
   z.object({ kind: z.literal("agent.rotate-certificate"), params: z.object({}).default({}) }),
+  z.object({ kind: z.literal("network.wireguard.apply"), params: z.object({ config: WireGuardConfig }) }),
 ]);
 
 const Facts = z.object({
   hostname: z.string(), os: z.string(), kernel: z.string(), arch: z.string(), cpuModel: z.string(), cpuCores: z.number(),
   memoryTotalBytes: z.number(), diskTotalBytes: z.number(), diskPath: z.string(), dockerVersion: z.string(),
   internalIps: z.array(z.string()), runtimeError: z.string(), autoUpdate: z.boolean(), releaseKeys: z.number(), lastRollbackJson: z.string(),
+  wireguardEnabled: z.boolean(), wireguardAvailable: z.boolean(), wireguardConfigured: z.boolean(), wireguardPublicKey: z.string(),
+  wireguardRoutingEnabled: z.boolean(), wireguardRoutingConfigured: z.boolean(),
 }).partial();
 
 const Metrics = z.object({
@@ -61,6 +83,7 @@ const NodeSummary = z.object({
   publicIp: z.string().nullable(),
   agentVersion: z.string().nullable(),
   facts: Facts.nullable(),
+  wireguardAddress: z.string().nullable(),
   metrics: Metrics.nullable(),
   containers: z.object({ total: z.number(), running: z.number(), managed: z.number() }),
   reserved: Capacity,
@@ -98,7 +121,7 @@ const Operation = z.object({
 
 type NodeRow = {
   id: string; name: string; labels: string[]; roles: NodeRole[]; public_ip: string | null; connection_state: "never_connected" | "connected" | "disconnected";
-  maintenance: boolean; draining: boolean; ingress_fenced: boolean; ingress_fenced_source_ip: string | null; agent_version: string | null; facts: z.infer<typeof Facts> | null; last_metrics: z.infer<typeof Metrics> | null;
+  maintenance: boolean; draining: boolean; ingress_fenced: boolean; ingress_fenced_source_ip: string | null; wireguard_host: string | null; agent_version: string | null; facts: z.infer<typeof Facts> | null; last_metrics: z.infer<typeof Metrics> | null;
   observed_containers: z.infer<typeof ContainerSchema>[] | null; last_heartbeat_at: Date | null; connected_at: Date | null;
   disconnected_at: Date | null; created_at: Date; resource_version: string; system_reserved_cpu_millis: number;
   system_reserved_memory_bytes: string; cpu_overcommit_ratio: string; memory_overcommit_ratio: string;
@@ -151,7 +174,7 @@ function toSummary(r: NodeRow): z.infer<typeof NodeSummary> {
   // Containers/metrics are only meaningful while connected; when offline we show the last known values with timestamps.
   return {
     id: r.id, name: r.name, status: status(r), connectionState: r.connection_state, maintenance: r.maintenance, draining: r.draining, ingressFenced: r.ingress_fenced, ingressFencedSourceIp: r.ingress_fenced_source_ip,
-    labels: r.labels, roles: r.roles, publicIp: r.public_ip, agentVersion: r.agent_version, facts: r.facts, metrics: r.last_metrics,
+    labels: r.labels, roles: r.roles, publicIp: r.public_ip, agentVersion: r.agent_version, facts: r.facts, wireguardAddress: r.wireguard_host, metrics: r.last_metrics,
     containers: { total: c.length, running: c.filter((x) => x.state === "running").length, managed: c.filter((x) => x.managed).length },
     reserved: { cpuMillis: Number(r.reserved_cpu), memoryBytes: Number(r.reserved_mem), diskBytes: Number(r.reserved_disk) },
     allocatable: allocatable(toCapacity(r)),
@@ -167,6 +190,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const selectNodes = (where: ReturnType<typeof sql>) => sql<NodeRow[]>`
     SELECT n.*, host(n.public_ip) AS public_ip, host(n.ingress_fenced_source_ip) AS ingress_fenced_source_ip,
+      host(n.wireguard_address) AS wireguard_host,
       coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
       coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
       coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
@@ -456,6 +480,95 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
     result: o.result, error: o.error,
   });
   const selectOps = sql`SELECT o.*, u.display_name AS requester FROM operations o LEFT JOIN users u ON u.id = o.requested_by`;
+
+  app.post(
+    "/nodes/wireguard/reconcile",
+    {
+      schema: {
+        tags: ["Nodes"],
+        summary: "Allocate stable overlay addresses and queue a WireGuard mesh update for opted-in nodes",
+        response: {
+          202: z.object({
+            batchId: Id,
+            overlayCidr: z.literal("10.254.0.0/16"),
+            listenPort: z.literal(51820),
+            items: z.array(z.object({ nodeId: Id, nodeName: z.string(), address: z.string(), operationId: Id, peers: z.number().int() })),
+            warning: z.string(),
+          }),
+          403: ErrorBody, 409: ErrorBody,
+        },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      requirePlatform(auth);
+      const batchId = newId();
+      const plans = await sql.begin(async (tx) => {
+        // Serialize allocators and concurrent reconciliations. Address assignments persist across membership changes.
+        await tx`SELECT pg_advisory_xact_lock(hashtext('arcten:wireguard:overlay'))`;
+        const nodes = await tx<{ id: string; name: string; address: string | null; publicIp: string | null; publicKey: string; available: boolean }[]>`
+          SELECT id, name, host(wireguard_address) AS address, host(public_ip) AS "publicIp",
+                 facts->>'wireguardPublicKey' AS "publicKey", coalesce((facts->>'wireguardAvailable')::boolean, false) AS available
+          FROM nodes
+          WHERE removed_at IS NULL AND coalesce((facts->>'wireguardEnabled')::boolean, false)
+          ORDER BY created_at, id
+          FOR UPDATE`;
+        if (!nodes.length) throw new ApiError(409, "wireguard_nodes_missing", "No nodes are opted into WireGuard. Install the agent with ARCTEN_AGENT_WIREGUARD=1 first.");
+        if (nodes.length > 257) throw new ApiError(409, "wireguard_mesh_too_large", "The WireGuard peer limit is 256 nodes per mesh.");
+        const incomplete = nodes.filter((node) => !node.available || !/^[A-Za-z0-9+/]{43}=$/.test(node.publicKey ?? "") || !node.publicIp || !isIP(node.publicIp));
+        if (incomplete.length) throw new ApiError(409, "wireguard_nodes_not_ready", `WireGuard isn't ready on: ${incomplete.map((node) => node.name).join(", ")}. Confirm each agent is connected, has WireGuard enabled, and has a reachable node IP.`);
+
+        const assigned = await tx<{ address: string }[]>`SELECT host(wireguard_address) AS address FROM nodes WHERE wireguard_address IS NOT NULL`;
+        const occupied = new Set(assigned.map((row) => row.address));
+        let cursor = 0;
+        for (const node of nodes) {
+          if (node.address) continue;
+          let address: string | undefined;
+          while (cursor < 64_009) {
+            const candidate = `10.254.${Math.floor(cursor / 253) + 1}.${(cursor % 253) + 1}`;
+            cursor += 1;
+            if (!occupied.has(candidate)) { address = candidate; break; }
+          }
+          if (!address) throw new ApiError(409, "wireguard_address_pool_exhausted", "The Arcten WireGuard address pool is exhausted.");
+          await tx`UPDATE nodes SET wireguard_address = ${`${address}/32`}::inet, updated_at = now() WHERE id = ${node.id}`;
+          node.address = address;
+          occupied.add(address);
+        }
+
+        const ids = nodes.map((node) => node.id);
+        await tx`UPDATE operations SET status = 'cancelled', finished_at = now(), error = 'Superseded by a newer WireGuard mesh reconciliation.'
+          WHERE node_id = ANY(${ids}::uuid[]) AND kind = 'network.wireguard.apply' AND status = 'queued'`;
+        const queued = [] as { nodeId: string; nodeName: string; address: string; operationId: string; peers: number }[];
+        for (const node of nodes) {
+          if (!node.address) throw new ApiError(500, "wireguard_address_missing", "A mesh node has no allocated WireGuard address.");
+          const operationId = newId();
+          const config = {
+            address: `${node.address}/32`,
+            listenPort: 51820,
+            peers: nodes.filter((peer) => peer.id !== node.id).map((peer) => ({
+              publicKey: peer.publicKey,
+              allowedIp: `${peer.address}/32`,
+              endpoint: `${peer.publicIp!.includes(":") ? `[${peer.publicIp}]` : peer.publicIp}:51820`,
+              keepaliveSeconds: 25,
+            })),
+          };
+          await tx`INSERT INTO operations (id, node_id, kind, params, idempotency_key, requested_by, deadline_at)
+            VALUES (${operationId}, ${node.id}, 'network.wireguard.apply', ${tx.json({ config } as never)}, ${`wg-reconcile:${batchId}:${node.id}`}, ${auth.userId}, now() + interval '10 minutes')`;
+          queued.push({ nodeId: node.id, nodeName: node.name, address: node.address!, operationId, peers: config.peers.length });
+        }
+        await audit(tx, req, {
+          action: "node.wireguard.reconcile", targetType: "node", targetId: nodes[0]!.id, outcome: "success",
+          metadata: { batchId, overlayCidr: "10.254.0.0/16", listenPort: 51820, nodes: queued.map(({ nodeId, peers }) => ({ nodeId, peers })) },
+        });
+        return queued;
+      });
+      for (const plan of plans) await bus().publish(plan.nodeId, { type: "dispatch" });
+      return reply.code(202).send({
+        batchId, overlayCidr: "10.254.0.0/16", listenPort: 51820, items: plans,
+        warning: "Open UDP 51820 between every participating node before applying. This creates node-to-node tunnels only; it does not route workloads or replicate databases.",
+      });
+    },
+  );
 
   app.post(
     "/nodes/:nodeId/operations",

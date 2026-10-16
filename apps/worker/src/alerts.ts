@@ -80,14 +80,17 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     SELECT gen_random_uuid(), m.organization_id, 'minecraft_tick_performance', 'warning', 'minecraft_server', m.id, m.name,
            'Tick performance is degraded on ' || m.name || ' (recent one-minute TPS average ' || coalesce(round(avg(x.tps_1m)::numeric, 1)::text, 'unavailable') ||
            ', mean MSPT ' || coalesce(round(avg(x.mspt_mean)::numeric, 1)::text, 'unavailable') ||
-           ' ms, Spark p95 MSPT ' || coalesce(round(avg(x.mspt_p95)::numeric, 1)::text, 'unavailable') || ' ms).',
+           ' ms, Spark p95 MSPT ' || coalesce(round(avg(x.mspt_p95)::numeric, 1)::text, 'unavailable') || ' ms; limits are TPS below ' ||
+           coalesce(max(t.minecraft_tps_min), 18)::text || ', mean MSPT above ' || coalesce(max(t.minecraft_mspt_mean_max), 50)::text ||
+           ' ms, and p95 MSPT above ' || coalesce(max(t.minecraft_mspt_p95_max), 50)::text || ' ms).',
            'minecraft_tick_performance:' || m.id, now()
     FROM minecraft_servers m JOIN minecraft_metrics x ON x.server_id = m.id AND x.sampled_at > now() - interval '5 minutes'
-    WHERE m.deleted_at IS NULL AND m.edition = 'java' AND m.kind = 'server' AND m.software IN ('paper', 'purpur') AND m.observed_state = 'running'
+    LEFT JOIN organization_alert_thresholds t ON t.organization_id = m.organization_id
+    WHERE m.deleted_at IS NULL AND m.edition = 'java' AND m.kind = 'server' AND m.software IN ('paper', 'purpur', 'custom') AND m.observed_state = 'running'
     GROUP BY m.id, m.organization_id, m.name
-    HAVING (count(x.tps_1m) >= 20 AND avg(x.tps_1m) < 18)
-        OR (count(x.mspt_mean) >= 20 AND avg(x.mspt_mean) > 50)
-        OR (count(x.mspt_p95) >= 20 AND avg(x.mspt_p95) > 50)
+    HAVING (count(x.tps_1m) >= coalesce(max(t.minecraft_minimum_samples), 20) AND avg(x.tps_1m) < coalesce(max(t.minecraft_tps_min), 18))
+        OR (count(x.mspt_mean) >= coalesce(max(t.minecraft_minimum_samples), 20) AND avg(x.mspt_mean) > coalesce(max(t.minecraft_mspt_mean_max), 50))
+        OR (count(x.mspt_p95) >= coalesce(max(t.minecraft_minimum_samples), 20) AND avg(x.mspt_p95) > coalesce(max(t.minecraft_mspt_p95_max), 50))
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
@@ -143,6 +146,25 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     FROM managed_databases d WHERE d.deleted_at IS NULL AND d.observed_state IN ('failed')
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), d.organization_id, 'database_replication_degraded',
+           CASE WHEN r.status = 'failed' THEN 'critical' ELSE 'warning' END,
+           'database', min(d.id::text)::uuid, min(d.name),
+           CASE WHEN r.status = 'failed' THEN 'The shared PostgreSQL standby for ' || min(d.name) || ' failed.'
+             WHEN n.connection_state <> 'connected' OR r.updated_at < now() - interval '2 minutes' THEN 'The shared PostgreSQL standby health check for ' || min(d.name) || ' is stale.'
+             ELSE 'The shared PostgreSQL standby for ' || min(d.name) || ' is lagging (' || coalesce(r.lag_bytes::text, 'unknown') || ' bytes behind).' END,
+           'database_replication_degraded:' || r.id || ':' || d.organization_id, now()
+    FROM database_server_replications r
+    JOIN database_servers p ON p.id = r.primary_server_id
+    JOIN nodes n ON n.id = p.node_id
+    JOIN managed_databases d ON d.server_id = p.id AND d.deleted_at IS NULL
+    WHERE r.status IN ('failed', 'lagging', 'streaming')
+      AND (r.status IN ('failed', 'lagging') OR n.connection_state <> 'connected' OR r.updated_at < now() - interval '2 minutes' OR r.lag_bytes > 67108864)
+    GROUP BY r.id, r.status, r.lag_bytes, r.updated_at, n.connection_state, d.organization_id
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
   // Anything not re-seen this pass has recovered.
   const resolved = await sql`

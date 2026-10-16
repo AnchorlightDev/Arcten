@@ -7,14 +7,16 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 export default function SftpPage() {
   const { serverId } = useParams<{ serverId: string }>();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const qc = useQueryClient();
   const key = ["sftp", org.id, serverId];
   const q = useQuery({ queryKey: key, queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/{serverId}/sftp", { params: { path: { orgId: org.id, serverId } } })) });
-  const manage = can("service.operate"); // server enforces the fine-grained sftp.manage; this just hides the button
+  const access = useResourceAccess("minecraft_server", serverId);
+  const manage = access.has("sftp.manage");
   const [creating, setCreating] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: key });

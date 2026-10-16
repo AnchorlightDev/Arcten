@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field } from "@/components/ui";
@@ -78,6 +78,62 @@ function BrandingCard() {
   );
 }
 
+type AlertThresholds = { minecraftTpsMin: number; minecraftMsptMeanMax: number; minecraftMsptP95Max: number; minecraftMinimumSamples: number };
+const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = { minecraftTpsMin: 18, minecraftMsptMeanMax: 50, minecraftMsptP95Max: 50, minecraftMinimumSamples: 20 };
+
+function AlertThresholdsCard() {
+  const { org } = useOrg();
+  const qc = useQueryClient();
+  const [form, setForm] = useState(DEFAULT_ALERT_THRESHOLDS);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const query = useQuery({
+    queryKey: ["alert-thresholds", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/monitoring/thresholds", { params: { path: { orgId: org.id } } })),
+  });
+  useEffect(() => { if (query.data) setForm(query.data); }, [query.data]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setSaved(false); setError(null);
+    try {
+      const result = await unwrap(api.PUT("/api/v1/organizations/{orgId}/monitoring/thresholds", { params: { path: { orgId: org.id } }, body: form }));
+      setForm(result);
+      await qc.invalidateQueries({ queryKey: ["alert-thresholds", org.id] });
+      setSaved(true);
+    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+  }
+
+  const input = (id: keyof AlertThresholds, label: string, min: number, max: number, step: number) => (
+    <Field label={label} htmlFor={`alert-${id}`}>
+      <input id={`alert-${id}`} className="input" type="number" min={min} max={max} step={step} required value={form[id]}
+        onChange={(event) => setForm((current) => ({ ...current, [id]: event.target.valueAsNumber }))} />
+    </Field>
+  );
+
+  return (
+    <section className="card">
+      <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Minecraft alert thresholds</h2>
+      <form onSubmit={save} className="space-y-4 p-4">
+        <p className="text-xs text-muted">A warning opens when the rolling five-minute sample average crosses any threshold. Existing defaults are 18 TPS, 50 ms mean/p95 MSPT and 20 samples.</p>
+        {query.isError && <ErrorBanner message={errorMessage(query.error)} />}
+        {error && <ErrorBanner message={error} />}
+        {saved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Thresholds saved and audited.</div>}
+        {query.isLoading ? <div className="h-24 animate-pulse rounded bg-raised" /> : <>
+          {input("minecraftTpsMin", "Warn below TPS", 1, 20, 0.1)}
+          {input("minecraftMsptMeanMax", "Warn above mean MSPT (ms)", 1, 10000, 1)}
+          {input("minecraftMsptP95Max", "Warn above p95 MSPT (ms)", 1, 10000, 1)}
+          {input("minecraftMinimumSamples", "Minimum reports in five minutes", 3, 100, 1)}
+        </>}
+        <div className="flex justify-end border-t border-line pt-3">
+          <Button variant="primary" type="submit" loading={busy} disabled={query.isLoading || query.isError}>Save thresholds</Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 const PERM_LABEL: Record<string, string> = {
   "org.read": "View organisation",
   "org.members.manage": "Manage members",
@@ -102,6 +158,7 @@ export default function OrgSettings() {
   const { org, user, can } = useOrg();
   return (
     <div className="grid gap-6 lg:grid-cols-2">
+      {can("org.members.manage") && <AlertThresholdsCard />}
       {can("org.members.manage") ? <BrandingCard /> : (
         <section className="card">
           <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Organisation</h2>

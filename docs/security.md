@@ -13,7 +13,7 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 - **Bootstrap:** a one-time token printed to the console, consumed atomically under a table lock. There are no default credentials.
 - **Invitations:** one-time, hashed, expiring, revocable. One open invite per email per organisation.
 - **Audit:** sign-ins (including failures), sessions, setup, projects, members and roles. Each entry records actor, IP, correlation ID and outcome. Keys that look like secrets are redacted.
-- **Headers:** Helmet on the API. On the panel: `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`. API responses are `no-store`.
+- **Headers:** Helmet on the API. In production, the panel sends a per-request nonce Content-Security-Policy (`default-src 'self'`, scripts limited to the nonce, no plugins or framing, and same-origin forms/connections), plus `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` and `Permissions-Policy`. The panel allows inline style attributes because React-rendered components use them; script execution remains nonce-gated. API responses are `no-store`.
 - **Errors:** a consistent JSON shape with a correlation ID. Stack traces are never returned.
 
 ## Nodes and agents (Milestone 1)
@@ -32,12 +32,9 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 
 | Gap | Planned |
 |---|---|
-| No MFA/TOTP yet | M7 |
-| No OIDC / Entra ID | M7 |
 | No password reset flow (an admin can re-invite) | M3 |
 | Invitation emails aren't sent; an admin copies the link | M5 |
 | Fine-grained API token scopes and browser token management UI | M3 |
-| No Content-Security-Policy on the panel yet | M3 |
 | No CRL/OCSP: revocation is enforced by the gateway's database check only (sufficient while the gateway is the only relying party) | M7 |
 | Agent needs Node.js on the host (single-file executable planned) | M7 |
 | Container image scanning, dependency scanning in CI | M5 |
@@ -61,7 +58,9 @@ Email security issues to the Arcten maintainers privately. Don't open public iss
 - **Downloads are verified.** The node downloads server jars itself and refuses them unless the upstream's published checksum (sha256/sha1/md5) or the operator's sha256 matches. https only; no credentials in URLs.
 - **Containers** run as the agent's uid/gid with all capabilities dropped, `no-new-privileges`, CPU/memory/PID limits, and only the game port published. RCON is forced off; the console is reached through the runtime's stdin instead.
 - **EULA** acceptance is explicit per server and audited with the user and time.
-- **Console commands** need `service.operate` (Operator or above), are single-line only, and every command is audited.
+- **Minecraft access is resource-scoped.** Console commands need `service.console`; file reads, edits, uploads and deletes need their matching `files.*` permissions; lifecycle, deploy, backup and restore actions each check their specific permission on that server. These grants can come from a direct user or permission group on the server or an inheriting project/network scope. Platform administrators and organisation admins remain administrative bypasses; an organisation-wide Operator membership alone does not grant access to every server.
+- **Database access is project-scoped.** Database reads, lifecycle actions, replication changes, backup management/restores, connection-secret reveals and deletion check the corresponding `service.*`, `backups.*` or `service.secrets.manage` permission on the database's project. Cross-node database recovery checks restore permission on both source and target projects. Database lists and off-node backup catalogs omit resources the caller cannot view. Platform administrators and organisation admins remain administrative bypasses.
+- **Console commands** are single-line only, and every command is audited.
 - **File manager** is confined to the server's folder: no `..`, no absolute paths, symlinks refused, the verified jar folder hidden and protected. File contents pass through the operations table only transiently and are scrubbed once the request completes. Large payloads are kept out of the agent's replay journal.
 - **JVM arguments** are restricted to `-X…`/`-D…` flags (no `-jar`/classpath overrides; heap is derived from the memory limit).
 - **Minecraft and database backups** can be copied to an administrator-configured S3-compatible target over TLS and verified by SHA-256 before restore. Cross-node recovery keeps the target stopped or requires an explicit database-consumer maintenance acknowledgement. The storage provider's at-rest encryption and access controls must be configured by the operator. Control-plane archives use age encryption before off-host upload; keep the age private key and Arcten master key recoverable separately.
@@ -77,6 +76,6 @@ Email security issues to the Arcten maintainers privately. Don't open public iss
 
 ## Minecraft networks (Milestone 4)
 
-- **Backends aren't reachable from outside.** They publish no ports and sit on a per-network Docker bridge shared only with their proxy. Velocity authenticates players, and backends run with `online-mode=false` and trust only forwarded connections signed with the network's secret. Diagnostics flag any backend that has a published port.
+- **Backends aren't published on public interfaces.** Same-node backends publish no host ports and sit on a per-network Docker bridge shared with their proxy. Cross-node backends bind their Minecraft port only to the backend node's WireGuard address and require opt-in workload routing. Velocity authenticates players, and backends run with `online-mode=false` and trust only forwarded connections signed with the network's secret. Cross-node diagnostics verify overlay reachability; the proxy-node check warns that it cannot inspect the remote Docker binding or forwarding files.
 - **The forwarding secret** (32 random bytes) is sealed with the master key under AAD `mc-network-secret:<network>`, injected only at dispatch, and compared by sha256 in diagnostics. It does necessarily exist in plain text in the proxy's `forwarding.secret` (mode 0600) and each backend's `paper-global.yml` on the node. Rotate it if those files are ever shared.
 - **Config injection:** backend names and addresses are validated before they're written into `velocity.toml`, so a name can't add or override TOML keys. Unit-tested.

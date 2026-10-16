@@ -52,6 +52,12 @@ message NodeFacts {
   bool auto_update = 13;        // running under the launcher, so it can restart into a new version
   uint32 release_keys = 14;     // how many release signing keys this node trusts
   string last_rollback_json = 15; // last automatic update rollback {from,to,reason,at}, if any
+  bool wireguard_enabled = 16; // agent was installed with explicit WireGuard capability opt-in
+  bool wireguard_available = 17; // wireguard-tools and iproute2 are available
+  string wireguard_public_key = 18; // node-local private key is never sent
+  bool wireguard_configured = 19; // Arcten's interface is up with its saved overlay address
+  bool wireguard_routing_enabled = 20; // operator explicitly enabled managed Docker workload routing
+  bool wireguard_routing_configured = 21; // forwarding and scoped firewall rules are active
 }
 
 message Heartbeat {
@@ -78,6 +84,10 @@ message MinecraftState {
   bool tick_metrics_available = 13; // protects older agents whose unset numeric fields decode as zero
   double mspt_p95 = 14;     // Spark 1-minute 95th percentile; -1 when unavailable
   bool mspt_p95_available = 15; // protects older agents whose unset numeric field decodes as zero
+  double mspt_median = 16;  // Spark 1-minute median tick duration; -1 when unavailable
+  bool mspt_median_available = 17; // protects older agents whose unset numeric field decodes as zero
+  double tps_five_minutes = 18; // Spark five-minute TPS; -1 when unavailable
+  double tps_fifteen_minutes = 19; // Spark fifteen-minute TPS; -1 when unavailable
 }
 
 // Console output from a Minecraft server (batched).

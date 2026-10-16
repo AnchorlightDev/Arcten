@@ -10,21 +10,22 @@ import { Button, cx, ErrorBanner, Modal, Skeleton } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { McCtx } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 const TABS = [
-  ["", "Overview"],
-  ["/console", "Console"],
-  ["/files", "Files"],
-  ["/plugins", "Plugins"],
-  ["/sftp", "SFTP"],
-  ["/ports", "Network"],
-  ["/backups", "Backups"],
-  ["/settings", "Settings"],
+  ["", "Overview", ["service.view"]],
+  ["/console", "Console", ["service.logs.view"]],
+  ["/files", "Files", ["files.view"]],
+  ["/plugins", "Plugins", ["mc.plugins.manage"]],
+  ["/sftp", "SFTP", ["sftp.access"]],
+  ["/ports", "Network", ["ports.allocate"]],
+  ["/backups", "Backups", ["service.view", "backups.manage", "backups.restore"]],
+  ["/settings", "Settings", ["service.settings.edit"]],
 ] as const;
 
 export default function MinecraftServerLayout({ children }: { children: ReactNode }) {
   const { serverId } = useParams<{ serverId: string }>();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const pathname = usePathname();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -36,6 +37,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}", { params: { path: { orgId: org.id, serverId } } })),
     refetchInterval: (query) => (query.state.data && MC_BUSY.includes(query.state.data.status) ? 1500 : 5000),
   });
+  const access = useResourceAccess("minecraft_server", serverId);
   const refresh = () => qc.invalidateQueries({ queryKey: ["mc-server", org.id, serverId] });
 
   if (q.error instanceof ArctenApiError && q.error.status === 404) {
@@ -101,19 +103,18 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
               {s.node && <span className="font-mono text-xs">on {s.node.name}</span>}
             </div>
           </div>
-          {can("service.operate") && (
+          {(access.has("service.start") || access.has("service.stop") || access.has("service.restart")) && (
             <div className="flex flex-wrap gap-2">
               {running ? (
                 <>
-                  <Button icon={<RotateCw className="h-3.5 w-3.5" />} loading={busy === "restart"} disabled={!!transitioning} onClick={() => action("restart")}>Restart</Button>
-                  <Button icon={<Square className="h-3.5 w-3.5" />} loading={busy === "stop"} disabled={!!transitioning} onClick={() => action("stop")}>Stop</Button>
-                  <Button variant="ghost" icon={<Skull className="h-3.5 w-3.5" />} onClick={() => setConfirmKill(true)} title="Kill without saving">Kill</Button>
+                  {access.has("service.restart") && <Button icon={<RotateCw className="h-3.5 w-3.5" />} loading={busy === "restart"} disabled={!!transitioning} onClick={() => action("restart")}>Restart</Button>}
+                  {access.has("service.stop") && <><Button icon={<Square className="h-3.5 w-3.5" />} loading={busy === "stop"} disabled={!!transitioning} onClick={() => action("stop")}>Stop</Button><Button variant="ghost" icon={<Skull className="h-3.5 w-3.5" />} onClick={() => setConfirmKill(true)} title="Kill without saving">Kill</Button></>}
                 </>
-              ) : (
+              ) : access.has("service.start") ? (
                 <Button variant="primary" icon={<Play className="h-3.5 w-3.5" />} loading={busy === "start"} disabled={!!transitioning || s.status === "node_offline"} onClick={() => action("start")}>
                   {s.restartRequired ? "Apply settings and start" : "Start"}
                 </Button>
-              )}
+              ) : null}
             </div>
           )}
         </div>
@@ -122,7 +123,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
       {actionError && <div className="mb-4"><ErrorBanner message={actionError} /></div>}
 
       <div className="mb-6 flex gap-5 overflow-x-auto border-b border-line" role="tablist">
-        {TABS.map(([suffix, label]) => {
+        {TABS.filter(([, , permissions]) => permissions.some((permission) => access.has(permission))).map(([suffix, label]) => {
           const href = base + suffix;
           const active = suffix === "" ? pathname === base : pathname.startsWith(href);
           return (

@@ -13,6 +13,7 @@ import type { Minecraft } from "./minecraft.js";
 import type { ReleasePackage } from "./release-format.js";
 import type { SftpCredential, SftpGateway } from "./sftp.js";
 import type { Databases, DatabaseBackupDeleteParams, DatabaseBackupParams, DatabaseRestoreParams, DbEngine } from "./database.js";
+import type { WireGuard } from "./wireguard.js";
 
 export interface OpRequest {
   id: string;
@@ -46,6 +47,7 @@ export class Executor {
     private minecraft?: Minecraft,
     private sftp?: SftpGateway,
     private databases?: Databases,
+    private wireguard?: WireGuard,
   ) {
     const raw = state.read(JOURNAL);
     this.journal = new Map(raw ? (JSON.parse(raw) as [string, OpResult][]) : []);
@@ -205,6 +207,11 @@ export class Executor {
         const serial = await this.hooks.rotateCertificate();
         return { message: "Certificate rotated", data: { serial } };
       }
+      case "network.wireguard.apply": {
+        if (!this.wireguard) throw new Error("WireGuard support is not enabled on this agent.");
+        const applied = await this.wireguard.apply(p.config);
+        return { message: `Applied WireGuard peer configuration (${applied.peers} peers)`, data: applied };
+      }
       default:
         throw new Error(`Unsupported operation "${kind}" for agent ${process.env.npm_package_version ?? ""}`.trim());
     }
@@ -247,7 +254,7 @@ export class Executor {
         await db.provisionSharedServer({
           serverId, slug: String(p.serverSlug ?? ""), engine, version: String(p.version ?? ""), image: String(p.image ?? ""),
           adminUsername: String(p.adminUsername ?? "arcten_admin"), adminPassword: String(p.adminPassword ?? ""),
-          hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
+          hostPort: Number(p.hostPort ?? 0), ...(typeof p.bindIp === "string" ? { bindIp: p.bindIp } : {}), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
         }, log);
         return { message: "Shared database server ready", data: await db.createSharedInstance({
           serverId, databaseId: id, engine, dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""),
@@ -264,6 +271,28 @@ export class Executor {
           dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: "unused",
         }, log) };
       case "db.shared.status": return { message: "Shared server status", data: await db.sharedStatus(String(p.serverId ?? "")) };
+      case "db.shared.stop-server": return { message: "Shared database server stopped", data: await db.stopSharedServer(String(p.serverId ?? "")) };
+      case "db.shared.start-server": return { message: "Shared database server started", data: await db.startSharedServer(String(p.serverId ?? "")) };
+      case "db.shared.size": return { message: "Shared PostgreSQL data size", data: await db.sharedPostgresSize(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
+      case "db.shared.replication.primary-status": return { message: "PostgreSQL replication status", data: await db.postgresPrimaryReplicationStatus(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? ""), String(p.slotName ?? "")) };
+      case "db.shared.replication.prepare-primary": return { message: "PostgreSQL primary prepared for replication", data: await db.configurePostgresPrimaryReplication({
+        serverId: String(p.serverId ?? ""), adminUsername: String(p.adminUsername ?? ""), adminPassword: String(p.adminPassword ?? ""),
+        targetAddress: String(p.targetAddress ?? ""), replicationUsername: String(p.replicationUsername ?? ""),
+        replicationPassword: String(p.replicationPassword ?? ""), slotName: String(p.slotName ?? ""),
+      }, log) };
+      case "db.shared.replication.remove-primary-config": return { message: "PostgreSQL primary replication configuration removed", data: await db.removePostgresPrimaryReplication({
+        serverId: String(p.serverId ?? ""), adminUsername: String(p.adminUsername ?? ""), adminPassword: String(p.adminPassword ?? ""),
+        targetAddress: String(p.targetAddress ?? ""), replicationUsername: String(p.replicationUsername ?? ""), slotName: String(p.slotName ?? ""), replicationPassword: "unused",
+      }, log) };
+      case "db.shared.replication.discard-standby": return { message: "Failed PostgreSQL standby discarded", data: await db.discardPostgresReplica(String(p.serverId ?? ""), log) };
+      case "db.shared.replication.provision-standby": return { message: "PostgreSQL standby provisioned", data: await db.provisionPostgresReplica({
+        serverId: String(p.serverId ?? ""), sourceAddress: String(p.sourceAddress ?? ""), sourcePort: Number(p.sourcePort ?? 0),
+        sourceUsername: String(p.sourceUsername ?? ""), replicationUsername: String(p.replicationUsername ?? ""),
+        replicationPassword: String(p.replicationPassword ?? ""), slotName: String(p.slotName ?? ""), image: String(p.image ?? ""),
+        hostPort: Number(p.hostPort ?? 0), bindIp: String(p.bindIp ?? ""), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
+      }, log) };
+      case "db.shared.replication.promote": return { message: "PostgreSQL standby promoted", data: await db.promotePostgresReplica(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
+      case "db.shared.replication.check-ready": return { message: "PostgreSQL standby promotion readiness checked", data: await db.checkPostgresReplicaReady(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
       case "db.backup": return { message: "Database backup complete", data: await db.backup({
         databaseId: id, serverId: typeof p.serverId === "string" ? p.serverId : undefined, engine: p.engine as DbEngine,
         dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""), keyPrefix: typeof p.keyPrefix === "string" ? p.keyPrefix : undefined,

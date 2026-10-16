@@ -13,6 +13,7 @@ import { AGENT_VERSION, ReenrollRequired, runAgent } from "./agent.js";
 import { dockerRuntime } from "./docker.js";
 import { certValidity, newKeyAndCsr, State } from "./state.js";
 import { facts } from "./system.js";
+import { WireGuard } from "./wireguard.js";
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -37,6 +38,7 @@ async function enroll() {
     throw new Error(`This node is already enrolled as ${state.identity()!.nodeName}. Use --force to replace its identity.`);
   }
   state.ensureDir();
+  const wireguard = new WireGuard(state);
 
   let dockerVersion = "", runtimeError = "";
   try {
@@ -48,7 +50,7 @@ async function enroll() {
   const res = await fetch(`${url}/api/v1/agent/enroll`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-arcten-csrf": "1" },
-    body: JSON.stringify({ token, csrPem, facts: facts(diskPath, dockerVersion, runtimeError) }),
+    body: JSON.stringify({ token, csrPem, facts: { ...facts(diskPath, dockerVersion, runtimeError), ...await wireguard.facts() } }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, any>;
   if (!res.ok) throw new Error(body.error?.message ?? `Enrollment failed (HTTP ${res.status})`);

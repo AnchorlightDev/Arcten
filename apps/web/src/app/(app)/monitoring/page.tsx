@@ -84,7 +84,7 @@ export default function MonitoringPage() {
             </div>}
       </section>
 
-      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. The API also exposes an organisation-scoped Prometheus scrape endpoint. Alert notifications support email, Discord, and signed webhooks; Minecraft tick rate (TPS/MSPT) remains planned.</p>
+      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Paper and Purpur report TPS and MSPT; custom Java servers can report Spark metrics when their console supports Spark commands. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support email, Discord, and signed webhooks.</p>
     </>
   );
 }

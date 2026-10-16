@@ -6,6 +6,7 @@ import { Button, cx, ErrorBanner } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 type Line = { seq: number; at: string; stream: string; text: string };
 const MAX_LINES = 3000;
@@ -20,7 +21,8 @@ function tone(l: Line) {
 
 export default function MinecraftConsole() {
   const { server: s } = useMcServer();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("minecraft_server", s.id);
   const [lines, setLines] = useState<Line[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,10 +105,8 @@ export default function MinecraftConsole() {
     }
   }
 
-  const canSend = can("service.operate");
+  const canSend = access.has("service.console");
   const live = s.status === "running" || s.status === "starting";
-
-  if (!canSend) return <ErrorBanner message="You need the Operator role (or higher) to use the console." />;
 
   return (
     <div className="card overflow-hidden">
@@ -124,12 +124,12 @@ export default function MinecraftConsole() {
             <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>{l.text}</div>
           ))}
       </div>
-      <form onSubmit={send} className="flex items-center gap-2 border-t border-line bg-bg/40 p-2">
+      {canSend ? <form onSubmit={send} className="flex items-center gap-2 border-t border-line bg-bg/40 p-2">
         <span className="pl-1 font-mono text-xs text-subtle" aria-hidden>&gt;</span>
         <input className="input h-8 flex-1 font-mono text-xs" value={cmd} onChange={(e) => setCmd(e.target.value)} onKeyDown={onKey}
           placeholder={live ? "Type a command, e.g. list or say hello" : "The server isn't running"} disabled={!live} aria-label="Console command" maxLength={1000} autoComplete="off" spellCheck={false} />
         <Button size="sm" type="submit" loading={sending} disabled={!live || !cmd.trim()} icon={<CornerDownLeft className="h-3.5 w-3.5" />}>Send</Button>
-      </form>
+      </form> : <p className="border-t border-line bg-bg/40 px-3 py-2 text-xs text-subtle">You have read-only console access.</p>}
       {sendError && <div className="border-t border-line p-2"><ErrorBanner message={sendError} /></div>}
     </div>
   );

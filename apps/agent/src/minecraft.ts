@@ -63,6 +63,7 @@ export interface ProvisionParams {
   network?: {
     dockerNetwork: string;
     forwardingSecret: string;          // injected at dispatch; never stored in the operation
+    bindIp?: string;                   // remote backend only: publish on this node's WireGuard IP
     proxy?: VelocityOptions;           // only for the proxy
   };
 }
@@ -84,7 +85,11 @@ export interface MinecraftStatus {
   exitCode: number;
   restartCount: number;
   tpsOneMinute: number;
+  tpsFiveMinutes: number;
+  tpsFifteenMinutes: number;
   msptMean: number;
+  msptMedian: number;
+  msptMedianAvailable: boolean;
   msptP95: number;
   msptP95Available: boolean;
   tickMetricsAvailable: boolean;
@@ -100,7 +105,8 @@ export class Minecraft {
   private recent = new Map<string, ConsoleLine[]>();     // small ring for wait-for-line
   private waiters = new Set<{ serverId: string; re: RegExp; resolve: () => void }>();
   private tickQueryAt = new Map<string, number>();
-  private tickMetrics = new Map<string, { tps1m: number; msptMean: number; msptP95: number; sampledAt: number }>();
+  private tickMetricsUnsupported = new Set<string>();
+  private tickMetrics = new Map<string, { tps1m: number; tps5m: number; tps15m: number; msptMean: number; msptMedian: number; msptP95: number; sampledAt: number }>();
 
   constructor(
     private runtime: Runtime,
@@ -132,9 +138,16 @@ export class Minecraft {
     if (p.edition === "bedrock") return this.provisionBedrock(p, log);
     const kind = p.kind ?? "server";
     const backend = kind === "server" && !!p.network;
-    if (backend ? p.hostPort !== 0 : !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
+    const overlayBackend = backend && !!p.network?.bindIp;
+    if (backend ? (overlayBackend ? !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535 : p.hostPort !== 0) : !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
     if (p.network && !DOCKER_NET.test(p.network.dockerNetwork)) throw new Error("Invalid network name.");
     if (p.network && !/^[A-Za-z0-9_-]{16,128}$/.test(p.network.forwardingSecret ?? "")) throw new Error("The forwarding secret is missing or malformed.");
+    if (overlayBackend) {
+      const octets = p.network!.bindIp!.split(".").map(Number);
+      if (octets.length !== 4 || octets[0] !== 10 || octets[1] !== 254 || octets.slice(2).some((octet) => !Number.isInteger(octet) || octet < 1 || octet > 253)) {
+        throw new Error("A cross-node backend must bind only to its Arcten WireGuard address.");
+      }
+    }
     if (kind === "proxy" && !p.network?.proxy) throw new Error("A proxy needs its network configuration.");
     if (!/^[\w.\-/:@]+$/.test(p.javaImage)) throw new Error("Invalid Java image reference.");
     const data = this.dataDir(p.serverId);
@@ -193,7 +206,7 @@ export class Minecraft {
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
       ports: [
-        ...(backend ? [] : [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" as const }]),
+        ...(overlayBackend ? [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" as const, hostIp: p.network!.bindIp! }] : backend ? [] : [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" as const }]),
         ...(p.extraPorts ?? []),
       ],
       mounts: [{ source: data, target: "/data", readOnly: false }],
@@ -203,7 +216,7 @@ export class Minecraft {
       restartPolicy: p.start ? "unless-stopped" : "no",
       stopTimeoutSeconds: 60,
     });
-    log(`Created container (Java image ${p.javaImage}, heap ${mib(heap)} MiB, ${backend ? `private on ${p.network!.dockerNetwork}, no public port` : `port ${p.hostPort}`})`, "system");
+    log(`Created container (Java image ${p.javaImage}, heap ${mib(heap)} MiB, ${overlayBackend ? `private on WireGuard ${p.network!.bindIp}:${p.hostPort}` : backend ? `private on ${p.network!.dockerNetwork}, no public port` : `port ${p.hostPort}`})`, "system");
     if (p.start) {
       await this.start(p.serverId, log);
     }
@@ -373,7 +386,7 @@ export class Minecraft {
    * Checks a network from the node: containers attached to the private network, backends answering on it,
    * forwarding settings consistent (compares secret hashes, never prints secrets), and the public port answering.
    */
-  async diagnose(p: { proxyId: string; dockerNetwork: string; publicPort: number; secretSha256: string; backends: { serverId: string; name: string; host: string }[] }) {
+  async diagnose(p: { proxyId: string; dockerNetwork: string; publicPort: number; secretSha256: string; backends: { serverId: string; name: string; host: string; remote?: boolean }[] }) {
     type Check = { id: string; target: string; label: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
     const checks: Check[] = [];
     const add = (c: Check) => checks.push(c);
@@ -398,10 +411,21 @@ export class Minecraft {
       const t = `backend:${b.name}`;
       const c = await this.container(b.serverId);
       const ins = c ? await this.runtime.inspect(c.id) : null;
+      if (b.remote) {
+        const split = b.host.lastIndexOf(":");
+        const host = split > 0 ? b.host.slice(0, split) : "";
+        const port = split > 0 ? Number(b.host.slice(split + 1)) : 0;
+        const ping = host && Number.isInteger(port) ? await slp(host, port, 2500) : null;
+        add({ id: "backend.container", target: t, label: `${b.name}: remote backend reachable`, status: ping ? "ok" : "fail", detail: ping ? `Reached ${b.host} over the WireGuard overlay (${ping.version}).` : `No Minecraft response from ${b.host} over the WireGuard overlay.`, fix: ping ? undefined : "Check both nodes' WireGuard routing, host firewall, and backend process." });
+        add({ id: "backend.private", target: t, label: `${b.name}: private overlay binding`, status: "warn", detail: "Arcten requests a WireGuard-only Docker binding, but this proxy-node diagnostic cannot inspect the remote node's Docker port binding.", fix: "Confirm the backend node has applied the network configuration and its port is not bound to a public interface." });
+        add({ id: "backend.forwarding", target: t, label: `${b.name}: forwarding configuration`, status: "warn", detail: "This proxy-node diagnostic cannot read files on the remote backend. The backend must have online-mode=false and Paper Velocity modern forwarding enabled with the network secret.", fix: "Run diagnostics on the backend node or re-apply the network." });
+        if (v.servers[b.name] !== b.host) add({ id: "proxy.route", target: t, label: `Proxy routes ${b.name}`, status: "fail", detail: v.servers[b.name] ? `velocity.toml points ${b.name} at ${v.servers[b.name]}.` : `${b.name} isn't in velocity.toml.`, fix: "Reload the proxy configuration." });
+        continue;
+      }
       if (!ins) { add({ id: "backend.container", target: t, label: `${b.name}: container exists`, status: "fail", detail: "Not set up on this node yet.", fix: `Start ${b.name}.` }); continue; }
       const ip = ins.networks[p.dockerNetwork];
       add({ id: "backend.network", target: t, label: `${b.name}: on the private network`, status: ip ? "ok" : "fail", detail: ip ? `Reachable from the proxy as ${b.host}.` : `Not attached to ${p.dockerNetwork}.`, fix: ip ? undefined : `Restart ${b.name} so it's recreated on the network.` });
-      const published = Object.values(ins.hostPorts).some((x) => x > 0);
+      const published = Object.values(ins.hostPortBindings).flat().some((binding) => binding.hostPort > 0 && binding.hostIp !== "127.0.0.1" && binding.hostIp !== "::1");
       add({ id: "backend.private", target: t, label: `${b.name}: no public port`, status: published ? "fail" : "ok", detail: published ? "This backend is reachable from outside, bypassing the proxy's authentication." : "Only reachable through the proxy.", fix: published ? `Restart ${b.name} to recreate it without a public port.` : undefined });
       if (ins.state.running && ip) {
         const ping = await slp(ip, CONTAINER_PORT, 2500);
@@ -632,10 +656,11 @@ export class Minecraft {
     });
   }
 
-  private async samplePaperTicks(serverId: string, containerId: string) {
+  private async sampleSparkTicks(serverId: string, containerId: string, legacyFallback: boolean) {
     const now = Date.now();
     const cached = this.tickMetrics.get(serverId);
     const fresh = cached && now - cached.sampledAt <= 90_000 ? cached : undefined;
+    if (this.tickMetricsUnsupported.has(serverId)) return fresh;
     if (now - (this.tickQueryAt.get(serverId) ?? 0) < 60_000) return fresh;
     this.tickQueryAt.set(serverId, now);
     // Spark is Paper/Purpur's richer tick reporter. Its command prints the TPS
@@ -661,17 +686,19 @@ export class Minecraft {
         .map((entry) => entry.text).join(" ")
       : undefined;
     const msptLine = gotMspt ? [...recent].reverse().find((entry) => /(?:Average|Mean):\s*[\d.]+\s*ms/i.test(stripConsoleFormatting(entry.text)))?.text : undefined;
-    let tps1m = tpsLine && (gotTpsHeader || gotTpsValues) ? parsePaperTps1m(tpsLine) : null;
+    const sparkTps = tpsLine && (gotTpsHeader || gotTpsValues) ? parsePaperTps(tpsLine) : null;
+    let tps1m = sparkTps?.get("1m") ?? null;
     const durationHeaderIndex = gotDurationHeader ? [...recent].reverse().findIndex((entry) => /Tick durations.*95%ile/i.test(stripConsoleFormatting(entry.text))) : -1;
     const durationLine = durationHeaderIndex >= 0 && gotDurationValues
       ? recent.slice(Math.max(0, recent.length - 1 - durationHeaderIndex), Math.min(recent.length, recent.length + 1 - durationHeaderIndex))
         .map((entry) => entry.text).join(" ")
       : undefined;
     const msptP95 = durationLine ? parseSparkMsptP95(durationLine) : null;
+    const msptMedian = durationLine ? parseSparkMsptMedian(durationLine) : null;
     const msptMean = msptLine ? parsePaperMsptMean(msptLine) : null;
     // Older Paper/Purpur builds may not bundle Spark. Keep their native command
     // as a compatibility fallback, while preferring Spark wherever available.
-    if (tps1m == null) {
+    if (legacyFallback && tps1m == null) {
       const fallbackHeader = this.waitForLine(serverId, /TPS from last/i, 4_000);
       const fallbackValues = this.waitForLine(serverId, /\*?\d+(?:\.\d+)?(?:\s*,\s*\*?\d+(?:\.\d+)?){2,}/, 4_000);
       try {
@@ -681,16 +708,21 @@ export class Minecraft {
         const headerIndex = gotHeader ? [...lines].reverse().findIndex((entry) => /TPS from last/i.test(stripConsoleFormatting(entry.text))) : -1;
         if (headerIndex >= 0 && gotValues) {
           const header = lines.length - 1 - headerIndex;
-          tps1m = parsePaperTps1m(lines.slice(header, header + 2).map((entry) => entry.text).join(" "));
+          tps1m = parsePaperTps(lines.slice(header, header + 2).map((entry) => entry.text).join(" "))?.get("1m") ?? null;
         }
       } catch {
         // Keep the last fresh sample if the legacy command cannot be written.
       }
     }
-    if (tps1m == null && msptMean == null && msptP95 == null) return fresh;
+    const sparkReported = sparkTps != null || msptMedian != null || msptP95 != null;
+    if (!legacyFallback && !sparkReported && !gotTpsHeader && !gotDurationHeader && !gotDurationValues) this.tickMetricsUnsupported.add(serverId);
+    if (tps1m == null && sparkTps?.get("5m") == null && sparkTps?.get("15m") == null && msptMean == null && msptMedian == null && msptP95 == null) return fresh;
     const result = {
       tps1m: tps1m ?? fresh?.tps1m ?? -1,
+      tps5m: sparkTps?.get("5m") ?? fresh?.tps5m ?? -1,
+      tps15m: sparkTps?.get("15m") ?? fresh?.tps15m ?? -1,
       msptMean: msptMean ?? fresh?.msptMean ?? -1,
+      msptMedian: msptMedian ?? fresh?.msptMedian ?? -1,
       msptP95: msptP95 ?? fresh?.msptP95 ?? -1,
       sampledAt: now,
     };
@@ -715,6 +747,7 @@ export class Minecraft {
         if (prevStart && prevStart !== ins.state.startedAt) {
           this.ready.set(serverId, false); // restarted (crash or runtime restart)
           this.tickQueryAt.delete(serverId);
+          this.tickMetricsUnsupported.delete(serverId);
           this.tickMetrics.delete(serverId);
         }
         this.startedAt.set(serverId, ins.state.startedAt);
@@ -735,8 +768,10 @@ export class Minecraft {
         [ping, usage] = await Promise.all([this.ready.get(serverId) ? target : Promise.resolve(null), this.runtime.stats(c.id)]);
       }
       const software = ins?.labels["arcten.minecraft.software"];
-      const tick = running && this.ready.get(serverId) && ins?.labels["arcten.minecraft.kind"] === "server" && (software === "paper" || software === "purpur") && ins
-        ? await this.samplePaperTicks(serverId, c.id)
+      const isJavaServerWithTickSource = ins?.labels["arcten.minecraft.kind"] === "server" && ins.labels["arcten.minecraft.edition"] !== "bedrock"
+        && (software === "paper" || software === "purpur" || software === "custom");
+      const tick = running && this.ready.get(serverId) && isJavaServerWithTickSource && ins
+        ? await this.sampleSparkTicks(serverId, c.id, software === "paper" || software === "purpur")
         : this.tickMetrics.get(serverId);
       return {
         serverId,
@@ -750,10 +785,14 @@ export class Minecraft {
         exitCode: ins?.state.exitCode ?? 0,
         restartCount: ins?.state.restartCount ?? 0,
         tpsOneMinute: tick?.tps1m ?? -1,
+        tpsFiveMinutes: tick?.tps5m ?? -1,
+        tpsFifteenMinutes: tick?.tps15m ?? -1,
         msptMean: tick?.msptMean ?? -1,
+        msptMedian: tick?.msptMedian ?? -1,
+        msptMedianAvailable: !!tick && tick.msptMedian >= 0,
         msptP95: tick?.msptP95 ?? -1,
         msptP95Available: !!tick && tick.msptP95 >= 0,
-        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.msptMean >= 0 || tick.msptP95 >= 0),
+        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.tps5m >= 0 || tick.tps15m >= 0 || tick.msptMean >= 0 || tick.msptMedian >= 0 || tick.msptP95 >= 0),
       };
     })).then((r) => r.filter((s) => ID.test(s.serverId)));
   }
@@ -996,14 +1035,18 @@ function escapeProp(v: string) {
   return v.replace(/\\/g, "\\\\");
 }
 
-function parsePaperTps1m(text: string): number | null {
+function parsePaperTps(text: string): Map<string, number> | null {
   const clean = stripConsoleFormatting(text);
   const match = /TPS from last\s+([^:]+):\s*([^|]+)/i.exec(clean);
   if (!match) return null;
   const periods = match[1]!.match(/\b\d+\s*[smh]\b/gi)?.map((period) => period.replace(/\s+/g, "").toLowerCase()) ?? [];
   const values = match[2]!.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-  const value = values[periods.indexOf("1m")];
-  return value != null && Number.isFinite(value) && value >= 0 && value <= 1000 ? value : null;
+  const parsed = new Map<string, number>();
+  for (const period of ["1m", "5m", "15m"]) {
+    const value = values[periods.indexOf(period)];
+    if (value != null && Number.isFinite(value) && value >= 0 && value <= 1000) parsed.set(period, value);
+  }
+  return parsed.size ? parsed : null;
 }
 
 function parsePaperMsptMean(text: string): number | null {
@@ -1014,6 +1057,16 @@ function parsePaperMsptMean(text: string): number | null {
 }
 
 function parseSparkMsptP95(text: string): number | null {
+  const value = parseSparkTickDurations(text)?.[2];
+  return value == null ? null : value;
+}
+
+function parseSparkMsptMedian(text: string): number | null {
+  const value = parseSparkTickDurations(text)?.[1];
+  return value == null ? null : value;
+}
+
+function parseSparkTickDurations(text: string): number[] | null {
   const clean = stripConsoleFormatting(text);
   const header = /Tick durations\s*\(min\/med\/95%ile\/max ms\)\s*from last\s+([^:]+):/i.exec(clean);
   const values = header ? clean.slice(header.index + header[0].length).match(/[\d.]+(?:\s*\/\s*[\d.]+){3}/g) : null;
@@ -1021,8 +1074,10 @@ function parseSparkMsptP95(text: string): number | null {
   const periods = header[1]!.match(/\b\d+\s*[smh]\b/gi)?.map((period) => period.replace(/\s+/g, "").toLowerCase()) ?? [];
   const oneMinute = values[periods.indexOf("1m")];
   if (!oneMinute) return null;
-  const p95 = Number(oneMinute.split("/")[2]?.trim());
-  return Number.isFinite(p95) && p95 >= 0 && p95 <= 360000 ? p95 : null;
+  const durations = oneMinute.split("/").map((value) => Number(value.trim()));
+  return durations.length === 4 && durations.every((value) => Number.isFinite(value) && value >= 0 && value <= 360000)
+    ? durations
+    : null;
 }
 
 function stripConsoleFormatting(text: string): string {

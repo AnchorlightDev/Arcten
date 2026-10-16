@@ -2,7 +2,8 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { promises as dns } from "node:dns";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { hasAccess } from "../access.js";
+import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { can } from "../rbac.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { place } from "../scheduler.js";
@@ -492,6 +493,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         await tx`UPDATE service_schedules SET enabled = false, updated_at = now() WHERE service_id = ${s.id}`;
         await tx`DELETE FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ${s.id}`;
         await tx`DELETE FROM domains WHERE service_id = ${s.id}`;
+        await tx`DELETE FROM service_registry_credentials WHERE service_id = ${s.id}`;
         await tx`UPDATE services SET deleted_at = now(), desired_state = 'stopped', slug = left(slug, 30) || '-del-' || substr(md5(random()::text), 1, 6) WHERE id = ${s.id}`;
       });
       if (s.node_id) await queueOp(s.node_id, "service.remove", { serviceId: s.id }, auth.userId, 300);
@@ -764,6 +766,58 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   // ── Environment ─────────────────────────────────────────────────────────────
+
+  const RegistryHost = z.string().trim().toLowerCase().min(1).max(255)
+    .regex(/^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[0-9]{1,5})?$/, "Enter a registry host, optionally with a port, without a scheme or path.")
+    .refine((host) => {
+      const port = Number(host.split(":").at(-1));
+      return !host.includes(":") || (Number.isInteger(port) && port >= 1 && port <= 65535);
+    }, "Registry port must be from 1 to 65535.");
+  const RegistryOut = z.object({ configured: z.boolean(), host: z.string().nullable(), username: z.string().nullable() });
+
+  app.get("/organizations/:orgId/services/:serviceId/registry-credentials", {
+    schema: { tags: ["Services"], summary: "Read masked private-registry credential settings", params: SvcParams, response: { 200: RegistryOut, 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await orgSubject(sql, auth, req.params.orgId);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId, target: { type: "service", id: s.id }, permission: "service.view" })) throw forbidden("service.view");
+    const [credential] = await sql<{ host: string; username: string }[]>`SELECT host, username FROM service_registry_credentials WHERE service_id = ${s.id}`;
+    return { configured: !!credential, host: credential?.host ?? null, username: credential?.username ?? null };
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/registry-credentials", {
+    schema: { tags: ["Services"], summary: "Set encrypted per-service registry credentials", params: SvcParams,
+      body: z.object({ host: RegistryHost, username: z.string().trim().min(1).max(256), password: z.string().min(1).max(4096) }),
+      response: { 200: RegistryOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await orgSubject(sql, auth, req.params.orgId);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId, target: { type: "service", id: s.id }, permission: "service.secrets.manage" })) throw forbidden("service.secrets.manage");
+    await assertServiceNotRecovering(s.id);
+    const sealed = sealValue(mk, req.body.password, `service-registry:${s.id}`);
+    await sql`INSERT INTO service_registry_credentials (service_id, host, username, password_cipher, key_version, updated_by, updated_at)
+      VALUES (${s.id}, ${req.body.host}, ${req.body.username}, ${sealed.cipher}, ${sealed.version}, ${auth.userId}, now())
+      ON CONFLICT (service_id) DO UPDATE SET host = EXCLUDED.host, username = EXCLUDED.username,
+        password_cipher = EXCLUDED.password_cipher, key_version = EXCLUDED.key_version, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.registry_credentials.update", targetType: "service", targetId: s.id, outcome: "success", metadata: { host: req.body.host, username: req.body.username } });
+    return { configured: true, host: req.body.host, username: req.body.username };
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/registry-credentials", {
+    schema: { tags: ["Services"], summary: "Remove per-service registry credentials", params: SvcParams,
+      response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    await orgSubject(sql, auth, req.params.orgId);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId, target: { type: "service", id: s.id }, permission: "service.secrets.manage" })) throw forbidden("service.secrets.manage");
+    await assertServiceNotRecovering(s.id);
+    await sql`DELETE FROM service_registry_credentials WHERE service_id = ${s.id}`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.registry_credentials.delete", targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name } });
+    return noContent(reply);
+  });
 
   app.get(
     "/organizations/:orgId/services/:serviceId/env",

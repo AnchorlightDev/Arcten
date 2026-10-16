@@ -9,13 +9,14 @@ import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { NetworkTopology } from "@/components/network-topology";
 import { Badge, Button, cx, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useOrg } from "@/lib/org";
 
 type Check = { id: string; target: string; label: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
 
 export default function NetworkPage() {
   const { networkId } = useParams<{ networkId: string }>();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const router = useRouter();
   const qc = useQueryClient();
   const params = { path: { orgId: org.id, networkId } };
@@ -24,6 +25,7 @@ export default function NetworkPage() {
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}", { params })),
     refetchInterval: (x) => (x.state.data && [x.state.data.proxy, ...x.state.data.backends].some((m) => m && MC_BUSY.includes(m.status)) ? 1500 : 5000),
   });
+  const access = useResourceAccess("minecraft_network", networkId);
   const reload = () => qc.invalidateQueries({ queryKey: ["mc-network", networkId] });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export default function NetworkPage() {
   const diagnose = () => act("diagnose", async () => setChecks(await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/diagnose", { params }))));
   const orderChanged = order && JSON.stringify(order) !== JSON.stringify(n.tryOrder);
   const move = (i: number, d: -1 | 1) => { const o = [...(order ?? [])]; [o[i], o[i + d]] = [o[i + d]!, o[i]!]; setOrder(o); };
-  const operate = can("service.operate"), deploy = can("service.deploy");
+  const manage = access.has("network.manage");
   const failing = checks?.checks.filter((c) => c.status !== "ok") ?? [];
 
   return (
@@ -65,8 +67,8 @@ export default function NetworkPage() {
           <div className="mt-1.5 text-sm text-muted">{n.projectName} · on <span className="font-mono text-xs">{n.node.name}</span>{n.playersOnline != null && <> · {n.playersOnline} player{n.playersOnline === 1 ? "" : "s"} online</>}</div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {operate && <Button icon={<Stethoscope className="h-3.5 w-3.5" />} loading={busy === "diagnose"} onClick={diagnose}>Check connections</Button>}
-          {deploy && <Button icon={<RefreshCw className="h-3.5 w-3.5" />} loading={busy === "apply"} onClick={() => act("apply", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/apply", { params })))}>Apply to all servers</Button>}
+          {manage && <Button icon={<Stethoscope className="h-3.5 w-3.5" />} loading={busy === "diagnose"} onClick={diagnose}>Check connections</Button>}
+          {manage && <Button icon={<RefreshCw className="h-3.5 w-3.5" />} loading={busy === "apply"} onClick={() => act("apply", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/apply", { params })))}>Apply to all servers</Button>}
         </div>
       </div>
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
@@ -110,7 +112,7 @@ export default function NetworkPage() {
               {(order ?? []).map((o, i) => (
                 <li key={o} className="flex items-center gap-2 rounded border border-line px-2.5 py-1.5 text-[13px]">
                   <span className="w-5 text-xs text-subtle">{i + 1}.</span><span className="flex-1 font-mono">{o}</span>
-                  {deploy && <>
+                  {manage && <>
                     <button type="button" aria-label={`Move ${o} up`} disabled={i === 0} onClick={() => move(i, -1)} className="grid h-6 w-6 place-items-center rounded hover:bg-raised disabled:opacity-30"><ArrowUp className="h-3.5 w-3.5" /></button>
                     <button type="button" aria-label={`Move ${o} down`} disabled={i === (order?.length ?? 0) - 1} onClick={() => move(i, 1)} className="grid h-6 w-6 place-items-center rounded hover:bg-raised disabled:opacity-30"><ArrowDown className="h-3.5 w-3.5" /></button>
                   </>}
@@ -119,7 +121,7 @@ export default function NetworkPage() {
               {n.backends.filter((b) => !(order ?? []).includes(b.network?.backendName ?? "")).map((b) => (
                 <li key={b.id} className="flex items-center gap-2 px-2.5 py-1 text-xs text-subtle">
                   <span className="flex-1 font-mono">{b.network?.backendName}</span>
-                  {deploy && <button type="button" className="text-accent hover:underline" onClick={() => setOrder([...(order ?? []), b.network!.backendName!])}>Add to order</button>}
+                  {manage && <button type="button" className="text-accent hover:underline" onClick={() => setOrder([...(order ?? []), b.network!.backendName!])}>Add to order</button>}
                 </li>
               ))}
             </ol>
@@ -135,20 +137,20 @@ export default function NetworkPage() {
           <section className="card" aria-labelledby="bk">
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <h2 id="bk" className="text-[13px] font-semibold">Backends</h2>
-              {deploy && <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdding(true)}>Add</Button>}
+              {manage && <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdding(true)}>Add</Button>}
             </div>
             <ul className="divide-y divide-line">
               {n.backends.map((b) => (
                 <li key={b.id} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
-                  <Link href={`/minecraft/${b.id}`} className="min-w-0 flex-1 hover:text-accent"><span className="font-mono">{b.network?.backendName}</span><span className="block truncate text-2xs text-subtle">{b.name}</span></Link>
+                  <Link href={`/minecraft/${b.id}`} className="min-w-0 flex-1 hover:text-accent"><span className="font-mono">{b.network?.backendName}</span><span className="block truncate text-2xs text-subtle">{b.name} · {b.node?.name ?? "unplaced"}</span></Link>
                   {b.restartRequired && <Badge tone="warn">Apply</Badge>}
-                  {deploy && <button type="button" aria-label={`Detach ${b.network?.backendName}`} title="Detach (becomes a standalone server)" onClick={() => setConfirm({ detach: b.id, name: b.network?.backendName ?? b.name })} className="grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised hover:text-fg"><Unlink className="h-3.5 w-3.5" /></button>}
+                  {manage && <button type="button" aria-label={`Detach ${b.network?.backendName}`} title="Detach (becomes a standalone server)" onClick={() => setConfirm({ detach: b.id, name: b.network?.backendName ?? b.name })} className="grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised hover:text-fg"><Unlink className="h-3.5 w-3.5" /></button>}
                 </li>
               ))}
             </ul>
           </section>
 
-          {deploy && n.proxy && (
+          {manage && n.proxy && (
             <section className="card" aria-labelledby="set">
               <h2 id="set" className="border-b border-line px-4 py-3 text-[13px] font-semibold">Settings</h2>
               <div className="space-y-3 p-4">
@@ -168,7 +170,7 @@ export default function NetworkPage() {
         </aside>
       </div>
 
-      <AddBackend open={adding} onOpenChange={setAdding} networkId={n.id} nodeId={n.node.id} onDone={() => { setAdding(false); void reload(); setOrder(null); }} />
+      <AddBackend open={adding} onOpenChange={setAdding} networkId={n.id} proxyNodeId={n.node.id} onDone={() => { setAdding(false); void reload(); setOrder(null); }} />
 
       <Modal open={confirm === "rotate"} onOpenChange={(o) => !o && setConfirm(null)} title="Rotate the forwarding secret?" description="Arcten generates a new secret and restarts every server in the network (backends first, then the proxy) so they all use it. Players are disconnected briefly."
         footer={<><Button variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button><Button variant="danger" loading={busy === "rotate"} onClick={async () => { if (await act("rotate", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/rotate-secret", { params, body: { confirm: true } })))) setConfirm(null); }}>Rotate and restart</Button></>}>
@@ -187,10 +189,11 @@ export default function NetworkPage() {
   );
 }
 
-function AddBackend({ open, onOpenChange, networkId, nodeId, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; networkId: string; nodeId: string; onDone: () => void }) {
+function AddBackend({ open, onOpenChange, networkId, proxyNodeId, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; networkId: string; proxyNodeId: string; onDone: () => void }) {
   const { org } = useOrg();
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [name, setName] = useState("");
+  const [backendNodeId, setBackendNodeId] = useState("");
   const [version, setVersion] = useState("");
   const [mem, setMem] = useState("2");
   const [serverId, setServerId] = useState("");
@@ -198,15 +201,22 @@ function AddBackend({ open, onOpenChange, networkId, nodeId, onDone }: { open: b
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const servers = useQuery({ queryKey: ["mc-servers", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers", { params: { path: { orgId: org.id }, query: {} } })), enabled: open });
+  const nodes = useQuery({ queryKey: ["minecraft-network-nodes", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/network-nodes", { params: { path: { orgId: org.id } } })), enabled: open });
   const paper = useQuery({ queryKey: ["mc-versions", org.id, "paper"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/versions", { params: { path: { orgId: org.id }, query: { software: "paper" } } })), enabled: open, retry: false });
   useEffect(() => { if (paper.data?.latest && !version) setVersion(paper.data.latest); }, [paper.data?.latest, version]);
-  const candidates = (servers.data?.items ?? []).filter((s) => !s.network && s.kind === "server" && s.node?.id === nodeId && s.software !== "vanilla");
+  const proxyNode = nodes.data?.items.find((node) => node.id === proxyNodeId);
+  const candidates = (servers.data?.items ?? []).filter((s) => {
+    if (s.network || s.kind !== "server" || !s.node?.connected || !s.node.id || s.software === "vanilla") return false;
+    if (s.node.id === proxyNodeId) return true;
+    const backendNode = nodes.data?.items.find((node) => node.id === s.node!.id);
+    return !!proxyNode?.wireguardRouting && !!backendNode?.wireguardRouting;
+  });
   async function add() {
     setBusy(true); setError(null);
     try {
-      const body = mode === "existing" ? { serverId, backendName: name } : { backendName: name, software: "paper" as const, version, memoryBytes: Math.round(Number(mem) * 1024) * 1024 * 1024, cpuMillis: 1000, acceptEula: true as const };
+      const body = mode === "existing" ? { serverId, backendName: name } : { backendName: name, ...(backendNodeId ? { nodeId: backendNodeId } : {}), software: "paper" as const, version, memoryBytes: Math.round(Number(mem) * 1024) * 1024 * 1024, cpuMillis: 1000, acceptEula: true as const };
       await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/backends", { params: { path: { orgId: org.id, networkId } }, body: body as never }));
-      setName(""); setServerId(""); setEula(false);
+      setName(""); setServerId(""); setBackendNodeId(""); setEula(false);
       onDone();
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
@@ -223,6 +233,16 @@ function AddBackend({ open, onOpenChange, networkId, nodeId, onDone }: { open: b
         </div>
         <Field label="Backend name" htmlFor="ab-name" hint="What players type in /server, e.g. minigames"><input id="ab-name" className="input font-mono text-xs" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} /></Field>
         {mode === "new" ? <>
+          <Field label="Run on node" htmlFor="ab-node" hint="Remote nodes require active WireGuard workload routing on both nodes.">
+            <select id="ab-node" className="input" value={backendNodeId} onChange={(event) => setBackendNodeId(event.target.value)}>
+              <option value="">Same as proxy ({proxyNode?.name ?? "proxy node"})</option>
+              {nodes.data?.items.map((node) => {
+                const remote = node.id !== proxyNodeId;
+                const allowed = node.connected && (!remote || (!!proxyNode?.wireguardRouting && node.wireguardRouting));
+                return <option key={node.id} value={node.id} disabled={!allowed}>{node.name}{!node.connected ? " · offline" : remote && !allowed ? " · WireGuard required" : ""}</option>;
+              })}
+            </select>
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Paper version" htmlFor="ab-ver">
               {paper.data ? <select id="ab-ver" className="input" value={version} onChange={(e) => setVersion(e.target.value)}>{paper.data.versions.map((v) => <option key={v.id}>{v.id}</option>)}</select>
@@ -232,10 +252,10 @@ function AddBackend({ open, onOpenChange, networkId, nodeId, onDone }: { open: b
           </div>
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={eula} onChange={(e) => setEula(e.target.checked)} /> I accept the Minecraft EULA for this server</label>
         </> : (
-          <Field label="Server" htmlFor="ab-srv" hint="Standalone Paper/Purpur servers on this network's node. It loses its public port and restarts.">
+          <Field label="Server" htmlFor="ab-srv" hint="Standalone Paper/Purpur servers on this node or a WireGuard-connected node. It loses its public port and restarts.">
             <select id="ab-srv" className="input" value={serverId} onChange={(e) => setServerId(e.target.value)}>
-              <option value="">{candidates.length ? "Choose…" : "No eligible servers on this node"}</option>
-              {candidates.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.softwareName} {s.version})</option>)}
+              <option value="">{candidates.length ? "Choose…" : "No eligible servers on a reachable node"}</option>
+              {candidates.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.softwareName} {s.version} · {s.node?.name})</option>)}
             </select>
           </Field>
         )}

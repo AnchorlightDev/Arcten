@@ -9,12 +9,14 @@ import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { JarPicker } from "@/components/jar-picker";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 const LOCKED = new Set(["server-port", "query.port", "enable-rcon", "rcon.password", "rcon.port"]);
 
 export default function MinecraftSettings() {
   const { server: s, refresh } = useMcServer();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("minecraft_server", s.id);
   const router = useRouter();
   const qc = useQueryClient();
   const [name, setName] = useState(s.name);
@@ -43,7 +45,9 @@ export default function MinecraftSettings() {
     retry: false,
   });
 
-  const editable = can("service.deploy");
+  const editable = access.has("service.settings.edit");
+  const canDeploy = access.has("service.deploy");
+  const canDelete = access.has("service.delete");
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -102,7 +106,7 @@ export default function MinecraftSettings() {
             <Field label="Name" htmlFor="ms-name" error={fe("name")}><input id="ms-name" className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
             <Field label="Version" htmlFor="ms-ver" error={fe("version")} hint={s.software === "custom" ? "Custom jars can't change version here." : `Changing it downloads a new ${s.softwareName} build. Back up first.`}>
               {s.software === "custom" ? <input id="ms-ver" className="input" value={version} disabled /> : (
-                <select id="ms-ver" className="input" value={version} onChange={(e) => setVersion(e.target.value)}>
+                <select id="ms-ver" className="input" value={version} disabled={!canDeploy} onChange={(e) => setVersion(e.target.value)}>
                   {!versions.data?.versions.some((v) => v.id === s.version) && <option value={s.version}>{s.version}</option>}
                   {versions.data?.versions.map((v) => <option key={v.id} value={v.id}>{v.id}</option>)}
                 </select>
@@ -143,9 +147,9 @@ export default function MinecraftSettings() {
         {editable && <div className="flex justify-end border-t border-line px-4 py-3"><Button variant="primary" type="submit" loading={busy}>Save changes</Button></div>}
       </form>
 
-      {editable && <JarCard />}
+      {editable && canDeploy && <JarCard />}
 
-      {can("project.update") && (
+      {canDelete && (
         <section className="card border-danger/30">
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>

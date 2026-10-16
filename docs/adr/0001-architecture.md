@@ -83,6 +83,7 @@ Minecraft **networks** are a grouping resource (`minecraft_networks` plus member
 - **Every** query for tenant data filters by the organisation from the URL **and** checks the caller's membership (`orgSubject()`). A project ID from another organisation returns 404.
 - Non-members get **404, not 403**, so organisation IDs can't be probed.
 - RBAC is in `apps/api/src/rbac.ts`. Platform roles (`owner`, `admin`) sit above organisation roles (`org_admin`, `operator`, `developer`, `viewer`). Node management is platform-only. A developer can deploy but not reveal secrets or delete databases.
+- Resource grants and groups are resolved by `apps/api/src/access.ts`. Minecraft routes that read or mutate a server use the scoped permission on that server; organisation admins and platform roles retain their administrative bypass. The legacy organisation Operator role does not, by itself, grant access to every Minecraft server.
 - The UI receives a permission list for display only. The API enforces every check independently, and tests cover access that bypasses the UI.
 
 ## 9. Security baseline (M0)

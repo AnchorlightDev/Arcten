@@ -6,6 +6,14 @@ import { Id, isoReq } from "../schemas.js";
 
 const OrgParams = z.object({ orgId: Id });
 
+const AlertThresholds = z.object({
+  minecraftTpsMin: z.number().min(1).max(20),
+  minecraftMsptMeanMax: z.number().min(1).max(10000),
+  minecraftMsptP95Max: z.number().min(1).max(10000),
+  minecraftMinimumSamples: z.number().int().min(3).max(100),
+});
+const DEFAULT_ALERT_THRESHOLDS = { minecraftTpsMin: 18, minecraftMsptMeanMax: 50, minecraftMsptP95Max: 50, minecraftMinimumSamples: 20 };
+
 const Count = z.object({ total: z.number(), unhealthy: z.number() });
 const Alert = z.object({
   id: Id, kind: z.string(), severity: z.enum(["info", "warning", "critical"]), status: z.enum(["active", "acknowledged", "resolved"]),
@@ -29,6 +37,39 @@ function promFamily(name: string, help: string, type: "gauge" | "counter", sampl
 
 export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
+
+  app.get("/organizations/:orgId/monitoring/thresholds", {
+    schema: { tags: ["Monitoring"], summary: "Read organisation Minecraft alert thresholds", params: OrgParams,
+      response: { 200: AlertThresholds, 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await orgSubject(sql, auth, req.params.orgId);
+    const [row] = await sql<{ minecraft_tps_min: string; minecraft_mspt_mean_max: string; minecraft_mspt_p95_max: string; minecraft_minimum_samples: number }[]>`
+      SELECT minecraft_tps_min, minecraft_mspt_mean_max, minecraft_mspt_p95_max, minecraft_minimum_samples
+      FROM organization_alert_thresholds WHERE organization_id = ${req.params.orgId}`;
+    return row ? { minecraftTpsMin: Number(row.minecraft_tps_min), minecraftMsptMeanMax: Number(row.minecraft_mspt_mean_max),
+      minecraftMsptP95Max: Number(row.minecraft_mspt_p95_max), minecraftMinimumSamples: row.minecraft_minimum_samples } : DEFAULT_ALERT_THRESHOLDS;
+  });
+
+  app.put("/organizations/:orgId/monitoring/thresholds", {
+    schema: { tags: ["Monitoring"], summary: "Set organisation Minecraft alert thresholds", params: OrgParams, body: AlertThresholds,
+      response: { 200: AlertThresholds, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "org.members.manage");
+    const b = req.body;
+    const [row] = await sql<{ minecraft_tps_min: string; minecraft_mspt_mean_max: string; minecraft_mspt_p95_max: string; minecraft_minimum_samples: number }[]>`
+      INSERT INTO organization_alert_thresholds (organization_id, minecraft_tps_min, minecraft_mspt_mean_max, minecraft_mspt_p95_max, minecraft_minimum_samples, updated_by, updated_at)
+      VALUES (${req.params.orgId}, ${b.minecraftTpsMin}, ${b.minecraftMsptMeanMax}, ${b.minecraftMsptP95Max}, ${b.minecraftMinimumSamples}, ${auth.userId}, now())
+      ON CONFLICT (organization_id) DO UPDATE SET minecraft_tps_min = EXCLUDED.minecraft_tps_min,
+        minecraft_mspt_mean_max = EXCLUDED.minecraft_mspt_mean_max, minecraft_mspt_p95_max = EXCLUDED.minecraft_mspt_p95_max,
+        minecraft_minimum_samples = EXCLUDED.minecraft_minimum_samples, updated_by = EXCLUDED.updated_by, updated_at = now()
+      RETURNING minecraft_tps_min, minecraft_mspt_mean_max, minecraft_mspt_p95_max, minecraft_minimum_samples`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "monitoring.alert_thresholds.update", targetType: "organization", targetId: req.params.orgId, outcome: "success", metadata: b });
+    return { minecraftTpsMin: Number(row!.minecraft_tps_min), minecraftMsptMeanMax: Number(row!.minecraft_mspt_mean_max),
+      minecraftMsptP95Max: Number(row!.minecraft_mspt_p95_max), minecraftMinimumSamples: row!.minecraft_minimum_samples };
+  });
 
   app.get(
     "/organizations/:orgId/monitoring/overview",
@@ -93,10 +134,10 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         sql<{ kind: string; state: string; count: number }[]>`
           SELECT kind, observed_state AS state, count(*)::int AS count FROM services
           WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY kind, observed_state`,
-        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; tps: number | null; mspt: number | null; msptP95: number | null }[]>`
-          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, m.tps_1m AS tps, m.mspt_mean AS mspt, m.mspt_p95 AS "msptP95"
+        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; tps: number | null; tps5m: number | null; tps15m: number | null; mspt: number | null; msptMedian: number | null; msptP95: number | null }[]>`
+          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, m.tps_1m AS tps, m.tps_5m AS "tps5m", m.tps_15m AS "tps15m", m.mspt_mean AS mspt, m.mspt_median AS "msptMedian", m.mspt_p95 AS "msptP95"
           FROM minecraft_servers s LEFT JOIN LATERAL (
-            SELECT players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean, mspt_p95 FROM minecraft_metrics WHERE server_id = s.id ORDER BY sampled_at DESC LIMIT 1
+            SELECT players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95 FROM minecraft_metrics WHERE server_id = s.id ORDER BY sampled_at DESC LIMIT 1
           ) m ON true WHERE s.organization_id = ${org} AND s.deleted_at IS NULL`,
         sql<{ engine: string; state: string; count: number }[]>`
           SELECT engine, observed_state AS state, count(*)::int AS count FROM managed_databases
@@ -123,8 +164,11 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databases.map((r) => promSample("arcten_databases", { engine: r.engine, state: r.state }, r.count))),
         promFamily("arcten_minecraft_servers_up", "Whether a Minecraft server is reported running.", "gauge", game.map((r) => promSample("arcten_minecraft_servers_up", { server_id: r.id, edition: r.edition }, r.state === "running" ? 1 : 0))),
         promFamily("arcten_minecraft_players_online", "Players reported online on a Minecraft server.", "gauge", game.filter((r) => r.players != null).map((r) => promSample("arcten_minecraft_players_online", { server_id: r.id, edition: r.edition }, r.players!))),
-        promFamily("arcten_minecraft_tps_1m", "One-minute ticks per second reported by Paper or Purpur.", "gauge", game.filter((r) => r.tps != null).map((r) => promSample("arcten_minecraft_tps_1m", { server_id: r.id }, r.tps!))),
-        promFamily("arcten_minecraft_mspt_mean", "Mean milliseconds per tick reported by Paper or Purpur.", "gauge", game.filter((r) => r.mspt != null).map((r) => promSample("arcten_minecraft_mspt_mean", { server_id: r.id }, r.mspt!))),
+        promFamily("arcten_minecraft_tps_1m", "One-minute ticks per second reported by Paper, Purpur, or a Spark-enabled Java server.", "gauge", game.filter((r) => r.tps != null).map((r) => promSample("arcten_minecraft_tps_1m", { server_id: r.id }, r.tps!))),
+        promFamily("arcten_minecraft_tps_5m", "Five-minute ticks per second reported by Spark.", "gauge", game.filter((r) => r.tps5m != null).map((r) => promSample("arcten_minecraft_tps_5m", { server_id: r.id }, r.tps5m!))),
+        promFamily("arcten_minecraft_tps_15m", "Fifteen-minute ticks per second reported by Spark.", "gauge", game.filter((r) => r.tps15m != null).map((r) => promSample("arcten_minecraft_tps_15m", { server_id: r.id }, r.tps15m!))),
+        promFamily("arcten_minecraft_mspt_mean", "Mean milliseconds per tick reported by Paper, Purpur, or a Spark-enabled Java server.", "gauge", game.filter((r) => r.mspt != null).map((r) => promSample("arcten_minecraft_mspt_mean", { server_id: r.id }, r.mspt!))),
+        promFamily("arcten_minecraft_mspt_median", "One-minute median milliseconds per tick reported by Spark.", "gauge", game.filter((r) => r.msptMedian != null).map((r) => promSample("arcten_minecraft_mspt_median", { server_id: r.id }, r.msptMedian!))),
         promFamily("arcten_minecraft_mspt_p95", "One-minute 95th percentile milliseconds per tick reported by Spark.", "gauge", game.filter((r) => r.msptP95 != null).map((r) => promSample("arcten_minecraft_mspt_p95", { server_id: r.id }, r.msptP95!))),
         promFamily("arcten_minecraft_cpu_percent", "CPU percentage reported for a Minecraft server.", "gauge", game.filter((r) => r.cpu != null).map((r) => promSample("arcten_minecraft_cpu_percent", { server_id: r.id }, r.cpu!))),
         promFamily("arcten_minecraft_memory_used_bytes", "Memory used by a Minecraft server.", "gauge", game.filter((r) => r.memory != null).map((r) => promSample("arcten_minecraft_memory_used_bytes", { server_id: r.id }, r.memory!))),

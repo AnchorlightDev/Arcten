@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCircle2, Copy, Loader2, Plus, Server, ShieldAlert, Wand2, X, ArrowUpCircle } from "lucide-react";
+import { Check, CheckCircle2, Copy, Loader2, Plus, Server, ShieldAlert, Wand2, X, ArrowUpCircle, Network } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { CapacityBar, fmtBytes, fmtCpu, fmtPct } from "@/components/charts";
@@ -17,6 +17,9 @@ export default function NodesPage() {
   const { user } = useOrg();
   const platform = user.platformRole !== "none";
   const [adding, setAdding] = useState(false);
+  const [wireguardBusy, setWireguardBusy] = useState(false);
+  const [wireguardError, setWireguardError] = useState<string | null>(null);
+  const [wireguardBatch, setWireguardBatch] = useState<string | null>(null);
 
   const nodes = useQuery({
     queryKey: ["nodes"],
@@ -44,6 +47,22 @@ export default function NodesPage() {
 
   const items = nodes.data?.items ?? [];
   const online = items.filter((n) => n.status === "online").length;
+  const wireguardNodes = items.filter((n) => n.facts?.wireguardEnabled).length;
+
+  async function reconcileWireGuard() {
+    if (!window.confirm("Queue a full WireGuard mesh configuration for every opted-in node? Confirm UDP 51820 is allowed between the nodes first.")) return;
+    setWireguardBusy(true);
+    setWireguardError(null);
+    setWireguardBatch(null);
+    try {
+      const result = await unwrap(api.POST("/api/v1/nodes/wireguard/reconcile"));
+      setWireguardBatch(`${result.items.length} node updates queued · batch ${result.batchId}`);
+    } catch (error) {
+      setWireguardError(errorMessage(error));
+    } finally {
+      setWireguardBusy(false);
+    }
+  }
 
   return (
     <>
@@ -51,10 +70,13 @@ export default function NodesPage() {
         title="Nodes"
         description={nodes.data ? `${items.length} node${items.length === 1 ? "" : "s"} · ${online} online` : "Machines that run your workloads."}
         actions={<div className="flex gap-2">
+          {wireguardNodes > 0 && <Button loading={wireguardBusy} icon={<Network className="h-4 w-4" />} onClick={() => void reconcileWireGuard()}>Reconcile WireGuard ({wireguardNodes})</Button>}
           <Link href="/nodes/updates"><Button icon={<ArrowUpCircle className="h-4 w-4" />}>Agent updates{items.some((n) => n.updates.available) ? ` (${items.filter((n) => n.updates.available).length})` : ""}</Button></Link>
           <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add node</Button>
         </div>}
       />
+      {wireguardError && <div className="mb-4"><ErrorBanner message={wireguardError} /></div>}
+      {wireguardBatch && <p className="mb-4 text-xs text-subtle">{wireguardBatch}. The overlay provides node-to-node tunnels only; it does not route workloads.</p>}
       {nodes.isError && <div className="mb-4"><ErrorBanner message={errorMessage(nodes.error)} onRetry={() => nodes.refetch()} /></div>}
 
       {!nodes.data ? (
@@ -98,6 +120,8 @@ export default function NodesPage() {
                 <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-subtle">
                   <span>{n.containers.running} running · {n.containers.managed} managed</span>
                   <span className="font-mono">agent {n.agentVersion ?? "—"}</span>
+                  {f.wireguardEnabled && <span className="font-mono">WireGuard {n.wireguardAddress ?? "address pending"} · {f.wireguardAvailable ? "ready" : "unavailable"}</span>}
+                  {f.wireguardRoutingEnabled && <span className="font-mono">Workload routes · {f.wireguardRoutingConfigured ? "ready" : "not ready"}</span>}
                   {n.updates.available && !n.updates.hold && <Badge tone="accent">Update to {n.updates.available}</Badge>}
                   {n.updates.hold && <Badge>Version held</Badge>}
                   {m.cpuPercent != null && <span>CPU {fmtPct(m.cpuPercent)}</span>}

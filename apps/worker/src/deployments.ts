@@ -59,7 +59,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
       edge: edge!.value,
-      $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]! } } : {}) },
+      $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(d.source_type === "image" && rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]!, serviceId: d.service_id } } : {}) },
     }, d.health_timeout_s + 180);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
               stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;

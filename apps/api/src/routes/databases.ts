@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
-import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
-import { sealValue } from "../secrets.js";
+import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
 
@@ -39,10 +40,10 @@ export const DatabaseOut = z.object({
 type Row = {
   id: string; project_id: string; project_name: string; organization_id: string; name: string; slug: string;
   engine: Engine; version: string; image: string; db_name: string; username: string; port: number; server_id: string | null; server_mode: "shared" | "dedicated" | null;
-  server_port: number | null; server_cpu_millis: number | null; server_memory_bytes: string | null;
+  server_port: number | null; server_cpu_millis: number | null; server_memory_bytes: string | null; server_bind_ip: string | null;
   cpu_millis: number; memory_bytes: string; disk_bytes: string; desired_state: "running" | "stopped"; observed_state: string;
   pending_action: string | null; last_error: string | null;
-  node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null; node_facts?: { internalIps?: string[] } | null;
+  node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null; node_facts?: { internalIps?: string[]; wireguardConfigured?: boolean } | null;
   resource_version: string; created_at: Date; updated_at: Date;
 };
 
@@ -53,7 +54,7 @@ function statusOf(r: Row): z.infer<typeof DatabaseOut>["status"] {
 }
 
 function toOut(r: Row): z.infer<typeof DatabaseOut> {
-  const connectionIp = privateNodeIp(r.node_facts?.internalIps);
+  const connectionIp = r.server_bind_ip ?? privateNodeIp(r.node_facts?.internalIps);
   return {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, name: r.name, slug: r.slug,
   engine: r.engine, engineName: ENGINE_INFO[r.engine].name, version: r.version, serverMode: r.server_mode ?? "dedicated",
@@ -90,7 +91,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const select = (where: ReturnType<typeof sql>) => sql<Row[]>`
     SELECT d.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip, n.facts AS node_facts,
-      s.mode AS server_mode, s.port AS server_port, s.cpu_millis AS server_cpu_millis, s.memory_bytes AS server_memory_bytes
+      s.mode AS server_mode, s.port AS server_port, s.cpu_millis AS server_cpu_millis, s.memory_bytes AS server_memory_bytes, host(s.bind_ip) AS server_bind_ip
     FROM managed_databases d JOIN projects p ON p.id = d.project_id LEFT JOIN nodes n ON n.id = d.node_id
     LEFT JOIN database_servers s ON s.id = d.server_id
     WHERE d.deleted_at IS NULL AND ${where} ORDER BY p.name, d.name`;
@@ -99,6 +100,21 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const [r] = await select(sql`d.id = ${dbId} AND d.organization_id = ${orgId}`);
     if (!r) throw notFound("Database");
     return r;
+  }
+
+  async function canProjectAccess(auth: AuthContext, orgId: string, projectId: string, permission: string) {
+    const subject = await orgSubject(sql, auth, orgId);
+    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return true;
+    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "project", id: projectId }, permission });
+  }
+
+  async function requireProjectAccess(auth: AuthContext, orgId: string, projectId: string, permission: string) {
+    if (await canProjectAccess(auth, orgId, projectId, permission)) return;
+    throw forbidden(permission);
+  }
+
+  async function requireDatabaseAccess(auth: AuthContext, orgId: string, database: Pick<Row, "project_id">, permission: string) {
+    await requireProjectAccess(auth, orgId, database.project_id, permission);
   }
 
   async function queueOp(nodeId: string, kind: string, params: Record<string, unknown>, userId: string | null, deadlineS = 120) {
@@ -136,9 +152,12 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/databases",
     { schema: { tags: ["Databases"], summary: "List managed databases", params: OrgParams, querystring: z.object({ projectId: Id.optional() }), response: { 200: z.object({ items: z.array(DatabaseOut) }), 404: ErrorBody } } },
     async (req) => {
-      demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+      const auth = requireAuth(req);
+      await orgSubject(sql, auth, req.params.orgId);
       const rows = await select(req.query.projectId ? sql`d.organization_id = ${req.params.orgId} AND d.project_id = ${req.query.projectId}` : sql`d.organization_id = ${req.params.orgId}`);
-      return { items: rows.map(toOut) };
+      const visible = (await Promise.all(rows.map(async (row) => await canProjectAccess(auth, req.params.orgId, row.project_id, "service.view") ? row : null)))
+        .filter((row): row is Row => row !== null);
+      return { items: visible.map(toOut) };
     },
   );
 
@@ -147,8 +166,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Databases"], summary: "Get a database (refreshes live state when the node is online)", params: DbParams, response: { 200: DatabaseOut, 404: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
       const r = await load(req.params.orgId, req.params.dbId);
+      await requireDatabaseAccess(auth, req.params.orgId, r, "service.view");
       if (r.node_id && r.node_connected && !r.pending_action) {
         try {
           const st = await runOp<{ state: string }>(r, r.server_mode === "shared" ? "db.shared.status" : "db.status", r.server_mode === "shared" ? { serverId: r.server_id } : {}, auth.userId, 8);
@@ -162,6 +181,268 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       return toOut(r);
     },
   );
+
+  app.post("/organizations/:orgId/databases/:dbId/replicas", {
+    schema: { tags: ["Databases"], summary: "Create a physical PostgreSQL standby on another WireGuard node", params: DbParams,
+      body: z.object({ targetNodeId: Id }), response: { 202: z.object({ replicationId: Id, operationId: Id, status: z.literal("preparing") }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const database = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, database, "service.deploy");
+    if (database.engine !== "postgres" || database.server_mode !== "shared" || !database.server_id || !database.node_id) {
+      throw new ApiError(409, "replication_unsupported", "Physical replication is currently supported for shared PostgreSQL servers.");
+    }
+    const [source] = await sql<{
+      id: string; node_id: string; port: number; version: string; image: string; cpu_millis: number; memory_bytes: string;
+      admin_username: string; admin_password_cipher: Buffer; admin_key_version: number; bind_ip: string | null;
+      source_address: string | null; source_configured: boolean; source_routing: boolean; source_connected: boolean;
+    }[]>`
+      SELECT s.id, s.node_id, s.port, s.version, s.image, s.cpu_millis, s.memory_bytes, s.admin_username,
+             s.admin_password_cipher, s.admin_key_version, host(s.bind_ip) AS bind_ip,
+             host(n.wireguard_address) AS source_address,
+             coalesce((n.facts->>'wireguardConfigured')::boolean, false) AS source_configured,
+             coalesce((n.facts->>'wireguardRoutingConfigured')::boolean, false) AS source_routing,
+             n.connection_state = 'connected' AS source_connected
+      FROM database_servers s JOIN nodes n ON n.id = s.node_id
+      WHERE s.id = ${database.server_id} AND s.mode = 'shared' AND s.engine = 'postgres' AND s.replication_role = 'primary' AND s.deleted_at IS NULL`;
+    if (!source) throw new ApiError(409, "replication_source_missing", "The shared PostgreSQL primary is no longer available.");
+    if (!source.source_connected || !source.source_configured || !source.source_routing || source.bind_ip !== source.source_address) {
+      throw new ApiError(409, "replication_overlay_required", "Both database nodes need active WireGuard workload routing, and the primary server must already be bound to its WireGuard address.");
+    }
+    const [pending] = await sql`SELECT 1 FROM managed_databases WHERE server_id = ${source.id} AND deleted_at IS NULL AND pending_action IS NOT NULL LIMIT 1`;
+    if (pending) throw new ApiError(409, "database_operation_pending", "Wait for current database operations on the shared server to finish before creating a replica.");
+    const [backup] = await sql`SELECT 1 FROM database_backups b JOIN managed_databases d ON d.id = b.database_id WHERE d.server_id = ${source.id} AND b.status IN ('pending', 'running', 'deleting') LIMIT 1`;
+    if (backup) throw new ApiError(409, "database_backup_pending", "Wait for shared-server backups to finish before creating a physical replica.");
+    const size = await runOp<{ serverId: string; sizeBytes: number }>(database, "db.shared.size", {
+      serverId: source.id, adminUsername: source.admin_username, $inject: { dbServerSecret: { serverId: source.id } },
+    }, auth.userId, 30);
+    if (!Number.isSafeInteger(size.sizeBytes) || size.sizeBytes < 0) throw new ApiError(409, "replication_size_unavailable", "Couldn't measure PostgreSQL data size before reserving standby capacity.");
+
+    const [target] = await sql<{
+      name: string; connected: boolean; address: string | null; configured: boolean; routing: boolean; facts: { cpuCores?: number; memoryTotalBytes?: number } | null;
+      free_bytes: string | null; reserved_cpu: string; reserved_memory: string; reserved_disk: string;
+    }[]>`
+      SELECT n.name, n.connection_state = 'connected' AS connected, host(n.wireguard_address) AS address,
+             coalesce((n.facts->>'wireguardConfigured')::boolean, false) AS configured,
+             coalesce((n.facts->>'wireguardRoutingConfigured')::boolean, false) AS routing, n.facts,
+             (SELECT disk_free_bytes FROM node_metrics WHERE node_id = n.id ORDER BY sampled_at DESC LIMIT 1)::text AS free_bytes,
+             coalesce((SELECT sum(cpu_millis) FROM resource_reservations WHERE node_id = n.id), 0)::text AS reserved_cpu,
+             coalesce((SELECT sum(memory_bytes) FROM resource_reservations WHERE node_id = n.id), 0)::text AS reserved_memory,
+             coalesce((SELECT sum(disk_bytes) FROM resource_reservations WHERE node_id = n.id), 0)::text AS reserved_disk
+      FROM nodes n WHERE n.id = ${req.body.targetNodeId} AND n.removed_at IS NULL`;
+    if (!target || req.body.targetNodeId === source.node_id) throw new ApiError(409, "replication_target_invalid", "Choose a different active node for the standby.");
+    if (!target.connected || !target.configured || !target.routing || !target.address) throw new ApiError(409, "replication_target_overlay_required", "The standby node must be connected with WireGuard workload routing active.");
+    const [targetPool] = await sql`SELECT 1 FROM database_servers WHERE node_id = ${req.body.targetNodeId} AND engine = 'postgres' AND mode = 'shared' AND deleted_at IS NULL`;
+    if (targetPool) throw new ApiError(409, "replication_target_pool_exists", "The target node already has a shared PostgreSQL server. Use a node reserved for this standby.");
+
+    const [sourceSize] = await sql<{ database_id: string }[]>`SELECT min(d.id::text)::uuid::text AS database_id FROM managed_databases d WHERE d.server_id = ${source.id} AND d.deleted_at IS NULL`;
+    const [logicalDisk] = await sql<{ bytes: string }[]>`
+      SELECT coalesce(sum(rr.disk_bytes), 0)::text AS bytes FROM resource_reservations rr
+      JOIN managed_databases d ON d.id = rr.owner_id
+      WHERE rr.owner_type = 'database' AND d.server_id = ${source.id} AND d.deleted_at IS NULL`;
+    const logicalDiskBytes = Number(logicalDisk?.bytes ?? 0);
+    const diskBytes = size.sizeBytes + Math.max(1024 * MiB, Math.ceil(size.sizeBytes / 2)) + logicalDiskBytes;
+    if (!Number.isSafeInteger(diskBytes) || diskBytes <= 0) throw new ApiError(409, "replication_size_unavailable", "The standby's combined data and workload reservations exceed the supported capacity range.");
+    const availableCpu = Number(target.facts?.cpuCores ?? 0) * 1000 - Number(target.reserved_cpu);
+    const availableMemory = Number(target.facts?.memoryTotalBytes ?? 0) - Number(target.reserved_memory);
+    const availableDisk = (target.free_bytes == null ? 0 : Number(target.free_bytes)) - Number(target.reserved_disk);
+    if (target.free_bytes == null || source.cpu_millis > availableCpu || Number(source.memory_bytes) > availableMemory || diskBytes > availableDisk) {
+      throw new ApiError(409, "replication_target_capacity", "The target node lacks reported CPU, memory, or disk capacity for a full shared-server standby.");
+    }
+
+    const replicationId = newId();
+    const operationId = newId();
+    const targetServerId = newId();
+    const replicationPassword = randomBytes(32).toString("base64url");
+    const replicationUsername = `arcten_repl_${replicationId.replaceAll("-", "").slice(0, 12)}`;
+    const slotName = `arcten_${replicationId.replaceAll("-", "").slice(0, 20)}`;
+    const adminPassword = openValue(mk, source.admin_password_cipher, source.admin_key_version, `db-server-password:${source.id}`);
+    const targetAdmin = sealValue(mk, adminPassword, `db-server-password:${targetServerId}`);
+    const replicationSecret = sealValue(mk, replicationPassword, `db-replication-password:${replicationId}`);
+    let targetPort = 0;
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-server:${req.body.targetNodeId}`}))`;
+      const [used] = await tx`SELECT 1 FROM database_servers WHERE node_id = ${req.body.targetNodeId} AND engine = 'postgres' AND mode = 'shared' AND deleted_at IS NULL FOR UPDATE`;
+      if (used) throw new ApiError(409, "replication_target_pool_exists", "The target node already has a shared PostgreSQL server.");
+      const usedPorts = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${req.body.targetNodeId} AND protocol = 'tcp' FOR UPDATE`).map((row) => row.port));
+      for (let port = 15000; port <= 25000; port++) if (!usedPorts.has(port)) { targetPort = port; break; }
+      if (!targetPort) throw new ApiError(409, "no_port", "No free TCP port on the standby node.");
+      await tx`INSERT INTO database_servers (id, node_id, engine, version, image, mode, replication_role, port, bind_ip, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version, observed_state)
+        VALUES (${targetServerId}, ${req.body.targetNodeId}, 'postgres', ${source.version}, ${source.image}, 'shared', 'standby', ${targetPort}, ${`${target.address}/32`}::inet, ${source.cpu_millis}, ${source.memory_bytes}, ${source.admin_username}, ${targetAdmin.cipher}, ${targetAdmin.version}, 'provisioning')`;
+      await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+        VALUES (${newId()}, ${req.body.targetNodeId}, 'database_server', ${targetServerId}, ${source.cpu_millis}, ${source.memory_bytes}, ${diskBytes})`;
+      await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id)
+        VALUES (${newId()}, ${req.body.targetNodeId}, ${targetPort}, 'tcp', 'database_server', ${targetServerId})`;
+      await tx`INSERT INTO database_server_replications (id, primary_server_id, replica_server_id, replication_username, replication_password_cipher, replication_key_version, slot_name, reserved_disk_bytes, status, prepare_operation_id, created_by)
+        VALUES (${replicationId}, ${source.id}, ${targetServerId}, ${replicationUsername}, ${replicationSecret.cipher}, ${replicationSecret.version}, ${slotName}, ${diskBytes}, 'preparing', ${operationId}, ${auth.userId})`;
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${source.node_id}, 'db.shared.replication.prepare-primary', ${tx.json({
+          databaseId: sourceSize?.database_id ?? database.id, serverId: source.id, adminUsername: source.admin_username, targetAddress: target.address,
+          replicationUsername, slotName, replicationId,
+          $inject: { dbServerSecret: { serverId: source.id }, dbReplicationSecret: { replicationId } },
+        } as never)}, ${auth.userId}, now() + interval '10 minutes')`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "database.replication.create", targetType: "database_server", targetId: source.id, outcome: "success", metadata: { replicationId, replicaNodeId: req.body.targetNodeId, replicaServerId: targetServerId } });
+    });
+    await bus().publish(source.node_id, { type: "dispatch" });
+    return reply.code(202).send({ replicationId, operationId, status: "preparing" as const });
+  });
+
+  app.get("/organizations/:orgId/databases/:dbId/replica-targets", {
+    schema: { tags: ["Databases"], summary: "List eligible nodes for a PostgreSQL standby", params: DbParams,
+      response: { 200: z.object({ items: z.array(z.object({ id: Id, name: z.string() })) }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const database = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, database, "service.view");
+    if (database.engine !== "postgres" || database.server_mode !== "shared" || !database.node_id) return { items: [] };
+    const items = await sql<{ id: string; name: string }[]>`
+      SELECT n.id, n.name
+      FROM nodes n
+      WHERE n.id <> ${database.node_id} AND n.removed_at IS NULL AND n.connection_state = 'connected'
+        AND coalesce((n.facts->>'wireguardConfigured')::boolean, false)
+        AND coalesce((n.facts->>'wireguardRoutingConfigured')::boolean, false)
+        AND EXISTS (
+          SELECT 1 FROM managed_databases d
+          WHERE d.organization_id = ${req.params.orgId} AND d.node_id = n.id AND d.deleted_at IS NULL
+          UNION ALL
+          SELECT 1 FROM services s
+          WHERE s.organization_id = ${req.params.orgId} AND s.node_id = n.id AND s.deleted_at IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM database_servers ds WHERE ds.node_id = n.id AND ds.engine = 'postgres' AND ds.mode = 'shared' AND ds.deleted_at IS NULL
+        )
+      ORDER BY n.name`;
+    return { items };
+  });
+
+  app.get("/organizations/:orgId/databases/:dbId/replicas", {
+    schema: { tags: ["Databases"], summary: "Read the physical PostgreSQL replication state", params: DbParams,
+      response: { 200: z.object({ replica: z.object({ id: Id, status: z.string(), canDiscard: z.boolean(), primaryNodeId: Id, primaryNodeName: z.string(), replicaNodeId: Id, replicaNodeName: z.string(), address: z.string().nullable(), port: z.number(), lagBytes: z.number().nullable(), lastError: z.string().nullable(), updatedAt: z.string() }).nullable() }) } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const database = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, database, "service.view");
+    const [replica] = await sql<{
+      id: string; status: string; primary_node_id: string; primary_node_name: string; replica_node_id: string; replica_node_name: string;
+      address: string | null; port: number; lag_bytes: string | null; last_error: string | null; updated_at: Date;
+      can_discard: boolean;
+    }[]>`
+      SELECT r.id, r.status, pn.id AS primary_node_id, pn.name AS primary_node_name, rn.id AS replica_node_id, rn.name AS replica_node_name,
+             host(rs.bind_ip) AS address, rs.port, r.lag_bytes::text, r.last_error, r.updated_at,
+             r.status = 'failed' AND r.promote_operation_id IS NULL AND ps.replication_role = 'primary' AND rs.replication_role = 'standby' AS can_discard
+      FROM database_server_replications r JOIN database_servers ps ON ps.id = r.primary_server_id JOIN nodes pn ON pn.id = ps.node_id
+      JOIN database_servers rs ON rs.id = r.replica_server_id JOIN nodes rn ON rn.id = rs.node_id
+      WHERE ${database.server_id ?? "00000000-0000-0000-0000-000000000000"}::uuid IN (r.primary_server_id, r.replica_server_id)
+      ORDER BY r.created_at DESC LIMIT 1`;
+    return { replica: replica ? { id: replica.id, status: replica.status, primaryNodeId: replica.primary_node_id, primaryNodeName: replica.primary_node_name,
+      replicaNodeId: replica.replica_node_id, replicaNodeName: replica.replica_node_name, address: replica.address, port: replica.port,
+      lagBytes: replica.lag_bytes == null ? null : Number(replica.lag_bytes), lastError: replica.last_error, updatedAt: isoReq(replica.updated_at), canDiscard: replica.can_discard } : null };
+  });
+
+  app.post("/organizations/:orgId/databases/:dbId/replicas/discard", {
+    schema: { tags: ["Databases"], summary: "Remove a failed PostgreSQL standby and release its reserved node resources", params: DbParams,
+      body: z.object({ confirm: z.literal(true) }), response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const database = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, database, "service.deploy");
+    if (!database.server_id || database.server_mode !== "shared" || database.engine !== "postgres") throw new ApiError(409, "replication_not_found", "This database isn't attached to a shared PostgreSQL server.");
+    const [replica] = await sql<{
+      id: string; status: string; primary_server_id: string; primary_node_id: string; primary_connected: boolean; primary_admin_username: string;
+      target_address: string | null; replication_username: string; slot_name: string; replica_server_id: string; replica_node_id: string;
+      replica_connected: boolean; replica_admin_username: string; promote_operation_id: string | null; primary_role: string; replica_role: string;
+    }[]>`
+      SELECT r.id, r.status, ps.id AS primary_server_id, ps.node_id AS primary_node_id, pn.connection_state = 'connected' AS primary_connected,
+             ps.admin_username AS primary_admin_username, host(rn.wireguard_address) AS target_address,
+             r.replication_username, r.slot_name, rs.id AS replica_server_id, rs.node_id AS replica_node_id,
+             rn.connection_state = 'connected' AS replica_connected, rs.admin_username AS replica_admin_username,
+             r.promote_operation_id, ps.replication_role AS primary_role, rs.replication_role AS replica_role
+      FROM database_server_replications r JOIN database_servers ps ON ps.id = r.primary_server_id JOIN nodes pn ON pn.id = ps.node_id
+      JOIN database_servers rs ON rs.id = r.replica_server_id JOIN nodes rn ON rn.id = rs.node_id
+      WHERE ${database.server_id}::uuid = r.primary_server_id ORDER BY r.created_at DESC LIMIT 1`;
+    if (!replica || replica.status !== "failed" || replica.promote_operation_id || replica.primary_role !== "primary" || replica.replica_role !== "standby") {
+      throw new ApiError(409, "replica_not_discardable", "Only a failed standby that has never entered promotion can be discarded here.");
+    }
+    if (!replica.primary_connected) throw new ApiError(409, "primary_node_offline", "The primary must be reachable so Arcten can revoke its replication slot and account before discarding the standby.");
+    if (!replica.replica_connected) throw new ApiError(409, "replica_node_offline", "The standby node must be reachable so Arcten can remove only its failed standby container and volume.");
+    if (!replica.target_address) throw new ApiError(409, "replica_address_missing", "The standby's WireGuard address is unavailable, so its primary access rule cannot be safely revoked.");
+    const [hasDatabases] = await sql`SELECT 1 FROM managed_databases WHERE server_id = ${replica.replica_server_id} AND deleted_at IS NULL LIMIT 1`;
+    if (hasDatabases) throw new ApiError(409, "replica_has_databases", "The standby server is unexpectedly referenced by logical databases; refusing to discard its data.");
+
+    const targetControl = { ...database, node_id: replica.replica_node_id, node_connected: true };
+    await runOp(targetControl, "db.shared.replication.discard-standby", { serverId: replica.replica_server_id }, auth.userId, 90);
+    await runOp(database, "db.shared.replication.remove-primary-config", {
+      serverId: replica.primary_server_id, adminUsername: replica.primary_admin_username, targetAddress: replica.target_address,
+      replicationUsername: replica.replication_username, slotName: replica.slot_name,
+      $inject: { dbServerSecret: { serverId: replica.primary_server_id } },
+    }, auth.userId, 45);
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-replication:${replica.id}`}))`;
+      const [locked] = await tx<{ id: string }[]>`SELECT id FROM database_server_replications WHERE id = ${replica.id} AND status = 'failed' FOR UPDATE`;
+      if (!locked) throw new ApiError(409, "replica_state_changed", "The replication state changed during cleanup; reload before retrying.");
+      const [stillUsed] = await tx`SELECT 1 FROM managed_databases WHERE server_id = ${replica.replica_server_id} AND deleted_at IS NULL LIMIT 1`;
+      if (stillUsed) throw new ApiError(409, "replica_has_databases", "The standby server became referenced by a database during cleanup; its data was retained.");
+      await tx`UPDATE database_servers SET deleted_at = now(), replication_role = 'retired', observed_state = 'stopped', updated_at = now() WHERE id = ${replica.replica_server_id} AND replication_role = 'standby'`;
+      await tx`DELETE FROM resource_reservations WHERE owner_type = 'database_server' AND owner_id = ${replica.replica_server_id}`;
+      await tx`DELETE FROM port_allocations WHERE owner_type = 'database_server' AND owner_id = ${replica.replica_server_id}`;
+      await tx`DELETE FROM database_server_replications WHERE id = ${replica.id} AND status = 'failed'`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "database.replication.discard_failed", targetType: "database_server", targetId: replica.replica_server_id, outcome: "success", metadata: { replicationId: replica.id, primaryServerId: replica.primary_server_id } });
+    });
+    return noContent(reply);
+  });
+
+  app.post("/organizations/:orgId/databases/:dbId/replicas/promote", {
+    schema: { tags: ["Databases"], summary: "Fence the PostgreSQL primary and promote its standby", params: DbParams,
+      body: z.object({ sourceFenced: z.literal(true), acceptPossibleDataLoss: z.literal(true) }), response: { 202: z.object({ replicationId: Id, operationId: Id, status: z.literal("promoting") }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const database = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, database, "service.deploy");
+    if (!database.server_id) throw new ApiError(409, "replication_not_found", "This database isn't attached to a shared PostgreSQL server.");
+    const [replica] = await sql<{
+      id: string; status: string; primary_server_id: string; primary_node_id: string; primary_connected: boolean;
+      replica_server_id: string; replica_node_id: string; replica_connected: boolean; admin_username: string; status_operation_id: string | null;
+    }[]>`
+      SELECT r.id, r.status, r.status_operation_id, ps.id AS primary_server_id, ps.node_id AS primary_node_id, pn.connection_state = 'connected' AS primary_connected,
+             rs.id AS replica_server_id, rs.node_id AS replica_node_id, rn.connection_state = 'connected' AS replica_connected, rs.admin_username
+      FROM database_server_replications r JOIN database_servers ps ON ps.id = r.primary_server_id JOIN nodes pn ON pn.id = ps.node_id
+      JOIN database_servers rs ON rs.id = r.replica_server_id JOIN nodes rn ON rn.id = rs.node_id
+      WHERE ${database.server_id}::uuid IN (r.primary_server_id, r.replica_server_id) ORDER BY r.created_at DESC LIMIT 1`;
+    if (!replica || !["streaming", "lagging"].includes(replica.status)) throw new ApiError(409, "replica_not_ready", "Only a configured physical standby can be promoted.");
+    if (replica.status_operation_id) throw new ApiError(409, "replica_health_check_in_progress", "A replication health check is in progress. Retry promotion shortly.");
+    if (!replica.replica_connected) throw new ApiError(409, "replica_node_offline", "The standby node must be connected to promote it.");
+    if (replica.primary_connected) {
+      const stopped = await runOp<{ serverId: string; state: string }>(database, "db.shared.stop-server", { serverId: replica.primary_server_id }, auth.userId, 75);
+      if (stopped.state !== "exited" && stopped.state !== "absent" && stopped.state !== "stopped") throw new ApiError(409, "primary_not_fenced", "The primary server did not confirm that it stopped; promotion was cancelled.");
+      try {
+        const replicaControl = { ...database, node_id: replica.replica_node_id, node_connected: true };
+        const ready = await runOp<{ inRecovery: boolean; caughtUp: boolean }>(replicaControl, "db.shared.replication.check-ready", {
+          serverId: replica.replica_server_id, adminUsername: replica.admin_username,
+          $inject: { dbServerSecret: { serverId: replica.replica_server_id } },
+        }, auth.userId, 20);
+        if (!ready.inRecovery || !ready.caughtUp) throw new ApiError(409, "replica_not_caught_up", "The standby has not replayed all received WAL. The primary was stopped; retry promotion after the standby catches up or restart the primary.");
+      } catch (error) {
+        await runOp(database, "db.shared.start-server", { serverId: replica.primary_server_id }, auth.userId, 30).catch(() => {});
+        throw error;
+      }
+    }
+    const operationId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-replication:${replica.id}`}))`;
+      const changed = await tx`UPDATE database_server_replications SET status = 'promoting', promote_operation_id = ${operationId}, updated_at = now()
+        WHERE id = ${replica.id} AND status IN ('streaming', 'lagging') AND status_operation_id IS NULL RETURNING id`;
+      if (!changed.length) throw new ApiError(409, "replica_not_ready", "Replication state changed while promotion was being prepared.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${replica.replica_node_id}, 'db.shared.replication.promote', ${tx.json({
+          databaseId: replica.replica_server_id, serverId: replica.replica_server_id, adminUsername: replica.admin_username, replicationId: replica.id,
+          $inject: { dbServerSecret: { serverId: replica.replica_server_id } },
+        } as never)}, ${auth.userId}, now() + interval '5 minutes')`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "database.replication.promote", targetType: "database_server", targetId: replica.replica_server_id, outcome: "success",
+        metadata: { replicationId: replica.id, primaryNodeId: replica.primary_node_id, primaryWasConnected: replica.primary_connected, sourceFenced: req.body.sourceFenced, possibleDataLossAccepted: req.body.acceptPossibleDataLoss } });
+    });
+    await bus().publish(replica.replica_node_id, { type: "dispatch" });
+    return reply.code(202).send({ replicationId: replica.id, operationId, status: "promoting" as const });
+  });
 
   app.post(
     "/organizations/:orgId/projects/:projectId/databases",
@@ -186,7 +467,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
+      await requireProjectAccess(auth, req.params.orgId, req.params.projectId, "service.deploy");
       const b = req.body;
       const [project] = await sql`SELECT id FROM projects WHERE id = ${req.params.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
       if (!project) throw notFound("Project");
@@ -202,10 +483,10 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       const suffix = id.replace(/-/g, "").slice(0, 8);
       const dbName = `${b.dbName.slice(0, 54)}_${suffix}`;
       const username = `${b.username.slice(0, 54)}_${suffix}`;
-      const pools = await sql<{ id: string; node_id: string; node_name: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string }[]>`
-        SELECT s.id, s.node_id, n.name AS node_name, s.version, s.image, s.port, s.cpu_millis, s.memory_bytes, s.admin_username
+      const pools = await sql<{ id: string; node_id: string; node_name: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string; bind_ip: string | null }[]>`
+        SELECT s.id, s.node_id, n.name AS node_name, s.version, s.image, s.port, s.cpu_millis, s.memory_bytes, s.admin_username, host(s.bind_ip) AS bind_ip
         FROM database_servers s JOIN nodes n ON n.id = s.node_id
-        WHERE s.engine = ${b.engine} AND s.mode = 'shared' AND s.deleted_at IS NULL AND s.version = ${version}
+        WHERE s.engine = ${b.engine} AND s.mode = 'shared' AND s.replication_role = 'primary' AND s.deleted_at IS NULL AND s.version = ${version}
           AND n.removed_at IS NULL AND n.connection_state = 'connected'
           AND (${b.nodeId ?? null}::uuid IS NULL OR s.node_id = ${b.nodeId ?? null}::uuid)
         ORDER BY s.created_at, s.id LIMIT 1`;
@@ -231,6 +512,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       let serverPort = 0;
       let serverCpu = b.cpuMillis;
       let serverMemory = b.memoryBytes;
+      let serverBindIp = pools[0]?.bind_ip ?? null;
       let createServer = false;
       const proposedServerId = newId();
       let serverImage = pools[0]?.image ?? image;
@@ -244,19 +526,22 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
           // A node-wide lock protects both one-pool-per-engine creation and
           // host-port allocation across different engines.
           await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-server:${nodeId}`}))`;
-          const [pool] = await tx<{ id: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string }[]>`
-            SELECT id, version, image, port, cpu_millis, memory_bytes, admin_username FROM database_servers
+          const [pool] = await tx<{ id: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string; bind_ip: string | null }[]>`
+            SELECT id, version, image, port, cpu_millis, memory_bytes, admin_username, host(bind_ip) AS bind_ip FROM database_servers
             WHERE node_id = ${nodeId} AND engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL FOR UPDATE`;
           if (pool) {
             if (pool.version !== version) throw new ApiError(409, "database_pool_version", `This node already has a shared ${b.engine} ${pool.version} server. Choose that version or another node.`);
-            serverId = pool.id; serverPort = pool.port; serverCpu = pool.cpu_millis; serverMemory = Number(pool.memory_bytes); serverImage = pool.image; adminUsername = pool.admin_username ?? adminUsername;
+            serverId = pool.id; serverPort = pool.port; serverCpu = pool.cpu_millis; serverMemory = Number(pool.memory_bytes); serverImage = pool.image; adminUsername = pool.admin_username ?? adminUsername; serverBindIp = pool.bind_ip;
           } else {
+            const [node] = await tx<{ facts: { wireguardConfigured?: boolean } | null; wireguard_address: string | null }[]>`
+              SELECT facts, host(wireguard_address) AS wireguard_address FROM nodes WHERE id = ${nodeId} AND removed_at IS NULL`;
+            if (node?.facts?.wireguardConfigured && node.wireguard_address) serverBindIp = node.wireguard_address;
             const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
             for (let candidate = 15000; candidate <= 25000; candidate++) if (!used.has(candidate)) { serverPort = candidate; break; }
             if (!serverPort) throw new ApiError(409, "no_port", "No free port on that node.");
             serverId = proposedServerId; createServer = true;
-            await tx`INSERT INTO database_servers (id, node_id, engine, version, image, mode, port, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version)
-                     VALUES (${serverId}, ${nodeId}, ${b.engine}, ${version}, ${image}, 'shared', ${serverPort}, ${b.cpuMillis}, ${b.memoryBytes}, ${adminUsername}, ${sealedAdmin.cipher}, ${sealedAdmin.version})`;
+            await tx`INSERT INTO database_servers (id, node_id, engine, version, image, mode, port, bind_ip, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version)
+                     VALUES (${serverId}, ${nodeId}, ${b.engine}, ${version}, ${image}, 'shared', ${serverPort}, ${serverBindIp ? `${serverBindIp}/32` : null}::inet, ${b.cpuMillis}, ${b.memoryBytes}, ${adminUsername}, ${sealedAdmin.cipher}, ${sealedAdmin.version})`;
             await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${newId()}, ${nodeId}, 'database_server', ${serverId}, ${b.cpuMillis}, ${b.memoryBytes}, ${1024 * MiB})`;
             await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${serverPort}, 'tcp', 'database_server', ${serverId})`;
           }
@@ -277,6 +562,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
           const params = {
             databaseId: id, serverId, engine: b.engine, dbName, username,
             serverSlug: `db-${b.engine}`, version, image: serverImage, adminUsername, hostPort: serverPort, cpuMillis: serverCpu, memoryBytes: serverMemory,
+            ...(serverBindIp ? { bindIp: serverBindIp } : {}),
             ...(b.engine === "redis" ? { sharedRedisAclVersion: 1 } : {}),
             $inject: { dbSecret: { databaseId: id }, dbServerSecret: { serverId } },
           };
@@ -301,8 +587,9 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Databases"], summary: "Start, stop or restart a database", params: DbParams.extend({ action: z.enum(["start", "stop", "restart"]) }), response: { 202: z.object({ operationId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } } },
     async (req, reply) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
       const r = await load(req.params.orgId, req.params.dbId);
+      const permission = req.params.action === "start" ? "service.start" : req.params.action === "stop" ? "service.stop" : "service.restart";
+      await requireDatabaseAccess(auth, req.params.orgId, r, permission);
       if (!r.node_id) throw new ApiError(409, "not_placed", "This database isn't on a node.");
       const a = req.params.action;
       if (r.server_mode === "shared") throw new ApiError(409, "shared_server_control", "This database shares its engine server with other app databases. Stop or restart controls are disabled to avoid interrupting them.");
@@ -332,10 +619,10 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Databases"], summary: "Reveal private connection details (audited)", params: DbParams, response: { 200: z.object({ host: z.string().nullable(), port: z.number(), username: z.string(), password: z.string(), database: z.string(), keyPrefix: z.string().nullable(), connectionString: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "secret.reveal");
       const r = await load(req.params.orgId, req.params.dbId);
-      const privateIp = privateNodeIp(r.node_facts?.internalIps);
-      if (!privateIp) throw new ApiError(409, "private_address_unavailable", "This node has no reported private IPv4 address. Configure a private database bind address and ensure application nodes can route to it before revealing connection details.");
+      await requireDatabaseAccess(auth, req.params.orgId, r, "service.secrets.manage");
+      const privateIp = r.server_bind_ip ?? privateNodeIp(r.node_facts?.internalIps);
+      if (!privateIp) throw new ApiError(409, "private_address_unavailable", "This database server has no reported private bind address. Configure a private database bind address and ensure application nodes can route to it before revealing connection details.");
       const { openValue } = await import("../secrets.js");
       const [row] = await sql<{ password_cipher: Buffer; password_key_version: number }[]>`SELECT password_cipher, password_key_version FROM managed_databases WHERE id = ${r.id}`;
       const password = openValue(mk, row!.password_cipher, row!.password_key_version, `db-password:${r.id}`);
@@ -351,19 +638,23 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/database-backups", {
     schema: { tags: ["Database backups"], summary: "List off-node database backups available for recovery", params: OrgParams, response: { 200: z.object({ items: z.array(z.object({ backupId: Id, databaseId: Id, databaseName: z.string(), engine: z.enum(ENGINES), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }) } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
-    const rows = await sql<{ backup_id: string; database_id: string; database_name: string; engine: Engine; version: string; node_id: string | null; node_name: string | null; size_bytes: string | null; created_at: Date }[]>`
-      SELECT b.id AS backup_id, d.id AS database_id, d.name AS database_name, d.engine, d.version, d.node_id, n.name AS node_name, b.size_bytes, b.created_at
+    const auth = requireAuth(req);
+    await orgSubject(sql, auth, req.params.orgId);
+    const rows = await sql<{ backup_id: string; database_id: string; database_name: string; project_id: string; engine: Engine; version: string; node_id: string | null; node_name: string | null; size_bytes: string | null; created_at: Date }[]>`
+      SELECT b.id AS backup_id, d.id AS database_id, d.name AS database_name, d.project_id, d.engine, d.version, d.node_id, n.name AS node_name, b.size_bytes, b.created_at
       FROM database_backups b JOIN managed_databases d ON d.id = b.database_id LEFT JOIN nodes n ON n.id = d.node_id
       WHERE d.organization_id = ${req.params.orgId} AND d.deleted_at IS NULL AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
       ORDER BY b.created_at DESC LIMIT 200`;
-    return { items: rows.map((x) => ({ backupId: x.backup_id, databaseId: x.database_id, databaseName: x.database_name, engine: x.engine, version: x.version, nodeId: x.node_id, nodeName: x.node_name, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
+    const visible = (await Promise.all(rows.map(async (row) => await canProjectAccess(auth, req.params.orgId, row.project_id, "service.view") ? row : null)))
+      .filter((row): row is (typeof rows)[number] => row !== null);
+    return { items: visible.map((x) => ({ backupId: x.backup_id, databaseId: x.database_id, databaseName: x.database_name, engine: x.engine, version: x.version, nodeId: x.node_id, nodeName: x.node_name, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
   });
   app.get("/organizations/:orgId/databases/:dbId/backups", {
     schema: { tags: ["Database backups"], summary: "List encrypted off-node database backups", params: DbParams, response: { 200: z.object({ items: z.array(BackupOut), schedule: BackupSchedule.nullable(), lastRestore: z.object({ status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() }).nullable() }), 404: ErrorBody } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
     const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "service.view");
     const items = await sql<{ id: string; status: "running" | "succeeded" | "failed" | "deleting" | "deleted"; size_bytes: string | null; sha256: string | null; storage_key: string | null; error: string | null; created_at: Date; finished_at: Date | null }[]>`
       SELECT id, status, size_bytes, sha256, storage_key, error, created_at, finished_at FROM database_backups WHERE database_id = ${r.id} AND status <> 'deleted' ORDER BY created_at DESC LIMIT 100`;
     const [restore] = await sql<{ status: "pending" | "succeeded" | "failed"; error: string | null; created_at: Date; finished_at: Date | null }[]>`
@@ -376,8 +667,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Database backups"], summary: "Configure automatic database backups and retention", params: DbParams, body: z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int().min(1).max(100) }), response: { 200: BackupSchedule, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "backups.manage");
     if (req.body.enabled && !(await getBackupStorage(sql, mk))) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
     const [schedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null }[]>`
       INSERT INTO database_backup_schedules (database_id, enabled, interval_hours, retention_count, next_run_at, updated_by)
@@ -394,8 +685,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Database backups"], summary: "Create an off-node logical database backup", params: DbParams, response: { 202: BackupOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "backups.manage");
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The database node must be connected to create a backup.");
     if (!(await getBackupStorage(sql, mk))) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
     const id = newId();
@@ -422,8 +713,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Database backups"], summary: "Restore a database from an off-node logical backup", params: DbParams.extend({ backupId: Id }), body: z.object({ confirm: z.literal(true), targetConsumersStopped: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "backups.restore");
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The target database node must be connected before restore.");
     const id = newId();
     const opId = newId();
@@ -453,8 +744,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Database backups"], summary: "Recover a database backup onto a different node", params: DbParams, body: z.object({ sourceBackupId: Id, confirm: z.literal(true), targetConsumersStopped: z.literal(true), sourceFenced: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const target = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, target, "backups.restore");
     if (!target.node_id || !target.node_connected || target.observed_state !== "running" || target.pending_action) throw new ApiError(409, "target_unavailable", "The recovery database must be running and idle on a connected node.");
     const [source] = await sql<{ id: string; database_id: string; engine: Engine; version: string; db_name: string; server_mode: "shared" | "dedicated" | null; node_id: string | null; node_connected: boolean | null; desired_state: string; observed_state: string; pending_action: string | null; sha256: string | null; storage_key: string | null; status: string }[]>`
       SELECT b.id, b.database_id, d.engine, d.version, d.db_name, ds.mode AS server_mode, d.node_id,
@@ -464,6 +755,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       LEFT JOIN nodes n ON n.id = d.node_id
       WHERE b.id = ${req.body.sourceBackupId} AND d.organization_id = ${req.params.orgId} AND d.deleted_at IS NULL`;
     if (!source || source.status === "deleted") throw notFound("Source backup");
+    const sourceDatabase = await load(req.params.orgId, source.database_id);
+    await requireDatabaseAccess(auth, req.params.orgId, sourceDatabase, "backups.restore");
     if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
     if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
       throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Arcten reports it stopped before recovering. If its node is unreachable, fence the source host outside Arcten first.");
@@ -507,8 +800,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Database backups"], summary: "Delete an off-node database backup", params: DbParams.extend({ backupId: Id }), response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "backups.manage");
     let opId: string | null = null;
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
@@ -540,8 +833,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Databases"], summary: "Delete a database and its data", params: DbParams, body: z.object({ confirmSlug: z.string() }), response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } } },
     async (req, reply) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "database.delete");
       const r = await load(req.params.orgId, req.params.dbId);
+      await requireDatabaseAccess(auth, req.params.orgId, r, "service.delete");
       if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
       // Reserve deletion before touching the engine so backup, restore, and
       // lifecycle requests cannot race the destructive logical-database drop.

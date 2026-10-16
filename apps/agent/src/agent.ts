@@ -14,6 +14,7 @@ import { facts, metricsSampler } from "./system.js";
 import { RESTART_EXIT_CODE, Updater } from "./updates.js";
 import { generateHostKey, SftpGateway } from "./sftp.js";
 import { Databases } from "./database.js";
+import { WireGuard } from "./wireguard.js";
 
 export const AGENT_VERSION = "0.1.0";
 
@@ -44,6 +45,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
   let pendingRenew: { keyPem: string; resolve: (serial: string) => void; reject: (e: Error) => void } | null = null;
   let stream: grpc.ClientDuplexStream<unknown, Record<string, any>> | null = null;
+  let reportedFacts: Record<string, unknown> | null = null;
   let forceReconnect = false;
 
   const rotate = (): Promise<string> =>
@@ -105,7 +107,13 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   }
 
   const databases = new Databases(runtime);
-  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases);
+  const wireguard = new WireGuard(o.state);
+  try {
+    if (await wireguard.restoreStoredConfiguration()) log("restored saved WireGuard overlay configuration");
+  } catch (error) {
+    log("WireGuard overlay restore failed", { error: (error as Error).message });
+  }
+  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard);
   const sample = metricsSampler(o.diskPath);
   let backoff = 1000;
 
@@ -132,6 +140,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       o.signal?.addEventListener("abort", () => finish("stopped"), { once: true });
 
       const sendHeartbeat = async () => {
+        void wireguard.refreshWorkloadRouting().catch((error) => log("WireGuard workload-route refresh failed", { error: (error as Error).message }));
         let containers: unknown[] = [];
         let runtimeAvailable = true;
         try {
@@ -164,7 +173,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           } catch (e) {
             runtimeError = (e as Error).message;
           }
-          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length, lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
+          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), ...await wireguard.facts(), autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length, lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
+          reportedFacts = f;
           s.write({ hello: { agentVersion: AGENT_VERSION, facts: f, completedOperationIds: executor.completedIds().slice(-100) } });
           for (const b of consoleBacklog.splice(0)) s.write({ consoleOutput: b });
           await sendHeartbeat();
@@ -191,6 +201,10 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           if (r) {
             s.write({ operationResult: r });
             log("operation finished", { id: r.operationId, success: r.success, message: r.message });
+            if (r.success && m.operation.kind === "network.wireguard.apply" && reportedFacts && stream === s) {
+              reportedFacts = { ...reportedFacts, ...await wireguard.facts() };
+              s.write({ hello: { agentVersion: AGENT_VERSION, facts: reportedFacts, completedOperationIds: executor.completedIds().slice(-100) } });
+            }
             // Only restart for a fresh install (a replayed result after the restart must not loop).
             if (m.operation.kind === "agent.update" && r.success && JSON.parse(r.resultJson || "{}").version !== AGENT_VERSION) {
               // Give the result time to reach the control plane, then hand over to the launcher.
