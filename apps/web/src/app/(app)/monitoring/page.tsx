@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Boxes, CheckCircle2, Database, Pickaxe, Server } from "lucide-react";
+import { useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -11,8 +12,13 @@ const SEV: Record<string, "danger" | "warn" | undefined> = { critical: "danger",
 export default function MonitoringPage() {
   const { org, can } = useOrg();
   const qc = useQueryClient();
+  const [alertStatus, setAlertStatus] = useState<"active" | "resolved" | "all">("active");
   const overview = useQuery({ queryKey: ["monitoring", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/monitoring/overview", { params: { path: { orgId: org.id } } })), refetchInterval: 10_000 });
-  const alerts = useQuery({ queryKey: ["alerts", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/alerts", { params: { path: { orgId: org.id }, query: { status: "active" } } })), refetchInterval: 10_000 });
+  const alerts = useQuery({
+    queryKey: ["alerts", org.id, alertStatus],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/alerts", { params: { path: { orgId: org.id }, query: { status: alertStatus } } })),
+    refetchInterval: 10_000,
+  });
   const manage = can("service.operate");
 
   async function act(id: string, action: "acknowledge" | "resolve") {
@@ -49,9 +55,16 @@ export default function MonitoringPage() {
       </div>
 
       <section className="mt-8">
-        <h2 className="mb-2 flex items-center gap-2 text-[13px] font-semibold"><AlertTriangle className="h-4 w-4 text-muted" /> Active alerts{o && o.alerts.active > 0 && <Badge tone="danger">{o.alerts.active}</Badge>}</h2>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-[13px] font-semibold"><AlertTriangle className="h-4 w-4 text-muted" /> {alertStatus === "active" ? "Open alerts" : alertStatus === "resolved" ? "Resolved alerts" : "Alert history"}{alertStatus === "active" && o && o.alerts.active > 0 && <Badge tone="danger">{o.alerts.active}</Badge>}</h2>
+          <div className="flex rounded border border-line p-0.5" role="group" aria-label="Alert history filter">
+            {([["active", "Open"], ["resolved", "Resolved"], ["all", "All"]] as const).map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={alertStatus === value} onClick={() => setAlertStatus(value)} className={`rounded px-2.5 py-1 text-xs ${alertStatus === value ? "bg-raised text-fg" : "text-muted hover:text-fg"}`}>{label}</button>
+            ))}
+          </div>
+        </div>
         {!alerts.data ? <div className="card p-4"><Skeleton className="h-10" /></div>
-          : alerts.data.items.length === 0 ? <EmptyState icon={<CheckCircle2 className="h-5 w-5 text-ok" />} title="All clear" body="No active alerts. Lodestar raises one when a node goes offline or a workload fails, and clears it on recovery." />
+          : alerts.data.items.length === 0 ? <EmptyState icon={<CheckCircle2 className="h-5 w-5 text-ok" />} title={alertStatus === "active" ? "All clear" : "No alerts found"} body={alertStatus === "active" ? "No open alerts. Lodestar raises an alert when a node goes offline or a workload fails, and clears it on recovery." : "There are no alerts in this view yet."} />
           : <div className="card divide-y divide-line">
               {alerts.data.items.map((a) => (
                 <div key={a.id} className="flex flex-wrap items-center gap-3 px-4 py-3">

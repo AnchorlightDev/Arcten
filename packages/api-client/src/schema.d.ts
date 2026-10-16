@@ -4220,12 +4220,13 @@ export interface paths {
                                     type: "github" | "git" | "image";
                                     repoUrl: string | null;
                                     repoFullName: string | null;
+                                    imageRef: string | null;
                                     branch: string | null;
                                     dockerfilePath: string;
                                     buildContext: string;
                                     autoDeploy: boolean;
                                     /** @enum {string} */
-                                    builder: "dockerfile" | "node" | "static";
+                                    builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
                                     buildCommand: string | null;
                                     outputDir: string | null;
                                     runtimeVersion: string | null;
@@ -4342,12 +4343,13 @@ export interface paths {
                                 type: "github" | "git" | "image";
                                 repoUrl: string | null;
                                 repoFullName: string | null;
+                                imageRef: string | null;
                                 branch: string | null;
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
                                 /** @enum {string} */
-                                builder: "dockerfile" | "node" | "static";
+                                builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
                                 buildCommand: string | null;
                                 outputDir: string | null;
                                 runtimeVersion: string | null;
@@ -4563,12 +4565,13 @@ export interface paths {
                                 type: "github" | "git" | "image";
                                 repoUrl: string | null;
                                 repoFullName: string | null;
+                                imageRef: string | null;
                                 branch: string | null;
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
                                 /** @enum {string} */
-                                builder: "dockerfile" | "node" | "static";
+                                builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
                                 buildCommand: string | null;
                                 outputDir: string | null;
                                 runtimeVersion: string | null;
@@ -4694,16 +4697,20 @@ export interface paths {
                             /** Format: uri */
                             repoUrl: string;
                             branch: string;
+                        } | {
+                            /** @enum {string} */
+                            type: "image";
+                            imageRef: string;
                         };
                         /** @default Dockerfile */
                         dockerfilePath?: string;
                         /** @default . */
                         buildContext?: string;
                         /**
-                         * @default dockerfile
+                         * @default auto
                          * @enum {string}
                          */
-                        builder?: "dockerfile" | "node" | "static";
+                        builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
                         /** @default null */
                         buildCommand?: string | null;
                         /** @default null */
@@ -4779,12 +4786,13 @@ export interface paths {
                                 type: "github" | "git" | "image";
                                 repoUrl: string | null;
                                 repoFullName: string | null;
+                                imageRef: string | null;
                                 branch: string | null;
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
                                 /** @enum {string} */
-                                builder: "dockerfile" | "node" | "static";
+                                builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
                                 buildCommand: string | null;
                                 outputDir: string | null;
                                 runtimeVersion: string | null;

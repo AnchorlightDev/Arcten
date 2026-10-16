@@ -2,7 +2,7 @@
 
 **by Anchorlight** — a self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Lodestar includes identity and access controls, mutual-TLS nodes, Git-based web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. Database replication failover and WireGuard networking remain incomplete.
+> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Lodestar includes identity and access controls, mutual-TLS nodes, Git and digest-pinned OCI web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. Database replication failover and WireGuard networking remain incomplete.
 
 ## What works today
 
@@ -17,6 +17,7 @@
 | Audit log, with secret redaction | ✅ |
 | OpenAPI 3.1 contract + generated TypeScript client | ✅ |
 | Web panel (dark/light, desktop/mobile, WCAG AA checked) | ✅ |
+| PWA install and offline state | ✅ (network-only; no dashboard data or actions cached) |
 | Maintenance worker (session/token cleanup, lockout expiry) | ✅ |
 | `lodestar` CLI: `status`, `version` | ✅ |
 | Node agent: enrollment, mTLS, heartbeats, metrics, cert rotation and revocation | ✅ |
@@ -24,8 +25,8 @@
 | Resource-aware scheduler with explanations; maintenance and drain | ✅ |
 | Linux installer + systemd unit | ✅ |
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
-| Build engine (§10.2): Node.js & static-site builders (auto-detect, no Dockerfile needed) | ✅ |
-| Optional OCI registry for immutable service images across nodes | ✅ |
+| Build engine (§10.2): auto-detected Node.js, Python, PHP, Go, Java, static-site and custom Dockerfile providers | ✅ (new language presets need real-project deployment verification) |
+| Optional OCI registry and digest-pinned prebuilt images | ✅ (per-service registry credentials remain incomplete) |
 | Shared control-plane ingress routes panel and service domains to nodes | ✅ |
 | Stateless web cold failover with capacity reservation and ingress fencing | ✅ (opt-in; requires operator firewall setup and stable ingress host) |
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
@@ -36,7 +37,7 @@
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (automatic replication/failover remains planned) |
-| Monitoring & alerts (M5): health overview + auto-resolving alerts (node offline, workload failures) | ✅ |
+| Monitoring & alerts (M5): health overview + auto-resolving alerts (node/workload failures, sustained node CPU/memory pressure, low disk, deployment/backup failure) | ✅ (90% CPU/memory and 10% free-disk defaults) |
 | Alert notifications: signed webhooks, Discord and email (encrypted destinations, durable retries) | ✅ (platform-wide; email requires worker SMTP settings) |
 | Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ (cross-node restore targets stay stopped for operator-fenced cutover) |
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
@@ -97,6 +98,7 @@ pnpm test:e2e                           # 13 Playwright tests incl. a real agent
 - [Development setup](docs/development.md)
 - [Production installation](docs/installation.md)
 - [Configuration reference](docs/configuration.md)
+- [Web build providers](docs/build-providers.md)
 - [Security](docs/security.md)
 - [Milestone 0 report](docs/milestones/m0-report.md)
 - [Milestone 1 report](docs/milestones/m1-report.md)

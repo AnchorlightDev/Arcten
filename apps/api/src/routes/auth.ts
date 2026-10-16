@@ -4,12 +4,95 @@ import { audit } from "../audit.js";
 import { ApiError, ErrorBody, noContent, notFound, requireAuth } from "../http.js";
 import { permissionsOf, type OrgRole, type PlatformRole } from "../rbac.js";
 import { Email, Id, Organization, Session, User, iso, isoReq } from "../schemas.js";
-import { burnVerify, verifyPassword } from "../security.js";
+import { burnVerify, newId, newToken, verifyPassword } from "../security.js";
 import { clearSessionCookie, rateLimit, startSession } from "../sessions.js";
 import { hasConfirmedMfa, verifySecondFactor } from "./mfa.js";
 
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, config, redis, mk } = app.deps;
+
+  app.post(
+    "/auth/cli-token",
+    {
+      schema: {
+        tags: ["Authentication"], summary: "Authenticate a CLI client and issue a one-time API token", security: [],
+        body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(), name: z.string().trim().min(1).max(80).default("Lodestar CLI") }),
+        response: { 201: z.object({ id: Id, token: z.string(), expiresAt: z.string() }), 401: ErrorBody, 403: ErrorBody, 423: ErrorBody, 429: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      await rateLimit(redis, req, "cli-login", config.loginRateLimit);
+      const { email, password, totp, name } = req.body;
+      const [user] = await sql<{ id: string; password_hash: string; locked: boolean; disabled: boolean }[]>`
+        SELECT id, password_hash, coalesce(locked_until > now(), false) AS locked, disabled_at IS NOT NULL AS disabled
+        FROM users WHERE email = ${email}`;
+      const fail = async (reason: string) => {
+        await audit(sql, req, { action: "auth.cli_token", targetType: "user", targetId: user?.id ?? null, outcome: "failure", actorLabel: email, metadata: { reason } });
+        return new ApiError(401, "invalid_credentials", "Email or password is incorrect.");
+      };
+      if (!user) { await burnVerify(password); throw await fail("unknown_user"); }
+      if (user.locked) {
+        await audit(sql, req, { action: "auth.cli_token", targetType: "user", targetId: user.id, outcome: "denied", actorLabel: email, metadata: { reason: "locked" } });
+        throw new ApiError(423, "account_locked", "This account is temporarily locked after repeated failed sign-ins. Try again later.");
+      }
+      if (user.disabled || !(await verifyPassword(user.password_hash, password))) {
+        await sql`UPDATE users SET failed_login_count = failed_login_count + 1,
+          locked_until = CASE WHEN failed_login_count + 1 >= ${config.lockoutAttempts}
+            THEN now() + ${config.lockoutMs + " milliseconds"}::interval ELSE locked_until END WHERE id = ${user.id}`;
+        throw await fail(user.disabled ? "disabled" : "bad_password");
+      }
+      if (await hasConfirmedMfa(sql, user.id)) {
+        if (!totp) throw new ApiError(403, "mfa_required", "Enter your authenticator code to sign in to the CLI.");
+        if (!(await verifySecondFactor(sql, mk, user.id, totp))) {
+          await sql`UPDATE users SET failed_login_count = failed_login_count + 1 WHERE id = ${user.id}`;
+          throw await fail("bad_totp");
+        }
+      }
+
+      const id = newId();
+      const token = newToken("lsat_");
+      const [created] = await sql.begin(async (tx) => {
+        await tx`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+        const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens WHERE user_id = ${user.id} AND revoked_at IS NULL AND expires_at > now()`;
+        if ((count?.n ?? 0) >= 20) throw new ApiError(409, "api_token_limit", "Revoke an unused API token before creating another.");
+        const rows = await tx<{ expires_at: Date }[]>`INSERT INTO api_tokens (id, user_id, name, token_hash, expires_at)
+          VALUES (${id}, ${user.id}, ${name}, ${token.hash}, now() + interval '90 days') RETURNING expires_at`;
+        await tx`UPDATE users SET last_login_at = now(), failed_login_count = 0, locked_until = NULL WHERE id = ${user.id}`;
+        return rows;
+      });
+      await audit(sql, req, { action: "auth.cli_token", targetType: "api_token", targetId: id, outcome: "success", actorLabel: email, metadata: { name } });
+      return reply.code(201).send({ id, token: token.raw, expiresAt: isoReq(created!.expires_at) });
+    },
+  );
+
+  app.get(
+    "/auth/api-tokens",
+    {
+      schema: {
+        tags: ["Authentication"], summary: "List your active API tokens",
+        response: { 200: z.object({ items: z.array(z.object({ id: Id, name: z.string(), createdAt: z.string(), lastUsedAt: z.string().nullable(), expiresAt: z.string() })) }) },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const rows = await sql<{ id: string; name: string; created_at: Date; last_used_at: Date | null; expires_at: Date }[]>`
+        SELECT id, name, created_at, last_used_at, expires_at FROM api_tokens
+        WHERE user_id = ${auth.userId} AND revoked_at IS NULL ORDER BY created_at DESC`;
+      return { items: rows.map((r) => ({ id: r.id, name: r.name, createdAt: isoReq(r.created_at), lastUsedAt: iso(r.last_used_at), expiresAt: isoReq(r.expires_at) })) };
+    },
+  );
+
+  app.delete(
+    "/auth/api-tokens/:tokenId",
+    { schema: { tags: ["Authentication"], summary: "Revoke one of your API tokens", params: z.object({ tokenId: Id }), response: { 204: z.null(), 404: ErrorBody } } },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      const rows = await sql`UPDATE api_tokens SET revoked_at = now() WHERE id = ${req.params.tokenId} AND user_id = ${auth.userId} AND revoked_at IS NULL RETURNING id`;
+      if (!rows.length) throw notFound("API token");
+      await audit(sql, req, { action: "auth.api_token.revoke", targetType: "api_token", targetId: req.params.tokenId, outcome: "success" });
+      return noContent(reply);
+    },
+  );
 
   app.post(
     "/auth/login",

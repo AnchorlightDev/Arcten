@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-export type Builder = "dockerfile" | "node" | "static";
+export type Builder = "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
 
 export interface BuilderInputs {
   buildCommand?: string | null;
@@ -26,6 +26,11 @@ export interface Detected {
   packageManager: PackageManager;
   hasBuildScript: boolean;
   hasStartScript: boolean;
+  runtime: "node" | "python" | "php" | "go" | "java" | "unknown";
+  javaBuildTool: "maven" | "gradle" | null;
+  hasMavenWrapper: boolean;
+  hasGradleWrapper: boolean;
+  hasStaticEntry: boolean;
 }
 
 /** Inspects a build context for the package manager and npm scripts. */
@@ -45,7 +50,19 @@ export function detectNode(contextDir: string): Detected {
     : existsSync(path.join(contextDir, "yarn.lock"))
       ? "yarn"
       : "npm";
-  return { hasPackageJson, packageManager, hasBuildScript: !!scripts.build, hasStartScript: !!scripts.start };
+  const runtime = hasPackageJson ? "node"
+    : existsSync(path.join(contextDir, "requirements.txt")) || existsSync(path.join(contextDir, "pyproject.toml")) ? "python"
+      : existsSync(path.join(contextDir, "composer.json")) ? "php"
+        : existsSync(path.join(contextDir, "go.mod")) ? "go"
+          : existsSync(path.join(contextDir, "pom.xml")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "java"
+            : "unknown";
+  const javaBuildTool = existsSync(path.join(contextDir, "pom.xml")) ? "maven"
+    : existsSync(path.join(contextDir, "gradlew")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "gradle" : null;
+  return {
+    hasPackageJson, packageManager, hasBuildScript: !!scripts.build, hasStartScript: !!scripts.start, runtime, javaBuildTool,
+    hasMavenWrapper: existsSync(path.join(contextDir, "mvnw")), hasGradleWrapper: existsSync(path.join(contextDir, "gradlew")),
+    hasStaticEntry: existsSync(path.join(contextDir, "index.html")) || existsSync(path.join(contextDir, "public", "index.html")),
+  };
 }
 
 const DEFAULT_NODE = "22";
@@ -82,10 +99,15 @@ function safeDir(d: string | null | undefined, fallback: string): string {
  * Generates a Dockerfile for the given builder. Throws with a clear message when
  * it can't (e.g. a Node app with no start command and no start script).
  */
-export function generateDockerfile(builder: Exclude<Builder, "dockerfile">, inputs: BuilderInputs, detected: Detected): string {
+export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfile">, inputs: BuilderInputs, detected: Detected): string {
+  const version = (fallback: string, max = 2) => {
+    const s = (inputs.runtimeVersion ?? "").trim();
+    return new RegExp(`^\\d{1,2}(?:\\.\\d{1,2}){0,${max - 1}}$`).test(s) ? s : fallback;
+  };
   const tag = nodeTag(inputs.runtimeVersion);
 
   if (builder === "node") {
+    if (detected.runtime !== "node") throw new Error("No package.json found. Choose the builder that matches this repository or add a Dockerfile.");
     if (!detected.hasPackageJson) throw new Error("No package.json found. A Node.js app needs one, or choose the Dockerfile builder.");
     const install = installCmd(detected.packageManager);
     const build = inputs.buildCommand?.trim() || (detected.hasBuildScript ? runScript(detected.packageManager, "build") : null);
@@ -98,6 +120,82 @@ export function generateDockerfile(builder: Exclude<Builder, "dockerfile">, inpu
       `RUN ${install}`,
       ...(build ? [`RUN ${build}`] : []),
       `CMD ["sh", "-c", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "python") {
+    if (detected.runtime !== "python") throw new Error("No requirements.txt or pyproject.toml found. Choose the builder that matches this repository or add a Dockerfile.");
+    const start = inputs.startCommand?.trim();
+    if (!start) throw new Error("Set a Python start command, for example `python app.py` or `gunicorn app:app`.");
+    const py = version("3.12", 2);
+    return [
+      `FROM python:${py}-slim`,
+      "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1",
+      "WORKDIR /app",
+      "COPY . .",
+      "RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; elif [ -f pyproject.toml ]; then pip install --no-cache-dir .; fi",
+      ...(inputs.buildCommand?.trim() ? [`RUN ${inputs.buildCommand.trim()}`] : []),
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "php") {
+    if (detected.runtime !== "php") throw new Error("No composer.json found. Choose the builder that matches this repository or add a Dockerfile.");
+    const start = inputs.startCommand?.trim() || "apache2-foreground";
+    const php = version("8.3", 2);
+    return [
+      "FROM composer:2 AS composer",
+      `FROM php:${php}-apache`,
+      "COPY --from=composer /usr/bin/composer /usr/bin/composer",
+      "WORKDIR /var/www/html",
+      "COPY . .",
+      "RUN if [ -f composer.json ]; then composer install --no-dev --prefer-dist --no-interaction --no-progress; fi",
+      ...(inputs.buildCommand?.trim() ? [`RUN ${inputs.buildCommand.trim()}`] : []),
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "go") {
+    if (detected.runtime !== "go") throw new Error("No go.mod found. Choose the builder that matches this repository or add a Dockerfile.");
+    const go = version("1.24", 2);
+    const build = inputs.buildCommand?.trim() || "go build -trimpath -ldflags='-s -w' -o /out/app .";
+    const start = inputs.startCommand?.trim() || "/app/app";
+    return [
+      `FROM golang:${go}-alpine AS build`,
+      "WORKDIR /src",
+      "COPY . .",
+      `RUN mkdir -p /out && ${build} && if [ ! -x /out/app ] && [ -x app ]; then cp app /out/app; fi && test -x /out/app`,
+      "FROM alpine:3.21",
+      "RUN apk add --no-cache ca-certificates",
+      "WORKDIR /app",
+      "COPY --from=build /out/app /app/app",
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "java") {
+    if (detected.runtime !== "java" || !detected.javaBuildTool) throw new Error("No Maven or Gradle project found. Choose the builder that matches this repository or add a Dockerfile.");
+    const java = version("21", 1);
+    const maven = detected.javaBuildTool === "maven";
+    const build = inputs.buildCommand?.trim() || (maven
+      ? (detected.hasMavenWrapper ? "chmod +x ./mvnw && ./mvnw -B -DskipTests package" : "mvn -B -DskipTests package")
+      : (detected.hasGradleWrapper ? "chmod +x ./gradlew && ./gradlew --no-daemon build -x test" : "gradle --no-daemon build -x test"));
+    const artifact = maven ? "target" : "build/libs";
+    const image = maven ? `maven:3.9-eclipse-temurin-${java}` : `gradle:8.10-jdk${java}`;
+    const runtime = inputs.startCommand?.trim() || "java -jar /app/app.jar";
+    return [
+      `FROM ${image} AS build`,
+      "WORKDIR /src",
+      "COPY . .",
+      `RUN ${build} && mkdir -p /out && artifact=$(find ${artifact} -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit) && test -n \"$artifact\" && cp \"$artifact\" /out/app.jar`,
+      `FROM eclipse-temurin:${java}-jre`,
+      "WORKDIR /app",
+      "COPY --from=build /out/app.jar /app/app.jar",
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(runtime)}]`,
       "",
     ].join("\n");
   }

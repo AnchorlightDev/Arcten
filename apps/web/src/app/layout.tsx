@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { Providers } from "@/components/providers";
+import { ConnectivityNotice } from "@/components/connectivity-notice";
+import { PwaRegistration } from "@/components/pwa-registration";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -22,7 +24,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-dvh font-sans text-sm">
-        <Providers>{children}</Providers>
+        <Providers>
+          <PwaRegistration />
+          <ConnectivityNotice />
+          {children}
+        </Providers>
       </body>
     </html>
   );

@@ -33,7 +33,7 @@ export interface BuildParams {
   registry?: { host: string; namespace: string; username?: string; password?: string };
   timeoutSeconds: number;
   /** "dockerfile" (default) uses dockerfilePath; "node"/"static" generate one. */
-  builder?: "dockerfile" | "node" | "static";
+  builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
   buildCommand?: string | null;
   startCommand?: string | null;
   outputDir?: string | null;
@@ -99,7 +99,13 @@ export class Workloads {
       // Builders without a Dockerfile: detect the runtime and generate one.
       if (p.builder && p.builder !== "dockerfile") {
         const detected = detectNode(context);
-        const generated = generateDockerfile(p.builder, { buildCommand: p.buildCommand, startCommand: p.startCommand, outputDir: p.outputDir, runtimeVersion: p.runtimeVersion }, detected);
+        const builder = p.builder === "auto"
+          ? detected.runtime !== "unknown"
+            ? detected.runtime === "node" && !detected.hasStartScript && detected.hasBuildScript ? "static" : detected.runtime
+            : detected.hasStaticEntry ? "static" : null
+          : p.builder;
+        if (!builder) throw new Error("Couldn't detect a supported runtime. Add a Dockerfile or choose a builder explicitly.");
+        const generated = generateDockerfile(builder, { buildCommand: p.buildCommand, startCommand: p.startCommand, outputDir: p.outputDir, runtimeVersion: p.runtimeVersion }, detected);
         dockerfile = path.join(context, ".lodestar.Dockerfile");
         writeFileSync(dockerfile, generated);
         safeLog(`Generated ${p.builder} Dockerfile (${detected.packageManager}${detected.hasBuildScript ? ", build script" : ""})`, "system");

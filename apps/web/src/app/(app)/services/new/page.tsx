@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, GitBranch, Lock, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, GitBranch, Lock, Package, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -32,13 +32,14 @@ export default function NewServicePage() {
 
   const [projectId, setProjectId] = useState("");
   const [name, setName] = useState("");
-  const [sourceType, setSourceType] = useState<"github" | "git">("git");
+  const [sourceType, setSourceType] = useState<"github" | "git" | "image">("git");
   const [installationId, setInstallationId] = useState<number | null>(null);
   const [repoFullName, setRepoFullName] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
+  const [imageRef, setImageRef] = useState("");
   const [branch, setBranch] = useState("main");
   const [dockerfilePath, setDockerfile] = useState("Dockerfile");
-  const [builder, setBuilder] = useState<"node" | "static" | "dockerfile">("node");
+  const [builder, setBuilder] = useState<"auto" | "node" | "static" | "dockerfile" | "python" | "php" | "go" | "java">("auto");
   const [buildCommand, setBuildCommand] = useState("");
   const [startCommand, setStartCommand] = useState("");
   const [outputDir, setOutputDir] = useState("dist");
@@ -74,12 +75,12 @@ export default function NewServicePage() {
         params: { path: { orgId: org.id, projectId } },
         body: {
           name,
-          source: sourceType === "github" ? { type: "github", installationId: installationId!, repoFullName, branch } : { type: "git", repoUrl, branch },
-          builder,
-          ...(builder === "dockerfile" ? { dockerfilePath } : {}),
-          ...(builder !== "dockerfile" ? { runtimeVersion: nodeVersion.trim() || null, buildCommand: buildCommand.trim() || null } : {}),
-          ...(builder === "node" ? { startCommand: startCommand.trim() || null } : {}),
-          ...(builder === "static" ? { outputDir: outputDir.trim() || null } : {}),
+          source: sourceType === "github" ? { type: "github", installationId: installationId!, repoFullName, branch } : sourceType === "image" ? { type: "image", imageRef: imageRef.trim() } : { type: "git", repoUrl, branch },
+          builder: sourceType === "image" ? "dockerfile" : builder,
+          ...(sourceType !== "image" && builder === "dockerfile" ? { dockerfilePath } : {}),
+          ...(sourceType !== "image" && builder !== "dockerfile" ? { ...(builder !== "auto" ? { runtimeVersion: nodeVersion.trim() || null } : {}), buildCommand: buildCommand.trim() || null } : {}),
+          ...(sourceType !== "image" && ["auto", "node", "python", "php", "go", "java"].includes(builder) ? { startCommand: startCommand.trim() || null } : {}),
+          ...(sourceType !== "image" && builder === "static" ? { outputDir: outputDir.trim() || null } : {}),
           port: Number(port),
           healthPath,
           cpuMillis: Math.round(Number(cpu) * 1000),
@@ -124,15 +125,19 @@ export default function NewServicePage() {
         </Section>
 
         <Section n={2} title="Source" desc="Lodestar fetches the exact commit and builds it with BuildKit on the target node.">
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Source type">
-            {([["github", "GitHub", GitBranch], ["git", "Public Git URL", GitBranch]] as const).map(([v, l, Icon]) => (
-              <button type="button" key={v} role="radio" aria-checked={sourceType === v} onClick={() => setSourceType(v)}
+          <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Source type">
+            {([["github", "GitHub", GitBranch], ["git", "Public Git URL", GitBranch], ["image", "Prebuilt OCI image", Package]] as const).map(([v, l, Icon]) => (
+              <button type="button" key={v} role="radio" aria-checked={sourceType === v} onClick={() => { setSourceType(v); if (v === "image") setBuilder("dockerfile"); }}
                 className={cx("flex items-center gap-2 rounded border px-3 py-2.5 text-[13px]", sourceType === v ? "border-accent bg-accent/[.07]" : "border-line-strong text-muted hover:border-subtle")}>
                 <Icon className="h-4 w-4" /> {l}
               </button>
             ))}
           </div>
-          {sourceType === "github" ? (
+          {sourceType === "image" ? (
+            <Field label="Image reference" htmlFor="s-image" error={fe("source")} hint="Use a fully qualified registry/repository pinned by sha256 digest. Tags are mutable and aren't accepted.">
+              <input id="s-image" className="input font-mono text-xs" value={imageRef} onChange={(e) => setImageRef(e.target.value.trim())} placeholder="ghcr.io/owner/app@sha256:…" />
+            </Field>
+          ) : sourceType === "github" ? (
             installs.data && installs.data.items.length === 0 ? (
               <div className="rounded border border-line bg-bg/50 px-3 py-3 text-[13px] text-muted">
                 No GitHub accounts are connected yet. <Link href="/settings/integrations" className="text-accent hover:underline">Connect GitHub</Link> to deploy private repositories and auto-deploy on push.
@@ -159,35 +164,50 @@ export default function NewServicePage() {
               <input id="s-url" className="input font-mono text-xs" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/owner/repo.git" />
             </Field>
           )}
-          <Field label="Branch" htmlFor="s-branch"><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>
+          {sourceType !== "image" && <Field label="Branch" htmlFor="s-branch"><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>}
 
-          <fieldset>
+          {sourceType !== "image" && <fieldset>
             <legend className="label">How to build it</legend>
-            <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Builder">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" role="radiogroup" aria-label="Builder">
               {([
-                ["node", "Node.js", "Auto-detected: installs deps, runs your build, starts the app. No Dockerfile needed."],
+                ["auto", "Auto-detect", "Detects Node, Python, PHP, Go, Java or static files from the source tree."],
+                ["node", "Node.js", "Installs dependencies, runs your build script, then starts the app."],
+                ["python", "Python", "Installs requirements.txt or a pyproject package. Set the start command."],
+                ["php", "PHP", "Composer install with Apache. Set a custom start command if needed."],
+                ["go", "Go", "Builds a Go module into a small runtime image."],
+                ["java", "Java", "Builds Maven or Gradle projects into a JRE image."],
                 ["static", "Static site", "Builds then serves the output folder (React, Vite, Next export, plain HTML)."],
                 ["dockerfile", "Dockerfile", "Build from a Dockerfile in the repo."],
               ] as const).map(([v, t, d]) => (
-                <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => setBuilder(v)}
+                <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => { setBuilder(v); if (v !== "auto") setNodeVersion(({ node: "22", python: "3.12", php: "8.3", go: "1.24", java: "21", static: "22", dockerfile: "22" } as const)[v]); if (v === "php") setPort("80"); }}
                   className={cx("rounded border px-3 py-2.5 text-left", builder === v ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
                   <div className="text-[13px] font-medium">{t}</div>
                   <div className="mt-0.5 text-xs text-muted">{d}</div>
                 </button>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
-          {builder === "dockerfile" ? (
+          {sourceType === "image" ? (
+            <p className="rounded border border-line bg-bg/50 p-3 text-xs text-muted">The node pulls this immutable image directly. Private registries can use the platform registry credentials when the registry host matches the configured registry.</p>
+          ) : builder === "dockerfile" ? (
             <Field label="Dockerfile path" htmlFor="s-df" error={fe("dockerfilePath")}><input id="s-df" className="input font-mono text-xs" value={dockerfilePath} onChange={(e) => setDockerfile(e.target.value)} /></Field>
+          ) : builder === "auto" ? (
+            <div className="rounded border border-line bg-bg/50 p-3">
+              <p className="text-xs text-muted">Lodestar selects a builder from the repository manifests. Add a start command when your project needs one; Python apps always require it.</p>
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                <Field label="Build command" htmlFor="s-bc" hint="Optional override. Defaults depend on the detected runtime."><input id="s-bc" className="input font-mono text-xs" value={buildCommand} onChange={(e) => setBuildCommand(e.target.value)} placeholder="(auto)" /></Field>
+                <Field label="Start command" htmlFor="s-sc" hint="Optional override; required for Python apps."><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder="(auto when supported)" /></Field>
+              </div>
+            </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Node.js version" htmlFor="s-nv" hint="Major version, e.g. 22."><input id="s-nv" className="input font-mono text-xs" value={nodeVersion} onChange={(e) => setNodeVersion(e.target.value)} placeholder="22" /></Field>
-              <Field label="Build command" htmlFor="s-bc" hint={builder === "static" ? "Required unless the repo is plain files." : "Optional — defaults to your \"build\" script."}>
+              {builder !== "static" && <Field label={`${({ node: "Node.js", python: "Python", php: "PHP", go: "Go", java: "Java" } as const)[builder]} version`} htmlFor="s-nv" hint={builder === "node" || builder === "java" ? "Major version, e.g. 22 or 21." : "Version tag, e.g. 3.12, 8.3, or 1.24."}><input id="s-nv" className="input font-mono text-xs" value={nodeVersion} onChange={(e) => setNodeVersion(e.target.value)} /></Field>}
+              <Field label="Build command" htmlFor="s-bc" hint={builder === "static" ? "Required unless the repo is plain files." : builder === "node" ? "Optional — defaults to your package.json build script." : builder === "python" ? "Optional command after dependencies are installed." : builder === "php" ? "Optional command after Composer install." : builder === "go" ? "Optional; custom commands must produce an ./app binary." : "Optional — defaults to Maven package or Gradle build."}>
                 <input id="s-bc" className="input font-mono text-xs" value={buildCommand} onChange={(e) => setBuildCommand(e.target.value)} placeholder={builder === "static" ? "npm run build" : "(auto)"} />
               </Field>
-              {builder === "node" && (
-                <Field label="Start command" htmlFor="s-sc" hint="Optional — defaults to your &quot;start&quot; script."><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder="(auto, e.g. node server.js)" /></Field>
+              {builder !== "static" && (
+                <Field label="Start command" htmlFor="s-sc" hint={builder === "node" ? "Optional — defaults to your package.json start script." : builder === "python" ? "Required, e.g. python app.py or gunicorn app:app." : builder === "php" ? "Optional — defaults to Apache foreground." : builder === "go" ? "Optional — defaults to /app/app." : builder === "java" ? "Optional — defaults to java -jar /app/app.jar." : "Start command for this app."}><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder={builder === "node" ? "(auto from package.json)" : builder === "python" ? "python app.py" : "(runtime default)"} /></Field>
               )}
               {builder === "static" && (
                 <Field label="Output directory" htmlFor="s-od" hint="The built files to serve, e.g. dist or build."><input id="s-od" className="input font-mono text-xs" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></Field>

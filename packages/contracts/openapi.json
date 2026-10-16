@@ -8951,6 +8951,12 @@
                                   "null"
                                 ]
                               },
+                              "imageRef": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "branch": {
                                 "type": [
                                   "string",
@@ -8969,9 +8975,14 @@
                               "builder": {
                                 "type": "string",
                                 "enum": [
+                                  "auto",
                                   "dockerfile",
                                   "node",
-                                  "static"
+                                  "static",
+                                  "python",
+                                  "php",
+                                  "go",
+                                  "java"
                                 ]
                               },
                               "buildCommand": {
@@ -8997,6 +9008,7 @@
                               "type",
                               "repoUrl",
                               "repoFullName",
+                              "imageRef",
                               "branch",
                               "dockerfilePath",
                               "buildContext",
@@ -9338,6 +9350,12 @@
                             "null"
                           ]
                         },
+                        "imageRef": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "branch": {
                           "type": [
                             "string",
@@ -9356,9 +9374,14 @@
                         "builder": {
                           "type": "string",
                           "enum": [
+                            "auto",
                             "dockerfile",
                             "node",
-                            "static"
+                            "static",
+                            "python",
+                            "php",
+                            "go",
+                            "java"
                           ]
                         },
                         "buildCommand": {
@@ -9384,6 +9407,7 @@
                         "type",
                         "repoUrl",
                         "repoFullName",
+                        "imageRef",
                         "branch",
                         "dockerfilePath",
                         "buildContext",
@@ -9789,6 +9813,12 @@
                             "null"
                           ]
                         },
+                        "imageRef": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "branch": {
                           "type": [
                             "string",
@@ -9807,9 +9837,14 @@
                         "builder": {
                           "type": "string",
                           "enum": [
+                            "auto",
                             "dockerfile",
                             "node",
-                            "static"
+                            "static",
+                            "python",
+                            "php",
+                            "go",
+                            "java"
                           ]
                         },
                         "buildCommand": {
@@ -9835,6 +9870,7 @@
                         "type",
                         "repoUrl",
                         "repoFullName",
+                        "imageRef",
                         "branch",
                         "dockerfilePath",
                         "buildContext",
@@ -10404,6 +10440,27 @@
                           "branch"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "image"
+                            ]
+                          },
+                          "imageRef": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?\\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "imageRef"
+                        ],
+                        "additionalProperties": false
                       }
                     ]
                   },
@@ -10421,11 +10478,16 @@
                   "builder": {
                     "type": "string",
                     "enum": [
+                      "auto",
                       "dockerfile",
                       "node",
-                      "static"
+                      "static",
+                      "python",
+                      "php",
+                      "go",
+                      "java"
                     ],
-                    "default": "dockerfile"
+                    "default": "auto"
                   },
                   "buildCommand": {
                     "type": [
@@ -10674,6 +10736,12 @@
                             "null"
                           ]
                         },
+                        "imageRef": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "branch": {
                           "type": [
                             "string",
@@ -10692,9 +10760,14 @@
                         "builder": {
                           "type": "string",
                           "enum": [
+                            "auto",
                             "dockerfile",
                             "node",
-                            "static"
+                            "static",
+                            "python",
+                            "php",
+                            "go",
+                            "java"
                           ]
                         },
                         "buildCommand": {
@@ -10720,6 +10793,7 @@
                         "type",
                         "repoUrl",
                         "repoFullName",
+                        "imageRef",
                         "branch",
                         "dockerfilePath",
                         "buildContext",

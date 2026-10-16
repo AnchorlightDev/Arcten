@@ -21,6 +21,7 @@ const RESERVED_ENV = new Set(["PORT", "HOSTNAME", "PATH", "HOME"]);
 const Source = z.discriminatedUnion("type", [
   z.object({ type: z.literal("github"), installationId: z.number().int().positive(), repoFullName: z.string().regex(/^[\w.-]+\/[\w.-]+$/), branch: z.string().min(1).max(200) }),
   z.object({ type: z.literal("git"), repoUrl: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_LOCAL_GIT === "1", "Use an https:// URL"), branch: z.string().min(1).max(200) }),
+  z.object({ type: z.literal("image"), imageRef: z.string().max(512).regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/, "Use a fully qualified image pinned by sha256 digest") }),
 ]);
 
 const ServiceStatus = z.enum(["deploying", "running", "stopped", "failed", "unknown", "never_deployed", "node_offline"]);
@@ -29,7 +30,7 @@ const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["dockerfile", "node", "static"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
@@ -66,7 +67,7 @@ type SvcRow = {
   desired_state: "running" | "stopped"; observed_state: string; node_id: string | null; node_name: string | null; node_connected: boolean | null;
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; port: number | null; start_command: string | null;
-  builder: "dockerfile" | "node" | "static"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
+  image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
@@ -89,7 +90,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, kind: r.kind, name: r.name, slug: r.slug,
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
-    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
+    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
     port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
     currentRevision: r.current_revision_id && r.rev_number != null
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
@@ -200,7 +201,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     else if (details.verified_domain_count < details.domain_count) reasons.push("Point every domain at the shared ingress and verify its DNS.");
     else if (!(await domainsResolveToIngress(s.id))) reasons.push("Every domain must resolve only to the configured shared ingress IPv4 address.");
     if (!details?.node_fenced || details.attested_ingress_ip !== config.ingressSourceIp) reasons.push("Attest that the source node firewall allows web traffic only from the current shared ingress source IP.");
-    if (!details?.image_ref?.includes("@sha256:")) reasons.push("Deploy this service with the shared OCI registry enabled so its image is available on another node.");
+    if (!details?.image_ref?.includes("@sha256:")) reasons.push("Use an immutable image in a registry reachable from the recovery nodes.");
     if (details?.placement_node_id) reasons.push("Clear this service's node placement pin before enabling cross-node failover.");
     if (details?.active_deployment) reasons.push("Wait for the current deployment to finish.");
     const attempts = await sql<{ id: string; source_node: string | null; target_node: string | null; status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator"; stage: string; error: string | null; started_at: Date; finished_at: Date | null }[]>`
@@ -226,7 +227,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           (SELECT count(*)::int FROM domains WHERE service_id = s.id AND dns_status = 'verified') AS verified_domain_count
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id LEFT JOIN service_revisions r ON r.id = s.current_revision_id WHERE s.id = ${s.id}`;
       if (!check?.fenced || check.ingress_source_ip !== config.ingressSourceIp || check.internal_only || check.placement_node_id || !check.domain_count || check.verified_domain_count < check.domain_count || !check.image_ref?.includes("@sha256:") || !(await domainsResolveToIngress(s.id))) {
-        throw new ApiError(409, "service_not_failover_ready", "Failover requires an unpinned service, a fenced source node, verified shared-ingress domains, a deployed revision, and an immutable image in the shared OCI registry.");
+        throw new ApiError(409, "service_not_failover_ready", "Failover requires an unpinned service, a fenced source node, verified shared-ingress domains, a deployed revision, and an immutable image in a registry reachable from recovery nodes.");
       }
     }
     await sql`UPDATE services SET failover_enabled = ${req.body.enabled}, failover_delay_minutes = ${req.body.delayMinutes}, updated_at = now() WHERE id = ${s.id}`;
@@ -298,7 +299,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           source: Source,
           dockerfilePath: RelPath.default("Dockerfile"),
           buildContext: z.string().trim().max(200).default("."),
-          builder: z.enum(["dockerfile", "node", "static"]).default("dockerfile"),
+          builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]).default("auto"),
           buildCommand: z.string().trim().max(500).nullable().default(null),
           outputDir: z.string().trim().max(200).nullable().default(null),
           runtimeVersion: z.string().trim().regex(/^[\w.]{0,20}$/, "e.g. 22").nullable().default(null),
@@ -334,6 +335,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         const [inst] = await sql`SELECT 1 FROM github_installations WHERE id = ${b.source.installationId} AND organization_id = ${req.params.orgId} AND suspended_at IS NULL`;
         if (!inst) throw new ApiError(400, "github_not_connected", "That GitHub installation isn't connected to this organisation.");
       }
+      if (b.source.type === "image" && b.builder !== "dockerfile") throw new ApiError(400, "image_builder_conflict", "Prebuilt images don't use a source builder. Select the Dockerfile option.");
 
       // Placement: explicit node, or the scheduler picks (web role preferred).
       const nodes = (await sql`
@@ -349,13 +351,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const id = newId();
       try {
         await sql.begin(async (tx) => {
-          await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name,
+          await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name, image_ref,
                      github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
                      health_path, health_timeout_s, created_by)
                    VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
-                     ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : `https://github.com/${b.source.repoFullName}.git`},
-                     ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "github" ? b.source.installationId : null},
-                     ${b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
+                     ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : b.source.type === "github" ? `https://github.com/${b.source.repoFullName}.git` : null},
+                     ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "image" ? b.source.imageRef : null}, ${b.source.type === "github" ? b.source.installationId : null},
+                     ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
                      ${b.memoryBytes}, ${b.healthPath}, ${b.healthTimeoutSeconds}, ${auth.userId})`;
           await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
                    VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;
@@ -378,7 +380,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       await audit(sql, req, {
         organizationId: req.params.orgId, action: "service.create", targetType: "service", targetId: id, outcome: "success",
-        metadata: { name: b.name, node: placement.chosen.nodeName, source: b.source.type, repo: b.source.type === "github" ? b.source.repoFullName : b.source.repoUrl, envKeys: b.env.map((e) => e.key) },
+        metadata: { name: b.name, node: placement.chosen.nodeName, source: b.source.type, repo: b.source.type === "github" ? b.source.repoFullName : b.source.type === "git" ? b.source.repoUrl : b.source.imageRef, envKeys: b.env.map((e) => e.key) },
       });
       if (b.deploy) await createDeployment(id, "manual", auth.userId);
       return reply.code(201).send(toService(await load(req.params.orgId, id)));

@@ -28,11 +28,95 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
+  // Node saturation uses a short rolling window so one noisy sample doesn't
+  // page operators. Capacity totals come from the agent's validated facts.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'node_cpu_high', 'warning', 'node', n.id, n.name,
+           'Node ' || n.name || ' averaged ' || round(avg(m.cpu_percent)::numeric)::text || '% CPU over the last five minutes',
+           'node_cpu_high:' || n.id, now()
+    FROM nodes n JOIN node_metrics m ON m.node_id = n.id AND m.sampled_at > now() - interval '5 minutes'
+    WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
+    GROUP BY n.id, n.name
+    HAVING count(*) >= 3 AND avg(m.cpu_percent) >= 90
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'node_memory_high', 'warning', 'node', n.id, n.name,
+           'Node ' || n.name || ' used at least 90% of reported memory over the last five minutes',
+           'node_memory_high:' || n.id, now()
+    FROM nodes n JOIN node_metrics m ON m.node_id = n.id AND m.sampled_at > now() - interval '5 minutes'
+    WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
+      AND nullif(n.facts->>'memoryTotalBytes', '') ~ '^[0-9]+$'
+    GROUP BY n.id, n.name, n.facts
+    HAVING count(*) >= 3 AND max(m.memory_used_bytes)::numeric / nullif((n.facts->>'memoryTotalBytes')::numeric, 0) >= 0.90
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'node_disk_low', 'critical', 'node', n.id, n.name,
+           'Node ' || n.name || ' has less than 10% free disk space', 'node_disk_low:' || n.id, now()
+    FROM nodes n JOIN node_metrics m ON m.node_id = n.id AND m.sampled_at > now() - interval '5 minutes'
+    WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
+      AND nullif(n.facts->>'diskTotalBytes', '') ~ '^[0-9]+$'
+    GROUP BY n.id, n.name, n.facts
+    HAVING count(*) >= 3 AND min(m.disk_free_bytes)::numeric / nullif((n.facts->>'diskTotalBytes')::numeric, 0) <= 0.10
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), m.organization_id, 'minecraft_down', 'critical', 'minecraft_server', m.id, m.name,
            'Minecraft server ' || m.name || ' is ' || m.observed_state, 'minecraft_down:' || m.id, now()
     FROM minecraft_servers m WHERE m.deleted_at IS NULL AND m.observed_state IN ('crashed', 'failed')
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // Surface the latest failed deployment/backup in the active alert list. The
+  // alert message avoids copying build or engine errors, which may contain
+  // customer-provided text; operators can open the resource for diagnostics.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'deployment_failed', 'warning', 'service', latest.service_id, latest.name,
+           'The latest deployment for ' || latest.name || ' failed. Review its deployment details.', 'deployment_failed:' || latest.service_id, now()
+    FROM (
+      SELECT DISTINCT ON (s.id) s.id AS service_id, s.organization_id, s.name, d.status, d.created_at
+      FROM services s JOIN deployments d ON d.service_id = s.id
+      WHERE s.deleted_at IS NULL
+      ORDER BY s.id, d.created_at DESC, d.number DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'database_backup_failed', 'warning', 'database', latest.database_id, latest.name,
+           'The latest database backup for ' || latest.name || ' failed.', 'database_backup_failed:' || latest.database_id, now()
+    FROM (
+      SELECT DISTINCT ON (d.id) d.id AS database_id, d.organization_id, d.name, b.status, b.created_at
+      FROM managed_databases d JOIN database_backups b ON b.database_id = d.id
+      WHERE d.deleted_at IS NULL AND b.status <> 'deleted'
+      ORDER BY d.id, b.created_at DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'minecraft_backup_failed', 'warning', 'minecraft_server', latest.server_id, latest.name,
+           'The latest Minecraft backup for ' || latest.name || ' failed.', 'minecraft_backup_failed:' || latest.server_id, now()
+    FROM (
+      SELECT DISTINCT ON (s.id) s.id AS server_id, s.organization_id, s.name, b.status, b.created_at
+      FROM minecraft_servers s JOIN minecraft_backups b ON b.server_id = s.id
+      WHERE s.deleted_at IS NULL AND b.status <> 'deleted'
+      ORDER BY s.id, b.created_at DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 

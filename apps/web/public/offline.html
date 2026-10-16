@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090d15">
+    <title>Offline · Lodestar</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #090d15; color: #edf2fa; }
+      body { min-height: 100vh; margin: 0; display: grid; place-items: center; }
+      main { max-width: 28rem; padding: 2rem; }
+      h1 { font-size: 1.25rem; }
+      p { color: #9aa9bd; line-height: 1.6; }
+      button { margin-top: 1rem; padding: .65rem 1rem; border: 1px solid #334155; border-radius: .5rem; color: inherit; background: #121a28; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>You’re offline</h1>
+      <p>Lodestar needs a connection to the control plane to show live data or run actions. Reconnect, then try again.</p>
+      <button onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

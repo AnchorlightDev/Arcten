@@ -20,9 +20,9 @@ interface DepRow {
   commit_sha: string | null; from_revision_id: string | null; revision_id: string | null;
   build_operation_id: string | null; deploy_operation_id: string | null;
   // service
-  slug: string; node_id: string | null; target_node_id: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
+  slug: string; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
-  builder: "dockerfile" | "node" | "static"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
+  builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
 }
 
@@ -30,7 +30,7 @@ const BUILD_TIMEOUT_S = 20 * 60;
 
 export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
-    SELECT d.*, s.slug, coalesce(d.node_id, s.node_id) AS target_node_id, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
+    SELECT d.*, s.slug, coalesce(d.node_id, s.node_id) AS target_node_id, s.source_type, s.image_ref, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
            s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
            s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
     FROM deployments d JOIN services s ON s.id = d.service_id`;
@@ -59,7 +59,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
       edge: edge!.value,
-      $inject: { env: { serviceId: d.service_id, revisionId }, ...(rev!.image_ref.includes("@sha256:") ? { registry: true } : {}) },
+      $inject: { env: { serviceId: d.service_id, revisionId }, ...(rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]! } } : {}) },
     }, d.health_timeout_s + 180);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
               stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;
@@ -102,6 +102,19 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
             // Rollback = the old revision exactly as it ran (its own env snapshot).
             revisionId = await newRevisionFromImage(d, d.from_revision_id);
           }
+          await startDeploy(d, revisionId);
+        } else if (d.source_type === "image") {
+          if (!d.image_ref || !/@sha256:[0-9a-f]{64}$/.test(d.image_ref)) throw new Error("Prebuilt image must be pinned by sha256 digest.");
+          const claimed = await sql`UPDATE deployments SET status = 'deploying', stage = 'Pulling prebuilt image', started_at = now()
+                                    WHERE id = ${d.id} AND status = 'queued' RETURNING id`;
+          if (!claimed.length) continue;
+          const revisionId = randomUUID();
+          const imageDigest = d.image_ref.slice(d.image_ref.lastIndexOf("@") + 1);
+          const envKeys = (await sql<{ key: string }[]>`SELECT key FROM service_env_vars WHERE service_id = ${d.service_id} AND NOT build_time ORDER BY key`).map((x) => x.key);
+          await sql`INSERT INTO service_revisions (id, service_id, number, image_ref, image_digest, commit_sha, commit_message, commit_author, config)
+                    VALUES (${revisionId}, ${d.service_id}, (SELECT coalesce(max(number), 0) + 1 FROM service_revisions WHERE service_id = ${d.service_id}),
+                            ${d.image_ref}, ${imageDigest}, NULL, NULL, NULL,
+                            ${sql.json({ port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s, startCommand: d.start_command, envKeys } as never)})`;
           await startDeploy(d, revisionId);
         } else {
           const claimed = await sql`UPDATE deployments SET status = 'building', stage = 'Waiting for the node', started_at = now()

@@ -32,6 +32,7 @@ export const ErrorBody = z.object({
 export interface AuthContext {
   userId: string;
   sessionId: string;
+  apiTokenId?: string;
   email: string;
   displayName: string;
   platformRole: PlatformRole;

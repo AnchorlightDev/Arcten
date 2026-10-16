@@ -27,7 +27,7 @@
 | `LODESTAR_HEARTBEAT_INTERVAL_S` | `10` | Agent heartbeat period; nodes silent for 45 s are marked offline |
 | `LODESTAR_IMAGE_REGISTRY` | — | Optional OCI registry host (for example `registry.example.com:5000`), without scheme or path. Enables pushes of newly built service images and pulls by immutable digest on any node. |
 | `LODESTAR_IMAGE_REGISTRY_NAMESPACE` | `lodestar` | Optional lowercase repository path prefix in the registry. |
-| `LODESTAR_IMAGE_REGISTRY_USERNAME` / `LODESTAR_IMAGE_REGISTRY_PASSWORD` | — | Optional registry credentials. Set both or neither. Credentials are read by the API and injected only into build/deploy operations over agent mutual TLS; they are not written to PostgreSQL. |
+| `LODESTAR_IMAGE_REGISTRY_USERNAME` / `LODESTAR_IMAGE_REGISTRY_PASSWORD` | — | Optional registry credentials. Set both or neither. Credentials are read by the API and injected only into build/deploy operations over agent mutual TLS; prebuilt images receive them only when their registry host matches `LODESTAR_IMAGE_REGISTRY`. They are not written to PostgreSQL. |
 | `LODESTAR_SHARED_INGRESS_IP` | — | Stable public IPv4 for the control-plane Traefik ingress. Service DNS A records point here; only use service failover when all domains route through this address. |
 | `LODESTAR_INGRESS_SOURCE_IP` | — | Public IPv4 source address the web nodes see for control-plane ingress traffic. Node firewall attestations are bound to this address; changing it requires updating node firewall rules and re-attesting. |
 | `LODESTAR_INGRESS_ACME_EMAIL` | — | Required by the Docker Compose ingress for HTTP-01 HTTPS certificates on ports 80/443. |
@@ -42,7 +42,11 @@ Edge proxy settings (image, HTTP/HTTPS ports, Let's Encrypt email, staging) live
 
 The Docker Compose stack runs a shared Traefik ingress that serves the panel and routes service domains to the current node through that node's edge proxy. The worker reconciles its dynamic route file from current service placements. Point service A records at `LODESTAR_SHARED_INGRESS_IP`, allow TCP 80 on web nodes only from `LODESTAR_INGRESS_SOURCE_IP`, and block direct public access to node web ports. This shared ingress host is a single ingress failure domain.
 
+The monitoring worker raises node warnings when five-minute CPU average or peak memory use reaches 90%, and a critical alert when free disk reaches 10% or less. It also reports a failed latest deployment or workload backup for 24 hours, alongside node/workload down alerts. Thresholds are currently fixed defaults; per-organisation policy editing, workload-level usage thresholds, Prometheus export, Minecraft TPS/MSPT, and Sentry remain future work.
+
 When a registry is configured, Lodestar pushes each successful service build to a unique tag, resolves the registry's immutable `repository@sha256:…` reference, and uses that reference for later deployments. Public registries can omit credentials. Only builds made after registry configuration are available for cross-node pulls; rebuild services to publish existing revisions.
+
+The web service wizard supports auto-detected Node.js, Python, PHP, Go, Java, and static-site builds, plus custom Dockerfiles. See [Web build providers](build-providers.md) for supported manifests, command defaults, and current build-isolation limits.
 
 Eligible `web_application` and `static_site` services can opt into cold failover in **Service → Settings**. The worker waits the configured disconnect window, checks that all DNS records resolve only to the shared ingress, requires a firewall attestation on the source and target nodes, then rechecks the source fence and target capacity while locking those node records before it reserves capacity. It deploys the last immutable revision, health-checks it, and only then updates the central ingress route. The API prevents clearing a node's fence attestation while that node is participating in a queued or deploying recovery. It does not automatically fail back. Failure or insufficient capacity is recorded for operator review. This does not recover the control-plane host or shared ingress itself.
 
@@ -65,6 +69,8 @@ For the Docker control plane, run `bash deploy/docker/backup-control-plane.sh [d
 On a replacement host, first recover the encrypted Compose configuration with `bash deploy/docker/restore-control-plane.sh --extract-env /path/to/backup.tar.gz.age /path/to/deploy/docker/.env`. Review the file and start the Compose stack with it. Then run `bash deploy/docker/restore-control-plane.sh /path/to/backup.tar.gz.age`; the script validates archive paths and the matching master key before asking for the explicit `RESTORE` confirmation. It stops API and worker, restores into a fresh staging database, swaps databases only after import succeeds, and checks API health before deleting the previous database. An import failure leaves the live database unchanged; an unhealthy restored database triggers rollback to the previous database. If the database swap and automatic rollback both fail, API and worker stay stopped so the named recovery databases can be handled manually. This does not back up Minecraft node data; configure the S3 target above for that.
 
 ## Web (`apps/web`)
+
+The panel provides an installable PWA manifest and a small offline page. Its service worker does not cache API responses, dashboard pages, or user data. Install support requires HTTPS (or localhost); while offline, Lodestar clearly reports that live data and control-plane actions are unavailable.
 
 | Variable | Default | Notes |
 |---|---|---|
