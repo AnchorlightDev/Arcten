@@ -17,12 +17,15 @@ export function TimeChart({
   format,
   max,
   height = 112,
+  live = false,
 }: {
   title: string;
   points: Point[];
   format: (v: number) => string;
   max?: number;
   height?: number;
+  /** When true, a pulsing dot marks the latest sample to show the chart is updating. */
+  live?: boolean;
 }) {
   const gradId = useId();
   const ref = useRef<SVGSVGElement>(null);
@@ -31,7 +34,7 @@ export function TimeChart({
   const H = height;
   const padT = 8, padB = 18;
 
-  const { path, area, yMax, xs } = useMemo(() => {
+  const { path, area, yMax, xs, head } = useMemo(() => {
     const vals = points.map((p) => p.v).filter((v): v is number => v != null);
     const top = max ?? niceMax(Math.max(1, ...vals));
     const n = points.length;
@@ -55,7 +58,12 @@ export function TimeChart({
       }
     });
     if (open) a += `L${x(n - 1)},${H - padB}L${startX},${H - padB}Z`;
-    return { path: d, area: a, yMax: top, xs: points.map((_, i) => x(i)) };
+    let head: { x: number; y: number } | null = null;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const v = points[i]!.v;
+      if (v != null) { head = { x: x(i), y: y(v) }; break; }
+    }
+    return { path: d, area: a, yMax: top, xs: points.map((_, i) => x(i)), head };
   }, [points, max, H]);
 
   const onMove = (clientX: number) => {
@@ -113,6 +121,15 @@ export function TimeChart({
               <line x1={xs[hover]} x2={xs[hover]} y1={padT} y2={H - padB} stroke="rgb(var(--subtle))" strokeWidth={1} vectorEffect="non-scaling-stroke" />
             )}
           </svg>
+          {live && head && (
+            <span
+              className="pointer-events-none absolute z-10 block h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent ring-2 ring-surface"
+              style={{ left: `${(head.x / W) * 100}%`, top: head.y }}
+              aria-hidden
+            >
+              <span className="absolute -inset-1 animate-ping rounded-full bg-accent/50" />
+            </span>
+          )}
           <div className="pointer-events-none absolute right-0 top-0 text-[10px] tabular-nums text-subtle">{format(yMax)}</div>
           <div className="mt-0.5 flex justify-between text-[10px] text-subtle">
             <span>{fmtTime(points[0]!.t)}</span>
@@ -155,8 +172,8 @@ export function CapacityBar({ label, used, reserved, total, format }: { label: s
         </span>
       </div>
       <div className="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-raised" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={used ?? 0} aria-label={`${label} used`}>
-        <div className={`absolute inset-y-0 left-0 rounded-full ${tone}`} style={{ width: pct(used ?? 0) }} />
-        {reserved > 0 && <div className="absolute inset-y-0 left-0 rounded-full border border-fg/40" style={{ width: pct(reserved) }} />}
+        <div className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ease-out ${tone}`} style={{ width: pct(used ?? 0) }} />
+        {reserved > 0 && <div className="absolute inset-y-0 left-0 rounded-full border border-fg/40 transition-[width] duration-500 ease-out" style={{ width: pct(reserved) }} />}
       </div>
     </div>
   );

@@ -33,12 +33,13 @@ export default function NodePage() {
   const q = useQuery({
     queryKey: ["node", nodeId],
     queryFn: () => unwrap(api.GET("/api/v1/nodes/{nodeId}", { params: { path: { nodeId } } })),
-    refetchInterval: 5000,
+    refetchInterval: 3000,
   });
   const metrics = useQuery({
     queryKey: ["node-metrics", nodeId, minutes],
     queryFn: () => unwrap(api.GET("/api/v1/nodes/{nodeId}/metrics", { params: { path: { nodeId }, query: { minutes } } })),
-    refetchInterval: 10_000,
+    // Agents heartbeat every ~10s; poll a bit faster so a new sample shows promptly.
+    refetchInterval: 5000,
   });
   const ops = useQuery({
     queryKey: ["node-ops", nodeId],
@@ -162,7 +163,18 @@ export default function NodePage() {
 
         <div className="lg:col-span-2">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[13px] font-semibold">Activity</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-[13px] font-semibold">Activity</h2>
+              {online && (
+                <span className="inline-flex items-center gap-1.5 text-2xs text-subtle" title={metrics.isFetching ? "Updating…" : "Live — refreshes automatically"}>
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ok/60" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-ok" />
+                  </span>
+                  Live
+                </span>
+              )}
+            </div>
             <div className="flex gap-0.5 rounded border border-line bg-surface p-0.5" role="group" aria-label="Time range">
               {[[15, "15m"], [60, "1h"], [360, "6h"], [1440, "24h"]].map(([v, l]) => (
                 <button key={v} onClick={() => setMinutes(v as number)} aria-pressed={minutes === v}
@@ -171,10 +183,10 @@ export default function NodePage() {
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <TimeChart title="CPU" points={pts.map((p) => ({ t: p.t, v: p.cpu }))} format={fmtPct} max={100} />
-            <TimeChart title="Memory used" points={pts.map((p) => ({ t: p.t, v: p.memoryUsed }))} format={fmtBytes} max={f.memoryTotalBytes} />
-            <TimeChart title="Network in" points={pts.map((p) => ({ t: p.t, v: p.rxBps }))} format={fmtRate} />
-            <TimeChart title="Network out" points={pts.map((p) => ({ t: p.t, v: p.txBps }))} format={fmtRate} />
+            <TimeChart title="CPU" points={pts.map((p) => ({ t: p.t, v: p.cpu }))} format={fmtPct} max={100} live={online} />
+            <TimeChart title="Memory used" points={pts.map((p) => ({ t: p.t, v: p.memoryUsed }))} format={fmtBytes} max={f.memoryTotalBytes} live={online} />
+            <TimeChart title="Network in" points={pts.map((p) => ({ t: p.t, v: p.rxBps }))} format={fmtRate} live={online} />
+            <TimeChart title="Network out" points={pts.map((p) => ({ t: p.t, v: p.txBps }))} format={fmtRate} live={online} />
           </div>
         </div>
       </section>
