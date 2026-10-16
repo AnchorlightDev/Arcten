@@ -1,7 +1,9 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { ApiError, ErrorBody, noContent, notFound, requireAuth, type AuthContext } from "../http.js";
+import { fetchPublicRelease, ReleaseImportError } from "../github-releases.js";
 import { RELEASE_FORMAT } from "../release-format.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { normaliseKey, publishRelease, saveUpdateSettings, startRollout, updateSettings } from "../updates.js";
@@ -98,31 +100,14 @@ export const updateRoutes: FastifyPluginAsyncZod = async (app) => {
     publishedBy: r.publisher, createdAt: isoReq(r.created_at), withdrawnAt: iso(r.withdrawn_at), nodesOnVersion: Number(r.on_version),
   });
 
-  app.get("/agent-releases", { schema: { tags: ["Agent updates"], summary: "Published agent releases", response: { 200: z.object({ items: z.array(Release) }) } } }, async (req) => {
-    requirePlatform(requireAuth(req));
-    return { items: (await selectReleases(sql`true`)).map(toRelease) };
-  });
-
-  app.post("/agent-releases", {
-    bodyLimit: 40 * MiB,
-    schema: {
-      tags: ["Agent updates"], summary: "Publish a signed release package. With auto-rollout on, nodes start updating immediately.",
-      body: z.object({
-        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string()) }),
-        notes: z.string().max(2000).optional(),
-        rollout: z.boolean().optional(),
-      }),
-      response: { 201: z.object({ release: Release, rolloutId: Id.nullable(), rolloutNote: z.string().nullable() }), 400: ErrorBody, 409: ErrorBody },
-    },
-  }, async (req, reply) => {
-    const auth = requireAuth(req);
-    requirePlatform(auth);
-    const r = await publishRelease(sql, req.body.package, auth.userId, req.body.notes);
-    await audit(sql, req, { action: "updates.release.publish", targetType: "agent_release", targetId: r.id, outcome: "success", metadata: { version: r.version, channel: r.channel, keyId: r.keyId } });
+  const PublishResult = z.object({ release: Release, rolloutId: Id.nullable(), rolloutNote: z.string().nullable() });
+  async function publishAndRollout(req: FastifyRequest, reply: FastifyReply, auth: AuthContext, pkg: import("../release-format.js").ReleasePackage, notes: string | undefined, rollout: boolean | undefined) {
+    const r = await publishRelease(sql, pkg, auth.userId, notes);
     const s = await updateSettings(sql);
+    await audit(sql, req, { action: "updates.release.publish", targetType: "agent_release", targetId: r.id, outcome: "success", metadata: { version: r.version, channel: r.channel, keyId: r.keyId } });
     let rolloutId: string | null = null;
     let rolloutNote: string | null = null;
-    if (req.body.rollout ?? s.autoRollout) {
+    if (rollout ?? s.autoRollout) {
       try {
         const ro = await startRollout(sql, r.id, auth.userId);
         rolloutId = ro.id;
@@ -135,6 +120,68 @@ export const updateRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     const [rel] = await selectReleases(sql`r.id = ${r.id}`);
     return reply.code(201).send({ release: toRelease(rel!), rolloutId, rolloutNote });
+  }
+
+  app.get("/agent-releases", { schema: { tags: ["Agent updates"], summary: "Published agent releases", response: { 200: z.object({ items: z.array(Release) }) } } }, async (req) => {
+    requirePlatform(requireAuth(req));
+    return { items: (await selectReleases(sql`true`)).map(toRelease) };
+  });
+
+  app.post("/agent-releases/import-preview", {
+    schema: {
+      tags: ["Agent updates"], summary: "Preview a signed agent package from a public GitHub Release",
+      body: z.object({ releaseUrl: z.string().min(1).max(2048) }),
+      response: { 200: z.object({ version: z.string(), channel: z.enum(["stable", "beta"]), notes: z.string().nullable(), keyId: z.string(), assetName: z.string(), htmlUrl: z.string() }), 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req) => {
+    requirePlatform(requireAuth(req));
+    try {
+      const result = await fetchPublicRelease(req.body.releaseUrl, (await updateSettings(sql)).trustedKeys.map((k) => k.publicKeyPem));
+      const [existing] = await sql<{ version: string }[]>`SELECT version FROM agent_releases WHERE version = ${result.version}`;
+      if (existing) throw new ApiError(409, "version_exists", `Version ${result.version} has already been published.`);
+      return { version: result.version, channel: result.channel, notes: result.notes, keyId: result.keyId, assetName: result.assetName, htmlUrl: result.htmlUrl };
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof ReleaseImportError) throw new ApiError(error.status, error.status === 400 ? "release_rejected" : error.status === 404 ? "release_not_found" : "github_unavailable", error.message);
+      throw error;
+    }
+  });
+
+  app.post("/agent-releases/import", {
+    bodyLimit: 8 * 1024,
+    schema: {
+      tags: ["Agent updates"], summary: "Import and publish a signed package from a public GitHub Release",
+      body: z.object({ releaseUrl: z.string().min(1).max(2048), notes: z.string().max(2000).optional(), rollout: z.boolean().optional() }),
+      response: { 201: PublishResult, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    requirePlatform(auth);
+    try {
+      const result = await fetchPublicRelease(req.body.releaseUrl, (await updateSettings(sql)).trustedKeys.map((k) => k.publicKeyPem));
+      return await publishAndRollout(req, reply, auth, result.package, req.body.notes, req.body.rollout);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof ReleaseImportError) throw new ApiError(error.status, error.status === 400 ? "release_rejected" : error.status === 404 ? "release_not_found" : "github_unavailable", error.message);
+      throw error;
+    }
+  });
+
+  app.post("/agent-releases", {
+    bodyLimit: 40 * MiB,
+    schema: {
+      tags: ["Agent updates"], summary: "Publish a signed release package. With auto-rollout on, nodes start updating immediately.",
+      body: z.object({
+        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string()) }),
+        notes: z.string().max(2000).optional(),
+        rollout: z.boolean().optional(),
+      }),
+      response: { 201: PublishResult, 400: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    requirePlatform(auth);
+    return publishAndRollout(req, reply, auth, req.body.package, req.body.notes, req.body.rollout);
   });
 
   app.post("/agent-releases/:releaseId/withdraw", {

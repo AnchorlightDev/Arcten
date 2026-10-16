@@ -6,6 +6,13 @@
 ## 0.1.0 — OIDC / Entra ID sign-in (spec §7)
 
 ### Added
+- **GitHub agent releases**: successful `main` CI runs publish versioned, signed
+  agent packages as GitHub Releases when agent code or its protocol changes. A
+  platform administrator can preview and import a public release from Nodes →
+  Agent updates; Lodestar verifies the trusted signing key and bundle version,
+  then uses the existing publish and rollout policy. Local package upload remains
+  available for private releases.
+
 - **First-class Microsoft Entra ID**: a provider preset in the OIDC settings
   (enter a Directory/tenant ID → the issuer is filled in, or use `common` for any
   work/school account), and the verifier now accepts Entra's **multi-tenant

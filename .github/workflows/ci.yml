@@ -122,3 +122,89 @@ jobs:
           for t in api worker web; do
             docker build -f deploy/docker/Dockerfile --target $t -t lodestar/$t:ci .
           done
+
+  detect-agent-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Check for agent release changes
+        id: changes
+        shell: bash
+        run: |
+          BEFORE='${{ github.event.before }}'
+          if [[ "$BEFORE" =~ ^0+$ ]]; then
+            FILES=$(git diff-tree --root --no-commit-id --name-only -r "$GITHUB_SHA" -- apps/agent/ packages/contracts/agent.proto)
+          else
+            FILES=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- apps/agent/ packages/contracts/agent.proto)
+          fi
+          if [[ -n "$FILES" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release-agent:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-agent-release.outputs.changed == 'true'
+    needs: [check, e2e, docker, detect-agent-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: agent-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 10.0.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check release version and tag
+        id: release
+        shell: bash
+        run: |
+          VERSION=$(node -e 'const s=require("fs").readFileSync("apps/agent/src/agent.ts","utf8"); const m=/AGENT_VERSION\s*=\s*"([^"]+)"/.exec(s); if(!m) process.exit(1); process.stdout.write(m[1])')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid or missing AGENT_VERSION: $VERSION" >&2; exit 1; }
+          TAG="lodestar-agent-$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Release tag $TAG already exists. Bump AGENT_VERSION before publishing." >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Build agent
+        run: pnpm --filter @lodestar/agent build
+      - name: Pack signed release
+        env:
+          LODESTAR_AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.LODESTAR_AGENT_RELEASE_PRIVATE_KEY }}
+          VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          test -n "$LODESTAR_AGENT_RELEASE_PRIVATE_KEY" || { echo "LODESTAR_AGENT_RELEASE_PRIVATE_KEY is not set in the agent-release environment." >&2; exit 1; }
+          KEY_FILE="$RUNNER_TEMP/lodestar-release.key"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s' "$LODESTAR_AGENT_RELEASE_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          pnpm --filter @lodestar/cli exec tsx src/main.ts release pack \
+            --key "$KEY_FILE" --version "$VERSION" --channel stable \
+            --notes "Source commit: $GITHUB_SHA" \
+            --out "lodestar-agent-$VERSION.lodestar-release.json"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Signed Lodestar Agent release $VERSION.
+
+          Source commit: $GITHUB_SHA
+          EOF
+          gh release create "$TAG" "lodestar-agent-$VERSION.lodestar-release.json" \
+            --target "$GITHUB_SHA" --title "Lodestar Agent $VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

@@ -128,7 +128,29 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
+  const [releaseUrl, setReleaseUrl] = useState("");
+  const [preview, setPreview] = useState<{ version: string; channel: "stable" | "beta"; notes: string | null; keyId: string; assetName: string; htmlUrl: string } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
   useEffect(() => setRollout(autoRollout), [autoRollout]);
+
+  async function previewRelease() {
+    setPreviewBusy(true); setError(null); setResult(null); setPreview(null);
+    try {
+      const p = await unwrap(api.POST("/api/v1/agent-releases/import-preview", { body: { releaseUrl: releaseUrl.trim() } }));
+      setPreview(p);
+    } catch (err) { setError(errorMessage(err)); } finally { setPreviewBusy(false); }
+  }
+
+  async function importRelease() {
+    if (!preview) return;
+    setImportBusy(true); setError(null); setResult(null);
+    try {
+      const r = await unwrap(api.POST("/api/v1/agent-releases/import", { body: { releaseUrl: releaseUrl.trim(), rollout, ...(notes.trim() ? { notes: notes.trim() } : {}) } }));
+      setResult(`Published ${r.release.version}. ${r.rolloutNote ?? "Not rolled out yet."}`);
+      setPreview(null); setReleaseUrl(""); setNotes(""); onDone();
+    } catch (err) { setError(errorMessage(err)); } finally { setImportBusy(false); }
+  }
 
   async function pick(f: File | undefined) {
     setError(null); setResult(null); setPkg(null);
@@ -162,12 +184,26 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
     <section className="card">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-[13px] font-semibold">Publish a release</h2>
-        <p className="mt-0.5 text-xs text-muted">Upload a package made with <code className="font-mono">lodestar release pack</code>. Its signature is checked here and again on every node.</p>
+        <p className="mt-0.5 text-xs text-muted">Import a public GitHub Release or upload a package made with <code className="font-mono">lodestar release pack</code>. Signatures are checked here and again on every node.</p>
       </div>
       <form onSubmit={publish} className="space-y-3 p-4">
         {!keysTrusted && <div className="rounded border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs">Add your release signing key first (right). Without it nothing can be published.</div>}
         {error && <ErrorBanner message={error} />}
         {result && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-[13px]" role="status">{result}</div>}
+        <div className="space-y-2 rounded-md border border-line bg-bg/30 p-3">
+          <Field label="Public GitHub Release URL" htmlFor="release-url" hint="Private releases can be downloaded and uploaded below.">
+            <input id="release-url" className="input" type="url" value={releaseUrl} onChange={(e) => { setReleaseUrl(e.target.value); setPreview(null); }} placeholder="https://github.com/owner/repo/releases/tag/lodestar-agent-0.5.1" />
+          </Field>
+          <div className="flex justify-end"><Button type="button" loading={previewBusy} disabled={!keysTrusted || !releaseUrl.trim()} onClick={() => void previewRelease()}>Preview release</Button></div>
+          {preview && <div className="space-y-1 rounded border border-ok/30 bg-ok/[.05] px-3 py-2 text-xs" role="status">
+            <p>Verified version <span className="font-mono font-medium">{preview.version}</span> · {preview.channel} · signing key <span className="font-mono">{preview.keyId}</span></p>
+            <p>Package: <span className="font-mono">{preview.assetName}</span></p>
+            {preview.notes && <p className="whitespace-pre-wrap text-muted">{preview.notes}</p>}
+            <a className="text-accent hover:underline" href={preview.htmlUrl} target="_blank" rel="noreferrer">View GitHub Release</a>
+          </div>}
+          {preview && <div className="flex justify-end"><Button type="button" variant="primary" loading={importBusy} disabled={!keysTrusted} onClick={() => void importRelease()}>Import and publish</Button></div>}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-subtle"><span className="h-px flex-1 bg-line" /><span>or upload a package</span><span className="h-px flex-1 bg-line" /></div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => file.current?.click()} disabled={!keysTrusted}>Choose package</Button>
           <input ref={file} type="file" accept=".json,application/json" className="hidden" aria-label="Release package" onChange={(e) => void pick(e.target.files?.[0])} />
