@@ -69,7 +69,7 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
                row_number() OVER (PARTITION BY b.database_id ORDER BY b.created_at DESC) AS position
         FROM database_backups b JOIN database_backup_schedules s ON s.database_id = b.database_id
         JOIN managed_databases d ON d.id = b.database_id JOIN nodes n ON n.id = d.node_id AND n.connection_state = 'connected'
-        WHERE b.status = 'succeeded' AND d.deleted_at IS NULL
+        WHERE b.status = 'succeeded' AND b.protected_at IS NULL AND d.deleted_at IS NULL
       ) old WHERE position > retention_count AND storage_key IS NOT NULL LIMIT 25`) {
       const operationId = randomUUID();
       const claimed = await sql.begin(async (tx) => {
@@ -77,7 +77,7 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
         const [restoring] = await tx`SELECT 1 FROM database_restores WHERE backup_id = ${db.id} AND status = 'pending' LIMIT 1`;
         if (restoring) return false;
         const row = await tx`UPDATE database_backups SET status = 'deleting', cleanup_operation_id = ${operationId}
-          WHERE id = ${db.id} AND status = 'succeeded' RETURNING id`;
+          WHERE id = ${db.id} AND status = 'succeeded' AND protected_at IS NULL RETURNING id`;
         if (!row.length) return false;
         await tx`INSERT INTO operations (id, node_id, kind, params, deadline_at)
           VALUES (${operationId}, ${db.node_id}, 'db.backup.delete', ${tx.json({ databaseId: db.database_id, backupId: db.id,

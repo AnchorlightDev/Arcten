@@ -20,10 +20,17 @@ import { loadPackage, trustedReleaseKeys } from "./updates.js";
 export const PROTO_PATH =
   process.env.ARCTEN_PROTO_PATH ?? fileURLToPath(new URL("../../../packages/contracts/agent.proto", import.meta.url));
 
+function isDatabaseBindAddress(address: string): boolean {
+  const octets = address.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  return octets[0] === 127 || octets[0] === 10 || octets[0] === 192 && octets[1] === 168 ||
+    octets[0] === 172 && octets[1]! >= 16 && octets[1]! <= 31;
+}
+
 // Shapes produced by proto-loader (keepCase: false → camelCase).
 type AgentMessage = {
   hello?: { agentVersion: string; facts: Record<string, unknown>; completedOperationIds: string[] };
-  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[] };
+  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[]; wireguard?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixtime: number } };
   consoleOutput?: { serverId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
   operationResult?: { operationId: string; success: boolean; message: string; resultJson: string };
   renewRequest?: { csrPem: string };
@@ -35,9 +42,10 @@ type Metrics = {
 };
 type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
-  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; tpsFiveMinutes: number; tpsFifteenMinutes: number; msptMean: number; msptMedian: number; msptMedianAvailable: boolean; msptP95: number; msptP95Available: boolean; tickMetricsAvailable: boolean;
+  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; tpsFiveMinutes: number; tpsFifteenMinutes: number; msptMean: number; msptMin: number; msptMinAvailable: boolean; msptMedian: number; msptMedianAvailable: boolean; msptP95: number; msptP95Available: boolean; msptMax: number; msptMaxAvailable: boolean; tickMetricsAvailable: boolean;
+  dataUsedBytes: number; dataInodeCount: number; dataUsageSampledAtUnixMs: number; dataUsageAvailable: boolean; tickMetricsSampledAtUnixMs: number;
 };
-type ServiceMetric = { serviceId: string; revision: number; cpuPercent: number; memoryUsedBytes: number };
+type ServiceMetric = { serviceId: string; revision: number; cpuPercent: number; memoryUsedBytes: number; healthCheckAvailable: boolean; healthCheckOk: boolean };
 type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string };
 type ControlMessage =
   | { welcome: { nodeId: string; heartbeatIntervalSeconds: number; releasePublicKeys: string[] } }
@@ -169,6 +177,23 @@ export class AgentGateway {
                 updated_at = now() WHERE id = ${s.nodeId}`;
       // Re-send anything queued or in flight; the agent replays stored results for operations it already ran.
       await sql`UPDATE operations SET status = 'queued' WHERE node_id = ${s.nodeId} AND status = 'dispatched' AND deadline_at > now()`;
+      // Reconcile credentials on every SFTP-capable node connection. This
+      // closes the gap where a revocation was queued while the node was away
+      // and its older, already-dispatched sync had been replayed on reconnect.
+      const sftpPort = Number(m.hello.facts.sftpPort ?? 0);
+      if (Number.isInteger(sftpPort) && sftpPort > 0 && sftpPort <= 65535) {
+        const credentials = await sql<{
+          username: string; password_sha256: string | null; public_keys: string[]; server_id: string; read_only: boolean; expires_at: Date | null;
+        }[]>`SELECT c.username, c.password_sha256, c.public_keys, c.server_id, c.read_only, c.expires_at
+          FROM sftp_credentials c JOIN minecraft_servers m ON m.id = c.server_id
+          WHERE m.node_id = ${s.nodeId} AND c.revoked_at IS NULL AND m.deleted_at IS NULL`;
+        const params = { credentials: credentials.map((c) => ({
+          username: c.username, passwordSha256: c.password_sha256, publicKeys: c.public_keys,
+          serverId: c.server_id, readOnly: c.read_only, expiresUnixMs: c.expires_at?.getTime() ?? null,
+        })) };
+        await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+                  VALUES (${newId()}, ${s.nodeId}, 'sftp.sync', ${sql.json(params as never)}, NULL, now() + interval '5 minutes')`;
+      }
       await this.flush(s);
     } else if (m.heartbeat) {
       const h = m.heartbeat;
@@ -176,6 +201,20 @@ export class AgentGateway {
       const containers = (h.containers ?? []).slice(0, 500);
       await sql`UPDATE nodes SET last_metrics = ${sql.json(metrics as never)}, observed_containers = ${sql.json(containers as never)},
                 last_heartbeat_at = now(), connection_state = 'connected' WHERE id = ${s.nodeId}`;
+      if (h.wireguard) {
+        const telemetry = h.wireguard;
+        const valid = Number.isInteger(telemetry.peerCount) && telemetry.peerCount >= 0 && telemetry.peerCount <= 256 &&
+          Number.isInteger(telemetry.peersHandshakenRecently) && telemetry.peersHandshakenRecently >= 0 && telemetry.peersHandshakenRecently <= telemetry.peerCount &&
+          Number.isSafeInteger(telemetry.latestHandshakeUnixtime) && telemetry.latestHandshakeUnixtime >= 0;
+        if (valid) {
+          await sql`UPDATE nodes SET facts = coalesce(facts, '{}'::jsonb) || ${sql.json({
+            wireguardHandshakeTelemetryAvailable: telemetry.available,
+            wireguardPeerCount: telemetry.available ? telemetry.peerCount : 0,
+            wireguardPeersHandshakenRecently: telemetry.available ? telemetry.peersHandshakenRecently : 0,
+            wireguardLatestHandshakeUnixSeconds: telemetry.available ? telemetry.latestHandshakeUnixtime : 0,
+          } as never)} WHERE id = ${s.nodeId}`;
+        }
+      }
       await sql`INSERT INTO node_metrics (node_id, sampled_at, cpu_percent, memory_used_bytes, disk_free_bytes, net_rx_bytes, net_tx_bytes, load1)
                 VALUES (${s.nodeId}, now(), ${h.metrics.cpuPercent}, ${Math.round(h.metrics.memoryUsedBytes)}, ${Math.round(h.metrics.diskFreeBytes)},
                         ${Math.round(h.metrics.netRxBytes)}, ${Math.round(h.metrics.netTxBytes)}, ${h.metrics.load1})
@@ -183,9 +222,9 @@ export class AgentGateway {
       for (const metric of (h.serviceMetrics ?? []).slice(0, 24)) {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metric.serviceId) ||
             !Number.isSafeInteger(metric.revision) || metric.revision < 1 || !Number.isFinite(metric.cpuPercent) || metric.cpuPercent < 0 || metric.cpuPercent > 1_000_000 ||
-            !Number.isSafeInteger(metric.memoryUsedBytes) || metric.memoryUsedBytes < 0) continue;
-        await sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes)
-                  SELECT s.id, r.number, now(), ${metric.cpuPercent}, ${metric.memoryUsedBytes}
+            !Number.isSafeInteger(metric.memoryUsedBytes) || metric.memoryUsedBytes < 0 || typeof metric.healthCheckAvailable !== "boolean" || typeof metric.healthCheckOk !== "boolean") continue;
+        await sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes, health_check_ok)
+                  SELECT s.id, r.number, now(), ${metric.cpuPercent}, ${metric.memoryUsedBytes}, ${metric.healthCheckAvailable ? metric.healthCheckOk : null}
                   FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
                   WHERE s.id = ${metric.serviceId} AND s.node_id = ${s.nodeId} AND s.deleted_at IS NULL AND r.number = ${metric.revision}
                   ON CONFLICT DO NOTHING`;
@@ -205,7 +244,34 @@ export class AgentGateway {
                   WHEN id = ANY(${stopped}::uuid[]) THEN 'stopped'
                   ELSE 'stopped' END, observed_at = now()
                 WHERE node_id = ${s.nodeId} AND deleted_at IS NULL AND current_revision_id IS NOT NULL
+                  AND NOT (observed_state = 'unhealthy' AND id = ANY(${running}::uuid[]))
                   AND observed_state IS DISTINCT FROM (CASE WHEN id = ANY(${running}::uuid[]) THEN 'running' ELSE 'stopped' END)`;
+      await sql`UPDATE services svc SET observed_state = 'unhealthy', observed_at = now()
+        WHERE svc.node_id = ${s.nodeId} AND svc.deleted_at IS NULL AND svc.kind IN ('web_application', 'static_site')
+          AND svc.id = ANY(${running}::uuid[])
+          AND EXISTS (
+            SELECT 1 FROM (
+              SELECT m.health_check_ok FROM service_metrics m
+              JOIN service_revisions r ON r.service_id = m.service_id AND r.number = m.revision
+              WHERE m.service_id = svc.id AND r.id = svc.current_revision_id AND m.health_check_ok IS NOT NULL
+                AND m.sampled_at > now() - interval '5 minutes'
+              ORDER BY m.sampled_at DESC LIMIT 3
+            ) recent
+            HAVING count(*) = 3 AND bool_and(health_check_ok = false)
+          )`;
+      await sql`UPDATE services svc SET observed_state = 'running', observed_at = now()
+        WHERE svc.node_id = ${s.nodeId} AND svc.deleted_at IS NULL AND svc.kind IN ('web_application', 'static_site')
+          AND svc.observed_state = 'unhealthy' AND svc.id = ANY(${running}::uuid[])
+          AND EXISTS (
+            SELECT 1 FROM (
+              SELECT m.health_check_ok FROM service_metrics m
+              JOIN service_revisions r ON r.service_id = m.service_id AND r.number = m.revision
+              WHERE m.service_id = svc.id AND r.id = svc.current_revision_id AND m.health_check_ok IS NOT NULL
+                AND m.sampled_at > now() - interval '5 minutes'
+              ORDER BY m.sampled_at DESC LIMIT 3
+            ) recent
+            HAVING count(*) = 3 AND bool_and(health_check_ok = true)
+          )`;
       await this.minecraftHeartbeat(s.nodeId, h.minecraft ?? []);
     } else if (m.consoleOutput) {
       const lines = (m.consoleOutput.lines ?? []).slice(0, 500);
@@ -252,6 +318,27 @@ export class AgentGateway {
         await this.finishPostgresReplicaProvision(completed.params, r.success, r.message);
       } else if (completed?.kind === "db.shared.replication.promote") {
         await this.finishPostgresReplicaPromotion(completed.params, r.success, r.message);
+      } else if (completed?.kind === "db.shared.provision" && r.success) {
+        const data = result && typeof result === "object" ? (result as { data?: { bindIp?: unknown } }).data : undefined;
+        const bindIp = typeof data?.bindIp === "string" ? data.bindIp : "";
+        const serverId = String(completed.params.serverId ?? "");
+        if (isDatabaseBindAddress(bindIp) && /^[0-9a-f-]{36}$/.test(serverId)) {
+          await sql`UPDATE database_servers SET bind_ip = ${bindIp}::inet, updated_at = now()
+                    WHERE id = ${serverId} AND node_id = ${s.nodeId} AND mode = 'shared'`;
+        }
+      } else if (completed?.kind === "db.provision" && r.success) {
+        const data = result && typeof result === "object" ? (result as { data?: { bindIp?: unknown } }).data : undefined;
+        const bindIp = typeof data?.bindIp === "string" ? data.bindIp : "";
+        const databaseId = String(completed.params.databaseId ?? "");
+        if (isDatabaseBindAddress(bindIp) && /^[0-9a-f-]{36}$/.test(databaseId)) {
+          await sql`UPDATE database_servers SET bind_ip = ${bindIp}::inet, updated_at = now()
+                    WHERE id = ${databaseId} AND node_id = ${s.nodeId} AND mode = 'dedicated'`;
+        }
+      } else if (completed?.kind === "service.remove" && r.success) {
+        const serviceId = String(completed.params.serviceId ?? "");
+        if (/^[0-9a-f-]{36}$/.test(serviceId)) {
+          await sql`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${serviceId}`;
+        }
       }
     } else if (m.renewRequest) {
       try {
@@ -326,13 +413,19 @@ export class AgentGateway {
     const replicationId = String(params.replicationId ?? "");
     if (!/^[0-9a-f-]{36}$/.test(replicationId)) return;
     if (!success) {
-      await sql`UPDATE database_server_replications SET status = 'failed', last_error = ${message.slice(0, 2000)}, updated_at = now() WHERE id = ${replicationId} AND status = 'promoting'`;
+      await sql`UPDATE database_server_replications SET status = 'failed', last_error = ${message.slice(0, 2000)},
+        auto_failover_enabled = CASE WHEN auto_failover_state = 'promoting' THEN false ELSE auto_failover_enabled END,
+        auto_failover_state = CASE WHEN auto_failover_state = 'promoting' THEN 'blocked' ELSE auto_failover_state END,
+        auto_failover_error = CASE WHEN auto_failover_state = 'promoting' THEN ${message.slice(0, 2000)} ELSE auto_failover_error END,
+        updated_at = now() WHERE id = ${replicationId} AND status = 'promoting'`;
       return;
     }
     await sql.begin(async (tx) => {
-      const [replica] = await tx<{ primary_server_id: string; replica_server_id: string; replica_node_id: string; replica_port: number; reserved_disk_bytes: string }[]>`
-        SELECT r.primary_server_id, r.replica_server_id, s.node_id AS replica_node_id, s.port AS replica_port, r.reserved_disk_bytes::text
+      const [replica] = await tx<{ primary_server_id: string; replica_server_id: string; replica_node_id: string; replica_port: number; reserved_disk_bytes: string; source_was_connected: boolean }[]>`
+        SELECT r.primary_server_id, r.replica_server_id, s.node_id AS replica_node_id, s.port AS replica_port, r.reserved_disk_bytes::text,
+          coalesce((o.params->>'sourceWasConnected')::boolean, false) AS source_was_connected
         FROM database_server_replications r JOIN database_servers s ON s.id = r.replica_server_id
+        JOIN operations o ON o.id = r.promote_operation_id
         WHERE r.id = ${replicationId} AND r.status = 'promoting' FOR UPDATE OF r, s`;
       if (!replica) return;
       const [dbReservations] = await tx<{ bytes: string }[]>`
@@ -340,14 +433,21 @@ export class AgentGateway {
         JOIN managed_databases d ON d.id = rr.owner_id
         WHERE rr.owner_type = 'database' AND d.server_id = ${replica.primary_server_id} AND d.deleted_at IS NULL`;
       const poolDiskBytes = Math.max(1024 * 1024 * 1024, Number(replica.reserved_disk_bytes) - Number(dbReservations?.bytes ?? 0));
-      await tx`UPDATE database_servers SET replication_role = 'retired', observed_state = 'stopped', updated_at = now() WHERE id = ${replica.primary_server_id}`;
+      await tx`UPDATE database_servers SET replication_role = 'retired',
+        observed_state = ${replica.source_was_connected ? "stopped" : "fencing_required"}, retirement_retry_at = NULL,
+        updated_at = now() WHERE id = ${replica.primary_server_id}`;
       await tx`UPDATE database_servers SET replication_role = 'primary', observed_state = 'running', updated_at = now() WHERE id = ${replica.replica_server_id}`;
       await tx`UPDATE resource_reservations SET node_id = ${replica.replica_node_id}
         WHERE owner_type = 'database' AND owner_id IN (SELECT id FROM managed_databases WHERE server_id = ${replica.primary_server_id} AND deleted_at IS NULL)`;
       await tx`UPDATE resource_reservations SET disk_bytes = ${poolDiskBytes} WHERE owner_type = 'database_server' AND owner_id = ${replica.replica_server_id}`;
       await tx`UPDATE managed_databases SET server_id = ${replica.replica_server_id}, node_id = ${replica.replica_node_id}, port = ${replica.replica_port}, updated_at = now()
         WHERE server_id = ${replica.primary_server_id} AND deleted_at IS NULL`;
-      await tx`UPDATE database_server_replications SET status = 'promoted', lag_bytes = NULL, last_error = NULL, updated_at = now() WHERE id = ${replicationId}`;
+      await tx`UPDATE service_database_bindings SET needs_redeploy = true, redeploy_failed = false, updated_at = now()
+        WHERE database_id IN (SELECT id FROM managed_databases WHERE server_id = ${replica.replica_server_id} AND deleted_at IS NULL)`;
+      await tx`UPDATE database_server_replications SET status = 'promoted', lag_bytes = NULL, last_error = NULL,
+        auto_failover_enabled = false,
+        auto_failover_state = CASE WHEN auto_failover_state = 'promoting' THEN 'completed' ELSE 'disabled' END,
+        auto_failover_operation_id = NULL, auto_failover_error = NULL, updated_at = now() WHERE id = ${replicationId}`;
     });
   }
 
@@ -381,8 +481,22 @@ export class AgentGateway {
         WHERE id = ${m.serverId} AND node_id = ${nodeId} AND deleted_at IS NULL
         RETURNING id`;
       if (r.length && running) {
-        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95)
-                  VALUES (${m.serverId}, now(), ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${m.tickMetricsAvailable && m.tpsFiveMinutes >= 0 ? m.tpsFiveMinutes : null}, ${m.tickMetricsAvailable && m.tpsFifteenMinutes >= 0 ? m.tpsFifteenMinutes : null}, ${m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null}, ${m.msptMedianAvailable && m.msptMedian >= 0 ? m.msptMedian : null}, ${m.msptP95Available && m.msptP95 >= 0 ? m.msptP95 : null})
+        const tickAt = Number(m.tickMetricsSampledAtUnixMs);
+        const validTickAt = m.tickMetricsAvailable
+          ? Number.isSafeInteger(tickAt) && tickAt > Date.now() - 90_000 && tickAt <= Date.now() ? new Date(tickAt) : new Date()
+          : null;
+        const priorTick = validTickAt ? await sql`SELECT 1 FROM minecraft_metrics WHERE server_id = ${m.serverId} AND tick_sampled_at = ${validTickAt} LIMIT 1` : [];
+        const newTickAt = priorTick.length ? null : validTickAt;
+        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, tick_sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max)
+                  VALUES (${m.serverId}, now(), ${newTickAt}, ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${newTickAt && m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${newTickAt && m.tickMetricsAvailable && m.tpsFiveMinutes >= 0 ? m.tpsFiveMinutes : null}, ${newTickAt && m.tickMetricsAvailable && m.tpsFifteenMinutes >= 0 ? m.tpsFifteenMinutes : null}, ${newTickAt && m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null}, ${newTickAt && m.msptMinAvailable && m.msptMin >= 0 ? m.msptMin : null}, ${newTickAt && m.msptMedianAvailable && m.msptMedian >= 0 ? m.msptMedian : null}, ${newTickAt && m.msptP95Available && m.msptP95 >= 0 ? m.msptP95 : null}, ${newTickAt && m.msptMaxAvailable && m.msptMax >= 0 ? m.msptMax : null})
+                  ON CONFLICT DO NOTHING`;
+      }
+      const usageAt = Number(m.dataUsageSampledAtUnixMs);
+      if (r.length && m.dataUsageAvailable === true && Number.isSafeInteger(m.dataUsedBytes) && m.dataUsedBytes >= 0
+        && Number.isSafeInteger(m.dataInodeCount) && m.dataInodeCount >= 0 && Number.isSafeInteger(usageAt)
+        && usageAt > Date.now() - 15 * 60_000 && usageAt <= Date.now()) {
+        await sql`INSERT INTO minecraft_data_usage_samples (server_id, sampled_at, used_bytes, inode_count)
+                  VALUES (${m.serverId}, ${new Date(usageAt)}, ${m.dataUsedBytes}, ${m.dataInodeCount})
                   ON CONFLICT DO NOTHING`;
       }
     }
@@ -396,16 +510,17 @@ export class AgentGateway {
   private async flush(s: Session) {
     if (s.closed) return;
     const { sql } = this.deps;
-    const ops = await sql<{ id: string; kind: string; params: unknown; deadline_at: Date }[]>`
+    const ops = await sql<{ id: string; kind: string; params: unknown; deadline_at: Date; created_at: Date }[]>`
       UPDATE operations SET status = 'dispatched', dispatched_at = now(), attempts = attempts + 1
       WHERE id IN (SELECT id FROM operations WHERE node_id = ${s.nodeId} AND status = 'queued' AND deadline_at > now()
                    ORDER BY created_at FOR UPDATE SKIP LOCKED)
-      RETURNING id, kind, params, deadline_at`;
+      RETURNING id, kind, params, deadline_at, created_at`;
+    ops.sort((a, b) => a.created_at.getTime() - b.created_at.getTime());
     for (const op of ops) {
       let params: Record<string, unknown>;
       try {
         // Secrets are expanded in memory here and never written back to the database.
-        params = await expand(sql, this.deps.mk, (op.params ?? {}) as Record<string, unknown>);
+        params = await expand(sql, this.deps.mk, (op.params ?? {}) as Record<string, unknown>, s.nodeId);
         if (op.kind === "agent.update") {
           // The signed package is attached at dispatch, never stored in the operation row.
           const pkg = await loadPackage(sql, String(params.releaseId ?? ""));

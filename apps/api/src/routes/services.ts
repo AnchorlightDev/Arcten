@@ -3,13 +3,13 @@ import { promises as dns } from "node:dns";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
-import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
-import { can } from "../rbac.js";
+import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 import { openValue, sealValue } from "../secrets.js";
+import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
@@ -19,6 +19,13 @@ const Hostname = z.string().trim().toLowerCase().regex(/^([a-z0-9]([a-z0-9-]{0,6
 const RelPath = z.string().trim().min(1).max(200).refine((p) => !p.startsWith("/") && !p.split("/").includes(".."), "Relative path inside the repository");
 const EnvKey = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "Letters, digits and underscores; can't start with a digit");
 const RESERVED_ENV = new Set(["PORT", "HOSTNAME", "PATH", "HOME"]);
+
+function isPrivateDatabaseAddress(address: string | null): boolean {
+  if (!address) return false;
+  const p = address.split(".").map(Number);
+  return p.length === 4 && p.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) &&
+    (p[0] === 10 || p[0] === 192 && p[1] === 168 || p[0] === 172 && p[1]! >= 16 && p[1]! <= 31);
+}
 
 function validatePersistentMountPath(value?: string | null) {
   if (value == null) return;
@@ -41,7 +48,7 @@ const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
@@ -78,12 +85,12 @@ type SvcRow = {
   desired_state: "running" | "stopped"; observed_state: string; node_id: string | null; node_name: string | null; node_connected: boolean | null;
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; port: number | null; start_command: string | null;
-  image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
+  image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; disk_bytes: string; health_path: string; health_timeout_s: number; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
   dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null;
-  domains: string[] | null; env_changed: Date | null;
+  domains: string[] | null; env_changed: Date | null; database_binding_pending: boolean | null;
 };
 
 function status(r: SvcRow): z.infer<typeof ServiceStatus> {
@@ -108,7 +115,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
       : null,
     lastDeployment: r.dep_id ? { id: r.dep_id, number: r.dep_number!, status: r.dep_status!, trigger: r.dep_trigger!, createdAt: isoReq(r.dep_created!), finishedAt: iso(r.dep_finished) } : null,
     domains: r.domains ?? [],
-    envPendingRedeploy: !!(r.env_changed && r.rev_created && r.env_changed > r.rev_created),
+    envPendingRedeploy: !!r.database_binding_pending || !!(r.env_changed && r.rev_created && r.env_changed > r.rev_created),
     resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
   };
 }
@@ -117,13 +124,42 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, config, mk } = app.deps;
   const bus = () => app.agent.bus;
 
+  async function ensurePersistentQuotaSupport(nodeId: string) {
+    const [node] = await sql<{ facts: Record<string, unknown> | null }[]>`SELECT facts FROM nodes WHERE id = ${nodeId}`;
+    if (node?.facts?.persistentVolumeQuotaSupported !== true) {
+      const reason = typeof node?.facts?.persistentVolumeQuotaReason === "string" ? node.facts.persistentVolumeQuotaReason : "Install or update the node agent and configure its data filesystem for XFS project quotas.";
+      throw new ApiError(409, "persistent_quota_unsupported", `This node cannot enforce persistent data quotas: ${reason}`);
+    }
+  }
+
+  async function serviceAccessAllowed(auth: AuthContext, orgId: string, serviceId: string, permission: string, knownSubject?: Awaited<ReturnType<typeof orgSubject>>) {
+    const subject = knownSubject ?? await orgSubject(sql, auth, orgId);
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return true;
+    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId,
+      orgId, target: { type: "service", id: serviceId }, permission });
+  }
+
+  async function requireServiceAccess(auth: AuthContext, orgId: string, serviceId: string, permission: string) {
+    if (await serviceAccessAllowed(auth, orgId, serviceId, permission)) return;
+    throw forbidden(permission);
+  }
+
+  async function requireProjectAccess(auth: AuthContext, orgId: string, projectId: string, permission: string) {
+    const subject = await orgSubject(sql, auth, orgId);
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return;
+    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId,
+      orgId, target: { type: "project", id: projectId }, permission })) return;
+    throw forbidden(permission);
+  }
+
   const selectServices = (where: ReturnType<typeof sql>) => sql<SvcRow[]>`
     SELECT s.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected,
       r.number AS rev_number, r.image_digest AS rev_digest, r.commit_sha AS rev_commit, r.commit_message AS rev_message, r.created_at AS rev_created,
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
       coalesce((SELECT disk_bytes FROM resource_reservations WHERE owner_type = 'service' AND owner_id = s.id), 0) AS disk_bytes,
-      (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed
+      (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed,
+      (SELECT bool_or(needs_redeploy) FROM service_database_bindings WHERE service_id = s.id) AS database_binding_pending
     FROM services s
     JOIN projects p ON p.id = s.project_id
     LEFT JOIN nodes n ON n.id = s.node_id
@@ -197,8 +233,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Services"], summary: "Get stateless service failover policy and recent recovery attempts", params: SvcParams,
       response: { 200: z.object({ enabled: z.boolean(), delayMinutes: z.number(), eligible: z.boolean(), reasons: z.array(z.string()), attempts: z.array(z.object({ id: Id, sourceNode: z.string().nullable(), targetNode: z.string().nullable(), status: z.enum(["queued", "deploying", "succeeded", "failed", "needs_operator"]), stage: z.string(), error: z.string().nullable(), startedAt: z.string(), finishedAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody } },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const auth = requireAuth(req);
     const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
     const [details] = await sql<{ failover_enabled: boolean; failover_delay_minutes: number; kind: string; internal_only: boolean; placement_node_id: string | null; image_ref: string | null; node_fenced: boolean | null; attested_ingress_ip: string | null; domain_count: number; verified_domain_count: number; active_deployment: boolean }[]>`
       SELECT s.failover_enabled, s.failover_delay_minutes, s.kind, s.internal_only, s.placement_node_id, r.image_ref, n.ingress_fenced AS node_fenced, host(n.ingress_fenced_source_ip) AS attested_ingress_ip,
         (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id) AS domain_count,
@@ -229,8 +266,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({ enabled: z.boolean(), delayMinutes: z.number().int().min(1).max(60) }), response: { 200: z.object({ enabled: z.boolean(), delayMinutes: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
     const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
     if (req.body.enabled) {
       if (!config.sharedIngressIp || !config.ingressSourceIp) throw new ApiError(409, "ingress_not_configured", "Configure both shared ingress IPs before enabling failover.");
       if (!["web_application", "static_site"].includes(s.kind)) throw new ApiError(409, "unsupported_service", "Only stateless web applications and static sites are eligible.");
@@ -252,8 +289,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 202: z.object({ queued: z.boolean() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
     const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
     if (!s.node_id || !config.sharedIngressIp || !config.ingressSourceIp) throw new ApiError(409, "failover_not_ready", "The service or shared ingress is not ready for recovery.");
     const changed = await sql`UPDATE service_failovers SET status = 'failed', stage = 'Operator requested retry', error = NULL, retry_requested = true, finished_at = now()
       WHERE id = (SELECT id FROM service_failovers WHERE service_id = ${s.id} AND source_node_id = ${s.node_id} AND status IN ('needs_operator', 'failed') AND NOT retry_requested ORDER BY started_at DESC LIMIT 1)
@@ -276,13 +313,15 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => {
-      const s = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(s, "project.read");
+      const auth = requireAuth(req);
+      const subject = await orgSubject(sql, auth, req.params.orgId);
       const { projectId, q } = req.query;
       const rows = await selectServices(sql`s.organization_id = ${req.params.orgId}
         ${projectId ? sql`AND s.project_id = ${projectId}` : sql``}
         ${q ? sql`AND (s.name ILIKE ${"%" + q + "%"} OR s.slug ILIKE ${"%" + q + "%"})` : sql``}`);
-      return { items: rows.map(toService) };
+      const visible: SvcRow[] = [];
+      for (const row of rows) if (await serviceAccessAllowed(auth, req.params.orgId, row.id, "service.view", subject)) visible.push(row);
+      return { items: visible.map(toService) };
     },
   );
 
@@ -290,9 +329,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId",
     { schema: { tags: ["Services"], summary: "Get a service", params: SvcParams, response: { 200: ServiceOut, 404: ErrorBody } } },
     async (req) => {
-      const s = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(s, "project.read");
-      return toService(await load(req.params.orgId, req.params.serviceId));
+      const auth = requireAuth(req);
+      const service = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, service.id, "service.view");
+      return toService(service);
     },
   );
 
@@ -300,18 +340,17 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId/metrics",
     { schema: { tags: ["Services"], summary: "Read recent CPU and memory samples for the active service revision", params: SvcParams,
       querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
-      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), cpuPercent: z.number(), memoryUsedBytes: z.number() })) }), 403: ErrorBody, 404: ErrorBody } } },
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), cpuPercent: z.number(), memoryUsedBytes: z.number(), healthCheckOk: z.boolean().nullable() })) }), 403: ErrorBody, 404: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       const service = await load(req.params.orgId, req.params.serviceId);
-      if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId,
-        target: { type: "service", id: service.id }, permission: "service.view" })) throw forbidden("service.view");
-      const rows = await sql<{ sampled_at: Date; cpu_percent: number; memory_used_bytes: string }[]>`
-        SELECT m.sampled_at, m.cpu_percent, m.memory_used_bytes::text
+      await requireServiceAccess(auth, req.params.orgId, service.id, "service.metrics.view");
+      const rows = await sql<{ sampled_at: Date; cpu_percent: number; memory_used_bytes: string; health_check_ok: boolean | null }[]>`
+        SELECT m.sampled_at, m.cpu_percent, m.memory_used_bytes::text, m.health_check_ok
         FROM service_metrics m JOIN services s ON s.id = m.service_id JOIN service_revisions r ON r.id = s.current_revision_id
         WHERE m.service_id = ${service.id} AND m.revision = r.number AND m.sampled_at > now() - (${req.query.minutes} * interval '1 minute')
         ORDER BY m.sampled_at DESC LIMIT 2500`;
-      return { points: rows.reverse().map((row) => ({ at: isoReq(row.sampled_at), cpuPercent: row.cpu_percent, memoryUsedBytes: Number(row.memory_used_bytes) })) };
+      return { points: rows.reverse().map((row) => ({ at: isoReq(row.sampled_at), cpuPercent: row.cpu_percent, memoryUsedBytes: Number(row.memory_used_bytes), healthCheckOk: row.health_check_ok })) };
     },
   );
 
@@ -331,7 +370,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           kind: z.enum(["web_application", "background_worker", "scheduled_job"]).optional(),
           dockerfilePath: RelPath.default("Dockerfile"),
           buildContext: z.string().trim().max(200).default("."),
-          builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]).default("auto"),
+          builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]).default("auto"),
           buildCommand: z.string().trim().max(500).nullable().default(null),
           outputDir: z.string().trim().max(200).nullable().default(null),
           runtimeVersion: z.string().trim().regex(/^[\w.]{0,20}$/, "e.g. 22").nullable().default(null),
@@ -353,11 +392,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "project.update");
       const b = req.body;
       const [project] = await sql`SELECT id FROM projects WHERE id = ${req.params.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
       if (!project) throw notFound("Project");
+      await requireProjectAccess(auth, req.params.orgId, req.params.projectId, "service.settings.edit");
       const slug = b.slug ?? slugify(b.name).slice(0, 40).replace(/-$/, "");
       if (!slug) throw new ApiError(400, "validation_failed", "Choose a name with letters or numbers.");
       for (const e of b.env) {
@@ -451,9 +489,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
       await assertServiceNotRecovering(s.id);
       const b = req.body;
       // Resource changes must still fit on the service's node.
@@ -499,9 +536,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.delete");
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
       await sql.begin(async (tx) => {
         const [locked] = await tx`SELECT id FROM services WHERE id = ${s.id} AND deleted_at IS NULL FOR UPDATE`;
@@ -513,6 +549,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         await tx`DELETE FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ${s.id}`;
         await tx`DELETE FROM domains WHERE service_id = ${s.id}`;
         await tx`DELETE FROM service_registry_credentials WHERE service_id = ${s.id}`;
+        await tx`UPDATE port_allocations SET pending_delete = true WHERE owner_type = 'service' AND owner_id = ${s.id}`;
+        if (!s.node_id) await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${s.id}`;
         await tx`UPDATE services SET deleted_at = now(), desired_state = 'stopped', slug = left(slug, 30) || '-del-' || substr(md5(random()::text), 1, 6) WHERE id = ${s.id}`;
       });
       if (s.node_id) await queueOp(s.node_id, "service.remove", { serviceId: s.id }, auth.userId, 300);
@@ -552,9 +590,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
-      await load(req.params.orgId, req.params.serviceId);
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const rows = await sql<DepRow[]>`${selectDeps} WHERE d.service_id = ${req.params.serviceId} ORDER BY d.number DESC LIMIT ${req.query.limit}`;
       return { items: rows.map(toDep) };
     },
@@ -573,9 +611,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "service.deploy");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
       let trigger = "manual";
       if (req.body.revisionId) {
         const [r] = await sql`SELECT id FROM service_revisions WHERE id = ${req.body.revisionId} AND service_id = ${s.id}`;
@@ -599,9 +636,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "service.deploy");
-      await load(req.params.orgId, req.params.serviceId);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
       const r = await sql`UPDATE deployments SET cancel_requested = true,
                             status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
                             finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
@@ -634,9 +670,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
-      await load(req.params.orgId, req.params.serviceId);
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const [d] = await sql<DepRow[]>`${selectDeps} WHERE d.id = ${req.params.deploymentId} AND d.service_id = ${req.params.serviceId}`;
       if (!d) throw notFound("Deployment");
       const logs = async (opId: string | null, after: number) =>
@@ -658,8 +694,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
+      const auth = requireAuth(req);
+      const subject = await orgSubject(sql, auth, req.params.orgId);
       const rows = await sql<(DepRow & { service_name: string; service_slug: string; project_name: string })[]>`
         SELECT d.*, r.number AS rev_number, r.image_digest AS rev_digest, f.number AS from_number, u.display_name AS requester,
                s.name AS service_name, s.slug AS service_slug, p.name AS project_name
@@ -668,7 +704,16 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         LEFT JOIN users u ON u.id = d.requested_by
         WHERE s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL
         ORDER BY d.created_at DESC LIMIT ${req.query.limit}`;
-      return { items: rows.map((r) => ({ ...toDep(r), serviceName: r.service_name, serviceSlug: r.service_slug, projectName: r.project_name })) };
+      const visible = [];
+      for (const row of rows) {
+        if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes("service.view"))) {
+          visible.push(row);
+        } else if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId,
+          orgId: req.params.orgId, target: { type: "service", id: row.service_id }, permission: "service.view" })) {
+          visible.push(row);
+        }
+      }
+      return { items: visible.map((r) => ({ ...toDep(r), serviceName: r.service_name, serviceSlug: r.service_slug, projectName: r.project_name })) };
     },
   );
 
@@ -676,9 +721,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId/revisions",
     { schema: { tags: ["Deployments"], summary: "Revisions available for rollback", params: SvcParams, response: { 200: z.object({ items: z.array(Revision) }) } } },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
+      const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const rows = await sql<{ id: string; number: number; image_digest: string; commit_sha: string | null; commit_message: string | null; created_at: Date }[]>`
         SELECT id, number, image_digest, commit_sha, commit_message, created_at FROM service_revisions WHERE service_id = ${s.id} ORDER BY number DESC LIMIT 50`;
       return { items: rows.map((r) => ({ id: r.id, number: r.number, imageDigest: r.image_digest, commitSha: r.commit_sha, commitMessage: r.commit_message, createdAt: isoReq(r.created_at), current: r.id === s.current_revision_id })) };
@@ -698,9 +743,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "service.operate");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, `service.${req.body.action}`);
       await assertServiceNotRecovering(s.id);
       if (!s.node_id || !s.current_revision_id) throw new ApiError(409, "not_deployed", "Deploy this service before starting or stopping it.");
       const action = req.body.action;
@@ -759,9 +803,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "service.operate");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.logs.view");
       await assertServiceNotRecovering(s.id);
       if (s.kind === "scheduled_job") {
         const lines = await sql<{ at: Date; stream: string; text: string }[]>`
@@ -798,9 +841,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: { tags: ["Services"], summary: "Read masked private-registry credential settings", params: SvcParams, response: { 200: RegistryOut, 403: ErrorBody, 404: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    await orgSubject(sql, auth, req.params.orgId);
     const s = await load(req.params.orgId, req.params.serviceId);
-    if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId, target: { type: "service", id: s.id }, permission: "service.view" })) throw forbidden("service.view");
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
     const [credential] = await sql<{ host: string; username: string }[]>`SELECT host, username FROM service_registry_credentials WHERE service_id = ${s.id}`;
     return { configured: !!credential, host: credential?.host ?? null, username: credential?.username ?? null };
   });
@@ -811,9 +853,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: RegistryOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    await orgSubject(sql, auth, req.params.orgId);
     const s = await load(req.params.orgId, req.params.serviceId);
-    if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId, target: { type: "service", id: s.id }, permission: "service.secrets.manage" })) throw forbidden("service.secrets.manage");
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.secrets.manage");
     await assertServiceNotRecovering(s.id);
     const sealed = sealValue(mk, req.body.password, `service-registry:${s.id}`);
     await sql`INSERT INTO service_registry_credentials (service_id, host, username, password_cipher, key_version, updated_by, updated_at)
@@ -829,9 +870,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    await orgSubject(sql, auth, req.params.orgId);
     const s = await load(req.params.orgId, req.params.serviceId);
-    if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId, target: { type: "service", id: s.id }, permission: "service.secrets.manage" })) throw forbidden("service.secrets.manage");
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.secrets.manage");
     await assertServiceNotRecovering(s.id);
     await sql`DELETE FROM service_registry_credentials WHERE service_id = ${s.id}`;
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.registry_credentials.delete", targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name } });
@@ -842,9 +882,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId/env",
     { schema: { tags: ["Environment"], summary: "Environment variables. Secret values are never returned here.", params: SvcParams, response: { 200: z.object({ items: z.array(EnvVar) }) } } },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
+      const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const rows = await sql<{ key: string; is_secret: boolean; build_time: boolean; value_cipher: Buffer; key_version: number; updated_at: Date; updater: string | null }[]>`
         SELECT e.*, u.display_name AS updater FROM service_env_vars e LEFT JOIN users u ON u.id = e.updated_by WHERE service_id = ${s.id} ORDER BY key`;
       return {
@@ -864,11 +904,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
       const s = await load(req.params.orgId, req.params.serviceId);
-      if (!can(subj, "secret.reveal")) {
+      if (!await serviceAccessAllowed(auth, req.params.orgId, s.id, "secret.reveal")) {
         await audit(sql, req, { organizationId: req.params.orgId, action: "secret.reveal", targetType: "service", targetId: s.id, outcome: "denied", metadata: { variable: req.params.key } });
-        demand(subj, "secret.reveal");
+        throw forbidden("secret.reveal");
       }
       const [r] = await sql<{ value_cipher: Buffer; key_version: number }[]>`SELECT value_cipher, key_version FROM service_env_vars WHERE service_id = ${s.id} AND key = ${req.params.key}`;
       if (!r) throw notFound("Variable");
@@ -893,9 +932,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.env.manage");
       await assertServiceNotRecovering(s.id);
       const { set, remove } = req.body;
       for (const e of set) {
@@ -903,6 +941,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (e.isSecret && e.buildTime) throw new ApiError(400, "secret_build_arg", `${e.key}: build-time variables are visible in image history, so they can't be secrets.`);
       }
       await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-database-bindings:${s.id}`}))`;
+        const bindingConflicts = await tx<{ env_key: string }[]>`SELECT env_key FROM service_database_bindings
+          WHERE service_id = ${s.id} AND (env_key = ANY(${set.map((item) => item.key)}::text[]) OR env_key || '_KEY_PREFIX' = ANY(${set.map((item) => item.key)}::text[]))`;
+        if (bindingConflicts.length) throw new ApiError(409, "database_binding_env_conflict", `Environment key ${bindingConflicts[0]!.env_key} is managed by a database binding.`);
         for (const e of set) {
           if (e.value === undefined) {
             const r = await tx`UPDATE service_env_vars SET is_secret = ${e.isSecret}, build_time = ${e.buildTime}, updated_by = ${auth.userId}, updated_at = now()
@@ -937,26 +979,133 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  const DatabaseBindingOut = z.object({
+    id: Id, envKey: EnvKey, databaseId: Id.nullable(), databaseName: z.string().nullable(), engine: z.enum(["postgres", "mysql", "mariadb", "redis"]).nullable(),
+    enabled: z.boolean(), needsRedeploy: z.boolean(), redeployFailed: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
+  });
+  app.get("/organizations/:orgId/services/:serviceId/database-bindings", {
+    schema: { tags: ["Environment"], summary: "List dynamic managed database environment bindings", params: SvcParams,
+      response: { 200: z.object({ items: z.array(DatabaseBindingOut) }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
+    const rows = await sql<{ id: string; env_key: string; database_id: string | null; database_name: string | null; engine: "postgres" | "mysql" | "mariadb" | "redis" | null; enabled: boolean; needs_redeploy: boolean; redeploy_failed: boolean; created_at: Date; updated_at: Date }[]>`
+      SELECT b.id, b.env_key, b.database_id, d.name AS database_name, d.engine, b.enabled, b.needs_redeploy, b.redeploy_failed, b.created_at, b.updated_at
+      FROM service_database_bindings b LEFT JOIN managed_databases d ON d.id = b.database_id WHERE b.service_id = ${s.id} ORDER BY b.env_key`;
+    return { items: rows.map((row) => ({ id: row.id, envKey: row.env_key, databaseId: row.database_id, databaseName: row.database_name, engine: row.engine,
+      enabled: row.enabled, needsRedeploy: row.needs_redeploy, redeployFailed: row.redeploy_failed, createdAt: isoReq(row.created_at), updatedAt: isoReq(row.updated_at) })) };
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/database-bindings/:envKey", {
+    schema: { tags: ["Environment"], summary: "Bind a managed database endpoint to a runtime environment key", params: SvcParams.extend({ envKey: EnvKey }),
+      body: z.object({ databaseId: Id }), response: { 200: DatabaseBindingOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.secrets.manage");
+    if (!["web_application", "background_worker", "scheduled_job"].includes(s.kind)) throw new ApiError(409, "unsupported_database_binding", "Database bindings are available for web applications, background workers, and scheduled workloads.");
+    if (RESERVED_ENV.has(req.params.envKey)) throw new ApiError(400, "reserved_env", `${req.params.envKey} is set by Arcten.`);
+    await assertServiceNotRecovering(s.id);
+    const [database] = await sql<{ id: string; project_id: string; name: string; engine: "postgres" | "mysql" | "mariadb" | "redis"; organization_id: string; bind_ip: string | null; observed_state: string }[]>`
+      SELECT d.id, d.project_id, d.name, d.engine, d.organization_id, host(ds.bind_ip) AS bind_ip, d.observed_state
+      FROM managed_databases d LEFT JOIN database_servers ds ON ds.id = d.server_id WHERE d.id = ${req.body.databaseId} AND d.deleted_at IS NULL`;
+    if (!database || database.organization_id !== req.params.orgId) throw notFound("Database");
+    if (database.observed_state !== "running") throw new ApiError(409, "database_not_running", "Start and verify the database before binding it to a service.");
+    if (!isPrivateDatabaseAddress(database.bind_ip)) throw new ApiError(409, "database_endpoint_unverified", "This database has no verified private endpoint yet. Configure and verify its private bind address before binding it to a service.");
+    await requireProjectAccess(auth, req.params.orgId, database.project_id, "service.secrets.manage");
+
+    const prefixKey = `${req.params.envKey}_KEY_PREFIX`;
+    const bindingId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-database-bindings:${s.id}`}))`;
+      const [lockedDatabase] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases
+        WHERE id = ${database.id} AND organization_id = ${req.params.orgId} AND deleted_at IS NULL FOR UPDATE`;
+      if (!lockedDatabase) throw notFound("Database");
+      if (lockedDatabase.pending_action === "delete") throw new ApiError(409, "database_deletion_pending", "This database is being deleted and cannot be bound to a service.");
+      const envConflicts = await tx`SELECT key FROM service_env_vars WHERE service_id = ${s.id} AND key = ANY(${[req.params.envKey, prefixKey]}::text[])`;
+      if (envConflicts.length) throw new ApiError(409, "database_binding_env_conflict", `Remove the existing environment key ${req.params.envKey} before creating this database binding.`);
+      const other = await tx<{ env_key: string; enabled: boolean }[]>`SELECT env_key, enabled FROM service_database_bindings WHERE service_id = ${s.id} AND env_key <> ${req.params.envKey} FOR UPDATE`;
+      if (other.some((item) => item.env_key === prefixKey || `${item.env_key}_KEY_PREFIX` === req.params.envKey || `${item.env_key}_KEY_PREFIX` === prefixKey)) {
+        throw new ApiError(409, "database_binding_env_conflict", "This environment key conflicts with another database binding's generated Redis key-prefix variable.");
+      }
+      await tx`INSERT INTO service_database_bindings (id, service_id, env_key, database_id, enabled, needs_redeploy, redeploy_failed, created_by)
+        VALUES (${bindingId}, ${s.id}, ${req.params.envKey}, ${database.id}, true, true, false, ${auth.userId})
+        ON CONFLICT (service_id, env_key) DO UPDATE SET database_id = EXCLUDED.database_id, enabled = true, needs_redeploy = true, redeploy_failed = false, updated_at = now(), created_by = EXCLUDED.created_by`;
+    });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.database_binding.set", targetType: "service", targetId: s.id, outcome: "success", metadata: { envKey: req.params.envKey, databaseId: database.id } });
+    const [row] = await sql`SELECT b.id, b.env_key, b.database_id, d.name AS database_name, d.engine, b.enabled, b.needs_redeploy, b.redeploy_failed, b.created_at, b.updated_at
+      FROM service_database_bindings b LEFT JOIN managed_databases d ON d.id = b.database_id WHERE b.service_id = ${s.id} AND b.env_key = ${req.params.envKey}`;
+    return { id: row!.id, envKey: row!.env_key, databaseId: row!.database_id, databaseName: row!.database_name, engine: row!.engine, enabled: row!.enabled,
+      needsRedeploy: row!.needs_redeploy, redeployFailed: row!.redeploy_failed, createdAt: isoReq(row!.created_at), updatedAt: isoReq(row!.updated_at) };
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/database-bindings/:envKey", {
+    schema: { tags: ["Environment"], summary: "Disable a dynamic database binding and queue a redeploy", params: SvcParams.extend({ envKey: EnvKey }),
+      response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.secrets.manage");
+    await assertServiceNotRecovering(s.id);
+    const rows = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-database-bindings:${s.id}`}))`;
+      return tx`UPDATE service_database_bindings SET enabled = false, database_id = NULL, needs_redeploy = true, redeploy_failed = false, updated_at = now()
+        WHERE service_id = ${s.id} AND env_key = ${req.params.envKey} AND enabled RETURNING id`;
+    });
+    if (!rows.length) throw notFound("Database binding");
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.database_binding.disable", targetType: "service", targetId: s.id, outcome: "success", metadata: { envKey: req.params.envKey } });
+    return noContent(reply);
+  });
+
   // ── Scheduled application commands ─────────────────────────────────────────
 
   const TimeZone = z.string().trim().min(1).max(100).refine(isValidTimeZone, "Choose a valid IANA time zone.");
-  const ScheduleOut = z.object({ id: Id, serviceId: Id, name: z.string(), cron: z.string(), timeZone: z.string(), command: z.string(), enabled: z.boolean(), timeoutSeconds: z.number(), persistentMountPath: z.string().nullable(), nextRunAt: z.string(), createdAt: z.string() });
+  const ScheduleBackupScheduleOut = z.object({ enabled: z.boolean(), intervalHours: z.number().int(), retentionCount: z.number().int(), nextRunAt: z.string().nullable(), lastError: z.string().nullable() });
+  const ScheduleOut = z.object({ id: Id, serviceId: Id, name: z.string(), cron: z.string(), timeZone: z.string(), command: z.string(), enabled: z.boolean(), timeoutSeconds: z.number(), maxConcurrentRuns: z.number().int(), activeRuns: z.number().int(), persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(), persistentDataUsage: z.object({ initialized: z.boolean(), allocatedBytes: z.number().int().nonnegative(), inodeCount: z.number().int().nonnegative(), sampledAt: z.string() }).nullable().optional(), nextRunAt: z.string(), runRequestedAt: z.string().nullable(), createdAt: z.string(), backupSchedule: ScheduleBackupScheduleOut.nullable().optional() });
+  const ScheduleBackupOut = z.object({ id: Id, status: z.enum(["running", "succeeded", "failed", "deleting", "deleted"]), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), protectedAt: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
+  const ScheduleRestoreOut = z.object({ id: Id, backupId: Id, status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
+  app.get("/organizations/:orgId/scheduled-job-backups", {
+    schema: { tags: ["Scheduled jobs"], summary: "List off-node backups for persistent scheduled-workload data", params: z.object({ orgId: Id }),
+      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serviceId: Id, serviceName: z.string(), scheduleId: Id, scheduleName: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), sizeBytes: z.number().nullable(), protectedAt: z.string().nullable(), createdAt: z.string() })) }), 403: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    const rows = await sql<{ backup_id: string; service_id: string; service_name: string; schedule_id: string; schedule_name: string; node_id: string | null; node_name: string | null; size_bytes: string | null; protected_at: Date | null; created_at: Date }[]>`
+      SELECT b.id AS backup_id, s.id AS service_id, s.name AS service_name, j.id AS schedule_id, j.name AS schedule_name,
+        s.node_id, n.name AS node_name, b.size_bytes, b.protected_at, b.created_at
+      FROM service_schedule_backups b JOIN service_schedules j ON j.id = b.schedule_id JOIN services s ON s.id = j.service_id
+      LEFT JOIN nodes n ON n.id = s.node_id
+      WHERE s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
+      ORDER BY b.created_at DESC LIMIT 200`;
+    const visible = (await Promise.all(rows.map(async (row) => await serviceAccessAllowed(auth, req.params.orgId, row.service_id, "service.view", subject) ? row : null)))
+      .filter((row): row is (typeof rows)[number] => row !== null);
+    return { items: visible.map((row) => ({ backupId: row.backup_id, serviceId: row.service_id, serviceName: row.service_name, scheduleId: row.schedule_id, scheduleName: row.schedule_name,
+      nodeId: row.node_id, nodeName: row.node_name, sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), protectedAt: iso(row.protected_at), createdAt: isoReq(row.created_at) })) };
+  });
   app.get("/organizations/:orgId/services/:serviceId/scheduled-jobs", {
     schema: { tags: ["Scheduled jobs"], summary: "List scheduled commands and recent execution history", params: SvcParams,
       response: { 200: z.object({ items: z.array(ScheduleOut.extend({
         runs: z.array(z.object({ id: Id, status: z.string(), startedAt: z.string(), finishedAt: z.string().nullable(), error: z.string().nullable(), operationId: Id,
-          logs: z.array(z.object({ at: z.string(), stream: z.string(), line: z.string() })) })),
+          logs: z.array(z.object({ at: z.string(), stream: z.string(), line: z.string() })) })), backups: z.array(ScheduleBackupOut), restores: z.array(ScheduleRestoreOut),
       })) }), 403: ErrorBody, 404: ErrorBody } },
   }, async (req) => {
-    const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-    demand(subj, "project.read");
+    const auth = requireAuth(req);
     const s = await load(req.params.orgId, req.params.serviceId);
-    const schedules = await sql<{ id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; persistent_mount_path: string | null; next_run_at: Date; created_at: Date }[]>`
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.logs.view");
+    const schedules = await sql<{ id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; max_concurrent_runs: number; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; persistent_data_initialized: boolean; persistent_data_allocated_bytes: string | null; persistent_data_inode_count: string | null; persistent_data_sampled_at: Date | null; next_run_at: Date; run_requested_at: Date | null; created_at: Date }[]>`
       SELECT * FROM service_schedules WHERE service_id = ${s.id} ORDER BY created_at LIMIT 10`;
     const items = [];
     for (const j of schedules) {
       const runs = await sql<{ id: string; status: string; started_at: Date; finished_at: Date | null; error: string | null; operation_id: string }[]>`
         SELECT id, status, started_at, finished_at, error, operation_id FROM service_schedule_runs WHERE schedule_id = ${j.id} ORDER BY started_at DESC LIMIT 10`;
+      const [active] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedule_runs WHERE schedule_id = ${j.id} AND status IN ('queued','running')`;
+      const backups = await sql<{ id: string; status: "running" | "succeeded" | "failed" | "deleting" | "deleted"; size_bytes: string | null; sha256: string | null; protected_at: Date | null; error: string | null; created_at: Date; finished_at: Date | null }[]>`
+        SELECT id, status, size_bytes, sha256, protected_at, error, created_at, finished_at FROM service_schedule_backups WHERE schedule_id = ${j.id} ORDER BY created_at DESC LIMIT 20`;
+      const restores = await sql<{ id: string; backup_id: string; status: "pending" | "succeeded" | "failed"; error: string | null; created_at: Date; finished_at: Date | null }[]>`
+        SELECT id, backup_id, status, error, created_at, finished_at FROM service_schedule_restores WHERE schedule_id = ${j.id} ORDER BY created_at DESC LIMIT 10`;
+      const [backupSchedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null; last_error: string | null }[]>`
+        SELECT enabled, interval_hours, retention_count, next_run_at, last_error FROM service_schedule_backup_schedules WHERE schedule_id = ${j.id}`;
       const runItems = [];
       for (const r of runs) {
         const lines = await sql<{ at: Date; stream: string; line: string }[]>`SELECT at, stream, left(line, 1500) AS line FROM operation_logs WHERE operation_id = ${r.operation_id} ORDER BY seq DESC LIMIT 50`;
@@ -964,24 +1113,357 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           logs: lines.reverse().map((line) => ({ at: isoReq(line.at), stream: line.stream, line: line.line })) });
       }
       items.push({ id: j.id, serviceId: j.service_id, name: j.name, cron: j.cron, timeZone: j.time_zone, command: j.command, enabled: j.enabled,
-        timeoutSeconds: j.timeout_seconds, persistentMountPath: j.persistent_mount_path, nextRunAt: isoReq(j.next_run_at), createdAt: isoReq(j.created_at),
-        runs: runItems });
+        timeoutSeconds: j.timeout_seconds, maxConcurrentRuns: j.max_concurrent_runs, activeRuns: active?.count ?? 0, persistentMountPath: j.persistent_mount_path,
+        persistentDataLimitBytes: j.persistent_data_limit_bytes == null ? null : Number(j.persistent_data_limit_bytes), persistentDataLimitInodes: j.persistent_data_limit_inodes,
+        persistentDataUsage: j.persistent_data_sampled_at && j.persistent_data_allocated_bytes != null && j.persistent_data_inode_count != null
+          ? { initialized: j.persistent_data_initialized, allocatedBytes: Number(j.persistent_data_allocated_bytes), inodeCount: Number(j.persistent_data_inode_count), sampledAt: isoReq(j.persistent_data_sampled_at) } : null,
+        nextRunAt: isoReq(j.next_run_at), runRequestedAt: iso(j.run_requested_at), createdAt: isoReq(j.created_at),
+        runs: runItems,
+        restores: restores.map((r) => ({ id: r.id, backupId: r.backup_id, status: r.status, error: r.error, createdAt: isoReq(r.created_at), finishedAt: iso(r.finished_at) })),
+        backupSchedule: backupSchedule ? { enabled: backupSchedule.enabled, intervalHours: backupSchedule.interval_hours, retentionCount: backupSchedule.retention_count, nextRunAt: iso(backupSchedule.next_run_at), lastError: backupSchedule.last_error } : null,
+        backups: backups.map((b) => ({ id: b.id, status: b.status, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, protectedAt: iso(b.protected_at), error: b.error, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at) })) });
     }
     return { items };
   });
 
+  app.get("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/data-usage", {
+    schema: { tags: ["Scheduled jobs"], summary: "Sample persistent scheduled-workload storage usage", params: SvcParams.extend({ scheduleId: Id }),
+      response: { 200: z.object({ initialized: z.boolean(), allocatedBytes: z.number().int().nonnegative(), inodeCount: z.number().int().nonnegative(), sampledAt: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 504: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "files.view");
+    const [schedule] = await sql<{ id: string; persistent_mount_path: string | null }[]>`
+      SELECT id, persistent_mount_path FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id}`;
+    if (!schedule) throw notFound("Scheduled workload");
+    if (!schedule.persistent_mount_path) throw new ApiError(409, "persistent_storage_required", "This scheduled workload has no persistent data directory.");
+    if (!service.node_id || !service.node_connected) throw new ApiError(409, "node_offline", "The workload node must be connected to sample its persistent data usage.");
+    const [active] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedule_runs WHERE schedule_id = ${schedule.id} AND status IN ('queued','running')`;
+    const [dataOperation] = await sql`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${schedule.id} AND status IN ('running','deleting') UNION ALL SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${schedule.id} AND status = 'pending' LIMIT 1`;
+    if ((active?.count ?? 0) > 0 || dataOperation) throw new ApiError(409, "schedule_data_busy", "Wait until the scheduled run, backup, or restore finishes before sampling storage usage.");
+    const operationId = await queueOp(service.node_id, "service.schedule.data-usage", { serviceId: service.id, scheduleId: schedule.id }, auth.userId, 30);
+    for (let i = 0; i < 200; i++) {
+      const [operation] = await sql<{ status: string; result: { initialized?: unknown; allocatedBytes?: unknown; inodeCount?: unknown; sampledAt?: unknown } | null; error: string | null }[]>`
+        SELECT status, result, error FROM operations WHERE id = ${operationId}`;
+      if (operation?.status === "succeeded") {
+        const result = operation.result;
+        if (!result || typeof result.initialized !== "boolean" || !Number.isSafeInteger(result.allocatedBytes) || !Number.isSafeInteger(result.inodeCount)
+          || typeof result.sampledAt !== "string" || !Number.isFinite(Date.parse(result.sampledAt))) {
+          throw new ApiError(502, "invalid_usage_report", "The node returned an invalid storage usage sample.");
+        }
+        const sample = result as { initialized: boolean; allocatedBytes: number; inodeCount: number; sampledAt: string };
+        await sql`UPDATE service_schedules SET persistent_data_initialized = ${sample.initialized}, persistent_data_allocated_bytes = ${sample.allocatedBytes},
+          persistent_data_inode_count = ${sample.inodeCount}, persistent_data_sampled_at = ${sample.sampledAt} WHERE id = ${schedule.id} AND service_id = ${service.id}`;
+        return sample;
+      }
+      if (operation?.status === "failed" || operation?.status === "timed_out") throw new ApiError(409, "usage_sample_failed", operation.error ?? "The node couldn't sample persistent storage usage.");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new ApiError(504, "usage_sample_timeout", "The node didn't return a storage usage sample in time. Check node connectivity and try again.");
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/run", {
+    schema: { tags: ["Scheduled jobs"], summary: "Queue one immediate run of a scheduled command", params: SvcParams.extend({ scheduleId: Id }),
+      response: { 202: z.object({ requestedAt: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "service.deploy");
+    if (!["web_application", "static_site", "background_worker", "scheduled_job"].includes(service.kind)) {
+      throw new ApiError(409, "unsupported_schedule_target", "Scheduled commands can only target deployable application workloads.");
+    }
+    if (!service.current_revision_id || !service.node_id) throw new ApiError(409, "service_not_deployed", "Deploy the service before running a scheduled command.");
+    if (service.desired_state !== "running") throw new ApiError(409, "service_stopped", "Start the service before requesting a scheduled command run.");
+    if (!service.node_connected) throw new ApiError(409, "node_offline", "The service node is offline. Try again when it reconnects.");
+
+    const [requested] = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const [schedule] = await tx<{ id: string; run_requested_at: Date | null; max_concurrent_runs: number }[]>`
+        SELECT id, run_requested_at, max_concurrent_runs FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      const [dataOperation] = await tx`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${schedule.id} AND status IN ('running','deleting') UNION ALL SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${schedule.id} AND status = 'pending' LIMIT 1`;
+      if (dataOperation) throw new ApiError(409, "schedule_data_busy", "Wait for the scheduled data backup or restore to finish before running this command.");
+      const [active] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedule_runs WHERE schedule_id = ${schedule.id} AND status IN ('queued','running')`;
+      if ((active?.count ?? 0) >= schedule.max_concurrent_runs) throw new ApiError(409, "schedule_running", "This scheduled command is at its concurrent-run limit.");
+      if (schedule.run_requested_at) throw new ApiError(409, "schedule_run_pending", "A manual run is already queued for this scheduled command.");
+      return tx<{ requested_at: Date }[]>`UPDATE service_schedules SET run_requested_at = now(), updated_at = now()
+        WHERE id = ${schedule.id} RETURNING run_requested_at AS requested_at`;
+    });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.run", targetType: "service", targetId: service.id, outcome: "success", metadata: { scheduleId: req.params.scheduleId } });
+    return reply.code(202).send({ requestedAt: isoReq(requested!.requested_at) });
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/backups", {
+    schema: { tags: ["Scheduled jobs"], summary: "Create an off-node backup of paused scheduled workload data", params: SvcParams.extend({ scheduleId: Id }),
+      response: { 202: z.object({ backup: ScheduleBackupOut }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    if (!service.node_id || !service.node_connected) throw new ApiError(409, "node_offline", "The scheduled workload node must be connected to back up its persistent data.");
+    const backupConfig = await getBackupStorage(sql, mk);
+    if (!backupConfig) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
+    const backupId = newId();
+    const operationId = newId();
+    const storageKey = `${backupConfig.prefix ? `${backupConfig.prefix}/` : ""}scheduled-jobs/${service.id}/${req.params.scheduleId}/${backupId}.tar.gz`;
+    const created = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const [schedule] = await tx<{ id: string; enabled: boolean; persistent_mount_path: string | null; run_requested_at: Date | null }[]>`
+        SELECT id, enabled, persistent_mount_path, run_requested_at FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      if (schedule.enabled) throw new ApiError(409, "schedule_must_be_paused", "Pause the schedule before creating a consistent data backup.");
+      if (!schedule.persistent_mount_path) throw new ApiError(409, "schedule_has_no_data", "This schedule has no persistent data directory to back up.");
+      const [active] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${schedule.id} AND status IN ('queued','running') LIMIT 1`;
+      const [busy] = await tx`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${schedule.id} AND status IN ('running','deleting') UNION ALL SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${schedule.id} AND status = 'pending' LIMIT 1`;
+      if (active || busy || schedule.run_requested_at) throw new ApiError(409, "schedule_data_busy", "Wait for any scheduled run, backup, or restore to finish first.");
+      const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedule_backups WHERE schedule_id = ${schedule.id} AND status <> 'deleted'`;
+      if ((count?.count ?? 0) >= 20) throw new ApiError(409, "schedule_backup_limit", "Delete older off-node backups before creating another; a schedule can retain up to 20 backup records.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${service.node_id!}, 'service.schedule.backup', ${tx.json({ serviceId: service.id, scheduleId: schedule.id, backupId,
+          $inject: { backupStorage: { serviceId: service.id, scheduleId: schedule.id, backupId, action: "upload", storageKey } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+      await tx`INSERT INTO service_schedule_backups (id, schedule_id, operation_id, status, storage_key, requested_by)
+        VALUES (${backupId}, ${schedule.id}, ${operationId}, 'running', ${storageKey}, ${auth.userId})`;
+      return schedule;
+    });
+    await bus().publish(service.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.backup", targetType: "service", targetId: service.id, outcome: "success", metadata: { scheduleId: created.id, backupId } });
+    return reply.code(202).send({ backup: { id: backupId, status: "running", sizeBytes: null, sha256: null, protectedAt: null, error: null, createdAt: new Date().toISOString(), finishedAt: null } });
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/backups/:backupId/restore", {
+    schema: { tags: ["Scheduled jobs"], summary: "Restore a paused scheduled workload data directory from an off-node backup", params: SvcParams.extend({ scheduleId: Id, backupId: Id }),
+      body: z.object({ confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.restore");
+    if (!service.node_id || !service.node_connected) throw new ApiError(409, "node_offline", "The scheduled workload node must be connected to restore persistent data.");
+    const restoreId = newId();
+    const operationId = newId();
+    const rows = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const [schedule] = await tx<{ id: string; enabled: boolean; persistent_mount_path: string | null; run_requested_at: Date | null }[]>`
+        SELECT id, enabled, persistent_mount_path, run_requested_at FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      if (schedule.enabled) throw new ApiError(409, "schedule_must_be_paused", "Keep the schedule paused until the restore succeeds and you have checked the data.");
+      if (!schedule.persistent_mount_path) throw new ApiError(409, "schedule_has_no_data", "This schedule no longer has a persistent data path.");
+      const [active] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${schedule.id} AND status IN ('queued','running') LIMIT 1`;
+      const [busy] = await tx`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${schedule.id} AND status IN ('running','deleting') UNION ALL SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${schedule.id} AND status = 'pending' LIMIT 1`;
+      if (active || busy || schedule.run_requested_at) throw new ApiError(409, "schedule_data_busy", "Wait for any scheduled run, backup, or restore to finish first.");
+      const [backup] = await tx<{ id: string; sha256: string; storage_key: string }[]>`
+        SELECT id, sha256, storage_key FROM service_schedule_backups WHERE id = ${req.params.backupId} AND schedule_id = ${schedule.id} AND status = 'succeeded' FOR UPDATE`;
+      if (!backup?.sha256 || !backup.storage_key) throw notFound("Completed off-node backup");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${service.node_id!}, 'service.schedule.restore', ${tx.json({ serviceId: service.id, scheduleId: schedule.id, backupId: backup.id, restoreId, sha256: backup.sha256,
+          $inject: { backupStorage: { serviceId: service.id, scheduleId: schedule.id, backupId: backup.id, action: "download", storageKey: backup.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+      await tx`INSERT INTO service_schedule_restores (id, schedule_id, backup_id, operation_id) VALUES (${restoreId}, ${schedule.id}, ${backup.id}, ${operationId})`;
+      return { scheduleId: schedule.id, backupId: backup.id };
+    });
+    await bus().publish(service.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.restore", targetType: "service", targetId: service.id, outcome: "success", metadata: { ...rows, restoreId, currentDataMayBeReplaced: true } });
+    return reply.code(202).send({ restoreId });
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/restore-from-backup", {
+    schema: { tags: ["Scheduled jobs"], summary: "Recover scheduled-workload persistent data from an off-node backup onto another node", params: SvcParams.extend({ scheduleId: Id }),
+      body: z.object({ sourceBackupId: Id, confirm: z.literal(true), sourceQuiesced: z.literal(true) }),
+      response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const targetService = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, targetService.id, "backups.restore");
+    if (!targetService.node_id || !targetService.node_connected) throw new ApiError(409, "target_node_offline", "The recovery workload node must be connected.");
+    const [source] = await sql<{
+      id: string; schedule_id: string; service_id: string; backup_node_id: string; backup_node_connected: boolean | null; service_node_id: string | null; sha256: string | null; storage_key: string | null;
+    }[]>`
+      SELECT b.id, b.schedule_id, j.service_id, o.node_id AS backup_node_id, n.connection_state = 'connected' AS backup_node_connected,
+             s.node_id AS service_node_id, b.sha256, b.storage_key
+      FROM service_schedule_backups b JOIN service_schedules j ON j.id = b.schedule_id
+      JOIN services s ON s.id = j.service_id JOIN operations o ON o.id = b.operation_id LEFT JOIN nodes n ON n.id = o.node_id
+      WHERE b.id = ${req.body.sourceBackupId} AND s.organization_id = ${req.params.orgId}
+        AND s.deleted_at IS NULL AND b.status = 'succeeded'`;
+    if (!source?.sha256 || !source.storage_key) throw notFound("Completed off-node scheduled-workload backup");
+    if (!source.service_node_id || source.service_node_id !== source.backup_node_id) throw new ApiError(409, "source_location_changed", "The source service has moved since this backup was created. Use a backup from its current node or perform recovery from the original source placement.");
+    if (source.service_id === targetService.id) throw new ApiError(409, "recovery_target_same_service", "Choose a recovery service on a different node so the original data remains available for rollback.");
+    await requireServiceAccess(auth, req.params.orgId, source.service_id, "backups.restore");
+    if (source.backup_node_id === targetService.node_id) throw new ApiError(409, "recovery_target_same_node", "Choose a recovery service on a different node.");
+    const restoreId = newId();
+    const operationId = newId();
+    let sourceNodeConnected = source.backup_node_connected;
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const serviceIds = [...new Set([source.service_id, targetService.id])].sort();
+      const serviceStates = await tx<{ id: string; node_id: string | null; node_connected: boolean | null }[]>`
+        SELECT s.id, s.node_id, n.connection_state = 'connected' AS node_connected FROM services s
+        LEFT JOIN nodes n ON n.id = s.node_id WHERE s.id = ANY(${serviceIds}::uuid[]) AND s.deleted_at IS NULL ORDER BY s.id FOR UPDATE OF s`;
+      const sourceState = serviceStates.find((row) => row.id === source.service_id);
+      const targetState = serviceStates.find((row) => row.id === targetService.id);
+      if (!sourceState || !targetState) throw notFound("Source or recovery service");
+      if (sourceState.node_id !== source.backup_node_id) throw new ApiError(409, "source_location_changed", "The source service moved while recovery was being prepared.");
+      if (targetState.node_id !== targetService.node_id || !targetState.node_id || !targetState.node_connected) throw new ApiError(409, "target_node_offline", "The recovery service changed nodes or its node is offline.");
+      if (source.backup_node_id === targetState.node_id) throw new ApiError(409, "recovery_target_same_node", "Choose a recovery service on a different node.");
+      sourceNodeConnected = sourceState.node_connected;
+      const scheduleIds = [...new Set([source.schedule_id, req.params.scheduleId])].sort();
+      const locked = await tx<{ id: string; service_id: string; enabled: boolean; persistent_mount_path: string | null; run_requested_at: Date | null }[]>`
+        SELECT id, service_id, enabled, persistent_mount_path, run_requested_at FROM service_schedules
+        WHERE id = ANY(${scheduleIds}::uuid[]) ORDER BY id FOR UPDATE`;
+      const sourceSchedule = locked.find((row) => row.id === source.schedule_id && row.service_id === source.service_id);
+      const targetSchedule = locked.find((row) => row.id === req.params.scheduleId && row.service_id === targetService.id);
+      if (!targetSchedule) throw notFound("Recovery scheduled job");
+      if (!targetSchedule.persistent_mount_path) throw new ApiError(409, "target_has_no_data", "The recovery scheduled job needs a persistent data path.");
+      if (targetSchedule.enabled) throw new ApiError(409, "target_must_be_paused", "Pause the recovery schedule before replacing its persistent data.");
+      const [targetBusy] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${targetSchedule.id} AND status IN ('queued','running')
+        UNION ALL SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${targetSchedule.id} AND status IN ('running','deleting')
+        UNION ALL SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${targetSchedule.id} AND status = 'pending' LIMIT 1`;
+      if (targetBusy || targetSchedule.run_requested_at) throw new ApiError(409, "target_data_busy", "Wait for the recovery schedule's active run, backup, or restore to finish.");
+      if (!sourceSchedule) throw new ApiError(409, "source_schedule_missing", "The source scheduled job is no longer available.");
+      if (sourceNodeConnected) {
+        if (sourceSchedule.enabled || sourceSchedule.run_requested_at) throw new ApiError(409, "source_not_quiesced", "Pause the source schedule and clear any queued run before cross-node recovery.");
+        const [sourceBusy] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${sourceSchedule.id} AND status IN ('queued','running') LIMIT 1`;
+        if (sourceBusy) throw new ApiError(409, "source_not_quiesced", "Wait for the source scheduled job to become idle before cross-node recovery.");
+      } else {
+        const [sourceStillRunning] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${sourceSchedule.id} AND status = 'running' LIMIT 1`;
+        if (sourceStillRunning) throw new ApiError(409, "source_run_unconfirmed", "Keep the source host fenced and wait for its in-flight run to time out or report completion before recovery.");
+        const queued = await tx<{ id: string; operation_id: string }[]>`
+          SELECT r.id, r.operation_id FROM service_schedule_runs r JOIN operations o ON o.id = r.operation_id
+          WHERE r.schedule_id = ${sourceSchedule.id} AND r.status = 'queued' AND o.status = 'queued' FOR UPDATE OF r, o`;
+        if (queued.length) {
+          const runIds = queued.map((run) => run.id), operationIds = queued.map((run) => run.operation_id);
+          await tx`UPDATE operations SET status = 'cancelled', finished_at = now(), error = 'Cancelled because this scheduled workload was externally fenced for cross-node recovery.'
+            WHERE id = ANY(${operationIds}::uuid[]) AND status = 'queued'`;
+          await tx`UPDATE service_schedule_runs SET status = 'failed', finished_at = now(), error = 'Cancelled because this scheduled workload was externally fenced for cross-node recovery.'
+            WHERE id = ANY(${runIds}::uuid[]) AND status = 'queued'`;
+          await tx`DELETE FROM resource_reservations WHERE owner_type = 'scheduled_job_run' AND owner_id = ANY(${runIds}::uuid[])`;
+        }
+        await tx`UPDATE service_schedules SET enabled = false, run_requested_at = NULL, updated_at = now() WHERE id = ${sourceSchedule.id}`;
+      }
+      const [liveBackup] = await tx<{ sha256: string | null; storage_key: string | null }[]>`
+        SELECT sha256, storage_key FROM service_schedule_backups WHERE id = ${source.id} AND schedule_id = ${sourceSchedule.id} AND status = 'succeeded' FOR UPDATE`;
+      if (!liveBackup?.sha256 || !liveBackup.storage_key) throw new ApiError(409, "backup_changed", "The source backup changed while recovery was being prepared.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${targetService.node_id!}, 'service.schedule.restore', ${tx.json({
+          serviceId: targetService.id, scheduleId: targetSchedule.id, backupId: source.id, restoreId, sha256: liveBackup.sha256,
+          $inject: { backupStorage: { serviceId: source.service_id, scheduleId: sourceSchedule.id, backupId: source.id, action: "download", storageKey: liveBackup.storage_key } },
+        } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+      await tx`INSERT INTO service_schedule_restores (id, schedule_id, backup_id, operation_id)
+        VALUES (${restoreId}, ${targetSchedule.id}, ${source.id}, ${operationId})`;
+    });
+    await bus().publish(targetService.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.backup.restore.cross_node", targetType: "service", targetId: targetService.id,
+      outcome: "success", metadata: { sourceServiceId: source.service_id, sourceScheduleId: source.schedule_id, sourceBackupId: source.id, targetScheduleId: req.params.scheduleId,
+        sourceNodeId: source.backup_node_id, targetNodeId: targetService.node_id, sourceNodeConnected, sourceQuiesced: req.body.sourceQuiesced, currentTargetDataMayBeReplaced: true } });
+    return reply.code(202).send({ restoreId });
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/backups/:backupId/protection", {
+    schema: { tags: ["Scheduled jobs"], summary: "Protect or release an off-node scheduled workload recovery point from automatic retention", params: SvcParams.extend({ scheduleId: Id, backupId: Id }),
+      body: z.object({ protected: z.boolean() }), response: { 200: z.object({ protectedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    const result = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const [schedule] = await tx`SELECT id FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      const [backup] = await tx<{ status: string; storage_key: string | null }[]>`
+        SELECT status, storage_key FROM service_schedule_backups WHERE id = ${req.params.backupId} AND schedule_id = ${schedule.id} FOR UPDATE`;
+      if (!backup) throw notFound("Backup");
+      if (backup.status !== "succeeded" || !backup.storage_key) throw new ApiError(409, "backup_not_protectable", "Only completed off-node backups can be protected.");
+      const [updated] = await tx<{ protected_at: Date | null }[]>`
+        UPDATE service_schedule_backups SET protected_at = CASE WHEN ${req.body.protected} THEN coalesce(protected_at, now()) ELSE NULL END,
+          protected_by = CASE WHEN ${req.body.protected} THEN coalesce(protected_by, ${auth.userId}) ELSE NULL END
+        WHERE id = ${req.params.backupId} RETURNING protected_at`;
+      return updated!.protected_at;
+    });
+    await audit(sql, req, { organizationId: req.params.orgId, action: req.body.protected ? "service.schedule.backup.protect" : "service.schedule.backup.release", targetType: "service", targetId: service.id,
+      outcome: "success", metadata: { scheduleId: req.params.scheduleId, backupId: req.params.backupId } });
+    return { protectedAt: iso(result) };
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/backups/:backupId", {
+    schema: { tags: ["Scheduled jobs"], summary: "Delete an off-node scheduled workload backup", params: SvcParams.extend({ scheduleId: Id, backupId: Id }),
+      response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    if (!service.node_id || !service.node_connected) throw new ApiError(409, "node_offline", "The workload node must be connected to delete its backup object.");
+    const operationId = newId();
+    const [backup] = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const [schedule] = await tx`SELECT id FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      const [active] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${schedule.id} AND status IN ('queued','running') LIMIT 1`;
+      if (active) throw new ApiError(409, "schedule_running", "Wait for the scheduled command to finish before deleting its backup.");
+      const [b] = await tx<{ id: string; storage_key: string | null; status: string; protected_at: Date | null }[]>`
+        SELECT b.id, b.storage_key, b.status, b.protected_at FROM service_schedule_backups b JOIN service_schedules j ON j.id = b.schedule_id
+        WHERE b.id = ${req.params.backupId} AND b.schedule_id = ${req.params.scheduleId} AND j.service_id = ${service.id} FOR UPDATE OF b`;
+      if (!b || b.status === "deleted") throw notFound("Backup");
+      if (b.status === "running" || b.status === "deleting") throw new ApiError(409, "backup_in_progress", "Wait for this backup operation to finish.");
+      if (b.protected_at) throw new ApiError(409, "backup_protected", "Release this recovery point before deleting it.");
+      const [restore] = await tx`SELECT 1 FROM service_schedule_restores WHERE backup_id = ${b.id} AND status = 'pending' LIMIT 1`;
+      if (restore) throw new ApiError(409, "restore_in_progress", "This backup is being restored.");
+      if (!b.storage_key) throw new ApiError(409, "backup_object_unknown", "This backup has no recorded object key and cannot be safely deleted. Keep the record for operator review.");
+      if (!service.node_id) throw new ApiError(409, "node_offline", "The workload has no connected node to handle backup deletion.");
+      await tx`UPDATE service_schedule_backups SET status = 'deleting' WHERE id = ${b.id}`;
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${service.node_id}, 'service.schedule.backup.delete', ${tx.json({ serviceId: service.id, scheduleId: req.params.scheduleId, backupId: b.id,
+          ...(b.storage_key ? { $inject: { backupStorage: { serviceId: service.id, scheduleId: req.params.scheduleId, backupId: b.id, action: "delete", storageKey: b.storage_key } } } : {}) } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      await tx`UPDATE service_schedule_backups SET cleanup_operation_id = ${operationId} WHERE id = ${b.id}`;
+      return [b];
+    });
+    await bus().publish(service.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.backup.delete", targetType: "service", targetId: service.id, outcome: "success", metadata: { scheduleId: req.params.scheduleId, backupId: backup!.id } });
+    return noContent(reply);
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId/backup-schedule", {
+    schema: { tags: ["Scheduled jobs"], summary: "Configure automatic off-node backups for persistent scheduled-workload data", params: SvcParams.extend({ scheduleId: Id }),
+      body: z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int().min(1).max(100) }),
+      response: { 200: ScheduleBackupScheduleOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    const backupConfig = req.body.enabled ? await getBackupStorage(sql, mk) : null;
+    if (req.body.enabled && !backupConfig) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
+    const updated = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+      const [schedule] = await tx<{ id: string; persistent_mount_path: string | null }[]>`
+        SELECT id, persistent_mount_path FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      if (req.body.enabled && !schedule.persistent_mount_path) throw new ApiError(409, "schedule_has_no_data", "Add a persistent data path before enabling automatic backups.");
+      const nextRunAt = req.body.enabled ? new Date(Date.now() + req.body.intervalHours * 60 * 60 * 1000) : null;
+      const [row] = await tx<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null; last_error: string | null }[]>`
+        INSERT INTO service_schedule_backup_schedules (schedule_id, enabled, interval_hours, retention_count, storage_prefix, next_run_at, last_error, updated_by)
+        VALUES (${schedule.id}, ${req.body.enabled}, ${req.body.intervalHours}, ${req.body.retentionCount}, ${backupConfig?.prefix ?? ""}, ${nextRunAt}, NULL, ${auth.userId})
+        ON CONFLICT (schedule_id) DO UPDATE SET enabled = EXCLUDED.enabled, interval_hours = EXCLUDED.interval_hours,
+          retention_count = EXCLUDED.retention_count, storage_prefix = CASE WHEN EXCLUDED.enabled THEN EXCLUDED.storage_prefix ELSE service_schedule_backup_schedules.storage_prefix END,
+          next_run_at = EXCLUDED.next_run_at, last_error = NULL, updated_by = EXCLUDED.updated_by, updated_at = now()
+        RETURNING enabled, interval_hours, retention_count, next_run_at, last_error`;
+      return row!;
+    });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.backup_schedule.update", targetType: "service", targetId: service.id, outcome: "success", metadata: { scheduleId: req.params.scheduleId, enabled: updated.enabled, intervalHours: updated.interval_hours, retentionCount: updated.retention_count } });
+    return { enabled: updated.enabled, intervalHours: updated.interval_hours, retentionCount: updated.retention_count, nextRunAt: iso(updated.next_run_at), lastError: updated.last_error };
+  });
+
   app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs", {
     schema: { tags: ["Scheduled jobs"], summary: "Schedule a command against the service's current immutable image using a local time zone", params: SvcParams,
-      body: z.object({ name: z.string().trim().min(2).max(80), cron: z.string().trim().min(9).max(100), timeZone: TimeZone.default("UTC"), command: z.string().trim().min(1).max(1000), timeoutSeconds: z.number().int().min(10).max(3600).default(600), persistentMountPath: z.string().trim().max(240).nullable().optional(), enabled: z.boolean().default(true) }),
+      body: z.object({ name: z.string().trim().min(2).max(80), cron: z.string().trim().min(9).max(100), timeZone: TimeZone.default("UTC"), command: z.string().trim().min(1).max(1000), timeoutSeconds: z.number().int().min(10).max(3600).default(600), maxConcurrentRuns: z.number().int().min(1).max(10).default(1), persistentMountPath: z.string().trim().max(240).nullable().optional(), persistentDataLimitBytes: z.number().int().min(67108864).max(1099511627776).nullable().optional(), persistentDataLimitInodes: z.number().int().min(1000).max(10000000).nullable().optional(), enabled: z.boolean().default(true) })
+        .refine((body) => body.maxConcurrentRuns === 1 || !body.persistentMountPath, { path: ["maxConcurrentRuns"], message: "Persistent data schedules must use a concurrency limit of 1." }),
       response: { 201: ScheduleOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    const subj = await orgSubject(sql, auth, req.params.orgId);
-    demand(subj, "project.update");
     const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
     if (!["web_application", "static_site", "background_worker", "scheduled_job"].includes(s.kind)) throw new ApiError(409, "unsupported_schedule_target", "Scheduled commands can only target deployable application workloads.");
     if (!s.current_revision_id || !s.node_id) throw new ApiError(409, "service_not_deployed", "Deploy the service before adding scheduled commands.");
     validatePersistentMountPath(req.body.persistentMountPath);
+    const dataLimitBytes = req.body.persistentDataLimitBytes !== undefined ? req.body.persistentDataLimitBytes : (req.body.persistentMountPath ? 10 * 1024 * 1024 * 1024 : null);
+    const dataLimitInodes = req.body.persistentDataLimitInodes !== undefined ? req.body.persistentDataLimitInodes : (req.body.persistentMountPath ? 100_000 : null);
+    if ((dataLimitBytes == null) !== (dataLimitInodes == null) || (dataLimitBytes != null && !req.body.persistentMountPath)) throw new ApiError(400, "invalid_persistent_quota", "Configure both byte and inode limits for a persistent data path.");
+    if (dataLimitBytes != null) await ensurePersistentQuotaSupport(s.node_id);
     let nextRunAt: Date;
     try { nextRunAt = nextCronRun(req.body.cron, new Date(), req.body.timeZone); }
     catch (err) { throw new ApiError(400, "invalid_cron", (err as Error).message); }
@@ -991,62 +1473,100 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-schedules:${s.id}`}))`;
         const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedules WHERE service_id = ${s.id}`;
         if ((count?.count ?? 0) >= 10) throw new ApiError(409, "schedule_limit", "A service can have at most 10 scheduled commands.");
-        await tx`INSERT INTO service_schedules (id, service_id, name, cron, time_zone, command, timeout_seconds, persistent_mount_path, enabled, next_run_at, created_by)
-          VALUES (${id}, ${s.id}, ${req.body.name}, ${req.body.cron}, ${req.body.timeZone}, ${req.body.command}, ${req.body.timeoutSeconds}, ${req.body.persistentMountPath ?? null}, ${req.body.enabled}, ${nextRunAt}, ${auth.userId})`;
+        await tx`INSERT INTO service_schedules (id, service_id, name, cron, time_zone, command, timeout_seconds, max_concurrent_runs, persistent_mount_path, persistent_data_limit_bytes, persistent_data_limit_inodes, enabled, next_run_at, created_by)
+          VALUES (${id}, ${s.id}, ${req.body.name}, ${req.body.cron}, ${req.body.timeZone}, ${req.body.command}, ${req.body.timeoutSeconds}, ${req.body.maxConcurrentRuns}, ${req.body.persistentMountPath ?? null}, ${dataLimitBytes}, ${dataLimitInodes}, ${req.body.enabled}, ${nextRunAt}, ${auth.userId})`;
       });
     } catch (err) {
       if ((err as { code?: string }).code === "23505") throw new ApiError(409, "schedule_name_taken", "A scheduled job with that name already exists for this service.");
+      if ((err as { code?: string }).code === "23514") throw new ApiError(400, "schedule_concurrency_with_volume", "Persistent data schedules must use a concurrency limit of 1.");
       throw err;
     }
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.create", targetType: "service", targetId: s.id, outcome: "success", metadata: { name: req.body.name, cron: req.body.cron } });
     const [j] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${id}`;
-    return reply.code(201).send({ id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, persistentMountPath: j!.persistent_mount_path, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) });
+    return reply.code(201).send({ id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, maxConcurrentRuns: j!.max_concurrent_runs, activeRuns: 0, persistentMountPath: j!.persistent_mount_path, persistentDataLimitBytes: j!.persistent_data_limit_bytes == null ? null : Number(j!.persistent_data_limit_bytes), persistentDataLimitInodes: j!.persistent_data_limit_inodes, nextRunAt: isoReq(j!.next_run_at), runRequestedAt: iso(j!.run_requested_at), createdAt: isoReq(j!.created_at), backupSchedule: null });
   });
 
   app.patch("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId", {
     schema: { tags: ["Scheduled jobs"], summary: "Update a scheduled command", params: SvcParams.extend({ scheduleId: Id }),
-      body: z.object({ name: z.string().trim().min(2).max(80).optional(), cron: z.string().trim().min(9).max(100).optional(), timeZone: TimeZone.optional(), command: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(10).max(3600).optional(), persistentMountPath: z.string().trim().max(240).nullable().optional(), enabled: z.boolean().optional() }),
+      body: z.object({ name: z.string().trim().min(2).max(80).optional(), cron: z.string().trim().min(9).max(100).optional(), timeZone: TimeZone.optional(), command: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(10).max(3600).optional(), maxConcurrentRuns: z.number().int().min(1).max(10).optional(), persistentMountPath: z.string().trim().max(240).nullable().optional(), persistentDataLimitBytes: z.number().int().min(67108864).max(1099511627776).nullable().optional(), persistentDataLimitInodes: z.number().int().min(1000).max(10000000).nullable().optional(), enabled: z.boolean().optional() }),
       response: { 200: ScheduleOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subj = await orgSubject(sql, auth, req.params.orgId);
-    demand(subj, "project.update");
     const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
     const [prior] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id}`;
     if (!prior) throw notFound("Scheduled job");
     const b = req.body;
     validatePersistentMountPath(b.persistentMountPath);
+    const maxConcurrentRuns = b.maxConcurrentRuns ?? prior.max_concurrent_runs;
+    const persistentMountPath = b.persistentMountPath !== undefined ? b.persistentMountPath : prior.persistent_mount_path;
+    const dataLimitBytes = b.persistentDataLimitBytes !== undefined ? b.persistentDataLimitBytes : (prior.persistent_data_limit_bytes == null ? null : Number(prior.persistent_data_limit_bytes));
+    const dataLimitInodes = b.persistentDataLimitInodes !== undefined ? b.persistentDataLimitInodes : prior.persistent_data_limit_inodes;
+    if (maxConcurrentRuns > 1 && persistentMountPath) throw new ApiError(400, "schedule_concurrency_with_volume", "Persistent data schedules must use a concurrency limit of 1.");
+    if ((dataLimitBytes == null) !== (dataLimitInodes == null) || (dataLimitBytes != null && !persistentMountPath)) throw new ApiError(400, "invalid_persistent_quota", "Configure both byte and inode limits for a persistent data path.");
+    if (dataLimitBytes != null) {
+      if (!s.node_id) throw new ApiError(409, "persistent_quota_node_unavailable", "This service has no assigned node for persistent quota enforcement.");
+      await ensurePersistentQuotaSupport(s.node_id);
+    }
+    if (prior.persistent_mount_path && !persistentMountPath) {
+      const [backups] = await sql`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${prior.id} AND status <> 'deleted' LIMIT 1`;
+      if (backups) throw new ApiError(409, "schedule_backups_exist", "Delete this schedule's off-node backups before removing its persistent data path.");
+    }
     let nextRunAt = prior.next_run_at;
     if (b.cron !== undefined || b.timeZone !== undefined || (b.enabled === true && !prior.enabled)) {
       try { nextRunAt = nextCronRun(b.cron ?? prior.cron, new Date(), b.timeZone ?? prior.time_zone); }
       catch (err) { throw new ApiError(400, "invalid_cron", (err as Error).message); }
     }
     try {
-      await sql`UPDATE service_schedules SET name = coalesce(${b.name ?? null}, name), cron = coalesce(${b.cron ?? null}, cron), time_zone = coalesce(${b.timeZone ?? null}, time_zone), command = coalesce(${b.command ?? null}, command),
-        timeout_seconds = coalesce(${b.timeoutSeconds ?? null}, timeout_seconds), persistent_mount_path = CASE WHEN ${b.persistentMountPath !== undefined} THEN ${b.persistentMountPath ?? null} ELSE persistent_mount_path END,
-        enabled = coalesce(${b.enabled ?? null}, enabled), next_run_at = ${nextRunAt}, updated_at = now()
-        WHERE id = ${prior.id}`;
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+        const [locked] = await tx`SELECT id FROM service_schedules WHERE id = ${prior.id} FOR UPDATE`;
+        if (!locked) throw notFound("Scheduled job");
+        if (b.enabled === true) {
+          const [busy] = await tx`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${prior.id} AND status IN ('running','deleting') UNION ALL SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${prior.id} AND status = 'pending' LIMIT 1`;
+          if (busy) throw new ApiError(409, "schedule_data_busy", "A backup or restore is in progress. Keep the schedule paused until it finishes.");
+        }
+        if (prior.persistent_mount_path && !persistentMountPath) {
+          const [automatic] = await tx`SELECT 1 FROM service_schedule_backup_schedules WHERE schedule_id = ${prior.id} AND enabled`;
+          if (automatic) throw new ApiError(409, "automatic_backups_enabled", "Disable automatic data backups before removing the persistent path.");
+          const [backups] = await tx`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${prior.id} AND status <> 'deleted' LIMIT 1`;
+          if (backups) throw new ApiError(409, "schedule_backups_exist", "Delete this schedule's off-node backups before removing its persistent data path.");
+        }
+        await tx`UPDATE service_schedules SET name = coalesce(${b.name ?? null}, name), cron = coalesce(${b.cron ?? null}, cron), time_zone = coalesce(${b.timeZone ?? null}, time_zone), command = coalesce(${b.command ?? null}, command),
+          timeout_seconds = coalesce(${b.timeoutSeconds ?? null}, timeout_seconds), max_concurrent_runs = ${maxConcurrentRuns}, persistent_mount_path = CASE WHEN ${b.persistentMountPath !== undefined} THEN ${b.persistentMountPath ?? null} ELSE persistent_mount_path END,
+          persistent_data_limit_bytes = ${dataLimitBytes}, persistent_data_limit_inodes = ${dataLimitInodes},
+          enabled = coalesce(${b.enabled ?? null}, enabled), next_run_at = ${nextRunAt}, updated_at = now()
+          WHERE id = ${prior.id}`;
+      });
     } catch (err) {
       if ((err as { code?: string }).code === "23505") throw new ApiError(409, "schedule_name_taken", "A scheduled job with that name already exists for this service.");
+      if ((err as { code?: string }).code === "23514") throw new ApiError(400, "schedule_concurrency_with_volume", "Persistent data schedules must use a concurrency limit of 1.");
       throw err;
     }
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.update", targetType: "service", targetId: s.id, outcome: "success", metadata: { scheduleId: prior.id } });
     const [j] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${prior.id}`;
-    return { id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, persistentMountPath: j!.persistent_mount_path, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) };
+    const [active] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedule_runs WHERE schedule_id = ${j!.id} AND status IN ('queued','running')`;
+    const [backupSchedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null; last_error: string | null }[]>`SELECT enabled, interval_hours, retention_count, next_run_at, last_error FROM service_schedule_backup_schedules WHERE schedule_id = ${j!.id}`;
+    return { id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, maxConcurrentRuns: j!.max_concurrent_runs, activeRuns: active?.count ?? 0, persistentMountPath: j!.persistent_mount_path, persistentDataLimitBytes: j!.persistent_data_limit_bytes == null ? null : Number(j!.persistent_data_limit_bytes), persistentDataLimitInodes: j!.persistent_data_limit_inodes, nextRunAt: isoReq(j!.next_run_at), runRequestedAt: iso(j!.run_requested_at), createdAt: isoReq(j!.created_at), backupSchedule: backupSchedule ? { enabled: backupSchedule.enabled, intervalHours: backupSchedule.interval_hours, retentionCount: backupSchedule.retention_count, nextRunAt: iso(backupSchedule.next_run_at), lastError: backupSchedule.last_error } : null };
   });
 
   app.delete("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId", {
     schema: { tags: ["Scheduled jobs"], summary: "Delete a scheduled command and its run history", params: SvcParams.extend({ scheduleId: Id }), response: { 204: z.null(), 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    const subj = await orgSubject(sql, auth, req.params.orgId);
-    demand(subj, "project.update");
     const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
     await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
       const [schedule] = await tx`SELECT id FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id} FOR UPDATE`;
       if (!schedule) throw notFound("Scheduled job");
       const [active] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${req.params.scheduleId} AND status IN ('queued','running')`;
       if (active) throw new ApiError(409, "schedule_running", "Wait for the active scheduled run to finish before deleting this schedule.");
+      const [backups] = await tx`SELECT 1 FROM service_schedule_backups WHERE schedule_id = ${req.params.scheduleId} AND status <> 'deleted' LIMIT 1`;
+      const [restores] = await tx`SELECT 1 FROM service_schedule_restores WHERE schedule_id = ${req.params.scheduleId} AND status = 'pending' LIMIT 1`;
+      const [automatic] = await tx`SELECT 1 FROM service_schedule_backup_schedules WHERE schedule_id = ${req.params.scheduleId} AND enabled`;
+      if (backups || restores) throw new ApiError(409, "schedule_backups_exist", "Delete off-node backups and finish pending restores before deleting this schedule.");
+      if (automatic) throw new ApiError(409, "automatic_backups_enabled", "Disable automatic data backups before deleting this schedule.");
       await tx`DELETE FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id}`;
     });
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.delete", targetType: "service", targetId: s.id, outcome: "success", metadata: { scheduleId: req.params.scheduleId } });
@@ -1055,7 +1575,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
 
   // ── Domains ─────────────────────────────────────────────────────────────────
 
-  type schedulesRow = { id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; persistent_mount_path: string | null; next_run_at: Date; created_at: Date };
+  type schedulesRow = { id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; max_concurrent_runs: number; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; next_run_at: Date; run_requested_at: Date | null; created_at: Date };
   type DomRow = { id: string; hostname: string; https: boolean; redirect_to: string | null; dns_status: "pending" | "verified" | "mismatch"; dns_detail: string | null; dns_checked_at: Date | null; created_at: Date };
   const toDomain = (d: DomRow, ip: string | null): z.infer<typeof DomainOut> => ({
     id: d.id, hostname: d.hostname, https: d.https, redirectTo: d.redirect_to, dnsStatus: d.dns_status, dnsDetail: d.dns_detail,
@@ -1084,9 +1604,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId/domains",
     { schema: { tags: ["Domains"], summary: "Domains routed to this service", params: SvcParams, response: { 200: z.object({ items: z.array(DomainOut) }) } } },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
+      const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const ip = await nodeIp(s);
       const rows = await sql<DomRow[]>`SELECT * FROM domains WHERE service_id = ${s.id} ORDER BY created_at`;
       return { items: rows.map((d) => toDomain(d, ip)) };
@@ -1104,9 +1624,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "domains.manage");
       if (s.kind === "background_worker") throw new ApiError(409, "worker_domains_unsupported", "Background workers cannot be assigned public domains.");
       await assertServiceNotRecovering(s.id);
       const id = newId();
@@ -1128,9 +1647,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Domains"], summary: "Remove a domain", params: SvcParams.extend({ domainId: Id }), response: { 204: z.null(), 404: ErrorBody } } },
     async (req, reply) => {
       const auth = requireAuth(req);
-      const subj = await orgSubject(sql, auth, req.params.orgId);
-      demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "domains.manage");
       await assertServiceNotRecovering(s.id);
       const r = await sql`DELETE FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id} RETURNING hostname`;
       if (!r.length) throw notFound("Domain");
@@ -1144,9 +1662,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId/domains/:domainId/verify",
     { schema: { tags: ["Domains"], summary: "Check that the domain's DNS points at the service's node", params: SvcParams.extend({ domainId: Id }), response: { 200: DomainOut, 404: ErrorBody } } },
     async (req) => {
-      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
-      demand(subj, "project.read");
+      const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const [d] = await sql<DomRow[]>`SELECT * FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id}`;
       if (!d) throw notFound("Domain");
       const ip = await nodeIp(s);
@@ -1181,6 +1699,93 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     await sql`UPDATE platform_settings SET value = ${sql.json(req.body as never)}, updated_at = now() WHERE key = 'edge'`;
     await audit(sql, req, { action: "settings.edge.update", targetType: "platform", outcome: "success", metadata: req.body });
     return edgeSettings();
+  });
+
+  // ── Additional service ports ────────────────────────────────────────────────
+
+  const PortParams = SvcParams;
+  const PortProtocol = z.enum(["tcp", "udp"]);
+  const PortExposure = z.enum(["public", "private"]);
+  const PortOut = z.object({ id: Id, label: z.string(), protocol: PortProtocol, hostPort: z.number(), containerPort: z.number(), exposure: PortExposure, pendingDelete: z.boolean() });
+  const portRows = (serviceId: string, nodeId: string | null) => sql<{ id: string; label: string; protocol: "tcp" | "udp"; port: number; container_port: number; exposure: "public" | "private"; pending_delete: boolean }[]>`
+    SELECT id, label, protocol, port, container_port, exposure, pending_delete
+    FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${serviceId} AND node_id = ${nodeId} ORDER BY protocol, port`;
+  const queuePortConfig = async (serviceId: string, userId: string, revisionId: string | null) => {
+    if (!revisionId) return null; // First deploy will include the active allocations.
+    try { return (await createDeployment(serviceId, "config", userId, { fromRevisionId: revisionId })).id; }
+    catch (error) {
+      if ((error as { code?: string }).code === "23505") throw new ApiError(409, "deployment_active", "Wait for the active deployment to finish before changing service ports.");
+      throw error;
+    }
+  };
+
+  app.get("/organizations/:orgId/services/:serviceId/ports", {
+    schema: { tags: ["Ports"], summary: "List additional TCP/UDP service ports", params: PortParams,
+      response: { 200: z.object({ ports: z.array(PortOut) }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
+    return { ports: (await portRows(s.id, s.node_id)).map((p) => ({ id: p.id, label: p.label, protocol: p.protocol, hostPort: p.port, containerPort: p.container_port, exposure: p.exposure, pendingDelete: p.pending_delete })) };
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/ports", {
+    schema: { tags: ["Ports"], summary: "Allocate an additional service port and queue a config deployment", params: PortParams,
+      body: z.object({ protocol: PortProtocol, hostPort: z.number().int().min(1024).max(65535).optional(), containerPort: z.number().int().min(1).max(65535), exposure: PortExposure.default("private"), label: z.string().max(80).default("") }),
+      response: { 201: z.object({ id: Id, hostPort: z.number(), deploymentId: Id.nullable() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "ports.allocate");
+    if (s.current_revision_id) await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
+    if (!s.node_id) throw new ApiError(409, "not_placed", "Deploy the service once so it is placed on a node before allocating ports.");
+    if (s.kind === "scheduled_job") throw new ApiError(409, "scheduled_job_ports_unsupported", "Scheduled jobs are isolated, short-lived runs and cannot publish host ports.");
+    const b = req.body;
+    const id = newId();
+    let hostPort = 0;
+    try {
+      await sql.begin(async (tx) => {
+        await tx`SELECT id FROM services WHERE id = ${s.id} FOR UPDATE`;
+        const count = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${s.id}`;
+        if ((count[0]?.n ?? 0) >= 10) throw new ApiError(409, "port_quota", "A service may have at most 10 additional ports.");
+        const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${s.node_id} AND protocol = ${b.protocol}`).map((x) => x.port));
+        hostPort = b.hostPort ?? 0;
+        if (hostPort && used.has(hostPort)) throw new ApiError(409, "port_in_use", `${b.protocol.toUpperCase()} port ${hostPort} is already allocated on this node.`);
+        if (!hostPort) for (let p = 30000; p <= 40000; p++) if (!used.has(p)) { hostPort = p; break; }
+        if (!hostPort) throw new ApiError(409, "no_port", "No free port in the automatic range on this node.");
+        await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id, label, container_port, exposure)
+                 VALUES (${id}, ${s.node_id}, ${hostPort}, ${b.protocol}, 'service', ${s.id}, ${b.label}, ${b.containerPort}, ${b.exposure})`;
+      });
+      const deploymentId = await queuePortConfig(s.id, auth.userId, s.current_revision_id);
+      await audit(sql, req, { organizationId: req.params.orgId, action: "port.allocate", targetType: "port_allocation", targetId: id, outcome: "success", metadata: { serviceId: s.id, protocol: b.protocol, hostPort, containerPort: b.containerPort, exposure: b.exposure } });
+      return reply.code(201).send({ id, hostPort, deploymentId });
+    } catch (error) {
+      await sql`DELETE FROM port_allocations WHERE id = ${id}`.catch(() => {});
+      if ((error as { code?: string }).code === "23505") throw new ApiError(409, "port_in_use", `${b.protocol.toUpperCase()} port ${hostPort} is already allocated on this node.`);
+      throw error;
+    }
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/ports/:portId", {
+    schema: { tags: ["Ports"], summary: "Release an additional service port after config deployment", params: PortParams.extend({ portId: Id }),
+      response: { 200: z.object({ deploymentId: Id.nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, s.id, "ports.allocate");
+    if (s.current_revision_id) await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
+    const [port] = await sql<{ id: string; port: number; protocol: "tcp" | "udp" }[]>`UPDATE port_allocations SET pending_delete = true
+      WHERE id = ${req.params.portId} AND owner_type = 'service' AND owner_id = ${s.id} AND NOT pending_delete RETURNING id, port, protocol`;
+    if (!port) throw notFound("Port allocation");
+    try {
+      if (!s.current_revision_id) await sql`DELETE FROM port_allocations WHERE id = ${port.id}`;
+      const deploymentId = await queuePortConfig(s.id, auth.userId, s.current_revision_id);
+      await audit(sql, req, { organizationId: req.params.orgId, action: "port.release", targetType: "port_allocation", targetId: port.id, outcome: "success", metadata: { serviceId: s.id, hostPort: port.port, protocol: port.protocol } });
+      return { deploymentId };
+    } catch (error) {
+      await sql`UPDATE port_allocations SET pending_delete = false WHERE id = ${port.id}`;
+      throw error;
+    }
   });
 
   void config;

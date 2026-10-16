@@ -25,9 +25,9 @@ const PermissionList = z.array(z.string()).max(64).refine((ps) => ps.every(isVal
 /** Managing access config needs org-admin / platform, or an explicit roles.manage grant. */
 async function requireManageAccess(sql: Sql, auth: AuthContext, orgId: string) {
   const s = await orgSubject(sql, auth, orgId);
-  if (s.platformRole !== "none" || s.orgRole === "org_admin") return;
+  if ((s.platformRole !== "none" || s.orgRole === "org_admin") && (!s.tokenScopes?.length || s.tokenScopes.includes("roles.manage"))) return;
   const ok = await hasAccess(sql, {
-    userId: auth.userId, platformRole: auth.platformRole, orgId,
+    userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId,
     target: { type: "organization", id: orgId }, permission: "roles.manage",
   });
   if (!ok) throw forbidden("roles.manage");
@@ -447,19 +447,41 @@ export const accessRoutes: FastifyPluginAsyncZod = async (app) => {
       const target = { type: req.query.scopeType, id: req.query.scopeId };
       // You may always inspect your own effective access; inspecting others needs roles.manage.
       const targetUser = req.query.userId ?? auth.userId;
+      let ownSubject: Awaited<ReturnType<typeof orgSubject>> | null = null;
       if (targetUser !== auth.userId) await requireManageAccess(sql, auth, req.params.orgId);
-      else await orgSubject(sql, auth, req.params.orgId);
+      else ownSubject = await orgSubject(sql, auth, req.params.orgId);
 
       // Resolve the inspected user's platform role from the DB (not the caller's).
       const [u] = await sql<{ platform_role: "owner" | "admin" | "none" }[]>`SELECT platform_role FROM users WHERE id = ${targetUser}`;
       if (!u) throw notFound("User");
       const eff = await effectiveAccess(sql, { userId: targetUser, platformRole: u.platform_role, orgId: req.params.orgId, target });
       if (!eff) throw notFound("Scope target");
+      let permissions = eff.permissions;
+      let sources = eff.sources;
+      let platformWide = eff.platformWide;
+      if (ownSubject && (ownSubject.platformRole !== "none" || ownSubject.orgRole === "org_admin")) {
+        permissions = ACCESS_PERMISSIONS
+          .filter((permission) => ownSubject!.platformRole !== "none" || !["nodes.manage", "firewall.manage", "protection.manage"].includes(permission.key))
+          .map((permission) => permission.key);
+        if (ownSubject.tokenScopes?.length) permissions = permissions.filter((permission) => ownSubject!.tokenScopes!.includes(permission));
+        sources = [{
+          roleKey: null, customRoleId: null,
+          roleName: ownSubject.platformRole !== "none" ? "Platform administrator" : "Organisation administrator",
+          scopeType: ownSubject.platformRole !== "none" ? "platform" : "organization",
+          scopeId: ownSubject.platformRole !== "none" ? null : req.params.orgId,
+          via: { kind: "direct" },
+          permissions,
+        }, ...sources.map((source) => ({ ...source, permissions: source.permissions.filter((permission) => permissions.includes(permission)) }))];
+      } else if (ownSubject?.tokenScopes?.length) {
+        permissions = permissions.filter((permission) => ownSubject!.tokenScopes!.includes(permission));
+        sources = sources.map((source) => ({ ...source, permissions: source.permissions.filter((permission) => ownSubject!.tokenScopes!.includes(permission)) }));
+      }
+      if (ownSubject?.platformRole === "none" && auth.apiTokenId) platformWide = false;
       return {
         userId: targetUser,
-        permissions: eff.permissions,
-        platformWide: eff.platformWide,
-        sources: eff.sources.map((s) => ({ roleName: s.roleName, scopeType: s.scopeType, scopeId: s.scopeId, via: s.via.kind === "group" ? `Group: ${s.via.groupName}` : "Direct grant", permissions: s.permissions })),
+        permissions,
+        platformWide,
+        sources: sources.map((s) => ({ roleName: s.roleName, scopeType: s.scopeType, scopeId: s.scopeId, via: s.via.kind === "group" ? `Group: ${s.via.groupName}` : "Direct grant", permissions: s.permissions })),
       };
     },
   );

@@ -56,7 +56,7 @@ export const searchRoutes: FastifyPluginAsyncZod = async (app) => {
     const add = async (rows: Candidate[], type: z.infer<typeof SearchResult>["type"], targetType: "project" | "service" | "minecraft_server" | "minecraft_network") => {
       for (const row of rows) {
         const resource = targetType === "project" ? row.project_id : row.id;
-        if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId,
+        if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId: req.params.orgId,
           target: { type: targetType, id: resource }, permission: "service.view" })) continue;
         const href = type === "project" ? `/projects/${row.id}`
           : type === "service" ? `/services/${row.id}`

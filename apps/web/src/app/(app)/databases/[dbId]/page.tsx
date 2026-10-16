@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, Copy, Eye, Play, RotateCw, Square, Trash2, UploadCloud, RotateCcw } from "lucide-react";
+import { Bookmark, Check, ChevronRight, Copy, Eye, Play, RotateCw, Square, Trash2, UploadCloud, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -43,6 +43,7 @@ export default function DatabasePage() {
   const [confirmDel, setConfirmDel] = useState(false);
   const [replicaTargetId, setReplicaTargetId] = useState("");
   const [replicaBusy, setReplicaBusy] = useState(false);
+  const [autoFailoverBusy, setAutoFailoverBusy] = useState(false);
   const [replicaError, setReplicaError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discardConfirmed, setDiscardConfirmed] = useState(false);
@@ -102,6 +103,14 @@ export default function DatabasePage() {
     } catch (e) { setBackupError(errorMessage(e)); } finally { setBackupBusy(false); }
   }
 
+  async function protectBackup(id: string, protect: boolean) {
+    setBackupBusy(true); setBackupError(null);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/databases/{dbId}/backups/{backupId}/protection", { params: { path: { ...path, backupId: id } }, body: { protected: protect } }));
+      await qc.invalidateQueries({ queryKey: ["database-backups", org.id, dbId] });
+    } catch (e) { setBackupError(errorMessage(e)); } finally { setBackupBusy(false); }
+  }
+
   async function saveBackupSchedule(enabled: boolean) {
     setBackupBusy(true); setBackupError(null);
     try {
@@ -130,6 +139,15 @@ export default function DatabasePage() {
       setReplicaTargetId("");
       await qc.invalidateQueries({ queryKey: ["database-replica", org.id, dbId] });
     } catch (e) { setReplicaError(errorMessage(e)); } finally { setReplicaBusy(false); }
+  }
+
+  async function setAutoFailover(enabled: boolean) {
+    if (enabled && !window.confirm("Automatic promotion can lose transactions that never reached the asynchronous standby. Arcten will promote only while both node agents are connected and the primary confirms it has stopped. Continue?")) return;
+    setAutoFailoverBusy(true); setReplicaError(null);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/databases/{dbId}/replicas/auto-failover", { params: { path }, body: { enabled, ...(enabled ? { confirmPossibleDataLoss: true as const } : {}) } }));
+      await qc.invalidateQueries({ queryKey: ["database-replica", org.id, dbId] });
+    } catch (e) { setReplicaError(errorMessage(e)); } finally { setAutoFailoverBusy(false); }
   }
 
   async function promoteReplica() {
@@ -202,7 +220,19 @@ export default function DatabasePage() {
               {replicas.data.replica.lagBytes != null && <> · {replicas.data.replica.lagBytes.toLocaleString()} bytes behind</>}
               {replicas.data.replica.lastError && <span className="text-danger"> · {replicas.data.replica.lastError}</span>}
             </div>
+            {replicas.data.replica.status === "promoted" && replicas.data.replica.primaryRetirementState !== "stopped" && <div className="mt-3 rounded border border-danger/30 bg-danger/[.07] px-3 py-2 text-xs text-danger" role="alert">
+              The old primary is not confirmed stopped ({replicas.data.replica.primaryRetirementPending ? "stop in progress" : replicas.data.replica.primaryRetirementState}). Keep its external fence in place until Arcten reports it stopped.
+            </div>}
+            {replicas.data.replica.status === "promoted" && replicas.data.replica.primaryRetirementState === "stopped" && <p className="mt-2 text-xs text-success">Arcten confirmed the old primary is stopped.</p>}
             <p className="mt-1 text-2xs text-subtle">Updated {new Date(replicas.data.replica.updatedAt).toLocaleString()}</p>
+            <div className="mt-3 rounded border border-line bg-surface-2 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><p className="text-xs font-medium">Shared server automatic failover</p><p className="mt-0.5 text-2xs text-subtle">Applies to every logical database on this PostgreSQL server. State: {replicas.data.replica.autoFailoverState.replaceAll("_", " ")}{replicas.data.replica.autoFailoverEnabled ? " · armed" : ""}</p></div>
+                {canDeploy && ["streaming", "lagging"].includes(replicas.data.replica.status) && <Button size="sm" variant={replicas.data.replica.autoFailoverEnabled ? "secondary" : "primary"} loading={autoFailoverBusy} disabled={replicaBusy} onClick={() => void setAutoFailover(!replicas.data.replica!.autoFailoverEnabled)}>{replicas.data.replica.autoFailoverEnabled ? "Disarm" : "Arm automatic failover"}</Button>}
+              </div>
+              {replicas.data.replica.autoFailoverError && <p className="mt-2 text-xs text-danger">{replicas.data.replica.autoFailoverError}</p>}
+              <p className="mt-2 text-2xs text-subtle">Arcten promotes only after both nodes remain reachable, the primary confirms it has stopped, and the standby confirms it replayed all received WAL. If the primary node is unreachable, external fencing and manual promotion are still required. Async replication can lose transactions that never reached the standby.</p>
+            </div>
             {canDeploy && ["streaming", "lagging"].includes(replicas.data.replica.status) && <Button className="mt-3" size="sm" variant="danger" disabled={replicaBusy} onClick={() => setConfirmPromotion(true)}>Promote standby</Button>}
             {canDeploy && replicas.data.replica.canDiscard && <Button className="mt-3" size="sm" variant="danger" disabled={replicaBusy} onClick={() => setConfirmDiscard(true)}>Discard failed standby</Button>}
           </div> : <p className="text-[13px] text-muted">No physical standby is configured for this server.</p>}
@@ -214,7 +244,7 @@ export default function DatabasePage() {
             <Button size="sm" variant="secondary" loading={replicaBusy} disabled={!replicaTargetId || !replicaTargets.data?.items.length} onClick={() => void createReplica()}>Create standby</Button>
             {!replicaTargets.isLoading && !replicaTargets.data?.items.length && <p className="basis-full text-2xs text-subtle">No eligible node is currently hosting this organisation’s workloads with WireGuard workload routing enabled and a free shared PostgreSQL slot.</p>}
           </div>}
-          <p className="text-2xs text-subtle">Replication is asynchronous. A promotion during a source outage may lose transactions that had not reached the standby. Automatic failover and endpoint switching are not enabled.</p>
+          <p className="text-2xs text-subtle">Replication is asynchronous. A promotion during a source outage may lose transactions that had not reached the standby. Keep an external fence active until Arcten confirms the old primary is stopped. Bound services receive the promoted endpoint and are redeployed; clients using copied connection strings require a manual update.</p>
         </div>
       </section>}
 
@@ -228,7 +258,7 @@ export default function DatabasePage() {
 
       {d && (canManageBackups || canRestoreBackups) && <section className="card mt-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <div><h2 className="text-[13px] font-semibold">Off-node backups</h2><p className="mt-0.5 text-xs text-muted">Logical dumps are uploaded to the configured backup bucket.</p></div>
+          <div><h2 className="text-[13px] font-semibold">Off-node backups</h2><p className="mt-0.5 text-xs text-muted">Logical dumps are uploaded to the configured backup bucket. Protect a completed copy to exclude it from retention; release protection before deleting.</p></div>
           {canManageBackups && <Button size="sm" variant="secondary" icon={<UploadCloud className="h-3.5 w-3.5" />} loading={backupBusy && !restoreId} disabled={d.status !== "running"} onClick={() => void createBackup()}>Create backup</Button>}
         </div>
         <div className="space-y-3 p-4">
@@ -251,8 +281,10 @@ export default function DatabasePage() {
           </div>}
           {backups.data?.items.length ? backups.data.items.map((backup) => <div key={backup.id} className="flex flex-wrap items-center gap-3 rounded border border-line px-3 py-2.5">
             <div className="min-w-0 flex-1"><div className="font-mono text-xs">{backup.id}</div><div className="mt-0.5 text-2xs text-muted">{backup.status} · {backup.sizeBytes == null ? "size pending" : `${(backup.sizeBytes / 1048576).toFixed(1)} MiB`} · {backup.offsite ? "off-node" : "local only"}{backup.error ? ` · ${backup.error}` : ""}</div></div>
+            {backup.protectedAt && <Badge tone="warn">Protected recovery point</Badge>}
             {canRestoreBackups && backup.status === "succeeded" && backup.offsite && <Button size="sm" variant="secondary" icon={<RotateCcw className="h-3.5 w-3.5" />} disabled={d.status !== "running" || backupBusy} onClick={() => setRestoreId(backup.id)}>Restore</Button>}
-            {canManageBackups && backup.status !== "running" && <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} aria-label={`Delete backup ${backup.id}`} disabled={backupBusy} onClick={() => void deleteBackup(backup.id)}>Delete</Button>}
+            {canManageBackups && backup.status === "succeeded" && backup.offsite && <Button size="sm" variant="ghost" icon={<Bookmark className="h-3.5 w-3.5" />} disabled={backupBusy} onClick={() => void protectBackup(backup.id, !backup.protectedAt)}>{backup.protectedAt ? "Release" : "Protect"}</Button>}
+            {canManageBackups && backup.status !== "running" && <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} aria-label={`Delete backup ${backup.id}`} disabled={backupBusy || !!backup.protectedAt} onClick={() => void deleteBackup(backup.id)}>Delete</Button>}
           </div>) : !backups.isLoading && <p className="text-[13px] text-muted">No off-node backups yet.</p>}
         </div>
       </section>}

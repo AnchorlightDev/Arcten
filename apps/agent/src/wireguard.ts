@@ -35,6 +35,8 @@ export class WireGuard {
   private readonly enabled = process.env.ARCTEN_AGENT_WIREGUARD === "1";
   private readonly workloadRoutingEnabled = process.env.ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING === "1";
   private lastRoutingRefresh = 0;
+  private lastHandshakeTelemetryAt = 0;
+  private cachedHandshakeTelemetry?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixTime: number };
 
   constructor(private readonly state: State) {
     // A crash between writing the transient wg setconf file and its cleanup
@@ -43,8 +45,8 @@ export class WireGuard {
     state.remove("wireguard-setconf.conf.tmp");
   }
 
-  async facts(): Promise<{ wireguardEnabled: boolean; wireguardAvailable: boolean; wireguardConfigured: boolean; wireguardPublicKey: string; wireguardRoutingEnabled: boolean; wireguardRoutingConfigured: boolean }> {
-    if (!this.enabled) return { wireguardEnabled: false, wireguardAvailable: false, wireguardConfigured: false, wireguardPublicKey: "", wireguardRoutingEnabled: false, wireguardRoutingConfigured: false };
+  async facts(): Promise<{ wireguardEnabled: boolean; wireguardAvailable: boolean; wireguardConfigured: boolean; wireguardPublicKey: string; wireguardRoutingEnabled: boolean; wireguardRoutingConfigured: boolean; wireguardPeerCount: number; wireguardPeersHandshakenRecently: number; wireguardLatestHandshakeUnixSeconds: number; wireguardHandshakeTelemetryAvailable: boolean }> {
+    if (!this.enabled) return { wireguardEnabled: false, wireguardAvailable: false, wireguardConfigured: false, wireguardPublicKey: "", wireguardRoutingEnabled: false, wireguardRoutingConfigured: false, wireguardPeerCount: 0, wireguardPeersHandshakenRecently: 0, wireguardLatestHandshakeUnixSeconds: 0, wireguardHandshakeTelemetryAvailable: false };
     try {
       await execFile("wg", ["--version"], { timeout: 3_000, windowsHide: true });
       await execFile("ip", ["-Version"], { timeout: 3_000, windowsHide: true });
@@ -55,21 +57,73 @@ export class WireGuard {
       const publicKey = execFileSync("wg", ["pubkey"], { input: privateKey, encoding: "utf8", timeout: 3_000, windowsHide: true }).trim();
       if (!KEY.test(publicKey)) throw new Error("WireGuard returned an invalid public key.");
       let configured = false;
+      let peerCount = 0;
+      let recentlyHandshakenPeers = 0;
+      let latestHandshakeUnixSeconds = 0;
+      let handshakeTelemetryAvailable = false;
       const savedConfig = this.state.read("wireguard-config.json");
       if (savedConfig) {
         const config = validateConfig(JSON.parse(savedConfig));
+        peerCount = config.peers.length;
         try {
           await execFile("wg", ["show", INTERFACE], { timeout: 3_000, windowsHide: true });
           const link = await execFile("ip", ["-o", "link", "show", "dev", INTERFACE], { timeout: 3_000, windowsHide: true });
           const addresses = await execFile("ip", ["-4", "-o", "address", "show", "dev", INTERFACE], { timeout: 3_000, windowsHide: true });
           configured = /<[^>]*\bUP\b[^>]*>/.test(link.stdout) && addresses.stdout.split(/\s+/).includes(config.address);
         } catch { /* tools exist, but no live Arcten interface is configured */ }
+        if (configured && config.peers.length) {
+          try {
+            const result = await execFile("wg", ["show", INTERFACE, "latest-handshakes"], { timeout: 3_000, windowsHide: true });
+            handshakeTelemetryAvailable = true;
+            const expected = new Set(config.peers.map((peer) => peer.publicKey));
+            const now = Math.floor(Date.now() / 1000);
+            for (const line of result.stdout.split(/\r?\n/)) {
+              const [key, rawTimestamp] = line.trim().split(/\s+/);
+              const timestamp = Number(rawTimestamp);
+              if (!key || !expected.has(key) || !Number.isSafeInteger(timestamp) || timestamp <= 0) continue;
+              latestHandshakeUnixSeconds = Math.max(latestHandshakeUnixSeconds, timestamp);
+              if (timestamp <= now && now - timestamp <= 180) recentlyHandshakenPeers++;
+            }
+          } catch { /* retain configured state; handshake telemetry can be temporarily unavailable */ }
+        }
       }
       const routingConfigured = configured && this.workloadRoutingEnabled && this.rulesConfigured();
-      return { wireguardEnabled: true, wireguardAvailable: true, wireguardConfigured: configured, wireguardPublicKey: publicKey, wireguardRoutingEnabled: this.workloadRoutingEnabled, wireguardRoutingConfigured: routingConfigured };
+      return { wireguardEnabled: true, wireguardAvailable: true, wireguardConfigured: configured, wireguardPublicKey: publicKey, wireguardRoutingEnabled: this.workloadRoutingEnabled, wireguardRoutingConfigured: routingConfigured, wireguardPeerCount: peerCount, wireguardPeersHandshakenRecently: recentlyHandshakenPeers, wireguardLatestHandshakeUnixSeconds: latestHandshakeUnixSeconds, wireguardHandshakeTelemetryAvailable: handshakeTelemetryAvailable };
     } catch (error) {
-      return { wireguardEnabled: true, wireguardAvailable: false, wireguardConfigured: false, wireguardPublicKey: "", wireguardRoutingEnabled: this.workloadRoutingEnabled, wireguardRoutingConfigured: false };
+      return { wireguardEnabled: true, wireguardAvailable: false, wireguardConfigured: false, wireguardPublicKey: "", wireguardRoutingEnabled: this.workloadRoutingEnabled, wireguardRoutingConfigured: false, wireguardPeerCount: 0, wireguardPeersHandshakenRecently: 0, wireguardLatestHandshakeUnixSeconds: 0, wireguardHandshakeTelemetryAvailable: false };
     }
+  }
+
+  /** Current aggregate peer health for heartbeats; no keys or addresses leave the node. */
+  async handshakeTelemetry(): Promise<{ available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixTime: number }> {
+    if (!this.enabled) return { available: false, peerCount: 0, peersHandshakenRecently: 0, latestHandshakeUnixTime: 0 };
+    if (this.cachedHandshakeTelemetry && Date.now() - this.lastHandshakeTelemetryAt < 30_000) return this.cachedHandshakeTelemetry;
+    const savedConfig = this.state.read("wireguard-config.json");
+    if (!savedConfig) return this.rememberHandshakeTelemetry({ available: false, peerCount: 0, peersHandshakenRecently: 0, latestHandshakeUnixTime: 0 });
+    try {
+      const config = validateConfig(JSON.parse(savedConfig));
+      const result = await execFile("wg", ["show", INTERFACE, "latest-handshakes"], { timeout: 3_000, windowsHide: true });
+      const expected = new Set(config.peers.map((peer) => peer.publicKey));
+      const now = Math.floor(Date.now() / 1000);
+      let peersHandshakenRecently = 0;
+      let latestHandshakeUnixTime = 0;
+      for (const line of result.stdout.split(/\r?\n/)) {
+        const [key, rawTimestamp] = line.trim().split(/\s+/);
+        const timestamp = Number(rawTimestamp);
+        if (!key || !expected.has(key) || !Number.isSafeInteger(timestamp) || timestamp <= 0) continue;
+        latestHandshakeUnixTime = Math.max(latestHandshakeUnixTime, timestamp);
+        if (timestamp <= now && now - timestamp <= 180) peersHandshakenRecently++;
+      }
+      return this.rememberHandshakeTelemetry({ available: true, peerCount: config.peers.length, peersHandshakenRecently, latestHandshakeUnixTime });
+    } catch {
+      return this.rememberHandshakeTelemetry({ available: false, peerCount: 0, peersHandshakenRecently: 0, latestHandshakeUnixTime: 0 });
+    }
+  }
+
+  private rememberHandshakeTelemetry(value: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixTime: number }) {
+    this.cachedHandshakeTelemetry = value;
+    this.lastHandshakeTelemetryAt = Date.now();
+    return value;
   }
 
   async apply(value: unknown): Promise<{ interface: string; peers: number }> {
@@ -84,6 +138,7 @@ export class WireGuard {
       await this.applyNetwork(config, previous);
       await this.reconcileWorkloadRouting(config);
       this.state.write("wireguard-config.json", JSON.stringify(config));
+      this.lastHandshakeTelemetryAt = 0;
     } catch (error) {
       await this.removeManagedFirewallRules().catch(() => {});
       if (previous) {

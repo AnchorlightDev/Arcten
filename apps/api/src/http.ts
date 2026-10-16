@@ -33,6 +33,9 @@ export interface AuthContext {
   userId: string;
   sessionId: string;
   apiTokenId?: string;
+  /** Empty/absent scopes are legacy unrestricted tokens; new tokens always carry explicit scopes. */
+  tokenScopes?: string[];
+  tokenOrganizationId?: string | null;
   email: string;
   displayName: string;
   platformRole: PlatformRole;
@@ -55,6 +58,7 @@ export function requireAuth(req: FastifyRequest): AuthContext {
  */
 export async function orgSubject(sql: Sql, auth: AuthContext, orgId: string): Promise<Subject> {
   if (!z.string().uuid().safeParse(orgId).success) throw notFound("Organisation");
+  if (auth.apiTokenId && auth.tokenOrganizationId && auth.tokenOrganizationId !== orgId) throw notFound("Organisation");
   const rows = await sql<{ exists: boolean; role: OrgRole | null }[]>`
     SELECT true AS exists, m.role
     FROM organizations o
@@ -62,7 +66,7 @@ export async function orgSubject(sql: Sql, auth: AuthContext, orgId: string): Pr
     WHERE o.id = ${orgId}`;
   const row = rows[0];
   if (!row) throw notFound("Organisation");
-  const subject: Subject = { platformRole: auth.platformRole, orgRole: row.role };
+  const subject: Subject = { platformRole: auth.platformRole, orgRole: row.role, tokenScopes: auth.tokenScopes };
   if (!can(subject, "org.read")) throw notFound("Organisation");
   return subject;
 }

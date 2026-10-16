@@ -32,6 +32,8 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - name: Audit workspace dependencies
+        run: pnpm audit --audit-level high
       - name: OpenAPI contract is up to date
         run: |
           pnpm openapi
@@ -122,6 +124,39 @@ jobs:
           for t in api worker web; do
             docker build -f deploy/docker/Dockerfile --target $t -t arcten/$t:ci .
           done
+      - name: Scan API image for high and critical vulnerabilities and secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: arcten/api:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          scanners: vuln,secret
+          trivy-config: trivy.yaml
+      - name: Scan worker image for high and critical vulnerabilities and secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: arcten/worker:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          scanners: vuln,secret
+          trivy-config: trivy.yaml
+      - name: Scan web image for high and critical vulnerabilities and secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: arcten/web:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          scanners: vuln,secret
+          trivy-config: trivy.yaml
 
   detect-agent-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -47,9 +47,12 @@ export const ROLE_LABELS: Record<OrgRole | PlatformRole, string> = {
 export interface Subject {
   platformRole: PlatformRole;
   orgRole: OrgRole | null;
+  /** When non-empty, API token permissions are an upper bound on the caller's role. */
+  tokenScopes?: readonly string[];
 }
 
 export function can(s: Subject, p: Permission): boolean {
+  if (s.tokenScopes?.length && !s.tokenScopes.includes(p)) return false;
   if (s.platformRole === "owner" || s.platformRole === "admin") return true;
   if (p === "node.manage") return false; // platform-level only
   return s.orgRole ? ORG_ROLE_PERMS[s.orgRole].includes(p) : false;

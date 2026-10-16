@@ -18,7 +18,7 @@ Nodes pin the trusted keys when they enroll (or on their first connection if the
 ```sh
 pnpm --filter @arcten/agent build
 pnpm --filter @arcten/cli exec tsx src/main.ts release pack \
-  --key ~/arcten-keys/arcten-release.key --version 0.5.1 --channel stable --notes "What changed"
+  --key ~/arcten-keys/arcten-release.key --version 0.1.1 --channel stable --notes "What changed"
 ```
 
 Upload the `.arcten-release.json` under Nodes → Agent updates → *Publish*. With **Roll out automatically** on (the default), it starts straight away.
@@ -41,8 +41,8 @@ The workflow only runs for pushes to `main` that change agent code or its protoc
 ## What happens on each node
 
 1. The control plane sends the signed package. The node checks the signature against its pinned keys and every file's sha256, and refuses anything older than or equal to what it runs.
-2. It writes the files to `<state>/releases/<version>/`, points `releases/current` at them, and exits with code 75. systemd restarts the launcher, which starts the new version.
-3. The new version must reconnect to the control plane within 120 s. If it can't, it restores the previous version and exits. If it can't even start, the launcher restores the previous version after 3 failed starts.
+2. It writes and syncs the verified files into a staging directory, then renames that directory into `<state>/releases/<version>/`. Rollback metadata and the active-version pointer are replaced atomically before the agent exits with code 75. systemd restarts the launcher, which starts the new version.
+3. The new version must reconnect to the control plane within 120 s. If it can't, it restores the previous version and exits. If it can't even start, the launcher restores the previous version after 3 failed starts. The launcher only accepts rollback targets inside the agent's releases directory; an invalid saved target falls back to the installer copy.
 4. Containers (web services, Minecraft servers) keep running throughout. They don't depend on the agent process.
 
 ## Rollouts

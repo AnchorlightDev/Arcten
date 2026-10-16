@@ -9,6 +9,7 @@ import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/c
 import { Button, cx, ErrorBanner, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
 
 type Line = { seq: number; at: string; stream: string; line: string };
@@ -16,7 +17,8 @@ type Line = { seq: number; at: string; stream: string; line: string };
 export default function DeploymentPage() {
   const { deploymentId } = useParams<{ deploymentId: string }>();
   const { service: s, refresh } = useService();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", s.id);
   const [build, setBuild] = useState<Line[]>([]);
   const [deploy, setDeploy] = useState<Line[]>([]);
   const [tab, setTab] = useState<"build" | "deploy">("build");
@@ -93,7 +95,7 @@ export default function DeploymentPage() {
             {d.requestedBy && <> · by {d.requestedBy}</>}
           </p>
         </div>
-        {can("service.deploy") && ["queued", "building"].includes(d.status) && <Button variant="danger" size="sm" onClick={cancel}>Cancel</Button>}
+        {access.has("service.deploy") && ["queued", "building"].includes(d.status) && <Button variant="danger" size="sm" onClick={cancel}>Cancel</Button>}
       </div>
       {cancelErr && <div className="mb-3"><ErrorBanner message={cancelErr} /></div>}
 

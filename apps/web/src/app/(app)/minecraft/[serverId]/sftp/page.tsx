@@ -27,7 +27,9 @@ export default function SftpPage() {
     setRowNotice(null);
     try {
       const result = await unwrap(api.DELETE("/api/v1/organizations/{orgId}/minecraft/{serverId}/sftp/credentials/{credId}", { params: { path: { orgId: org.id, serverId, credId } } }));
-      if (result && result.status === "revocation_pending") setRowNotice(`The credential is revoked in Arcten, but this node is offline. Existing sessions and cached credentials may remain usable until the node reconnects and applies the revocation (operation ${result.operationId}).`);
+      if (typeof result === "object" && result !== null && "status" in result && result.status === "revocation_pending" && "operationId" in result) {
+        setRowNotice(`The credential is revoked in Arcten, but this node is offline. Existing sessions and cached credentials may remain usable until the node reconnects and applies the revocation (operation ${result.operationId}).`);
+      }
     }
     catch (err) { setRowError(errorMessage(err)); }
     refresh();

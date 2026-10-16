@@ -25,6 +25,8 @@ export default function ServiceOverview() {
     refetchInterval: 15_000,
   });
   const r = s.currentRevision;
+  const healthPoints = usage.data?.points.filter((point) => point.healthCheckOk !== null) ?? [];
+  const latestHealth = healthPoints.at(-1);
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -53,6 +55,12 @@ export default function ServiceOverview() {
             <h2 className="text-[13px] font-semibold">Resource usage</h2>
             <p className="mt-1 text-xs text-muted">Live usage against this service’s configured CPU and memory limits.</p>
           </div>
+          {(s.kind === "web_application" || s.kind === "static_site") && (
+            <div className="card flex items-center justify-between px-4 py-3 text-[13px]">
+              <div><div className="font-medium">HTTP health</div><div className="mt-0.5 text-xs text-muted">Private probe of {s.healthPath}</div></div>
+              {latestHealth ? <div className={`font-medium ${latestHealth.healthCheckOk ? "text-ok" : "text-danger"}`}>{latestHealth.healthCheckOk ? "Healthy" : "Unhealthy"}<span className="ml-2 text-xs font-normal text-muted">{timeAgo(latestHealth.at)}</span></div> : <span className="text-xs text-muted">Waiting for the agent’s first check</span>}
+            </div>
+          )}
           {usage.data?.points.length ? <div className="grid gap-3 sm:grid-cols-2">
             <TimeChart title="CPU limit used" points={usage.data.points.map((point) => ({
               t: point.at, v: s.cpuMillis > 0 ? point.cpuPercent / (s.cpuMillis / 10) * 100 : null,

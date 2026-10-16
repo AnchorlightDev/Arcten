@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
-import { permissionsOf } from "../rbac.js";
+import { can, permissionsOf } from "../rbac.js";
 import { AuditEvent, Environment, Id, Organization, Page, PageQuery, isoReq } from "../schemas.js";
 
 const OrgParams = z.object({ orgId: Id });
@@ -96,7 +96,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
         sql<{ id: string; name: string; environment: z.infer<typeof Environment>; updated_at: Date }[]>`
           SELECT id, name, environment, updated_at FROM projects
           WHERE organization_id = ${orgId} AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 5`,
-        s.platformRole !== "none" || s.orgRole === "org_admin" || s.orgRole === "operator"
+        can(s, "org.audit.read")
           ? fetchAudit(orgId, 8, 0)
           : Promise.resolve([] as AuditRow[]),
       ]);
@@ -105,7 +105,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
       return {
         projects: { total: envRows.reduce((a, r) => a + r.n, 0), byEnvironment },
         members: members!.n,
-        pendingInvitations: invites!.n,
+        pendingInvitations: can(s, "org.members.manage") ? invites!.n : 0,
         recentProjects: recent.map((p) => ({ id: p.id, name: p.name, environment: p.environment, updatedAt: isoReq(p.updated_at) })),
         recentActivity: activity.map(toAudit),
       };

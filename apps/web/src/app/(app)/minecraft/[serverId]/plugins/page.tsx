@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Package, Search, Trash2, Upload } from "lucide-react";
+import { Activity, Download, Package, Search, Trash2, Upload } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Skeleton } from "@/components/ui";
@@ -42,6 +42,12 @@ export default function PluginsPage() {
     onError: (e) => { setRowError(errorMessage(e)); setNotice(null); },
   });
 
+  const installSpark = useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/plugins/install-spark", { params: { path } })),
+    onSuccess: (result) => { setNotice(`Installed Spark ${result.version} as ${result.filename}. Start the server to enable tick profiling and MSPT metrics.`); setRowError(null); refresh(); },
+    onError: (e) => { setRowError(errorMessage(e)); setNotice(null); },
+  });
+
   async function remove(name: string) {
     setRowError(null); setNotice(null);
     try { await unwrap(api.DELETE("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/plugins/{filename}", { params: { path: { ...path, filename: name } } })); setNotice(`Removed ${name}. Restart to apply.`); }
@@ -71,6 +77,16 @@ export default function PluginsPage() {
 
       {manage && (
         <section className="card p-4">
+          {installed.data?.sparkInstallAvailable && !installed.data.sparkInstalled && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-line bg-raised/40 p-3">
+            <Activity className="h-4 w-4 shrink-0 text-accent" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium">Add Spark performance reporting</p>
+              <p className="mt-0.5 text-xs text-muted">Installs the latest stable version matching this server. The server must be stopped; Arcten verifies the download checksum.</p>
+            </div>
+            <Button size="sm" variant="primary" disabled={!installed.data.serverStopped} loading={installSpark.isPending} onClick={() => installSpark.mutate()}>
+              {installed.data.serverStopped ? "Install Spark" : "Stop server to install"}
+            </Button>
+          </div>}
           <h2 className="mb-2 flex items-center gap-2 text-[13px] font-semibold"><Search className="h-4 w-4 text-muted" /> Find {dirLabel} on Modrinth</h2>
           <form onSubmit={(e) => { e.preventDefault(); setQuery(q.trim()); }} className="flex gap-2">
             <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${dirLabel} (e.g. EssentialsX, WorldEdit)…`} />

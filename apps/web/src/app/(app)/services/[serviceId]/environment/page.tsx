@@ -1,28 +1,43 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, Hammer, Lock, Plus, Save, Trash2, Undo2 } from "lucide-react";
+import { Database, Eye, Hammer, Link2, Lock, Plus, Save, Trash2, Undo2, Unlink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, cx, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
 
 type Row = { key: string; value: string; isSecret: boolean; buildTime: boolean; existing: boolean; changed: boolean; removed: boolean; revealed?: boolean; updatedAt?: string; updatedBy?: string | null };
 
 export default function EnvironmentTab() {
   const { service: s, refresh } = useService();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", s.id);
   const qc = useQueryClient();
-  const editable = can("project.update");
+  const editable = access.has("service.env.manage");
+  const canBindDatabase = access.has("service.secrets.manage");
   const q = useQuery({
     queryKey: ["env", s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/env", { params: { path: { orgId: org.id, serviceId: s.id } } })),
+  });
+  const databasesQ = useQuery({
+    queryKey: ["databases", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases", { params: { path: { orgId: org.id } } })),
+  });
+  const bindingsQ = useQuery({
+    queryKey: ["database-bindings", s.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/database-bindings", { params: { path: { orgId: org.id, serviceId: s.id } } })),
+    refetchInterval: 5_000,
   });
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [bindingKey, setBindingKey] = useState("DATABASE_URL");
+  const [databaseId, setDatabaseId] = useState("");
+  const [bindingBusy, setBindingBusy] = useState(false);
 
   useEffect(() => {
     if (q.data) setRows(q.data.items.map((v) => ({ key: v.key, value: v.value ?? "", isSecret: v.isSecret, buildTime: v.buildTime, existing: true, changed: false, removed: false, updatedAt: v.updatedAt, updatedBy: v.updatedBy })));
@@ -56,17 +71,75 @@ export default function EnvironmentTab() {
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
   }
 
+  async function bindDatabase(event: React.FormEvent) {
+    event.preventDefault();
+    if (!databaseId || !bindingKey.trim()) return;
+    setBindingBusy(true); setError(null);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/database-bindings/{envKey}", {
+        params: { path: { orgId: org.id, serviceId: s.id, envKey: bindingKey.trim() } }, body: { databaseId },
+      }));
+      setBindingKey("DATABASE_URL");
+      await qc.invalidateQueries({ queryKey: ["database-bindings", s.id] });
+      refresh();
+    } catch (err) { setError(errorMessage(err)); } finally { setBindingBusy(false); }
+  }
+
+  async function unbindDatabase(envKey: string) {
+    setBindingBusy(true); setError(null);
+    try {
+      await unwrap(api.DELETE("/api/v1/organizations/{orgId}/services/{serviceId}/database-bindings/{envKey}", {
+        params: { path: { orgId: org.id, serviceId: s.id, envKey } },
+      }));
+      await qc.invalidateQueries({ queryKey: ["database-bindings", s.id] });
+      refresh();
+    } catch (err) { setError(errorMessage(err)); } finally { setBindingBusy(false); }
+  }
+
   if (!q.data) return <Skeleton className="h-48" />;
 
   return (
     <div className="max-w-4xl">
       <p className="mb-4 text-sm text-muted">
-        Encrypted at rest with the platform master key. Secret values are write-only here{can("secret.reveal") ? " (you can reveal them; each reveal is audited)" : ""}. Changes apply on the next deployment.
+        Encrypted at rest with the platform master key. Secret values are write-only here{access.has("secret.reveal") ? " (you can reveal them; each reveal is audited)" : ""}. Changes apply on the next deployment.
       </p>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       {(saved || s.envPendingRedeploy) && !dirty && (
-        <div className="mb-3 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">Saved. Redeploy from the Deployments tab to apply these values to the running service.</div>
+        <div className="mb-3 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">Environment or database binding changes are waiting for a deployment.</div>
       )}
+      <section className="card mb-4 p-4">
+        <div className="flex items-start gap-3">
+          <Database className="mt-0.5 h-4 w-4 text-accent" />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold">Managed database bindings</h2>
+            <p className="mt-1 text-xs text-muted">Arcten resolves the current private endpoint and credentials when a deployment or scheduled run starts. Passwords are never shown here. PostgreSQL promotion queues a fresh deployment for running services.</p>
+          </div>
+        </div>
+        {canBindDatabase && (
+          <form className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto]" onSubmit={bindDatabase}>
+            <input className="input h-9 font-mono text-xs" value={bindingKey} onChange={(event) => setBindingKey(event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} aria-label="Environment variable name" placeholder="DATABASE_URL" />
+            <select className="input h-9 text-xs" value={databaseId} onChange={(event) => setDatabaseId(event.target.value)} aria-label="Managed database">
+              <option value="">Select a managed database…</option>
+              {(databasesQ.data?.items ?? []).map((database) => <option key={database.id} value={database.id}>{database.name} · {database.engineName}</option>)}
+            </select>
+            <Button type="submit" size="sm" disabled={!databaseId || !bindingKey.trim() || !canBindDatabase} loading={bindingBusy} icon={<Link2 className="h-3.5 w-3.5" />}>Bind</Button>
+          </form>
+        )}
+        {bindingsQ.data?.items.length ? (
+          <div className="mt-3 divide-y divide-line rounded border border-line">
+            {bindingsQ.data.items.map((binding) => (
+              <div key={binding.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2"><code className="font-mono text-xs">{binding.envKey}</code><span className="text-xs text-muted">→ {binding.databaseName ?? "Unavailable database"}{binding.engine ? ` · ${binding.engine}` : ""}</span></div>
+                  <p className="mt-0.5 text-2xs text-subtle">{!binding.enabled ? "Disabled; the variable will be removed on deployment." : binding.redeployFailed ? "Automatic redeploy failed. Fix the deployment issue, then redeploy manually." : binding.needsRedeploy ? "Deployment is queued to apply this binding." : "Endpoint and credentials resolve dynamically."}</p>
+                </div>
+                {canBindDatabase && binding.enabled && <Button size="sm" variant="ghost" disabled={bindingBusy} icon={<Unlink className="h-3.5 w-3.5" />} onClick={() => void unbindDatabase(binding.envKey)}>Unbind</Button>}
+              </div>
+            ))}
+          </div>
+        ) : <p className="mt-3 text-xs text-subtle">No databases are bound to this service.</p>}
+        {databasesQ.isError && <p className="mt-2 text-xs text-subtle">Database list unavailable. You can still enter a binding through the API if you have permission.</p>}
+      </section>
       <div className="card divide-y divide-line">
         <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_150px] gap-3 bg-bg/40 px-4 py-2 text-xs text-subtle sm:grid">
           <span>Name</span><span>Value</span><span className="text-right">Options</span>
@@ -84,7 +157,7 @@ export default function EnvironmentTab() {
                 type={r.isSecret && !r.revealed ? "password" : "text"}
                 placeholder={r.isSecret && r.existing && !r.revealed ? "•••••••• (unchanged)" : "value"}
                 value={r.value} onChange={(e) => update(i, { value: e.target.value })} />
-              {r.isSecret && r.existing && !r.revealed && can("secret.reveal") && (
+              {r.isSecret && r.existing && !r.revealed && access.has("secret.reveal") && (
                 <Button size="sm" variant="ghost" className="h-8" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => reveal(i)} aria-label={`Reveal ${r.key}`}>Reveal</Button>
               )}
             </div>

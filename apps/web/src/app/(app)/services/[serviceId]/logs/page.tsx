@@ -6,11 +6,13 @@ import { useMemo, useState } from "react";
 import { Button, cx, ErrorBanner } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
 
 export default function LogsTab() {
   const { service: s } = useService();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", s.id);
   const [tail, setTail] = useState(200);
   const [filter, setFilter] = useState("");
   const [stream, setStream] = useState<"all" | "stdout" | "stderr">("all");
@@ -18,7 +20,7 @@ export default function LogsTab() {
   const q = useQuery({
     queryKey: ["svc-logs", s.id, tail],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/logs", { params: { path: { orgId: org.id, serviceId: s.id }, query: { tail } } })),
-    enabled: can("service.operate") && !!s.currentRevision,
+    enabled: access.has("service.logs.view") && !!s.currentRevision,
     refetchInterval: auto ? 4000 : false,
     retry: false,
   });
@@ -28,7 +30,7 @@ export default function LogsTab() {
     return (q.data?.lines ?? []).filter((l) => (stream === "all" || l.stream === stream) && (!f || l.text.toLowerCase().includes(f)));
   }, [q.data, filter, stream]);
 
-  if (!can("service.operate")) return <p className="text-sm text-muted">Your role doesn't include viewing runtime logs.</p>;
+  if (!access.has("service.logs.view")) return <p className="text-sm text-muted">Your service access doesn’t include viewing runtime logs.</p>;
   if (!s.currentRevision) return <p className="text-sm text-muted">No revision is running yet, so there are no runtime logs.</p>;
 
   function download() {

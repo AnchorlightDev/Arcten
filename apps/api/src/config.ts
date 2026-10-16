@@ -40,6 +40,8 @@ const schema = z.object({
   ARCTEN_HEARTBEAT_INTERVAL_S: z.coerce.number().int().min(2).max(120).default(10),
   ARCTEN_LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   ARCTEN_SENTRY_DSN: z.union([z.literal(""), z.string().url().refine((value) => value.startsWith("https://"), "Must be an HTTPS Sentry DSN")]).default(""),
+  /** VAPID public key used by browser push subscriptions. Private key stays in the worker environment. */
+  ARCTEN_VAPID_PUBLIC_KEY: z.union([z.literal(""), z.string().regex(/^[A-Za-z0-9_-]{87}=?$/, "Must be a base64url P-256 public key")]).default(""),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -51,6 +53,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error(`Invalid configuration: ${msg}`);
   }
   const e = parsed.data;
+  if (e.ARCTEN_VAPID_PUBLIC_KEY) {
+    const publicKey = Buffer.from(e.ARCTEN_VAPID_PUBLIC_KEY, "base64url");
+    if (publicKey.length !== 65 || publicKey[0] !== 4 || publicKey.toString("base64url") !== e.ARCTEN_VAPID_PUBLIC_KEY.replace(/=$/, "")) {
+      throw new Error("Invalid configuration: ARCTEN_VAPID_PUBLIC_KEY must encode an uncompressed P-256 public key.");
+    }
+  }
   const cookieSecure = e.ARCTEN_COOKIE_SECURE
     ? e.ARCTEN_COOKIE_SECURE === "true"
     : e.ARCTEN_ENV === "production";
@@ -77,6 +85,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     lockoutMs: e.ARCTEN_LOCKOUT_MS,
     logLevel: e.ARCTEN_LOG_LEVEL,
     sentryDsn: e.ARCTEN_SENTRY_DSN || null,
+    vapidPublicKey: e.ARCTEN_VAPID_PUBLIC_KEY || null,
     masterKey: e.ARCTEN_MASTER_KEY,
     dataDir: e.ARCTEN_DATA_DIR,
     gatewayPort: e.ARCTEN_AGENT_GATEWAY_PORT,

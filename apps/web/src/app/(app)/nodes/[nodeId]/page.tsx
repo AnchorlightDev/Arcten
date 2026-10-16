@@ -136,7 +136,7 @@ export default function NodePage() {
       )}
       {n?.draining && (
         <div className="mb-4 rounded-md border border-line bg-bg/50 px-3 py-2.5 text-[13px] text-muted">
-          Draining: no new workloads will be placed here. There are no Arcten services yet (Milestone 2), so there's nothing to move off.
+          Draining: no new workloads will be placed here. Existing workloads keep running; move them manually or configure recovery before taking this node offline.
         </div>
       )}
 
@@ -283,6 +283,8 @@ export default function NodePage() {
                 ["CPU", f.cpuModel ? `${f.cpuCores} × ${f.cpuModel}` : null],
                 ["Memory", f.memoryTotalBytes ? fmtBytes(f.memoryTotalBytes) : null],
                 ["Disk", f.diskTotalBytes ? `${fmtBytes(f.diskTotalBytes)} on ${f.diskPath}` : null],
+                ["Writable-layer quota", f.storageQuotaSupported === true ? "Enforced" : f.storageQuotaSupported === false ? <span className="text-danger">Unavailable · {f.storageQuotaReason || "unsupported storage configuration"}</span> : null],
+                ["Persistent-volume quota", f.persistentVolumeQuotaSupported === true ? "XFS project quotas available" : f.persistentVolumeQuotaSupported === false ? <span className="text-danger">Unavailable · {f.persistentVolumeQuotaReason || "unsupported filesystem configuration"}</span> : null],
                 ["Kernel", f.kernel ? `${f.kernel} (${f.arch})` : null],
                 ["Docker", f.dockerVersion || (f.runtimeError ? <span className="text-danger">Unavailable</span> : null)],
                 ["Internal IP", f.internalIps?.join(", ") || null],

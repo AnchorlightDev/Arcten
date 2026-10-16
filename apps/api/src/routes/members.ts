@@ -5,12 +5,13 @@ import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject
 import { canAssignRole, type OrgRole, type PlatformRole } from "../rbac.js";
 import { DisplayName, Email, Id, Invitation, Member, OrgRole as OrgRoleSchema, Password, iso, isoReq } from "../schemas.js";
 import { hashPassword, hashToken, newId, newToken } from "../security.js";
+import { sealValue } from "../secrets.js";
 import { startSession } from "../sessions.js";
 
 const OrgParams = z.object({ orgId: Id });
 
 export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { sql, config } = app.deps;
+  const { sql, config, mk } = app.deps;
 
   app.get(
     "/organizations/:orgId/members",
@@ -30,11 +31,13 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
       >`SELECT m.user_id, u.email, u.display_name, m.role, u.platform_role, m.created_at, u.last_login_at
         FROM organization_memberships m JOIN users u ON u.id = m.user_id
         WHERE m.organization_id = ${req.params.orgId} ORDER BY lower(u.display_name)`;
-      const canManage = s.platformRole !== "none" || s.orgRole === "org_admin";
+      const canManage = (s.platformRole !== "none" || s.orgRole === "org_admin") && (!s.tokenScopes?.length || s.tokenScopes.includes("org.members.manage"));
       const invites = canManage
-        ? await sql<{ id: string; email: string; role: OrgRole; inviter: string | null; created_at: Date; expires_at: Date }[]>`
-            SELECT i.id, i.email, i.role, u.display_name AS inviter, i.created_at, i.expires_at
+        ? await sql<{ id: string; email: string; role: OrgRole; inviter: string | null; created_at: Date; expires_at: Date; email_status: string }[]>`
+            SELECT i.id, i.email, i.role, u.display_name AS inviter, i.created_at, i.expires_at,
+              coalesce(e.status, 'not_sent') AS email_status
             FROM invitations i LEFT JOIN users u ON u.id = i.invited_by
+            LEFT JOIN invitation_email_outbox e ON e.invitation_id = i.id
             WHERE i.organization_id = ${req.params.orgId} AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
             ORDER BY i.created_at DESC`
         : [];
@@ -45,6 +48,7 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
         })),
         invitations: invites.map((i) => ({
           id: i.id, email: i.email, role: i.role, invitedBy: i.inviter, createdAt: isoReq(i.created_at), expiresAt: isoReq(i.expires_at),
+          emailStatus: i.email_status as "pending" | "delivered" | "failed" | "cancelled" | "expired" | "not_sent",
         })),
       };
     },
@@ -55,7 +59,7 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Members"],
-        summary: "Invite someone to the organisation. The link is returned once; Arcten stores only its hash.",
+        summary: "Email an organisation invitation and return its link once; Arcten stores the token hash and an encrypted delivery copy until email succeeds.",
         params: OrgParams,
         body: z.object({ email: Email, role: OrgRoleSchema }),
         response: { 201: z.object({ invitation: Invitation, inviteUrl: z.string().url() }), 403: ErrorBody, 409: ErrorBody },
@@ -74,10 +78,16 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
 
       const { raw, hash } = newToken("lsi_");
       const id = newId();
+      const encryptedToken = sealValue(mk, raw, `invitation-email:${id}`);
       try {
-        await sql`INSERT INTO invitations (id, organization_id, email, role, token_hash, invited_by, expires_at)
-                  VALUES (${id}, ${req.params.orgId}, ${email}, ${role}, ${hash}, ${auth.userId},
-                          now() + ${config.inviteTtlMs + " milliseconds"}::interval)`;
+        await sql.begin(async (tx) => {
+          const [invitation] = await tx<{ expires_at: Date }[]>`INSERT INTO invitations (id, organization_id, email, role, token_hash, invited_by, expires_at)
+            VALUES (${id}, ${req.params.orgId}, ${email}, ${role}, ${hash}, ${auth.userId},
+                    now() + ${config.inviteTtlMs + " milliseconds"}::interval)
+            RETURNING expires_at`;
+          await tx`INSERT INTO invitation_email_outbox (id, invitation_id, token_cipher, key_version, expires_at)
+            VALUES (${newId()}, ${id}, ${encryptedToken.cipher}, ${encryptedToken.version}, ${invitation!.expires_at})`;
+        });
       } catch (err) {
         if ((err as { code?: string }).code === "23505") {
           throw new ApiError(409, "already_invited", `${email} already has an open invitation. Revoke it first to send a new one.`);
@@ -88,9 +98,10 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
         organizationId: req.params.orgId, action: "member.invite", targetType: "invitation", targetId: id,
         outcome: "success", metadata: { email, role },
       });
-      const [i] = await sql<{ created_at: Date; expires_at: Date }[]>`SELECT created_at, expires_at FROM invitations WHERE id = ${id}`;
+      const [i] = await sql<{ created_at: Date; expires_at: Date }[]>`
+        SELECT created_at, expires_at FROM invitations WHERE id = ${id}`;
       return reply.code(201).send({
-        invitation: { id, email, role, invitedBy: auth.displayName, createdAt: isoReq(i!.created_at), expiresAt: isoReq(i!.expires_at) },
+        invitation: { id, email, role, invitedBy: auth.displayName, createdAt: isoReq(i!.created_at), expiresAt: isoReq(i!.expires_at), emailStatus: "pending" as const },
         inviteUrl: `${config.publicUrl}/invite/${raw}`,
       });
     },
@@ -110,9 +121,14 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await orgSubject(sql, auth, req.params.orgId);
       demand(s, "org.members.manage");
-      const res = await sql`UPDATE invitations SET revoked_at = now()
-        WHERE id = ${req.params.invitationId} AND organization_id = ${req.params.orgId}
-          AND accepted_at IS NULL AND revoked_at IS NULL RETURNING email`;
+      const res = await sql.begin(async (tx) => {
+        const revoked = await tx`UPDATE invitations SET revoked_at = now()
+          WHERE id = ${req.params.invitationId} AND organization_id = ${req.params.orgId}
+            AND accepted_at IS NULL AND revoked_at IS NULL RETURNING email`;
+        if (revoked.length) await tx`UPDATE invitation_email_outbox SET status = 'cancelled', token_cipher = NULL
+          WHERE invitation_id = ${req.params.invitationId} AND status = 'pending'`;
+        return revoked;
+      });
       if (!res.length) throw notFound("Invitation");
       await audit(sql, req, {
         organizationId: req.params.orgId, action: "member.invite.revoke", targetType: "invitation",
@@ -245,6 +261,8 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
         await tx`INSERT INTO organization_memberships (organization_id, user_id, role)
                  VALUES (${i.organization_id}, ${userId}, ${i.role}) ON CONFLICT DO NOTHING`;
         await tx`UPDATE invitations SET accepted_at = now() WHERE id = ${i.id}`;
+        await tx`UPDATE invitation_email_outbox SET status = 'cancelled', token_cipher = NULL
+          WHERE invitation_id = ${i.id} AND status = 'pending'`;
         return { orgId: i.organization_id, userId, email: i.email, created, invitationId: i.id };
       });
       if (result.created) await startSession(sql, config, req, reply, result.userId);

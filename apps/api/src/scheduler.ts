@@ -19,6 +19,8 @@ export interface PlacementRequest {
   preferredRoles?: NodeRole[];
   /** Hard constraint: only these nodes (explicit placement). */
   nodeIds?: string[];
+  /** Require an XFS project quota for persistent workload data. */
+  requiresPersistentVolumeQuota?: boolean;
 }
 
 export interface NodeCapacity {
@@ -32,6 +34,9 @@ export interface NodeCapacity {
   cpuCores: number | null;          // from agent facts; null = never reported
   memoryTotalBytes: number | null;
   diskFreeBytes: number | null;     // live, from the last heartbeat
+  diskTotalBytes?: number | null;   // from agent facts; optional for older capacity snapshots
+  storageQuotaSupported?: boolean;  // required for new container placement when explicitly reported false
+  persistentVolumeQuotaSupported?: boolean;
   systemReservedCpuMillis: number;
   systemReservedMemoryBytes: number;
   cpuOvercommit: number;
@@ -64,6 +69,12 @@ export interface PlacementResult {
 }
 
 const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+/** Keep 5% of node storage (bounded to 512 MiB–4 GiB) free for OS, logs and recovery work. */
+export function diskSafetyReserveBytes(totalBytes?: number | null) {
+  if (totalBytes == null || !Number.isFinite(totalBytes) || totalBytes <= 0) return 512 * MiB;
+  return Math.min(4 * GiB, Math.max(512 * MiB, Math.ceil(totalBytes * 0.05)));
+}
 const fmtGiB = (b: number) => `${(b / GiB).toFixed(b < 10 * GiB ? 1 : 0)} GiB`;
 const fmtCpu = (m: number) => `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 2)} CPU`;
 
@@ -72,7 +83,7 @@ export function allocatable(n: NodeCapacity): Allocatable | null {
   const cpu = Math.floor((n.cpuCores * 1000 - n.systemReservedCpuMillis) * n.cpuOvercommit) - n.reservedCpuMillis;
   const mem = Math.floor((n.memoryTotalBytes - n.systemReservedMemoryBytes) * n.memoryOvercommit) - n.reservedMemoryBytes;
   // Disk is never overcommitted; reservations are subtracted from live free space.
-  const disk = n.diskFreeBytes - n.reservedDiskBytes;
+  const disk = n.diskFreeBytes - n.reservedDiskBytes - diskSafetyReserveBytes(n.diskTotalBytes);
   return { cpuMillis: Math.max(0, cpu), memoryBytes: Math.max(0, mem), diskBytes: Math.max(0, disk) };
 }
 
@@ -85,6 +96,8 @@ export function place(req: PlacementRequest, nodes: NodeCapacity[]): PlacementRe
     if (!n.connected) reasons.push("Agent is not connected");
     if (n.maintenance) reasons.push("Node is in maintenance mode");
     if (n.draining) reasons.push("Node is draining");
+    if (n.storageQuotaSupported === false) reasons.push("Docker cannot enforce container writable-layer disk limits on this node");
+    if (req.requiresPersistentVolumeQuota && n.persistentVolumeQuotaSupported !== true) reasons.push("Node cannot enforce persistent data byte and inode quotas; configure XFS project quotas and update the node agent");
     const missing = (req.requiredLabels ?? []).filter((l) => !n.labels.includes(l));
     if (missing.length) reasons.push(`Missing required label${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}`);
 

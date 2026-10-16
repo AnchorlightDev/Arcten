@@ -151,14 +151,16 @@ export async function buildApp(deps: Deps) {
       const tokenMatch = /^lsat_[A-Za-z0-9_-]{40,60}$/.test(raw);
       if (!tokenMatch) return;
       const rows = await sql<
-        { token_id: string; user_id: string; email: string; display_name: string; platform_role: "owner" | "admin" | "none"; stale: boolean }[]
-      >`SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.platform_role,
+        { token_id: string; user_id: string; email: string; display_name: string; platform_role: "owner" | "admin" | "none"; organization_id: string | null; scopes: string[]; stale: boolean }[]
+      >`SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.platform_role, t.organization_id, t.scopes,
                t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute' AS stale
         FROM api_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = ${hashToken(raw)} AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL`;
       const t = rows[0];
       if (!t) return;
-      req.auth = { userId: t.user_id, sessionId: t.token_id, apiTokenId: t.token_id, email: t.email, displayName: t.display_name, platformRole: t.platform_role };
+      const scoped = !!t.organization_id;
+      req.auth = { userId: t.user_id, sessionId: t.token_id, apiTokenId: t.token_id, email: t.email, displayName: t.display_name,
+        platformRole: scoped ? "none" : t.platform_role, tokenOrganizationId: t.organization_id, tokenScopes: t.scopes };
       if (t.stale) await sql`UPDATE api_tokens SET last_used_at = now() WHERE id = ${t.token_id}`;
       return;
     }

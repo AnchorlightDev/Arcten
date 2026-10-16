@@ -113,7 +113,7 @@ export default function MinecraftSettings() {
               )}
             </Field>
             <Field label="Memory (GiB)" htmlFor="ms-mem" error={fe("memoryBytes")}><input id="ms-mem" className="input" inputMode="decimal" value={memGiB} onChange={(e) => setMemGiB(e.target.value)} /></Field>
-            <Field label="Disk reservation (GiB)" htmlFor="ms-disk" error={fe("diskBytes")} hint="Reserved against node free space."><input id="ms-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
+            <Field label="Disk reservation (GiB)" htmlFor="ms-disk" error={fe("diskBytes")} hint="Reserved on the node and enforced as a hard limit for world data. Requires XFS project quotas."><input id="ms-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
             <Field label="CPU (vCPU)" htmlFor="ms-cpu" error={fe("cpuMillis")}><input id="ms-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
             <Field label="JVM flags" htmlFor="ms-jvm">
               <select id="ms-jvm" className="input" value={jvmPreset} onChange={(e) => setJvmPreset(e.target.value as "aikar" | "none")}>

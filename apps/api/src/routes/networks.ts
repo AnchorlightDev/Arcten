@@ -72,8 +72,8 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function canNetworkAccess(auth: AuthContext, orgId: string, networkId: string, permission: string) {
     const subject = await orgSubject(sql, auth, orgId);
-    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return true;
-    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "minecraft_network", id: networkId }, permission });
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return true;
+    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "minecraft_network", id: networkId }, permission });
   }
 
   async function requireNetworkAccess(auth: AuthContext, orgId: string, networkId: string, permission: string) {
@@ -83,15 +83,15 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function requireProjectNetworkAccess(auth: AuthContext, orgId: string, projectId: string, permission: string) {
     const subject = await orgSubject(sql, auth, orgId);
-    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return;
-    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "project", id: projectId }, permission })) return;
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return;
+    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "project", id: projectId }, permission })) return;
     throw forbidden(permission);
   }
 
   async function requireMemberServerAccess(auth: AuthContext, orgId: string, serverId: string, permission: string) {
     const subject = await orgSubject(sql, auth, orgId);
-    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return;
-    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission })) return;
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return;
+    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "minecraft_server", id: serverId }, permission })) return;
     throw forbidden(permission);
   }
 
@@ -187,7 +187,7 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
     const rows = await selectNets(sql`nw.organization_id = ${req.params.orgId}`);
-    const visible = subject.platformRole !== "none" || subject.orgRole === "org_admin"
+    const visible = (subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes("service.view"))
       ? rows
       : (await Promise.all(rows.map(async (row) => await canNetworkAccess(auth, req.params.orgId, row.id, "service.view") ? row : null))).filter((row): row is (typeof rows)[number] => row !== null);
     return { items: await Promise.all(visible.map(out)) };

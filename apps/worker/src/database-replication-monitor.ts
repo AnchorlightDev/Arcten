@@ -3,6 +3,7 @@ import type postgres from "postgres";
 
 type Log = (message: string, extra?: Record<string, unknown>) => void;
 type Dispatch = (nodeId: string) => Promise<void>;
+const MAX_HEALTHY_LAG_BYTES = 64 * 1024 * 1024;
 
 /** Polls PostgreSQL standby health independently of panel visits. It reports status only; promotion stays an operator action. */
 export function databaseReplicationMonitor(sql: postgres.Sql, dispatch: Dispatch, log: Log) {
@@ -21,17 +22,21 @@ export function databaseReplicationMonitor(sql: postgres.Sql, dispatch: Dispatch
       const state = row.operation_status === "succeeded" ? row.result?.state : undefined;
       const lag = row.operation_status === "succeeded" ? row.result?.lagBytes : null;
       const validLag = typeof lag === "number" && Number.isSafeInteger(lag) && lag >= 0 ? lag : null;
-      const healthy = state === "streaming";
+      const streaming = state === "streaming";
+      const healthy = streaming && validLag !== null && validLag <= MAX_HEALTHY_LAG_BYTES;
       const status = healthy ? "streaming" : "lagging";
       const error = row.operation_status !== "succeeded"
         ? row.operation_status === "timed_out" ? "The primary did not report replication health before the status check timed out." : row.operation_error ?? "The primary could not report replication health."
-        : healthy ? null : `The primary reports the standby state as ${String(state ?? "unknown")}.`;
+        : !streaming ? `The primary reports the standby state as ${String(state ?? "unknown")}.`
+          : validLag === null ? "The primary did not report a valid replication lag value."
+            : validLag > MAX_HEALTHY_LAG_BYTES ? `The standby is ${validLag} bytes behind, above the ${MAX_HEALTHY_LAG_BYTES}-byte warning threshold.` : null;
       const changed = await sql`
         UPDATE database_server_replications SET status = ${status}, lag_bytes = ${validLag}, last_error = ${error},
+          consecutive_failures = CASE WHEN ${streaming} THEN 0 ELSE consecutive_failures + 1 END,
           status_operation_id = NULL, updated_at = now()
         WHERE id = ${row.id} AND status_operation_id = ${row.status_operation_id} AND status IN ('streaming', 'lagging')`;
       reported += changed.count;
-      if (changed.count && !healthy) log("database standby health degraded", { replication: row.id, state: state ?? row.operation_status });
+      if (changed.count && !healthy) log("database standby health degraded", { replication: row.id, state: state ?? row.operation_status, lagBytes: validLag });
     }
 
     const queued = await sql.begin(async (tx) => {
@@ -43,6 +48,7 @@ export function databaseReplicationMonitor(sql: postgres.Sql, dispatch: Dispatch
         JOIN database_servers p ON p.id = r.primary_server_id
         JOIN nodes n ON n.id = p.node_id
         WHERE r.status IN ('streaming', 'lagging') AND r.status_operation_id IS NULL
+          AND r.auto_failover_state IN ('disabled', 'armed')
           AND r.updated_at < now() - interval '30 seconds'
           AND p.replication_role = 'primary' AND p.deleted_at IS NULL
           AND p.observed_state = 'running' AND n.connection_state = 'connected'

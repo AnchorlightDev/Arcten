@@ -52,6 +52,7 @@ export const ACCESS_PERMISSIONS: readonly PermissionDef[] = [
   { key: "service.settings.edit", group: "Configuration", label: "Edit service settings" },
   { key: "service.env.manage", group: "Configuration", label: "Manage environment variables" },
   { key: "service.secrets.manage", group: "Configuration", label: "View or change secrets" },
+  { key: "secret.reveal", group: "Configuration", label: "Reveal secret values" },
   { key: "service.deploy", group: "Configuration", label: "Deploy new revisions" },
   { key: "domains.manage", group: "Networking", label: "Manage domains" },
   { key: "ports.allocate", group: "Networking", label: "Allocate additional ports" },
@@ -124,7 +125,7 @@ export const BUILTIN_ROLES: readonly RoleDef[] = [
       ...VIEW, "service.start", "service.stop", "service.restart", "service.console",
       "files.view", "files.edit", "files.upload", "files.delete", "sftp.access", "sftp.manage",
       "mc.plugins.manage", "mc.players.manage", "mc.allowlist.manage",
-      "service.settings.edit", "service.env.manage", "service.secrets.manage", "service.deploy",
+      "service.settings.edit", "service.env.manage", "service.secrets.manage", "secret.reveal", "service.deploy",
       "domains.manage", "ports.allocate", "backups.manage", "backups.restore",
       "service.members.manage", "service.delete",
     ],
@@ -350,8 +351,10 @@ export async function effectiveAccess(
 /** Does the user hold `permission` on the target resource? */
 export async function hasAccess(
   sql: Sql,
-  opts: { userId: string; platformRole: PlatformRole; orgId: string; target: Scope; permission: string },
+  opts: { userId: string; platformRole: PlatformRole; orgId: string; target: Scope; permission: string; tokenScopes?: readonly string[]; tokenOrganizationId?: string | null },
 ): Promise<boolean> {
+  if (opts.tokenOrganizationId && opts.tokenOrganizationId !== opts.orgId) return false;
+  if (opts.tokenScopes?.length && !opts.tokenScopes.includes(opts.permission)) return false;
   const eff = await effectiveAccess(sql, opts);
   return !!eff && eff.permissions.includes(opts.permission);
 }

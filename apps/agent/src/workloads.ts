@@ -8,9 +8,15 @@
  *         the previous revision keeps serving untouched.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import http from "node:http";
+import { createReadStream, createWriteStream } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { request as httpsRequest } from "node:https";
 import path from "node:path";
+import { tmpdir } from "node:os";
+import { pipeline } from "node:stream/promises";
+import http from "node:http";
+import { applyPersistentVolumeQuota, clearPersistentVolumeQuota } from "./volume-quota.js";
 import { detectNode, generateDockerfile } from "./builders.js";
 import type { Runtime } from "./docker.js";
 import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
@@ -19,6 +25,9 @@ export type Log = (text: string, stream?: "stdout" | "stderr" | "system") => voi
 
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SHA = /^[0-9a-f]{40}$/;
+const isPrivateHostIp = (value: string) =>
+  /^10\.(?:\d{1,3}\.){2}\d{1,3}$/.test(value) || /^192\.168\.(?:\d{1,3}\.)\d{1,3}$/.test(value) ||
+  /^172\.(?:1[6-9]|2\d|3[01])\.(?:\d{1,3}\.)\d{1,3}$/.test(value) || /^f[cd][0-9a-f:]*$/i.test(value);
 
 export interface BuildParams {
   serviceId: string;
@@ -33,7 +42,7 @@ export interface BuildParams {
   registry?: { host: string; namespace: string; username?: string; password?: string };
   timeoutSeconds: number;
   /** "dockerfile" (default) uses dockerfilePath; "node"/"static" generate one. */
-  builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
+  builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
   buildCommand?: string | null;
   startCommand?: string | null;
   outputDir?: string | null;
@@ -51,12 +60,14 @@ export interface DeployParams {
   port: number;
   cpuMillis: number;
   memoryBytes: number;
+  diskBytes: number;
   env: Record<string, string>;  // injected at dispatch; never persisted
   startCommand?: string | null;
   healthPath: string;
   healthTimeoutSeconds: number;
   domains: RouteDomain[];
   edge: EdgeConfig;
+  ports?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp: string }[];
 }
 
 export interface ScheduledJobParams {
@@ -69,8 +80,30 @@ export interface ScheduledJobParams {
   env: Record<string, string>;
   cpuMillis: number;
   memoryBytes: number;
+  diskBytes: number;
   timeoutSeconds: number;
   persistentMountPath?: string | null;
+  persistentDataLimitBytes?: number | null;
+  persistentDataLimitInodes?: number | null;
+}
+
+export interface ScheduledDataBackupParams {
+  serviceId: string;
+  scheduleId: string;
+  backupId: string;
+  backupStorage: { key: string; uploadUrl: string };
+}
+
+export interface ScheduledDataRestoreParams extends Omit<ScheduledDataBackupParams, "backupStorage"> {
+  restoreId: string;
+  sha256: string;
+  backupStorage: { key: string; downloadUrl: string };
+}
+
+export interface ScheduledDataUsageParams { serviceId: string; scheduleId: string }
+
+export interface ScheduledDataBackupDeleteParams {
+  backupStorage: { key: string; deleteUrl: string };
 }
 
 export class Workloads {
@@ -82,6 +115,20 @@ export class Workloads {
     private opts: { allowLocalGit?: boolean } = {},
   ) {
     this.edge = new Edge(runtime, stateDir);
+  }
+
+  /** Root for an SFTP credential attached to one scheduled job's persistent mount. */
+  sftpDataDir(serviceId: string, scheduleId: string) {
+    const root = scheduledDataPath(this.stateDir, serviceId, scheduleId);
+    const volumes = path.join(this.stateDir, "volumes");
+    const serviceRoot = path.join(volumes, serviceId);
+    mkdirSync(volumes, { recursive: true, mode: 0o700 });
+    if (existsSync(volumes) && (!lstatSync(volumes).isDirectory() || lstatSync(volumes).isSymbolicLink())) throw new Error("The scheduled data root is unsafe.");
+    mkdirSync(serviceRoot, { recursive: true, mode: 0o700 });
+    if (!lstatSync(serviceRoot).isDirectory() || lstatSync(serviceRoot).isSymbolicLink()) throw new Error("The scheduled service data root is unsafe.");
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (!lstatSync(root).isDirectory() || lstatSync(root).isSymbolicLink()) throw new Error("The scheduled job data root is unsafe.");
+    return root;
   }
 
   // ── Build ───────────────────────────────────────────────────────────────────
@@ -182,6 +229,17 @@ export class Workloads {
     const isScheduledJob = p.kind === "scheduled_job";
     if (isWorker && p.domains.length) throw new Error("Background workers cannot be assigned public domains.");
     if (isScheduledJob && p.domains.length) throw new Error("Scheduled jobs cannot be assigned public domains.");
+    if (isScheduledJob && p.ports?.length) throw new Error("Scheduled jobs cannot publish host ports.");
+    if ((p.ports?.length ?? 0) > 10) throw new Error("A service may publish at most 10 additional ports.");
+    if (!Number.isSafeInteger(p.diskBytes) || p.diskBytes < 256 * 1024 * 1024) throw new Error("Invalid service writable-layer disk limit.");
+    const portKeys = new Set<string>();
+    for (const port of p.ports ?? []) {
+      if (!Number.isInteger(port.container) || port.container < 1 || port.container > 65535 || !Number.isInteger(port.host) || port.host < 1024 || port.host > 65535 || !["tcp", "udp"].includes(port.protocol)) throw new Error("Invalid additional port mapping.");
+      if (port.hostIp !== "0.0.0.0" && port.hostIp !== "127.0.0.1" && !isPrivateHostIp(port.hostIp)) throw new Error("Additional ports may bind only to the public wildcard, loopback, or a private node address.");
+      const key = `${port.host}/${port.protocol}`;
+      if (portKeys.has(key)) throw new Error("Duplicate additional host port mapping.");
+      portKeys.add(key);
+    }
     if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^arcten\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Arcten image or an immutable registry digest.");
     if (!isScheduledJob) await this.edge.ensure(p.edge, (t) => log(t, "system"));
     const deploySecrets = [p.registry?.password].filter((x): x is string => !!x);
@@ -200,6 +258,8 @@ export class Workloads {
       }
     }
 
+    await this.scanImage(p.image, safeLog);
+
     // Scheduled-only workloads prepare an immutable revision on this node,
     // but don't keep an idle container running between isolated job runs.
     if (isScheduledJob) {
@@ -208,6 +268,9 @@ export class Workloads {
       return { containerName: "", revision: p.revision, retired: [] };
     }
 
+    const quota = await writableLayerQuotaSupport(this.runtime);
+    if (!quota.supported) throw new Error(`Deployment stopped because this node cannot enforce the configured ${p.diskBytes}-byte Docker writable-layer limit: ${quota.reason}`);
+    log(`Docker writable-layer limit enabled: ${p.diskBytes} bytes`, "system");
     const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
     const previous = (await this.runtime.listByLabel(`arcten.service=${p.serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job" && c.name !== name);
     const previousRunning = previous.filter((c) => c.state === "running");
@@ -230,22 +293,34 @@ export class Workloads {
           "arcten.revision": String(p.revision),
           "arcten.deployment": p.deploymentId,
           "arcten.port": String(p.port),
+          "arcten.health_path": p.healthPath,
         },
         network: EDGE_NETWORK,
         cpuMillis: p.cpuMillis,
         memoryBytes: p.memoryBytes,
+        ...(quota.supported ? { storageBytes: p.diskBytes } : {}),
+        ports: p.ports,
       });
     }
 
+    // Docker binds published ports when a container starts. For services with
+    // host ports, stop the old revision first, then restore it if startup fails.
     try {
+      if (p.ports?.length) {
+        for (const c of previousRunning) {
+          log(`Pausing ${c.name} to transfer published ports`, "system");
+          await this.runtime.stop(c.id, 15);
+        }
+      }
       await this.runtime.start(id);
       if (isWorker) await this.waitWorkerReady(id, p.healthTimeoutSeconds, log);
       else await this.waitHealthy(id, p, log);
     } catch (err) {
       const tail = await this.runtime.logs(id, 30).catch(() => []);
       for (const l of tail) log(l.text, l.stream);
-      log("Removing the failed revision. The previous revision keeps serving.", "system");
+      log("Removing the failed revision and restoring the previous revision when published ports are assigned.", "system");
       await this.runtime.remove(id).catch(() => {});
+      for (const c of previousRunning) await this.runtime.start(c.id).catch((restoreError) => log(`Could not resume previous revision ${c.name}: ${(restoreError as Error).message}`, "stderr"));
       const e = err as Error & { previousKept?: boolean };
       e.previousKept = previousRunning.length > 0;
       throw e;
@@ -264,6 +339,7 @@ export class Workloads {
             this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: u.hostname, port: Number(u.port) }, domains: p.domains, healthPath: p.healthPath }, p.edge);
           } else this.edge.removeRoutes(p.serviceId);
           await this.runtime.remove(id).catch(() => {});
+          for (const c of previousRunning) await this.runtime.start(c.id).catch((restoreError) => log(`Could not resume previous revision ${c.name}: ${(restoreError as Error).message}`, "stderr"));
           const e = new Error("Edge routing check failed") as Error & { previousKept?: boolean };
           e.previousKept = previousRunning.length > 0;
           throw e;
@@ -280,6 +356,56 @@ export class Workloads {
     }
     log(isWorker ? `Worker revision ${p.revision} is running` : `Revision ${p.revision} is live`, "system");
     return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name) };
+  }
+
+  private async scanImage(image: string, log: Log) {
+    const cacheDir = path.join(this.stateDir, "trivy-cache");
+    mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    log(`Scanning image ${image} for vulnerabilities, embedded secrets, and image configuration issues`, "system");
+    let output: string;
+    try {
+      output = await run("trivy", ["image", "--cache-dir", cacheDir, "--scanners", "vuln,secret", "--image-config-scanners", "misconfig,secret", "--severity", "HIGH,CRITICAL", "--format", "json", "--quiet", image], () => {}, { capture: true, timeoutMs: 12 * 60_000 });
+    } catch (error) {
+      throw new Error(`Image security scan could not complete; deployment was stopped. ${String((error as Error).message).slice(0, 400)}`);
+    }
+    let report: { SchemaVersion?: number; ArtifactName?: string; Results?: Array<{
+      Target?: string;
+      Vulnerabilities?: Array<{ VulnerabilityID?: string; PkgName?: string; InstalledVersion?: string; FixedVersion?: string; Severity?: string }> | null;
+      Secrets?: Array<{ RuleID?: string; Category?: string; Severity?: string; Title?: string; StartLine?: number; EndLine?: number }> | null;
+      Misconfigurations?: Array<{ ID?: string; Severity?: string }> | null;
+    }> };
+    try { report = JSON.parse(output) as typeof report; }
+    catch { throw new Error("Image security scan returned an invalid report; deployment was stopped."); }
+    if (report.SchemaVersion !== 2 || !report.ArtifactName || !Array.isArray(report.Results)) throw new Error("Image security scan returned an incomplete report; deployment was stopped.");
+    const findings = (report.Results ?? []).flatMap((result) => (result.Vulnerabilities ?? []).map((finding) => ({ ...finding, target: result.Target ?? "image" })));
+    const secretFindings = (report.Results ?? []).flatMap((result) => (result.Secrets ?? []).map((finding) => ({ ...finding, target: result.Target ?? "image" })));
+    const misconfigFindings = (report.Results ?? []).flatMap((result) => (result.Misconfigurations ?? []).map((finding) => ({ ...finding, target: result.Target ?? "image" })));
+    const high = findings.filter((finding) => finding.Severity === "HIGH");
+    const critical = findings.filter((finding) => finding.Severity === "CRITICAL");
+    const fixableCritical = critical.filter((finding) => !!finding.FixedVersion);
+    const highSecrets = secretFindings.filter((finding) => finding.Severity === "HIGH");
+    const criticalSecrets = secretFindings.filter((finding) => finding.Severity === "CRITICAL");
+    const blockedSecrets = [...highSecrets, ...criticalSecrets];
+    const criticalMisconfigurations = misconfigFindings.filter((finding) => finding.Severity === "CRITICAL");
+    log(`Image scan completed: ${critical.length} critical, ${high.length} high vulnerabilities; ${secretFindings.length} secret findings (${blockedSecrets.length} high/critical); ${misconfigFindings.length} high/critical image configuration findings (${criticalMisconfigurations.length} critical); ${fixableCritical.length} fixable critical vulnerabilities`, fixableCritical.length || blockedSecrets.length || criticalMisconfigurations.length ? "stderr" : "system");
+    for (const finding of findings.slice(0, 20)) {
+      log(`${finding.Severity ?? "UNKNOWN"} ${finding.VulnerabilityID ?? "unknown"} · ${finding.PkgName ?? "package"} ${finding.InstalledVersion ?? ""}${finding.FixedVersion ? ` → ${finding.FixedVersion}` : " · no fixed version known"} · ${finding.target}`, finding.Severity === "CRITICAL" ? "stderr" : "system");
+    }
+    for (const finding of secretFindings.slice(0, 20)) {
+      // Never include Trivy's Match field: it can contain the secret itself.
+      const location = finding.StartLine ? `:${finding.StartLine}${finding.EndLine && finding.EndLine !== finding.StartLine ? `-${finding.EndLine}` : ""}` : "";
+      log(`${finding.Severity ?? "UNKNOWN"} secret ${finding.RuleID ?? finding.Category ?? "unknown"} · ${finding.target}${location}`, finding.Severity === "HIGH" || finding.Severity === "CRITICAL" ? "stderr" : "system");
+    }
+    for (const finding of misconfigFindings.slice(0, 20)) {
+      // Keep diagnostics to stable scanner metadata; don't echo config-derived messages into deployment logs.
+      log(`${finding.Severity ?? "UNKNOWN"} image configuration ${finding.ID ?? "unknown"} · ${finding.target}`, finding.Severity === "CRITICAL" ? "stderr" : "system");
+    }
+    if (fixableCritical.length) throw new Error(`Image scan blocked deployment: found ${fixableCritical.length} fixable critical vulnerabilities. Review the findings above, update the image, and deploy again.`);
+    if (findings.length > 20) log(`Additional scan findings omitted from deployment log: ${findings.length - 20}`, "system");
+    if (secretFindings.length > 20) log(`Additional secret findings omitted from deployment log: ${secretFindings.length - 20}`, "system");
+    if (misconfigFindings.length > 20) log(`Additional image configuration findings omitted from deployment log: ${misconfigFindings.length - 20}`, "system");
+    if (blockedSecrets.length) throw new Error(`Image scan blocked deployment: found ${blockedSecrets.length} high or critical secret findings. Remove embedded credentials and rotate any exposed secrets before deploying again.`);
+    if (criticalMisconfigurations.length) throw new Error(`Image scan blocked deployment: found ${criticalMisconfigurations.length} critical image configuration findings. Review the findings above and correct the image before deploying again.`);
   }
 
   private dockerConfigDir() {
@@ -376,6 +502,26 @@ export class Workloads {
     return { container: c.name };
   }
 
+  /** Probe an active web revision over its private Docker bridge address. */
+  async probeHealth(containerId: string): Promise<{ available: boolean; healthy: boolean }> {
+    const c = await this.runtime.inspect(containerId).catch(() => null);
+    if (!c?.state.running) return { available: false, healthy: false };
+    const kind = c.labels["arcten.kind"];
+    if (kind !== "web_application" && kind !== "static_site") return { available: false, healthy: false };
+    const port = Number(c.labels["arcten.port"]);
+    const healthPath = c.labels["arcten.health_path"];
+    const ip = c.networks[EDGE_NETWORK];
+    if (!ip || !Number.isInteger(port) || port < 1 || port > 65535 || !healthPath || !/^\/[^\s]{0,199}$/.test(healthPath)) {
+      return { available: false, healthy: false };
+    }
+    try {
+      const status = await httpStatus(`http://${ip}:${port}${healthPath}`, 3000);
+      return { available: true, healthy: status >= 200 && status < 400 };
+    } catch {
+      return { available: true, healthy: false };
+    }
+  }
+
   async routes(serviceId: string, domains: RouteDomain[], healthPath: string, edge: EdgeConfig, log: Log) {
     const c = await this.current(serviceId);
     await this.edge.ensure(edge, (t) => log(t, "system"));
@@ -395,8 +541,21 @@ export class Workloads {
     if (![p.serviceId, p.scheduleId, p.runId].every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) throw new Error("Invalid scheduled job identity.");
     if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^arcten\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Scheduled jobs must use an Arcten image or immutable registry digest.");
     if (!p.command.trim() || p.command.length > 1000 || !p.env || typeof p.env !== "object" || Object.values(p.env).some((value) => typeof value !== "string") || !Number.isInteger(p.timeoutSeconds) || p.timeoutSeconds < 10 || p.timeoutSeconds > 3600 || !Number.isInteger(p.cpuMillis) || p.cpuMillis < 50 || p.cpuMillis > 64000 || !Number.isSafeInteger(p.memoryBytes) || p.memoryBytes < 32 * 1024 * 1024) throw new Error("Invalid scheduled job parameters.");
+    if (!Number.isSafeInteger(p.diskBytes) || p.diskBytes < 64 * 1024 * 1024) throw new Error("Invalid scheduled job writable-layer disk limit.");
     if (p.persistentMountPath != null && !validPersistentMountPath(p.persistentMountPath)) throw new Error("Invalid scheduled job persistent mount path.");
+    if ((p.persistentDataLimitBytes == null) !== (p.persistentDataLimitInodes == null)) throw new Error("Scheduled job data byte and inode quotas must be configured together.");
+    if ((p.persistentDataLimitBytes != null || p.persistentDataLimitInodes != null) && !p.persistentMountPath) throw new Error("Scheduled job data quotas require a persistent data path.");
     if (!await this.runtime.imageExists(p.image)) throw new Error("The scheduled job image is not present on this node. Redeploy the service before retrying.");
+    if (p.persistentMountPath && p.persistentDataLimitBytes != null && p.persistentDataLimitInodes != null) {
+      const dataDir = path.join(this.stateDir, "volumes", p.serviceId, p.scheduleId);
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+      await applyPersistentVolumeQuota(p.serviceId, p.scheduleId, p.persistentDataLimitBytes, p.persistentDataLimitInodes);
+      log(`Persistent data quotas enforced: ${p.persistentDataLimitBytes} bytes and ${p.persistentDataLimitInodes} inodes`, "system");
+    } else if (p.persistentMountPath) {
+      await clearPersistentVolumeQuota(p.serviceId, p.scheduleId).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      });
+    }
     const name = `ls-job-${p.serviceId.slice(0, 8)}-${p.scheduleId.slice(0, 6)}-${p.runId.slice(0, 6)}`;
     const existing = await this.runtime.inspect(name);
     let id: string;
@@ -405,6 +564,9 @@ export class Workloads {
       id = existing.id;
       log(`Resuming scheduled command container ${name}`, "system");
     } else {
+      const quota = await writableLayerQuotaSupport(this.runtime);
+      if (!quota.supported) throw new Error(`Scheduled run stopped because this node cannot enforce the configured ${p.diskBytes}-byte Docker writable-layer limit: ${quota.reason}`);
+      log(`Docker writable-layer limit enabled: ${p.diskBytes} bytes`, "system");
       const mounts = p.persistentMountPath ? [{
         source: path.join(this.stateDir, "volumes", p.serviceId, p.scheduleId),
         target: p.persistentMountPath,
@@ -415,6 +577,7 @@ export class Workloads {
         name, image: p.image, cmd: ["/bin/sh", "-c", p.command], env: p.env,
         labels: { "arcten.service": p.serviceId, "arcten.kind": "scheduled_job", "arcten.schedule": p.scheduleId, "arcten.run": p.runId, "arcten.revision": String(p.revision) },
         network: EDGE_NETWORK, cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
+        ...(quota.supported ? { storageBytes: p.diskBytes } : {}),
         mounts,
         restartPolicy: "no", stopTimeoutSeconds: 10,
       });
@@ -452,6 +615,91 @@ export class Workloads {
     if (c?.labels["arcten.managed"] === "true" && c.labels["arcten.kind"] === "scheduled_job") await this.runtime.remove(id);
   }
 
+  async backupScheduledData(p: ScheduledDataBackupParams, log: Log) {
+    if (!UUID.test(p.backupId)) throw new Error("Invalid scheduled workload backup ID.");
+    const volume = scheduledDataPath(this.stateDir, p.serviceId, p.scheduleId);
+    if (!p.backupStorage?.key || !p.backupStorage.uploadUrl) throw new Error("Off-node scheduled data backup instructions are incomplete.");
+    if (!existsSync(volume) || !lstatSync(volume).isDirectory() || lstatSync(volume).isSymbolicLink()) throw new Error("The scheduled workload data directory is missing or unsafe.");
+    const volumeBytes = directorySize(volume);
+    const disk = statfsSync(tmpdir());
+    const availableBytes = Number(disk.bavail) * Number(disk.bsize);
+    const totalBytes = Number(disk.blocks) * Number(disk.bsize);
+    const reserve = Math.max(512 * 1024 * 1024, Math.min(4 * 1024 * 1024 * 1024, Math.floor(totalBytes * 0.05)));
+    if (volumeBytes * 1.02 + reserve > availableBytes) throw new Error("There isn't enough temporary disk space to archive this data while preserving node recovery headroom.");
+    const temp = mkdtempSync(path.join(tmpdir(), "arcten-job-backup-"));
+    const archive = path.join(temp, `${p.backupId}.tar.gz`);
+    try {
+      log("Creating a consistent archive of scheduled workload data", "system");
+      await run("tar", ["-czf", archive, "-C", volume, "."], log, { timeoutMs: 3_600_000 });
+      const sizeBytes = statSync(archive).size;
+      if (!sizeBytes) throw new Error("The scheduled data archive is empty.");
+      const sha256 = await hashFile(archive);
+      await putWorkloadBackup(p.backupStorage.uploadUrl, archive, sizeBytes);
+      log("Scheduled workload data copied off-node", "system");
+      return { sizeBytes, sha256, storageKey: p.backupStorage.key };
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }
+
+  async restoreScheduledData(p: ScheduledDataRestoreParams, log: Log) {
+    if (!UUID.test(p.backupId) || !UUID.test(p.restoreId)) throw new Error("Invalid scheduled workload restore identity.");
+    const volume = scheduledDataPath(this.stateDir, p.serviceId, p.scheduleId);
+    if (!p.backupStorage?.key || !p.backupStorage.downloadUrl || !/^[0-9a-f]{64}$/.test(p.sha256)) throw new Error("Off-node scheduled data restore instructions are incomplete.");
+    if (existsSync(volume) && (!lstatSync(volume).isDirectory() || lstatSync(volume).isSymbolicLink())) throw new Error("The scheduled workload data directory is unsafe; refusing to replace it.");
+    const parent = path.dirname(volume);
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    const temp = mkdtempSync(path.join(tmpdir(), "arcten-job-restore-"));
+    const archive = path.join(temp, `${p.backupId}.tar.gz`);
+    const stage = mkdtempSync(path.join(parent, `.arcten-restore-${p.scheduleId.slice(0, 8)}-`));
+    const previous = `${volume}.arcten-previous-${p.restoreId}`;
+    let movedPrevious = false;
+    try {
+      log("Downloading scheduled workload backup", "system");
+      await getWorkloadBackup(p.backupStorage.downloadUrl, archive);
+      if (await hashFile(archive) !== p.sha256) throw new Error("Scheduled workload backup checksum mismatch; current data was left untouched.");
+      const members = (await run("tar", ["-tzf", archive], log, { timeoutMs: 120_000, capture: true })).split(/\r?\n/).filter(Boolean);
+      if (members.length > 2_000_000 || members.some((name) => name.startsWith("/") || /^[a-z]:/i.test(name) || name.includes("\\") || name.split("/").includes(".."))) {
+        throw new Error("The backup contains an unsafe or oversized file listing; current data was left untouched.");
+      }
+      log("Extracting backup into a staging directory", "system");
+      await run("tar", ["-xzf", archive, "-C", stage, "--no-same-owner", "--no-same-permissions", "--no-overwrite-dir"], log, { timeoutMs: 3_600_000 });
+      if (existsSync(previous)) throw new Error("A previous restore snapshot already exists; refusing to overwrite it.");
+      if (existsSync(volume)) { renameSync(volume, previous); movedPrevious = true; }
+      try {
+        renameSync(stage, volume);
+      } catch (err) {
+        if (movedPrevious && !existsSync(volume)) renameSync(previous, volume);
+        throw err;
+      }
+      let previousSnapshotRetained = false;
+      if (movedPrevious) {
+        try { rmSync(previous, { recursive: true, force: true }); }
+        catch { previousSnapshotRetained = true; log("Restore succeeded, but the previous data snapshot could not be removed; it remains on the node", "stderr"); }
+      }
+      log("Scheduled workload data restored", "system");
+      return { restored: true, previousSnapshotRetained, storageKey: p.backupStorage.key };
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+      rmSync(stage, { recursive: true, force: true });
+    }
+  }
+
+  async deleteScheduledDataBackup(p: ScheduledDataBackupDeleteParams) {
+    await deleteWorkloadBackup(p.backupStorage.deleteUrl);
+    return { deleted: true };
+  }
+
+  scheduledDataUsage(p: ScheduledDataUsageParams) {
+    if (!UUID.test(p.serviceId) || !UUID.test(p.scheduleId)) throw new Error("Invalid scheduled workload identity.");
+    const volume = scheduledDataPath(this.stateDir, p.serviceId, p.scheduleId);
+    if (!existsSync(volume)) return { initialized: false, allocatedBytes: 0, inodeCount: 0, sampledAt: new Date().toISOString() };
+    const root = lstatSync(volume);
+    if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("The scheduled workload data directory is unsafe.");
+    const usage = directoryUsage(volume);
+    return { initialized: true, allocatedBytes: usage.allocatedBytes, inodeCount: usage.inodeCount, sampledAt: new Date().toISOString() };
+  }
+
   async remove(serviceId: string, log: Log) {
     this.edge.removeRoutes(serviceId);
     for (const c of await this.runtime.listByLabel(`arcten.service=${serviceId}`)) {
@@ -476,6 +724,138 @@ function validPersistentMountPath(value: string) {
   return value.length <= 240 && value.length > 1 && /^\/[A-Za-z0-9._/-]+$/.test(value) && value !== "/" &&
     parts.every((part) => part.length > 0 && part !== "." && part !== "..") &&
     !/^\/(proc|sys|dev|run|etc|usr|bin|sbin|lib|lib64)(\/|$)/.test(value);
+}
+
+export async function writableLayerQuotaSupport(runtime: Runtime): Promise<{ supported: boolean; reason: string }> {
+  if (process.platform !== "linux") return { supported: false, reason: "Docker writable-layer size limits are only supported by the configured Linux storage drivers." };
+  let info: Record<string, unknown>;
+  try { info = await runtime.info(); }
+  catch { return { supported: false, reason: "Docker storage capabilities could not be read." }; }
+  const driver = typeof info.Driver === "string" ? info.Driver : "unknown";
+  if (driver === "btrfs" || driver === "zfs") return { supported: true, reason: "" };
+  if (driver !== "overlay2") return { supported: false, reason: `storage driver ${driver} does not expose a verified per-container size limit.` };
+  const root = typeof info.DockerRootDir === "string" ? path.resolve(info.DockerRootDir) : "";
+  const status = Array.isArray(info.DriverStatus) ? info.DriverStatus as unknown[][] : [];
+  const backing = status.find((x) => x[0] === "Backing Filesystem")?.[1];
+  if (!root || backing !== "xfs") return { supported: false, reason: "overlay2 requires an XFS Docker backing filesystem with project quotas enabled." };
+  try {
+    const mounts = readFileSync("/proc/mounts", "utf8").split(/\r?\n/).flatMap((line) => {
+      const fields = line.split(" ");
+      if (fields.length < 4) return [];
+      const mountPath = fields[1]!.replace(/\\040/g, " ").replace(/\\011/g, "\t");
+      return [{ mountPath, type: fields[2]!, options: fields[3]! }];
+    });
+    const mount = mounts.filter((x) => root === x.mountPath || root.startsWith(x.mountPath.endsWith(path.sep) ? x.mountPath : `${x.mountPath}${path.sep}`))
+      .sort((a, b) => b.mountPath.length - a.mountPath.length)[0];
+    if (mount?.type === "xfs" && /(?:^|,)(?:pquota|prjquota)(?:,|$)/.test(mount.options)) return { supported: true, reason: "" };
+    return { supported: false, reason: "overlay2's XFS mount for DockerRootDir does not advertise pquota or prjquota." };
+  } catch {
+    return { supported: false, reason: "the agent could not verify project-quota mount options for DockerRootDir." };
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function scheduledDataPath(stateDir: string, serviceId: string, scheduleId: string) {
+  if (!UUID.test(serviceId) || !UUID.test(scheduleId)) throw new Error("Invalid scheduled workload identity.");
+  const root = path.resolve(stateDir, "volumes");
+  const resolved = path.resolve(root, serviceId, scheduleId);
+  if (!resolved.startsWith(root + path.sep)) throw new Error("Scheduled workload path escaped its data root.");
+  return resolved;
+}
+
+function directorySize(root: string) {
+  let bytes = 0;
+  let entries = 0;
+  const pending = [root];
+  while (pending.length) {
+    const current = pending.pop()!;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (++entries > 1_000_000) throw new Error("The scheduled data directory has too many entries to archive safely.");
+      const file = path.join(current, entry.name);
+      const info = lstatSync(file);
+      if (info.isDirectory()) pending.push(file);
+      else if (info.isFile()) bytes += info.size;
+      else if (!info.isSymbolicLink()) throw new Error("The scheduled data directory contains a special file that cannot be backed up safely.");
+    }
+  }
+  return bytes;
+}
+
+/** Reports allocated bytes and inode count without following links or mutating data. */
+function directoryUsage(root: string) {
+  let allocatedBytes = 0;
+  let inodeCount = 0;
+  let entries = 0;
+  const pending = [root];
+  while (pending.length) {
+    const current = pending.pop()!;
+    const info = lstatSync(current);
+    inodeCount++;
+    allocatedBytes += Number(info.blocks ?? 0) * 512;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (++entries > 1_000_000) throw new Error("The scheduled data directory has too many entries to measure safely.");
+      const file = path.join(current, entry.name);
+      const child = lstatSync(file);
+      inodeCount++;
+      allocatedBytes += Number(child.blocks ?? 0) * 512;
+      if (child.isDirectory()) pending.push(file);
+    }
+  }
+  return { allocatedBytes, inodeCount };
+}
+
+async function hashFile(file: string) {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file), hash);
+  return hash.digest("hex");
+}
+
+function signedBackupUrl(raw: string) {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password || !url.searchParams.has("X-Amz-Signature")) throw new Error("Invalid off-node scheduled data backup URL.");
+  return url;
+}
+
+async function putWorkloadBackup(raw: string, file: string, sizeBytes: number) {
+  const url = signedBackupUrl(raw);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(url, { method: "PUT", headers: { "content-length": sizeBytes, "content-type": "application/gzip" }, timeout: 3_600_000 }, (res) => {
+      res.resume();
+      if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) resolve();
+      else reject(new Error(`Off-node scheduled data backup upload returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node scheduled data backup upload timed out.")));
+    req.on("error", reject);
+    void pipeline(createReadStream(file), req).catch(reject);
+  });
+}
+
+async function getWorkloadBackup(raw: string, file: string) {
+  const url = signedBackupUrl(raw);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(url, { method: "GET", timeout: 3_600_000 }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`Off-node scheduled data backup download returned HTTP ${res.statusCode ?? "unknown"}.`)); return; }
+      void pipeline(res, createWriteStream(file, { mode: 0o600 })).then(resolve, reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node scheduled data backup download timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function deleteWorkloadBackup(raw: string) {
+  const url = signedBackupUrl(raw);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(url, { method: "DELETE", timeout: 30_000 }, (res) => {
+      res.resume();
+      if (res.statusCode && (res.statusCode >= 200 && res.statusCode < 300 || res.statusCode === 404)) resolve();
+      else reject(new Error(`Off-node scheduled data backup delete returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node scheduled data backup delete timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 function redactUrl(u: string) {

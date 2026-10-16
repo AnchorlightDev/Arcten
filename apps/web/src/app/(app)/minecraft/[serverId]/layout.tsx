@@ -16,6 +16,7 @@ const TABS = [
   ["", "Overview", ["service.view"]],
   ["/console", "Console", ["service.logs.view"]],
   ["/files", "Files", ["files.view"]],
+  ["/players", "Players", ["mc.players.manage", "mc.allowlist.manage"]],
   ["/plugins", "Plugins", ["mc.plugins.manage"]],
   ["/sftp", "SFTP", ["sftp.access"]],
   ["/ports", "Network", ["ports.allocate"]],

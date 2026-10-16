@@ -9,6 +9,7 @@ import { ServiceStatusBadge } from "@/components/service-status";
 import { Button, cx, ErrorBanner, Skeleton } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { ServiceCtx } from "@/lib/service-context";
 
 async function fetchService(orgId: string, serviceId: string) {
@@ -20,6 +21,8 @@ const TABS = [
   ["", "Overview"],
   ["/deployments", "Deployments"],
   ["/scheduled-jobs", "Scheduled jobs"],
+  ["/sftp", "SFTP"],
+  ["/ports", "Ports"],
   ["/logs", "Logs"],
   ["/environment", "Environment"],
   ["/domains", "Domains"],
@@ -28,7 +31,8 @@ const TABS = [
 
 export default function ServiceLayout({ children }: { children: ReactNode }) {
   const { serviceId } = useParams<{ serviceId: string }>();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", serviceId);
   const pathname = usePathname();
   const router = useRouter();
   const qc = useQueryClient();
@@ -103,17 +107,17 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {can("service.operate") && s.currentRevision && (
+            {s.currentRevision && (
               s.status === "stopped" ? (
-                <Button icon={<Play className="h-3.5 w-3.5" />} loading={busy === "start"} onClick={() => action("start")}>Start</Button>
+                access.has("service.start") && <Button icon={<Play className="h-3.5 w-3.5" />} loading={busy === "start"} onClick={() => action("start")}>Start</Button>
               ) : (
                 <>
-                  {s.kind !== "scheduled_job" && <Button icon={<RotateCw className="h-3.5 w-3.5" />} loading={busy === "restart"} disabled={s.status === "deploying"} onClick={() => action("restart")}>Restart</Button>}
-                  <Button icon={<Square className="h-3.5 w-3.5" />} loading={busy === "stop"} disabled={s.status === "deploying"} onClick={() => action("stop")}>Stop</Button>
+                  {s.kind !== "scheduled_job" && access.has("service.restart") && <Button icon={<RotateCw className="h-3.5 w-3.5" />} loading={busy === "restart"} disabled={s.status === "deploying"} onClick={() => action("restart")}>Restart</Button>}
+                  {access.has("service.stop") && <Button icon={<Square className="h-3.5 w-3.5" />} loading={busy === "stop"} disabled={s.status === "deploying"} onClick={() => action("stop")}>Stop</Button>}
                 </>
               )
             )}
-            {can("service.deploy") && (
+            {access.has("service.deploy") && (
               <Button variant="primary" icon={<Rocket className="h-3.5 w-3.5" />} loading={busy === "deploy"} onClick={deploy}>Deploy latest</Button>
             )}
           </div>
@@ -124,8 +128,17 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
 
       <div className="mb-6 flex gap-5 overflow-x-auto border-b border-line" role="tablist">
         {TABS.filter(([suffix]) =>
-          (suffix !== "/scheduled-jobs" || ["web_application", "static_site", "background_worker", "scheduled_job"].includes(s?.kind ?? ""))
+          (suffix === "/deployments" ? access.has("service.view") : true)
+          && (suffix === "/scheduled-jobs" ? access.has("service.logs.view") : true)
+          && (suffix === "/sftp" ? access.has("sftp.access") : true)
+          && (suffix === "/ports" ? access.has("service.view") : true)
+          && (suffix === "/logs" ? access.has("service.logs.view") : true)
+          && (suffix === "/environment" ? access.has("service.view") : true)
+          && (suffix === "/domains" ? access.has("service.view") : true)
+          && (suffix === "/settings" ? access.has("service.view") : true)
+          && (suffix !== "/scheduled-jobs" || ["web_application", "static_site", "background_worker", "scheduled_job"].includes(s?.kind ?? ""))
           && (suffix !== "/domains" || s?.kind === "web_application" || s?.kind === "static_site")
+          && (suffix !== "/ports" || ["web_application", "static_site", "background_worker"].includes(s?.kind ?? ""))
         ).map(([suffix, label]) => {
           const href = base + suffix;
           const active = suffix === "" ? pathname === base : pathname.startsWith(href);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, CheckCircle2, Loader2, RotateCcw, Trash2, XCircle } from "lucide-react";
+import { Archive, Bookmark, CheckCircle2, Loader2, RotateCcw, Trash2, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { fmtBytes } from "@/components/charts";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
@@ -88,7 +88,7 @@ export default function MinecraftBackups() {
       {manageBackups && (
         <section className="card p-4">
           <h2 className="text-[13px] font-semibold">Automatic backups</h2>
-          <p className="mt-1 text-xs text-muted">Backups are created on this server&apos;s node{items.some((b) => b.offsite) ? " and copied to off-node storage" : ""}. Retention only removes older scheduled backups; manual backups are kept.</p>
+          <p className="mt-1 text-xs text-muted">Backups are created on this server&apos;s node{items.some((b) => b.offsite) ? " and copied to off-node storage" : ""}. Protect completed off-node copies to keep them outside automatic retention; release protection before deleting.</p>
           {s.edition === "bedrock" && <p className="mt-2 text-xs text-warn">A running Bedrock server stops cleanly during each backup and starts again when the archive is ready.</p>}
           <form onSubmit={saveSchedule} className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="flex items-center gap-2 text-[13px] sm:col-span-2">
@@ -151,14 +151,15 @@ export default function MinecraftBackups() {
                         : b.status === "succeeded" ? <span title={b.error ?? undefined}><Badge tone={b.error ? "warn" : "ok"}>{b.error ? "Complete · cleanup issue" : "Complete"}</Badge></span>
                         : <Badge tone="danger" className="max-w-[260px]"><span className="truncate" title={b.error ?? ""}>Failed{b.error ? `: ${b.error}` : ""}</span></Badge>}
                     </td>
-                    <td className="px-4 py-2.5"><Badge tone={b.offsite ? "ok" : "neutral"}>{b.offsite ? "Node + off-node" : "Node only"}</Badge></td>
+                    <td className="px-4 py-2.5"><div className="flex flex-wrap gap-1"><Badge tone={b.offsite ? "ok" : "neutral"}>{b.offsite ? "Node + off-node" : "Node only"}</Badge>{b.protectedAt && <Badge tone="warn">Protected</Badge>}</div></td>
                     <td className="max-w-[240px] truncate px-4 py-2.5 text-muted">{b.note ?? "—"}</td>
                     <td className="px-4 py-2.5 text-right font-mono text-xs" title={b.sha256 ? `sha256 ${b.sha256}` : undefined}>{b.sizeBytes != null ? fmtBytes(b.sizeBytes) : "—"}</td>
                     <td className="px-2 py-1.5">
                       {(manageBackups || restoreBackups) && b.status !== "running" && b.status !== "deleting" && (
                         <div className="flex justify-end gap-1">
                           {restoreBackups && b.status === "succeeded" && <Button size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} disabled={restoring || running} onClick={() => setRestoreId(b.id)}>Restore</Button>}
-                          {manageBackups && <Button size="sm" variant="ghost" aria-label="Delete backup" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setDeleteId(b.id)} />}
+                          {manageBackups && b.status === "succeeded" && b.offsite && <Button size="sm" variant="ghost" icon={<Bookmark className="h-3.5 w-3.5" />} disabled={busy === "protect"} onClick={() => act("protect", () => unwrap(api.PUT("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/backups/{backupId}/protection", { params: { path: { ...params.path, backupId: b.id } }, body: { protected: !b.protectedAt } })))}>{b.protectedAt ? "Release" : "Protect"}</Button>}
+                          {manageBackups && <Button size="sm" variant="ghost" aria-label="Delete backup" icon={<Trash2 className="h-3.5 w-3.5" />} disabled={!!b.protectedAt} onClick={() => setDeleteId(b.id)} />}
                         </div>
                       )}
                     </td>

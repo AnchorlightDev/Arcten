@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthFrame } from "@/components/auth-frame";
@@ -71,6 +72,7 @@ export default function LoginPage() {
             </button>
           </div>
         </Field>
+        {!mfaRequired && <div className="-mt-2 text-right"><Link className="text-xs text-accent hover:underline" href="/forgot-password">Forgot password?</Link></div>}
         {mfaRequired && (
           <Field label="Authenticator code" htmlFor="totp" hint="Enter the 6-digit code, or a recovery code.">
             <input id="totp" inputMode="text" autoComplete="one-time-code" className="input h-10 font-mono tracking-widest" autoFocus

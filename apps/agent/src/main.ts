@@ -14,6 +14,7 @@ import { dockerRuntime } from "./docker.js";
 import { certValidity, newKeyAndCsr, State } from "./state.js";
 import { facts } from "./system.js";
 import { WireGuard } from "./wireguard.js";
+import { captureException } from "@arcten/observability/sentry";
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -111,7 +112,15 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+let fatalReported = false;
+async function fatal(err: unknown) {
+  if (fatalReported) return;
+  fatalReported = true;
   console.error(err instanceof Error ? err.message : err);
+  await captureException(process.env.ARCTEN_SENTRY_DSN, "agent", err);
   process.exit(1);
-});
+}
+
+process.on("uncaughtException", (err) => { void fatal(err); });
+process.on("unhandledRejection", (reason) => { void fatal(reason); });
+main().catch((err) => { void fatal(err); });

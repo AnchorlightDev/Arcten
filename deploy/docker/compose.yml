@@ -43,6 +43,7 @@ services:
       ARCTEN_IMAGE_REGISTRY_USERNAME: ${ARCTEN_IMAGE_REGISTRY_USERNAME:-}
       ARCTEN_IMAGE_REGISTRY_PASSWORD: ${ARCTEN_IMAGE_REGISTRY_PASSWORD:-}
       ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
+      ARCTEN_VAPID_PUBLIC_KEY: ${ARCTEN_VAPID_PUBLIC_KEY:-}
     # Agents dial this port with mutual TLS. Must be reachable from every node.
     ports: ["${ARCTEN_GATEWAY_BIND:-0.0.0.0:8443}:8443"]
     networks: [internal]
@@ -67,13 +68,18 @@ services:
       ARCTEN_SMTP_PASSWORD: ${ARCTEN_SMTP_PASSWORD:-}
       ARCTEN_SMTP_FROM: ${ARCTEN_SMTP_FROM:-}
       ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
+      ARCTEN_VAPID_PUBLIC_KEY: ${ARCTEN_VAPID_PUBLIC_KEY:-}
+      ARCTEN_VAPID_PRIVATE_KEY: ${ARCTEN_VAPID_PRIVATE_KEY:-}
+      ARCTEN_VAPID_SUBJECT: ${ARCTEN_VAPID_SUBJECT:-}
     volumes: [ingressdata:/var/lib/arcten/ingress]
     networks: [internal]
 
   web:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}" } }
     image: arcten/web:0.1.0
     restart: unless-stopped
+    environment:
+      ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
     depends_on: { api: { condition: service_healthy } }
     ports: ["${ARCTEN_WEB_BIND:-127.0.0.1:3000}:3000"]
     networks: [internal]

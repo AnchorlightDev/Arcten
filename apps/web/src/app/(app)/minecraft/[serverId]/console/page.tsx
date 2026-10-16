@@ -19,6 +19,13 @@ function tone(l: Line) {
   return "";
 }
 
+function consoleText(text: string) {
+  const parts = text.split(/(https:\/\/spark\.lucko\.me\/[A-Za-z0-9]+)/g);
+  return parts.map((part, index) => /^https:\/\/spark\.lucko\.me\/[A-Za-z0-9]+$/.test(part)
+    ? <a key={index} href={part} target="_blank" rel="noopener noreferrer" className="text-[rgb(130_190_255)] underline">{part}</a>
+    : part);
+}
+
 export default function MinecraftConsole() {
   const { server: s } = useMcServer();
   const { org } = useOrg();
@@ -121,7 +128,7 @@ export default function MinecraftConsole() {
         {!loaded ? <div className="text-[rgb(139_150_170)]">Loading…</div>
           : lines.length === 0 ? <div className="text-[rgb(139_150_170)]">No output yet. It appears here as soon as the server starts.</div>
           : lines.map((l) => (
-            <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>{l.text}</div>
+            <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>{consoleText(l.text)}</div>
           ))}
       </div>
       {canSend ? <form onSubmit={send} className="flex items-center gap-2 border-t border-line bg-bg/40 p-2">

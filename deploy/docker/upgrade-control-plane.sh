@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Build, back up, and apply a control-plane upgrade with health gates.
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_FILE="$SCRIPT_DIR/compose.yml"
+ENV_FILE="${ARCTEN_ENV_FILE:-$SCRIPT_DIR/.env}"
+BACKUP_DIR="${ARCTEN_UPDATE_BACKUP_DIR:-$SCRIPT_DIR/backups}"
+HEALTH_TIMEOUT_SECONDS="${ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS:-120}"
+
+[[ -f "$ENV_FILE" ]] || { echo "Environment file not found: $ENV_FILE (set ARCTEN_ENV_FILE to override)." >&2; exit 1; }
+[[ "$HEALTH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] && (( 10#$HEALTH_TIMEOUT_SECONDS <= 1800 )) || { echo "ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS must be between 1 and 1800." >&2; exit 1; }
+command -v docker >/dev/null || { echo "docker is required." >&2; exit 1; }
+command -v flock >/dev/null || { echo "flock is required to prevent concurrent control-plane upgrades." >&2; exit 1; }
+mkdir -p -- "$BACKUP_DIR"
+exec {upgrade_lock_fd}>"$BACKUP_DIR/.control-plane-upgrade.lock"
+flock -n "$upgrade_lock_fd" || { echo "Another control-plane upgrade is already running (lock: $BACKUP_DIR/.control-plane-upgrade.lock)." >&2; exit 1; }
+
+compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
+"${compose[@]}" config --quiet
+
+echo "Building API, worker, and web images before changing the running stack..."
+"${compose[@]}" build api worker web
+
+echo "Creating a control-plane backup before starting the upgrade..."
+ARCTEN_ENV_FILE="$ENV_FILE" bash "$SCRIPT_DIR/backup-control-plane.sh" "$BACKUP_DIR"
+
+echo "Ensuring stateful dependencies are running..."
+"${compose[@]}" up -d postgres redis
+
+echo "Starting the API first; database migrations run during API startup..."
+"${compose[@]}" up -d --no-deps api
+
+deadline=$((SECONDS + 10#$HEALTH_TIMEOUT_SECONDS))
+api_id=""
+health=""
+until (( SECONDS >= deadline )); do
+  api_id="$("${compose[@]}" ps -q api)"
+  if [[ -n "$api_id" ]]; then
+    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$api_id" 2>/dev/null || true)"
+    [[ "$health" == "healthy" ]] && break
+    if [[ "$health" == "unhealthy" || "$health" == "exited" || "$health" == "dead" ]]; then
+      echo "API did not become healthy (state: $health). The pre-upgrade backup is retained at $BACKUP_DIR." >&2
+      echo "Worker and web were not restarted. Review API logs and restore from the backup if required." >&2
+      "${compose[@]}" logs --tail 100 api >&2 || true
+      exit 1
+    fi
+  fi
+  sleep 2
+done
+if [[ "$health" != "healthy" ]]; then
+  echo "API health gate timed out after ${HEALTH_TIMEOUT_SECONDS}s. The pre-upgrade backup is retained at $BACKUP_DIR." >&2
+  "${compose[@]}" logs --tail 100 api >&2 || true
+  exit 1
+fi
+
+echo "API is healthy. Updating worker and web..."
+"${compose[@]}" up -d --no-deps worker web
+
+wait_running() {
+  local service="$1"
+  local end=$((SECONDS + 60))
+  local id="" state=""
+  until (( SECONDS >= end )); do
+    id="$("${compose[@]}" ps -q "$service")"
+    if [[ -n "$id" ]]; then
+      state="$(docker inspect --format '{{.State.Status}}' "$id" 2>/dev/null || true)"
+      [[ "$state" == "running" ]] && return 0
+      if [[ "$state" == "exited" || "$state" == "dead" ]]; then
+        echo "$service did not remain running (state: $state). Review its logs; the backup is retained at $BACKUP_DIR." >&2
+        "${compose[@]}" logs --tail 100 "$service" >&2 || true
+        return 1
+      fi
+    fi
+    sleep 2
+  done
+  echo "$service did not reach running state within 60s. The backup is retained at $BACKUP_DIR." >&2
+  "${compose[@]}" logs --tail 100 "$service" >&2 || true
+  return 1
+}
+
+wait_running worker
+wait_running web
+
+echo "Upgrade applied. Current service state:"
+"${compose[@]}" ps
+echo "Keep the backup outside this host before relying on it for disaster recovery: $BACKUP_DIR"

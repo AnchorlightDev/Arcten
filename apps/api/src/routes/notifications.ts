@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { audit } from "../audit.js";
@@ -24,6 +24,58 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
     return auth;
   };
+
+  app.get("/settings/notifications/push", {
+    schema: {
+      tags: ["Monitoring"], summary: "Get browser push notification configuration",
+      response: { 200: z.object({ available: z.boolean(), publicKey: z.string().nullable(), subscriptions: z.number() }) },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const rows = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM push_subscriptions WHERE user_id = ${auth.userId}`;
+    return { available: !!app.deps.config.vapidPublicKey, publicKey: app.deps.config.vapidPublicKey, subscriptions: rows[0]?.count ?? 0 };
+  });
+
+  app.post("/settings/notifications/push-subscriptions", {
+    schema: {
+      tags: ["Monitoring"], summary: "Register this browser for background alert notifications",
+      body: z.object({ endpoint: z.string().url().max(2048) }),
+      response: { 201: z.object({ id: z.string() }), 400: ErrorBody, 403: ErrorBody, 409: ErrorBody, 503: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    if (!app.deps.config.vapidPublicKey) throw new ApiError(503, "push_unavailable", "Background notifications are not configured on this Arcten installation.");
+    if (!safeWebhookUrl(req.body.endpoint)) throw new ApiError(400, "invalid_push_endpoint", "Use the HTTPS endpoint supplied by your browser's push service.");
+    const id = newId();
+    const endpointHash = createHash("sha256").update(req.body.endpoint).digest();
+    const sealed = sealValue(mk, req.body.endpoint, `push-subscription:${id}`);
+    const rows = await sql.begin(async (tx) => {
+      await tx`SELECT id FROM users WHERE id = ${auth.userId} FOR UPDATE`;
+      const existing = await tx`SELECT id FROM push_subscriptions WHERE endpoint_hash = ${endpointHash}`;
+      const count = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM push_subscriptions WHERE user_id = ${auth.userId}`;
+      if (!existing.length && (count[0]?.count ?? 0) >= 20) throw new ApiError(409, "push_subscription_limit", "This account already has 20 browser subscriptions. Remove an unused browser before adding another.");
+      return tx<{ id: string }[]>`
+        INSERT INTO push_subscriptions(id, user_id, endpoint_hash, endpoint_cipher, key_version)
+        VALUES (${id}, ${auth.userId}, ${endpointHash}, ${sealed.cipher}, ${sealed.version})
+        ON CONFLICT (endpoint_hash) DO UPDATE SET id = EXCLUDED.id, user_id = EXCLUDED.user_id,
+          endpoint_cipher = EXCLUDED.endpoint_cipher, key_version = EXCLUDED.key_version, updated_at = now()
+        RETURNING id`;
+    });
+    return reply.code(201).send({ id: rows[0]!.id });
+  });
+
+  app.delete("/settings/notifications/push-subscriptions", {
+    schema: {
+      tags: ["Monitoring"], summary: "Remove this browser's background alert subscription",
+      body: z.object({ endpoint: z.string().url().max(2048) }),
+      response: { 204: z.null(), 403: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const endpointHash = createHash("sha256").update(req.body.endpoint).digest();
+    await sql`DELETE FROM push_subscriptions WHERE user_id = ${auth.userId} AND endpoint_hash = ${endpointHash}`;
+    return reply.code(204).send(null);
+  });
 
   app.get("/settings/notifications/webhooks", {
     schema: {

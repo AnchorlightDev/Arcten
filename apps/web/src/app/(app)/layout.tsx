@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { BrandSpinner } from "@/components/brand";
 import { AppShell } from "@/components/shell";
+import { BrowserAlertNotifications } from "@/components/browser-alert-notifications";
 import { ErrorBanner } from "@/components/ui";
 import { errorMessage, ArctenApiError, useMe } from "@/lib/api";
 import { OrgProvider } from "@/lib/org";
@@ -41,7 +42,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   }
   return (
     <OrgProvider user={me.data.user} orgs={me.data.organizations}>
-      <AppShell>{children}</AppShell>
+      <>
+        <AppShell>{children}</AppShell>
+        <BrowserAlertNotifications />
+      </>
     </OrgProvider>
   );
 }

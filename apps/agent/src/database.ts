@@ -16,11 +16,21 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import os from "node:os";
-import { run, type Log } from "./workloads.js";
+import { run, writableLayerQuotaSupport, type Log } from "./workloads.js";
 
 export type DbEngine = "postgres" | "mysql" | "mariadb" | "redis";
 const ID = /^[0-9a-f-]{36}$/;
 const DB_LABEL = "arcten.db";
+const DB_WRITABLE_LAYER_LIMIT_BYTES = 1024 * 1024 * 1024;
+
+async function databaseWritableLayerLimit(runtime: Runtime, log: Log) {
+  const quota = await writableLayerQuotaSupport(runtime);
+  if (quota.supported) {
+    log(`Docker database writable-layer limit enabled: ${DB_WRITABLE_LAYER_LIMIT_BYTES} bytes; the persistent database volume is separately mounted.`, "system");
+    return { storageBytes: DB_WRITABLE_LAYER_LIMIT_BYTES };
+  }
+  throw new Error(`Database provisioning stopped because this node cannot enforce the configured ${DB_WRITABLE_LAYER_LIMIT_BYTES}-byte Docker writable-layer limit: ${quota.reason}`);
+}
 
 export interface DbCreds {
   dbName: string;
@@ -119,7 +129,10 @@ export class Databases {
       return override;
     }
     const configured = process.env.ARCTEN_AGENT_DATABASE_BIND_IP?.trim();
-    if (configured) return configured;
+    if (configured) {
+      if (!isPrivateIpv4(configured)) throw new Error("ARCTEN_AGENT_DATABASE_BIND_IP must be a private IPv4 address.");
+      return configured;
+    }
     const privateIp = Object.values(os.networkInterfaces()).flat().find((i) => i && !i.internal && i.family === "IPv4" && isPrivateIpv4(i.address))?.address;
     // If there is no private interface, fail closed. An operator may configure
     // a reachable private interface explicitly with ARCTEN_AGENT_DATABASE_BIND_IP.
@@ -137,6 +150,8 @@ export class Databases {
     if (!/^[\w.\-/:@]+$/.test(p.image)) throw new Error("Invalid image reference.");
     if (!Number.isInteger(p.hostPort) || p.hostPort < 1 || p.hostPort > 65535) throw new Error("Invalid port.");
     if (!p.password) throw new Error("The database password wasn't provided.");
+    const bindIp = this.bindIp();
+    const storageLimit = await databaseWritableLayerLimit(this.runtime, log);
 
     const cfg = engineConfig(p.engine, { dbName: p.dbName, username: p.username, password: p.password });
 
@@ -160,7 +175,8 @@ export class Databases {
       network: "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
-      ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: this.bindIp() }],
+      ...storageLimit,
+      ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: bindIp }],
       // A named volume lets the image own its data directory (no host-uid mismatch).
       mounts: [{ source: dbVolumeName(p.databaseId), target: cfg.dataDir, readOnly: false }],
       restartPolicy: p.start ? "unless-stopped" : "no",
@@ -168,12 +184,29 @@ export class Databases {
     });
     log(`Created ${p.engine} container (${p.image}, port ${p.hostPort})`, "system");
     if (p.start) await this.runtime.start(id);
-    return { containerId: id };
+    return { containerId: id, bindIp };
+  }
+
+  async inspectBindAddress(p: { databaseId: string; serverId?: string; engine: DbEngine; hostPort: number }) {
+    if (!ID.test(p.databaseId) || p.serverId && !ID.test(p.serverId) || !Number.isInteger(p.hostPort) || p.hostPort < 1 || p.hostPort > 65535) {
+      throw new Error("Invalid database endpoint inspection request.");
+    }
+    const container = p.serverId ? await this.sharedContainer(p.serverId) : await this.container(p.databaseId);
+    if (!container) throw new Error("The managed database container was not found on this node.");
+    const inspect = await this.runtime.inspect(container.id);
+    if (!inspect) throw new Error("Could not inspect the managed database container.");
+    const containerPort = engineConfig(p.engine, { dbName: "postgres", username: "arcten", password: "unused" }).containerPort;
+    const binding = inspect.hostPortBindings[`${containerPort}/tcp`]?.find((item) => item.hostPort === p.hostPort);
+    if (!binding) throw new Error("The managed database's published host port could not be verified.");
+    if (!isPrivateIpv4(binding.hostIp)) throw new Error("The database port is not bound to a private RFC1918 IPv4 address.");
+    return { bindIp: binding.hostIp, hostPort: binding.hostPort };
   }
 
   /** Creates the per-node/per-engine container and its persistent server volume. */
   async provisionSharedServer(p: SharedDbServerParams, log: Log) {
     validateSharedServer(p);
+    let bindIp = this.bindIp(p.bindIp);
+    const storageLimit = await databaseWritableLayerLimit(this.runtime, log);
     if (!(await this.runtime.imageExists(p.image))) {
       log(`Pulling ${p.image}`, "system");
       await run("docker", ["pull", p.image], (t) => log(t, "stdout"), { timeoutMs: 600_000 });
@@ -185,8 +218,8 @@ export class Databases {
       const containerId = await this.runtime.create({
         name: sharedDbContainerName(p.serverId), image: p.image, cmd: cfg.cmd, env: cfg.env,
         labels: { "arcten.db.server": p.serverId, "arcten.db.engine": p.engine, "arcten.db.mode": "shared" },
-        network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
-        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: this.bindIp(p.bindIp) }],
+        network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes, ...storageLimit,
+        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: bindIp }],
         mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
       });
       await this.runtime.start(containerId);
@@ -196,8 +229,18 @@ export class Databases {
     }
     const c = await this.sharedContainer(p.serverId);
     if (!c) throw new Error("Shared database server container was not created.");
+    const inspect = await this.runtime.inspect(c.id);
+    if (!inspect) throw new Error("Could not verify the shared database container's host binding.");
+    const containerPort = engineConfig(p.engine, { dbName: "postgres", username: "arcten", password: "unused" }).containerPort;
+    const binding = inspect.hostPortBindings[`${containerPort}/tcp`]?.find((item) => item.hostPort === p.hostPort);
+    if (!binding) throw new Error("Could not verify the shared database container's host binding.");
+    const actualIp = binding.hostIp;
+    if (!isPrivateIpv4(actualIp) && !isLoopbackIpv4(actualIp)) {
+      throw new Error("The existing shared database container is not bound to a private interface. Recreate it with a private database bind address before adding databases.");
+    }
+    bindIp = actualIp;
     await this.waitSharedReady(c.id, p.engine, log);
-    return { serverId: p.serverId, containerId: c.id };
+    return { serverId: p.serverId, containerId: c.id, bindIp };
   }
 
   /** Adds one isolated logical database/user to an existing shared engine server. */
@@ -373,11 +416,12 @@ export class Databases {
     writeFileSync(passFile, passLine, { mode: 0o600 });
     const pgdata = "/var/lib/postgresql/data/pgdata";
     const script = `set -eu; cp /run/arcten/pgpass /var/lib/postgresql/.pgpass; chown postgres:postgres /var/lib/postgresql/.pgpass; chmod 600 /var/lib/postgresql/.pgpass; if [ ! -s ${shellQuote(`${pgdata}/PG_VERSION`)} ]; then pg_basebackup -D ${shellQuote(pgdata)} -h ${shellQuote(p.sourceAddress)} -p ${p.sourcePort} -U ${shellQuote(p.replicationUsername)} -Fp -Xs -P -R -S ${shellQuote(p.slotName)}; fi; chown -R postgres:postgres ${shellQuote(pgdata)}; exec gosu postgres postgres -D ${shellQuote(pgdata)} -c hot_standby=on`;
+    const storageLimit = await databaseWritableLayerLimit(this.runtime, log);
     const id = await this.runtime.create({
       name: sharedDbContainerName(p.serverId), image: p.image, entrypoint: ["/bin/sh"], cmd: ["-lc", script],
       env: { PGDATA: pgdata, POSTGRES_USER: p.sourceUsername, PGPASSFILE: "/var/lib/postgresql/.pgpass" },
       labels: { "arcten.db.server": p.serverId, "arcten.db.engine": "postgres", "arcten.db.mode": "shared", "arcten.db.replica": p.serverId },
-      network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
+      network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes, ...storageLimit,
       ports: [{ container: 5432, host: p.hostPort, protocol: "tcp", hostIp: p.bindIp }],
       mounts: [{ source: dbVolumeName(p.serverId), target: "/var/lib/postgresql/data", readOnly: false }, { source: passFile, target: "/run/arcten/pgpass", readOnly: true }],
       user: "0:0", capAdd: ["CHOWN", "SETUID", "SETGID"], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
@@ -836,6 +880,11 @@ function isPrivateIpv4(address: string): boolean {
   const parts = address.split(".").map(Number);
   if (parts.length !== 4 || parts.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return false;
   return parts[0] === 10 || parts[0] === 192 && parts[1] === 168 || parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31;
+}
+
+function isLoopbackIpv4(address: string): boolean {
+  const parts = address.split(".").map(Number);
+  return parts.length === 4 && parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255) && parts[0] === 127;
 }
 
 function quoteSqlIdentifier(value: string) { return `"${value.replaceAll('"', '""')}"`; }

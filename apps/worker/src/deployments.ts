@@ -22,8 +22,9 @@ interface DepRow {
   // service
   slug: string; kind: "web_application" | "static_site" | "background_worker" | "scheduled_job"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
-  builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
-  cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
+  builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
+  cpu_millis: number; memory_bytes: string; disk_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
+  wireguard_address: string | null;
 }
 
 const BUILD_TIMEOUT_S = 20 * 60;
@@ -32,8 +33,9 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
     SELECT d.*, s.slug, s.kind, coalesce(d.node_id, s.node_id) AS target_node_id, s.source_type, s.image_ref, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
            s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
-           s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
-    FROM deployments d JOIN services s ON s.id = d.service_id`;
+           s.cpu_millis, s.memory_bytes, s.disk_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id,
+           host(n.wireguard_address) AS wireguard_address
+    FROM deployments d JOIN services s ON s.id = d.service_id LEFT JOIN nodes n ON n.id = coalesce(d.node_id, s.node_id)`;
 
   async function op(nodeId: string, kind: string, params: Record<string, unknown>, deadlineS: number) {
     const id = randomUUID();
@@ -44,8 +46,17 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   }
 
   async function finish(d: { id: string }, status: "succeeded" | "failed" | "cancelled", stage: string, extra: { error?: string | null; previousKept?: boolean | null } = {}) {
-    await sql`UPDATE deployments SET status = ${status}, stage = ${stage}, error = ${extra.error ?? null},
-              previous_kept = ${extra.previousKept ?? null}, finished_at = now() WHERE id = ${d.id}`;
+    const [done] = await sql<{ service_id: string; created_at: Date; database_binding_update: boolean }[]>`UPDATE deployments SET status = ${status}, stage = ${stage}, error = ${extra.error ?? null},
+              previous_kept = ${extra.previousKept ?? null}, finished_at = now() WHERE id = ${d.id}
+              RETURNING service_id, created_at, database_binding_update`;
+    if (!done) return;
+    if (status === "succeeded") {
+      await sql`UPDATE service_database_bindings SET needs_redeploy = false, redeploy_failed = false, updated_at = now()
+                WHERE service_id = ${done.service_id} AND updated_at <= ${done.created_at}`;
+    } else if (done.database_binding_update) {
+      await sql`UPDATE service_database_bindings SET needs_redeploy = true, redeploy_failed = true, updated_at = now()
+                WHERE service_id = ${done.service_id} AND updated_at <= ${done.created_at}`;
+    }
   }
 
   async function startDeploy(d: DepRow, revisionId: string) {
@@ -53,14 +64,20 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
     const domains = await sql<{ hostname: string; https: boolean; redirect_to: string | null }[]>`
       SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
     const [edge] = await sql<{ value: unknown }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+    const portRows = await sql<{ port: number; container_port: number; protocol: "tcp" | "udp"; exposure: "public" | "private" }[]>`
+      SELECT port, container_port, protocol, exposure FROM port_allocations
+      WHERE owner_type = 'service' AND owner_id = ${d.service_id} AND node_id = ${d.target_node_id} AND NOT pending_delete ORDER BY protocol, port`;
+    const ports = portRows.map((p) => ({ container: p.container_port, host: p.port, protocol: p.protocol,
+      hostIp: p.exposure === "public" ? "0.0.0.0" : d.wireguard_address ?? "127.0.0.1" }));
     const opId = await op(d.target_node_id!, "service.deploy", {
       serviceId: d.service_id, slug: d.slug, kind: d.kind, deploymentId: d.id, revision: rev!.number, image: rev!.image_ref,
-      port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), startCommand: d.start_command,
+      port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), diskBytes: Number(d.disk_bytes), startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
+      ports,
       domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
       edge: edge!.value,
       $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(d.source_type === "image" && rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]!, serviceId: d.service_id } } : {}) },
-    }, d.health_timeout_s + 180);
+    }, d.health_timeout_s + 1500);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
               stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;
   }
@@ -185,6 +202,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
           await tx`UPDATE services SET current_revision_id = ${d.revision_id}, node_id = ${d.target_node_id}, observed_state = 'running', observed_at = now(), desired_state = 'running', updated_at = now()
                    WHERE id = ${d.service_id}`;
           await tx`UPDATE deployments SET status = 'succeeded', stage = ${d.kind === "background_worker" ? "Worker running" : d.kind === "scheduled_job" ? "Job image ready" : "Live"}, finished_at = now() WHERE id = ${d.id}`;
+          await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${d.service_id} AND pending_delete`;
         });
         log("deployment succeeded", { deployment: d.id });
       } else {

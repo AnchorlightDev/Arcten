@@ -4,7 +4,7 @@
 #   curl -fsSL https://<panel>/api/v1/agent/install.sh | sudo ARCTEN_URL=https://<panel> ARCTEN_ENROLL_TOKEN=lse_… bash
 #
 # What it does:
-#   1. Checks Node.js 22+ and Docker.
+#   1. Uses Node.js 22+ (installing a private, checksum-pinned runtime when needed) and checks Docker.
 #   2. Creates the system user `arcten-agent` (member of the docker group).
 #   3. Downloads the agent bundle from your control plane and verifies its SHA-256.
 #   4. Enrolls this node with the one-time token (the private key never leaves this machine).
@@ -36,15 +36,73 @@ die()  { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 [ -n "$URL" ] || die "Set ARCTEN_URL to your Arcten panel URL."
 URL="${URL%/}"
 [ "$(uname -s)" = "Linux" ] || die "The Arcten Agent currently supports Linux hosts only."
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 # 1. Prerequisites
-command -v node >/dev/null 2>&1 || die "Node.js 22 or newer is required (https://nodejs.org/en/download)."
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$NODE_MAJOR" -ge 22 ] || die "Node.js 22 or newer is required (found $(node -v))."
-NODE_BIN="$(command -v node)"
+# Prefer a supported system runtime, but don't require operators to manage Node.js
+# on a hosting node. The fallback is private to this agent and verified against
+# the upstream release checksum pinned in this installer.
+NODE_BIN=""
+if command -v node >/dev/null 2>&1; then
+  NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || printf '0')"
+  if [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge 22 ]; then
+    NODE_BIN="$(command -v node)"
+  else
+    warn "System Node.js is older than 22; installing a private Node.js runtime for Arcten."
+  fi
+else
+  say "No compatible system Node.js found; installing a private runtime for Arcten."
+fi
+if [ -z "$NODE_BIN" ]; then
+  NODE_VERSION="22.23.3"
+  NODE_BASE="https://nodejs.org/dist/v${NODE_VERSION}"
+  case "$(uname -m)" in
+    x86_64|amd64)
+      NODE_ARCHIVE="node-v${NODE_VERSION}-linux-x64.tar.gz"
+      NODE_SHA256="1084aa36196bba4c3a5e69a1ee388a6e4ff729dad09445fbcd434b28fe3c24af"
+      ;;
+    aarch64|arm64)
+      NODE_ARCHIVE="node-v${NODE_VERSION}-linux-arm64.tar.gz"
+      NODE_SHA256="5ced2d48d1d7198739b7f86804de0171aefb6823b684b12341d3321afc3cb0b2"
+      ;;
+    *) die "The bundled Node.js runtime currently supports x86_64 and ARM64 Linux hosts only." ;;
+  esac
+  NODE_RUNTIME="$PREFIX/runtime/node-v${NODE_VERSION}"
+  if [ ! -x "$NODE_RUNTIME/bin/node" ]; then
+    curl -fsSL -o "$TMP/$NODE_ARCHIVE" "$NODE_BASE/$NODE_ARCHIVE" || die "Couldn't download Node.js $NODE_VERSION."
+    printf '%s  %s\n' "$NODE_SHA256" "$TMP/$NODE_ARCHIVE" | sha256sum -c - >/dev/null || die "Node.js archive verification failed."
+    tar -xzf "$TMP/$NODE_ARCHIVE" -C "$TMP" || die "Couldn't unpack Node.js $NODE_VERSION."
+    install -d -m 0755 "$NODE_RUNTIME"
+    cp -a "$TMP/node-v${NODE_VERSION}-linux-"*/. "$NODE_RUNTIME/"
+    rm -rf "$TMP/node-v${NODE_VERSION}-linux-"* "$TMP/$NODE_ARCHIVE"
+  fi
+  NODE_BIN="$NODE_RUNTIME/bin/node"
+  [ -x "$NODE_BIN" ] || die "The private Node.js runtime wasn't installed correctly."
+fi
 if ! command -v docker >/dev/null 2>&1; then
   warn "Docker isn't installed. The node will enroll but report its runtime as unavailable."
 fi
+
+# Customer-supplied workload images are scanned before deployment. Pin Trivy
+# and verify its immutable release checksum manifest before installing it.
+TRIVY_VERSION="0.76.0"
+TRIVY_CHECKSUMS_SHA256="761d7853500074a0c81b1ef2f05ccb07f05080937aab68f98e7f2902a565e945"
+case "$(uname -m)" in
+  x86_64|amd64) TRIVY_ARCH="Linux-64bit" ;;
+  aarch64|arm64) TRIVY_ARCH="Linux-ARM64" ;;
+  *) die "Image scanning currently supports x86_64 and ARM64 Linux nodes only." ;;
+esac
+TRIVY_ARCHIVE="trivy_${TRIVY_VERSION}_${TRIVY_ARCH}.tar.gz"
+TRIVY_BASE="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+curl -fsSL -o "$TMP/trivy-checksums.txt" "$TRIVY_BASE/trivy_${TRIVY_VERSION}_checksums.txt" || die "Couldn't download the pinned Trivy checksum manifest."
+printf '%s  %s\n' "$TRIVY_CHECKSUMS_SHA256" "$TMP/trivy-checksums.txt" | sha256sum -c - >/dev/null || die "Trivy checksum manifest verification failed."
+TRIVY_ARCHIVE_SHA256="$(awk -v name="$TRIVY_ARCHIVE" '$2 == name || $2 == "*" name {print $1}' "$TMP/trivy-checksums.txt")"
+[[ "$TRIVY_ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]] || die "Pinned Trivy archive wasn't present in its verified checksum manifest."
+curl -fsSL -o "$TMP/$TRIVY_ARCHIVE" "$TRIVY_BASE/$TRIVY_ARCHIVE" || die "Couldn't download Trivy $TRIVY_VERSION."
+printf '%s  %s\n' "$TRIVY_ARCHIVE_SHA256" "$TMP/$TRIVY_ARCHIVE" | sha256sum -c - >/dev/null || die "Trivy archive verification failed."
+tar -xzf "$TMP/$TRIVY_ARCHIVE" -C "$TMP" trivy || die "Couldn't unpack Trivy."
+install -m 0755 "$TMP/trivy" /usr/local/bin/trivy
+say "Installed verified Trivy $TRIVY_VERSION for workload image scanning"
 
 # WireGuard changes host interfaces and routes. It remains disabled unless the
 # operator explicitly opts in; the service then receives only CAP_NET_ADMIN.
@@ -78,10 +136,9 @@ if ! id "$SVC_USER" >/dev/null 2>&1; then
 fi
 getent group docker >/dev/null 2>&1 && usermod -aG docker "$SVC_USER"
 
-# 3. Download and verify
+# 3. Download and verify the Arcten agent
 say "Downloading agent from $URL"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-for f in arcten-agent.mjs agent.proto arcten-agent-launcher.sh; do
+for f in arcten-agent.mjs agent.proto arcten-agent-launcher.sh arcten-volume-quota-helper.mjs; do
   curl -fsSL -D "$TMP/$f.headers" -o "$TMP/$f" "$URL/api/v1/agent/download/$f" || die "Couldn't download $f from $URL"
   want="$(awk 'tolower($1)=="x-arcten-sha256:" {print $2}' "$TMP/$f.headers" | tr -d '\r')"
   got="$(sha256sum "$TMP/$f" | awk '{print $1}')"
@@ -92,6 +149,7 @@ install -m 0755 "$TMP/arcten-agent.mjs" "$PREFIX/arcten-agent.mjs"
 install -m 0644 "$TMP/agent.proto" "$PREFIX/agent.proto"
 # The launcher is never replaced by auto-updates, so it can always roll a bad release back.
 install -m 0755 "$TMP/arcten-agent-launcher.sh" "$PREFIX/arcten-agent-launcher"
+install -m 0755 "$TMP/arcten-volume-quota-helper.mjs" "$PREFIX/arcten-volume-quota-helper.mjs"
 cat > /usr/local/bin/arcten-agent <<EOF
 #!/bin/sh
 exec "$NODE_BIN" "$PREFIX/arcten-agent.mjs" "\$@" --state-dir "$STATE"
@@ -117,6 +175,43 @@ if [ "${ARCTEN_NO_SYSTEMD:-0}" = "1" ]; then
   exit 0
 fi
 command -v systemctl >/dev/null 2>&1 || die "systemd not found. Re-run with ARCTEN_NO_SYSTEMD=1 and supervise 'arcten-agent run' yourself."
+touch /etc/projects /etc/projid
+install -d -m 0700 /var/lib/arcten-volume-quota
+cat > /etc/systemd/system/arcten-volume-quota.socket <<EOF
+[Unit]
+Description=Arcten scheduled-volume quota helper socket
+
+[Socket]
+ListenStream=/run/arcten-volume-quota.sock
+SocketUser=root
+SocketGroup=$SVC_USER
+SocketMode=0660
+RemoveOnStop=true
+Service=arcten-volume-quota.service
+
+[Install]
+WantedBy=sockets.target
+EOF
+cat > /etc/systemd/system/arcten-volume-quota.service <<EOF
+[Unit]
+Description=Arcten scheduled-volume XFS quota helper
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=$NODE_BIN $PREFIX/arcten-volume-quota-helper.mjs
+Environment=ARCTEN_AGENT_STATE=$STATE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/etc/projects /etc/projid /var/lib/arcten-volume-quota
+EOF
 cat > /etc/systemd/system/arcten-agent.service <<EOF
 [Unit]
 Description=Arcten Agent
@@ -152,7 +247,7 @@ LockPersonality=true
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now arcten-agent
+systemctl enable --now arcten-volume-quota.socket arcten-agent
 sleep 2
 systemctl --no-pager --lines=5 status arcten-agent || true
 say "Done. This node should appear as online in Arcten within a few seconds."

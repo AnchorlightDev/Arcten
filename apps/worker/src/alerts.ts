@@ -22,9 +22,33 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'wireguard_peer_stale', 'warning', 'node', n.id, n.name,
+           'Node ' || n.name || ' has ' || (coalesce(nullif(n.facts->>'wireguardPeerCount', '')::int, 0) - coalesce(nullif(n.facts->>'wireguardPeersHandshakenRecently', '')::int, 0))::text ||
+           ' configured WireGuard peer(s) without a handshake in the last 180 seconds.', 'wireguard_peer_stale:' || n.id, now()
+    FROM nodes n
+    WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
+      AND coalesce((n.facts->>'wireguardConfigured')::boolean, false)
+      AND coalesce((n.facts->>'wireguardHandshakeTelemetryAvailable')::boolean, false)
+      AND coalesce(nullif(n.facts->>'wireguardPeerCount', '')::int, 0) > 0
+      AND coalesce(nullif(n.facts->>'wireguardPeersHandshakenRecently', '')::int, 0) < coalesce(nullif(n.facts->>'wireguardPeerCount', '')::int, 0)
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), s.organization_id, 'service_down', 'critical', 'service', s.id, s.name,
            'Service ' || s.name || ' is ' || s.observed_state, 'service_down:' || s.id, now()
     FROM services s WHERE s.deleted_at IS NULL AND s.observed_state IN ('failed', 'unhealthy')
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'service_failover_failed', 'critical', 'service', s.id, s.name,
+           'Cold failover for ' || s.name || ' needs operator review at stage: ' || f.stage || '. Review the attempt in Arcten.',
+           'service_failover_failed:' || f.id, now()
+    FROM service_failovers f JOIN services s ON s.id = f.service_id
+    WHERE f.status = 'needs_operator' OR (f.status = 'failed' AND NOT f.retry_requested)
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
@@ -75,15 +99,18 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
-    SELECT gen_random_uuid(), NULL, 'node_disk_low', 'critical', 'node', n.id, n.name,
-           'Node ' || n.name || ' has less than 10% free disk space', 'node_disk_low:' || n.id, now()
+    SELECT gen_random_uuid(), NULL, 'node_disk_low',
+           CASE WHEN min(m.disk_free_bytes)::numeric / nullif((n.facts->>'diskTotalBytes')::numeric, 0) <= 0.10 THEN 'critical' ELSE 'warning' END,
+           'node', n.id, n.name,
+           'Node ' || n.name || CASE WHEN min(m.disk_free_bytes)::numeric / nullif((n.facts->>'diskTotalBytes')::numeric, 0) <= 0.10 THEN ' has less than 10% free disk space' ELSE ' has less than 20% free disk space' END,
+           'node_disk_low:' || n.id, now()
     FROM nodes n JOIN node_metrics m ON m.node_id = n.id AND m.sampled_at > now() - interval '5 minutes'
     WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
       AND nullif(n.facts->>'diskTotalBytes', '') ~ '^[0-9]+$'
     GROUP BY n.id, n.name, n.facts
-    HAVING count(*) >= 3 AND min(m.disk_free_bytes)::numeric / nullif((n.facts->>'diskTotalBytes')::numeric, 0) <= 0.10
+    HAVING count(*) >= 3 AND min(m.disk_free_bytes)::numeric / nullif((n.facts->>'diskTotalBytes')::numeric, 0) <= 0.20
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
-    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
@@ -102,13 +129,13 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
            coalesce(max(t.minecraft_tps_min), 18)::text || ', mean MSPT above ' || coalesce(max(t.minecraft_mspt_mean_max), 50)::text ||
            ' ms, and p95 MSPT above ' || coalesce(max(t.minecraft_mspt_p95_max), 50)::text || ' ms).',
            'minecraft_tick_performance:' || m.id, now()
-    FROM minecraft_servers m JOIN minecraft_metrics x ON x.server_id = m.id AND x.sampled_at > now() - interval '5 minutes'
+    FROM minecraft_servers m JOIN minecraft_metrics x ON x.server_id = m.id AND x.tick_sampled_at > now() - interval '5 minutes'
     LEFT JOIN organization_alert_thresholds t ON t.organization_id = m.organization_id
     WHERE m.deleted_at IS NULL AND m.edition = 'java' AND m.kind = 'server' AND m.software IN ('paper', 'purpur', 'custom') AND m.observed_state = 'running'
     GROUP BY m.id, m.organization_id, m.name
-    HAVING (count(x.tps_1m) >= coalesce(max(t.minecraft_minimum_samples), 20) AND avg(x.tps_1m) < coalesce(max(t.minecraft_tps_min), 18))
-        OR (count(x.mspt_mean) >= coalesce(max(t.minecraft_minimum_samples), 20) AND avg(x.mspt_mean) > coalesce(max(t.minecraft_mspt_mean_max), 50))
-        OR (count(x.mspt_p95) >= coalesce(max(t.minecraft_minimum_samples), 20) AND avg(x.mspt_p95) > coalesce(max(t.minecraft_mspt_p95_max), 50))
+    HAVING (count(x.tps_1m) >= least(coalesce(max(t.minecraft_minimum_samples), 3), 5) AND avg(x.tps_1m) < coalesce(max(t.minecraft_tps_min), 18))
+        OR (count(x.mspt_mean) >= least(coalesce(max(t.minecraft_minimum_samples), 3), 5) AND avg(x.mspt_mean) > coalesce(max(t.minecraft_mspt_mean_max), 50))
+        OR (count(x.mspt_p95) >= least(coalesce(max(t.minecraft_minimum_samples), 3), 5) AND avg(x.mspt_p95) > coalesce(max(t.minecraft_mspt_p95_max), 50))
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
@@ -131,6 +158,32 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'database_binding_redeploy_failed', 'critical', 'service', s.id, s.name,
+           'A managed database endpoint changed, but ' || s.name || ' could not be redeployed with the new connection. Review and retry the deployment.',
+           'database_binding_redeploy_failed:' || s.id, now()
+    FROM services s JOIN service_database_bindings b ON b.service_id = s.id
+    WHERE s.deleted_at IS NULL AND b.needs_redeploy AND b.redeploy_failed
+    GROUP BY s.id, s.organization_id, s.name
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'scheduled_job_failed', 'warning', 'service', latest.service_id, latest.service_name,
+           'The latest scheduled command run for ' || latest.service_name || ' failed or timed out. Review its schedule run history.',
+           'scheduled_job_failed:' || latest.schedule_id, now()
+    FROM (
+      SELECT DISTINCT ON (j.id) j.id AS schedule_id, s.organization_id, s.id AS service_id, s.name AS service_name, r.status, r.started_at
+      FROM service_schedule_runs r JOIN service_schedules j ON j.id = r.schedule_id JOIN services s ON s.id = r.service_id
+      WHERE s.deleted_at IS NULL
+      ORDER BY j.id, r.started_at DESC, r.id DESC
+    ) latest
+    WHERE latest.status IN ('failed', 'timed_out') AND latest.started_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), latest.organization_id, 'database_backup_failed', 'warning', 'database', latest.database_id, latest.name,
            'The latest database backup for ' || latest.name || ' failed.', 'database_backup_failed:' || latest.database_id, now()
     FROM (
@@ -142,6 +195,81 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'scheduled_data_backup_failed', 'warning', 'service', latest.service_id, latest.name,
+           'The latest scheduled workload data backup for ' || latest.name || ' failed. Keep the schedule paused and review its backup status.',
+           'scheduled_data_backup_failed:' || latest.schedule_id, now()
+    FROM (
+      SELECT DISTINCT ON (j.id) j.id AS schedule_id, s.organization_id, s.id AS service_id, s.name, b.status, b.created_at
+      FROM service_schedule_backups b JOIN service_schedules j ON j.id = b.schedule_id JOIN services s ON s.id = j.service_id
+      WHERE s.deleted_at IS NULL AND b.status <> 'deleted'
+      ORDER BY j.id, b.created_at DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'scheduled_data_restore_failed', 'critical', 'service', latest.service_id, latest.name,
+           'A persistent data restore for ' || latest.name || ' failed or timed out. Keep the schedule paused and inspect the data directory before retrying.',
+           'scheduled_data_restore_failed:' || latest.schedule_id, now()
+    FROM (
+      SELECT DISTINCT ON (j.id) j.id AS schedule_id, s.organization_id, s.id AS service_id, s.name, r.status, r.created_at
+      FROM service_schedule_restores r JOIN service_schedules j ON j.id = r.schedule_id JOIN services s ON s.id = j.service_id
+      WHERE s.deleted_at IS NULL
+      ORDER BY j.id, r.created_at DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  // Persistent-volume caps are enforced on the node; recent explicit usage
+  // samples warn before a byte or inode limit blocks the next write.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'scheduled_data_quota_pressure',
+           CASE WHEN max(j.persistent_data_allocated_bytes)::numeric / max(j.persistent_data_limit_bytes)::numeric >= 0.95
+                  OR max(j.persistent_data_inode_count)::numeric / max(j.persistent_data_limit_inodes)::numeric >= 0.95
+                THEN 'critical' ELSE 'warning' END,
+           'service', s.id, s.name,
+           'Persistent data for ' || s.name || ' is using ' ||
+           round(max(j.persistent_data_allocated_bytes)::numeric / max(j.persistent_data_limit_bytes)::numeric * 100, 1)::text || '% of its byte limit and ' ||
+           round(max(j.persistent_data_inode_count)::numeric / max(j.persistent_data_limit_inodes)::numeric * 100, 1)::text || '% of its inode limit. Reduce usage or raise the configured caps before writes are blocked.',
+           'scheduled_data_quota_pressure:' || j.id, now()
+    FROM service_schedules j JOIN services s ON s.id = j.service_id
+    WHERE s.deleted_at IS NULL AND j.persistent_mount_path IS NOT NULL
+      AND j.persistent_data_limit_bytes IS NOT NULL AND j.persistent_data_limit_inodes IS NOT NULL
+      AND j.persistent_data_initialized
+      AND j.persistent_data_sampled_at > now() - interval '15 minutes'
+    GROUP BY j.id, s.id, s.organization_id, s.name
+    HAVING max(j.persistent_data_allocated_bytes)::numeric / max(j.persistent_data_limit_bytes)::numeric >= 0.80
+        OR max(j.persistent_data_inode_count)::numeric / max(j.persistent_data_limit_inodes)::numeric >= 0.80
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), m.organization_id, 'minecraft_data_quota_pressure',
+           CASE WHEN u.used_bytes::numeric / m.disk_bytes::numeric >= 0.95
+                  OR u.inode_count::numeric / 10000000 >= 0.95
+                THEN 'critical' ELSE 'warning' END,
+           'minecraft_server', m.id, m.name,
+           'Persistent world data for ' || m.name || ' is using ' ||
+           round(u.used_bytes::numeric / m.disk_bytes::numeric * 100, 1)::text || '% of its byte limit and ' ||
+           round(u.inode_count::numeric / 10000000 * 100, 1)::text || '% of its inode limit. Reduce usage or raise the configured limits before writes are blocked.',
+           'minecraft_data_quota_pressure:' || m.id, now()
+    FROM minecraft_servers m JOIN LATERAL (
+      SELECT used_bytes, inode_count FROM minecraft_data_usage_samples
+      WHERE server_id = m.id AND sampled_at > now() - interval '15 minutes'
+      ORDER BY sampled_at DESC LIMIT 1
+    ) u ON true
+    WHERE m.deleted_at IS NULL AND m.disk_bytes > 0
+      AND (u.used_bytes::numeric / m.disk_bytes::numeric >= 0.80 OR u.inode_count::numeric / 10000000 >= 0.80)
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
@@ -168,9 +296,10 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), d.organization_id, 'database_replication_degraded',
-           CASE WHEN r.status = 'failed' OR n.connection_state <> 'connected' THEN 'critical' ELSE 'warning' END,
+           CASE WHEN r.status = 'failed' OR r.auto_failover_state = 'blocked' OR n.connection_state <> 'connected' THEN 'critical' ELSE 'warning' END,
            'database', min(d.id::text)::uuid, min(d.name),
-           CASE WHEN r.status = 'failed' THEN 'The shared PostgreSQL standby for ' || min(d.name) || ' failed.'
+           CASE WHEN r.auto_failover_state = 'blocked' THEN coalesce(r.auto_failover_error, 'Automatic PostgreSQL failover for ' || min(d.name) || ' is blocked; operator action is required.')
+             WHEN r.status = 'failed' THEN 'The shared PostgreSQL standby for ' || min(d.name) || ' failed.'
              WHEN n.connection_state <> 'connected' THEN 'The primary node for the shared PostgreSQL standby serving ' || min(d.name) || ' is offline. The standby cannot be promoted safely until the old primary host is fenced; node disconnection alone does not prove it is stopped.'
              WHEN r.updated_at < now() - interval '2 minutes' THEN 'The shared PostgreSQL standby health check for ' || min(d.name) || ' is stale.'
              ELSE 'The shared PostgreSQL standby for ' || min(d.name) || ' is lagging (' || coalesce(r.lag_bytes::text, 'unknown') || ' bytes behind).' END,
@@ -180,8 +309,22 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     JOIN nodes n ON n.id = p.node_id
     JOIN managed_databases d ON d.server_id = p.id AND d.deleted_at IS NULL
     WHERE r.status IN ('failed', 'lagging', 'streaming')
-      AND (r.status IN ('failed', 'lagging') OR n.connection_state <> 'connected' OR r.updated_at < now() - interval '2 minutes' OR r.lag_bytes > 67108864)
-    GROUP BY r.id, r.status, r.lag_bytes, r.updated_at, n.connection_state, d.organization_id
+      AND (r.status IN ('failed', 'lagging') OR r.auto_failover_state = 'blocked' OR n.connection_state <> 'connected' OR r.updated_at < now() - interval '2 minutes' OR r.lag_bytes > 67108864)
+    GROUP BY r.id, r.status, r.lag_bytes, r.updated_at, r.auto_failover_state, r.auto_failover_error, n.connection_state, d.organization_id
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), d.organization_id, 'database_retired_primary_unstopped', 'critical', 'database', min(d.id::text)::uuid, min(d.name),
+           'The former PostgreSQL primary for ' || min(d.name) || ' is not confirmed stopped (state: ' || p.observed_state || '). Keep its external fence in place until Arcten confirms the retired server is stopped.',
+           'database_retired_primary_unstopped:' || r.id || ':' || d.organization_id, now()
+    FROM database_server_replications r
+    JOIN database_servers p ON p.id = r.primary_server_id
+    JOIN database_servers s ON s.id = r.replica_server_id
+    JOIN managed_databases d ON d.server_id = s.id AND d.deleted_at IS NULL
+    WHERE r.status = 'promoted' AND p.replication_role = 'retired' AND p.observed_state <> 'stopped'
+    GROUP BY r.id, p.observed_state, d.organization_id
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 

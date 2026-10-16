@@ -10,7 +10,7 @@ import { JarPicker } from "@/components/jar-picker";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
-type Software = "paper" | "purpur" | "vanilla" | "custom" | "upload";
+type Software = "paper" | "purpur" | "vanilla" | "fabric" | "forge" | "neoforge" | "custom" | "upload";
 
 function Section({ n, title, desc, children }: { n: number; title: string; desc?: ReactNode; children: ReactNode }) {
   return (
@@ -126,7 +126,7 @@ export default function NewMinecraftServerPage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/minecraft" className="hover:text-fg">Minecraft Servers</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title="New Minecraft server" description="Arcten downloads the server jar on the node, verifies its checksum, picks the matching Java, and starts it." />
+      <PageHeader title="New Minecraft server" description="Arcten verifies the selected server artifact, installs it on the node, selects a compatible Java runtime and starts it." />
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
       <form onSubmit={submit} className="card px-5" noValidate>
@@ -157,7 +157,7 @@ export default function NewMinecraftServerPage() {
         </Section>
 
         {edition === "bedrock" ? (
-        <Section n={2} title="Bedrock server" desc="Mojang publishes no stable download API, so pick a catalogued version or provide the download URL and its SHA-256.">
+        <Section n={2} title="Bedrock server" desc="Pick a version catalogued by a platform administrator, or provide a download URL and its SHA-256.">
           <div className="flex gap-2" role="radiogroup" aria-label="Bedrock source">
             {([["catalogue", "Catalogue"], ["custom", "Custom download"]] as const).map(([v, t]) => (
               <button type="button" key={v} role="radio" aria-checked={useBedCustom === (v === "custom")} disabled={v === "catalogue" && bedVersions.length === 0}
@@ -226,7 +226,7 @@ export default function NewMinecraftServerPage() {
         <Section n={3} title="Resources" desc="Reserved on the node. The Java heap is set from the memory limit, leaving headroom for the JVM itself.">
           <div className="grid gap-4 sm:grid-cols-4">
             <Field label="Memory (GiB)" htmlFor="m-mem" error={fe("memoryBytes")}><input id="m-mem" className="input" inputMode="decimal" value={memGiB} onChange={(e) => setMemGiB(e.target.value)} /></Field>
-            <Field label="Disk reservation (GiB)" htmlFor="m-disk" error={fe("diskBytes")} hint="Reserved against node free space."><input id="m-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
+            <Field label="Disk reservation (GiB)" htmlFor="m-disk" error={fe("diskBytes")} hint="Reserved on the node and enforced as a hard limit for world data. Requires XFS project quotas."><input id="m-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
             <Field label="CPU (vCPU)" htmlFor="m-cpu" error={fe("cpuMillis")}><input id="m-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
             <Field label="Port" htmlFor="m-port" error={fe("port")} hint="Leave blank to pick the next free one."><input id="m-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder="Auto" /></Field>
           </div>

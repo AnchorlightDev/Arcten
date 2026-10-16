@@ -58,6 +58,10 @@ message NodeFacts {
   bool wireguard_configured = 19; // Arcten's interface is up with its saved overlay address
   bool wireguard_routing_enabled = 20; // operator explicitly enabled managed Docker workload routing
   bool wireguard_routing_configured = 21; // forwarding and scoped firewall rules are active
+  uint32 wireguard_peer_count = 22;
+  uint32 wireguard_peers_handshaken_recently = 23; // peer handshakes within the agent's 180-second window
+  uint64 wireguard_latest_handshake_unix_seconds = 24; // zero means no successful handshake observed
+  bool wireguard_handshake_telemetry_available = 25;
 }
 
 message Heartbeat {
@@ -66,6 +70,15 @@ message Heartbeat {
   bool runtime_available = 3;
   repeated MinecraftState minecraft = 4;
   repeated ServiceMetric service_metrics = 5;
+  WireGuardTelemetry wireguard = 6;
+}
+
+// Aggregate-only mesh health; never sends peer keys or endpoint addresses.
+message WireGuardTelemetry {
+  bool available = 1;
+  uint32 peer_count = 2;
+  uint32 peers_handshaken_recently = 3;
+  uint64 latest_handshake_unixtime = 4;
 }
 
 // Bounded live usage samples for running, managed application containers.
@@ -74,6 +87,8 @@ message ServiceMetric {
   uint32 revision = 2;
   double cpu_percent = 3; // percent of one host core
   double memory_used_bytes = 4;
+  bool health_check_available = 5; // false when this service has no supported private HTTP health target
+  bool health_check_ok = 6; // meaningful only when health_check_available is true
 }
 
 // Live state of a Minecraft server container on this node.
@@ -97,6 +112,15 @@ message MinecraftState {
   bool mspt_median_available = 17; // protects older agents whose unset numeric field decodes as zero
   double tps_five_minutes = 18; // Spark five-minute TPS; -1 when unavailable
   double tps_fifteen_minutes = 19; // Spark fifteen-minute TPS; -1 when unavailable
+  double mspt_min = 20; // Spark 1-minute minimum tick duration; -1 when unavailable
+  bool mspt_min_available = 21; // protects older agents whose unset numeric fields decode as zero
+  double mspt_max = 22; // Spark 1-minute maximum tick duration; -1 when unavailable
+  bool mspt_max_available = 23; // protects older agents whose unset numeric fields decode as zero
+  double data_used_bytes = 24; // sampled XFS project byte usage; -1 when unavailable
+  double data_inode_count = 25; // sampled XFS project inode usage; -1 when unavailable
+  uint64 data_usage_sampled_at_unix_ms = 26; // measurement timestamp, not heartbeat time
+  bool data_usage_available = 27; // protects against older agents' unset numeric fields decoding as zero
+  uint64 tick_metrics_sampled_at_unix_ms = 28; // actual Spark/native tick sample time, distinct from heartbeat time
 }
 
 // Console output from a Minecraft server (batched).

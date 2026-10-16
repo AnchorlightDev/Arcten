@@ -43,7 +43,9 @@ export const backupStorageRoutes: FastifyPluginAsyncZod = async (app) => {
     };
     const [used] = await sql<{ count: number }[]>`SELECT
       (SELECT count(*) FROM minecraft_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('pending', 'running', 'deleting')) +
-      (SELECT count(*) FROM database_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('running', 'deleting')) AS count`;
+      (SELECT count(*) FROM database_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('running', 'deleting')) +
+      (SELECT count(*) FROM service_schedule_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('running', 'deleting')) +
+      (SELECT count(*) FROM service_schedule_backup_schedules WHERE enabled) AS count`;
     if ((used?.count ?? 0) > 0 && current && (current.endpoint !== next.endpoint || current.bucket !== next.bucket || current.region !== next.region || current.prefix !== next.prefix)) {
       throw new ApiError(409, "backup_target_in_use", "The target location cannot change while off-node backups reference it. Rotate credentials or delete those backups first.");
     }
@@ -56,7 +58,9 @@ export const backupStorageRoutes: FastifyPluginAsyncZod = async (app) => {
     requirePlatform(req);
     const [used] = await sql<{ count: number }[]>`SELECT
       (SELECT count(*) FROM minecraft_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('pending', 'running', 'deleting')) +
-      (SELECT count(*) FROM database_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('running', 'deleting')) AS count`;
+      (SELECT count(*) FROM database_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('running', 'deleting')) +
+      (SELECT count(*) FROM service_schedule_backups WHERE (storage_key IS NOT NULL AND status <> 'deleted') OR status IN ('running', 'deleting')) +
+      (SELECT count(*) FROM service_schedule_backup_schedules WHERE enabled) AS count`;
     if ((used?.count ?? 0) > 0) throw new ApiError(409, "backup_target_in_use", "Delete off-node backups before removing their storage credentials.");
     await saveBackupStorage(sql, mk, null);
     await audit(sql, req, { action: "backup.storage.remove", targetType: "platform", outcome: "success" });

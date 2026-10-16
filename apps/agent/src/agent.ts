@@ -5,8 +5,9 @@
  */
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import { persistentVolumeQuotaFacts } from "./volume-quota.js";
 import { dockerRuntime, type Runtime } from "./docker.js";
-import { Workloads } from "./workloads.js";
+import { Workloads, writableLayerQuotaSupport } from "./workloads.js";
 import { Minecraft, type ConsoleLine } from "./minecraft.js";
 import { Executor } from "./operations.js";
 import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
@@ -97,7 +98,12 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   if (process.env.ARCTEN_AGENT_SFTP !== "0") {
     try {
       if (!o.state.read("sftp-host-key.pem")) o.state.write("sftp-host-key.pem", generateHostKey(), 0o600);
-      const g = new SftpGateway({ hostKeyPem: o.state.read("sftp-host-key.pem")!, rootFor: (id) => minecraft.dataDir(id), log: (m) => log(m) });
+      const g = new SftpGateway({ hostKeyPem: o.state.read("sftp-host-key.pem")!, rootFor: (id) => {
+        if (/^[0-9a-f-]{36}$/i.test(id)) return minecraft.dataDir(id);
+        const match = /^service:([0-9a-f-]{36}):([0-9a-f-]{36})$/i.exec(id);
+        if (match) return workloads.sftpDataDir(match[1]!, match[2]!);
+        throw new Error("Invalid SFTP storage target.");
+      }, log: (m) => log(m) });
       sftpPort = await g.listen(Number(process.env.ARCTEN_AGENT_SFTP_PORT ?? 2022), process.env.ARCTEN_AGENT_SFTP_HOST ?? "0.0.0.0");
       sftp = g;
       log("sftp gateway listening", { port: sftpPort, fingerprint: g.fingerprint() });
@@ -163,14 +169,19 @@ export async function runAgent(o: AgentOptions): Promise<void> {
         if (serviceContainers.length > 24) serviceMetricCursor = (serviceMetricCursor + metricBatch.length) % serviceContainers.length;
         else serviceMetricCursor = 0;
         const serviceMetrics = await Promise.all(metricBatch.map(async (container) => {
-          const usage = await runtime.stats(container.id).catch(() => null);
+          const [usage, health] = await Promise.all([
+            runtime.stats(container.id).catch(() => null),
+            workloads.probeHealth(container.id),
+          ]);
           const revision = Number(container.revision ?? 0);
           if (!usage || !container.serviceId || !Number.isSafeInteger(revision) || revision < 1 ||
               !Number.isFinite(usage.cpuPercent) || usage.cpuPercent < 0 || !Number.isFinite(usage.memoryUsedBytes) || usage.memoryUsedBytes < 0) return null;
-          return { serviceId: container.serviceId, revision, cpuPercent: usage.cpuPercent, memoryUsedBytes: usage.memoryUsedBytes };
+          return { serviceId: container.serviceId, revision, cpuPercent: usage.cpuPercent, memoryUsedBytes: usage.memoryUsedBytes,
+            healthCheckAvailable: health.available, healthCheckOk: health.healthy };
         }));
         const mc = runtimeAvailable ? await minecraft.statuses() : [];
-        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null) } });
+        const wgTelemetry = await wireguard.handshakeTelemetry();
+        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
         // Rotate in the background when 2/3 of the certificate's lifetime has passed.
         if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
           rotate().then((serial) => log("certificate rotated", { serial }), (e) => log("certificate rotation failed", { error: e.message }));
@@ -194,7 +205,11 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           } catch (e) {
             runtimeError = (e as Error).message;
           }
-          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), ...await wireguard.facts(), autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length, lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
+          const storageQuota = await writableLayerQuotaSupport(runtime);
+          const persistentQuota = await persistentVolumeQuotaFacts();
+          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), ...await wireguard.facts(), storageQuotaSupported: storageQuota.supported,
+            storageQuotaReason: storageQuota.reason, ...persistentQuota, autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length,
+            lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
           reportedFacts = f;
           s.write({ hello: { agentVersion: AGENT_VERSION, facts: f, completedOperationIds: executor.completedIds().slice(-100) } });
           for (const b of consoleBacklog.splice(0)) s.write({ consoleOutput: b });

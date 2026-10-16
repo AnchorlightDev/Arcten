@@ -1,9 +1,11 @@
 import type postgres from "postgres";
+import { randomUUID } from "node:crypto";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
+type Dispatch = (nodeId: string) => Promise<void>;
 
 /** Folds completed database lifecycle operations back into durable instance state. */
-export function databaseReconciler(sql: postgres.Sql, log: Log) {
+export function databaseReconciler(sql: postgres.Sql, dispatch: Dispatch, log: Log) {
   return async function tick() {
     const cleanup = await sql<{ id: string; status: string; error: string | null }[]>`
       SELECT b.id, o.status, o.error FROM database_backups b JOIN operations o ON o.id = b.cleanup_operation_id
@@ -53,5 +55,40 @@ export function databaseReconciler(sql: postgres.Sql, log: Log) {
                 WHERE id = ${row.id} AND pending_action = ${row.action}`;
       if (!success) log("database operation failed", { database: row.id, action: row.action, error });
     }
+
+    const retiredDone = await sql<{ id: string; operation_status: string; operation_error: string | null }[]>`
+      SELECT s.id, o.status AS operation_status, o.error AS operation_error
+      FROM database_servers s JOIN operations o ON o.id = s.retirement_operation_id
+      WHERE s.replication_role = 'retired' AND s.observed_state = 'fencing_pending'
+        AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const row of retiredDone) {
+      const success = row.operation_status === "succeeded";
+      const changed = await sql`UPDATE database_servers SET
+        observed_state = ${success ? "stopped" : "fencing_required"}, retirement_operation_id = NULL,
+        retirement_retry_at = CASE WHEN ${success} THEN NULL ELSE now() + interval '5 minutes' END, updated_at = now()
+        WHERE id = ${row.id} AND replication_role = 'retired' AND observed_state = 'fencing_pending'`;
+      if (changed.count && !success) log("retired PostgreSQL primary stop was not confirmed; external fencing must remain active", { serverId: row.id, error: row.operation_error ?? row.operation_status });
+    }
+
+    const retirement = await sql.begin(async (tx) => {
+      const candidates = await tx<{ id: string; node_id: string }[]>`
+        SELECT s.id, s.node_id FROM database_servers s JOIN nodes n ON n.id = s.node_id
+        WHERE s.replication_role = 'retired' AND s.observed_state = 'fencing_required'
+          AND s.retirement_operation_id IS NULL AND (s.retirement_retry_at IS NULL OR s.retirement_retry_at <= now())
+          AND s.deleted_at IS NULL AND n.connection_state = 'connected'
+        ORDER BY s.updated_at LIMIT 25 FOR UPDATE OF s SKIP LOCKED`;
+      const nodes = new Set<string>();
+      for (const server of candidates) {
+        const operationId = randomUUID();
+        await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+          VALUES (${operationId}, ${server.node_id}, 'db.shared.stop-server', ${tx.json({ databaseId: server.id, serverId: server.id } as never)}, NULL, now() + interval '90 seconds')`;
+        const updated = await tx`UPDATE database_servers SET observed_state = 'fencing_pending', retirement_operation_id = ${operationId}, updated_at = now()
+          WHERE id = ${server.id} AND replication_role = 'retired' AND observed_state = 'fencing_required' AND retirement_operation_id IS NULL`;
+        if (updated.count) nodes.add(server.node_id);
+      }
+      return { queued: candidates.length, nodes: [...nodes] };
+    });
+    for (const nodeId of retirement.nodes) await dispatch(nodeId).catch((error) => log("retired database primary stop dispatch failed", { nodeId, error: (error as Error).message }));
+    return { retiredStopsQueued: retirement.queued, retiredStopNodes: retirement.nodes.length };
   };
 }

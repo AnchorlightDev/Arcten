@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Boxes, CheckCircle2, Database, Pickaxe, Server } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Bell, BellOff, Boxes, CheckCircle2, Database, Pickaxe, Server } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton, timeAgo } from "@/components/ui";
+import { browserAlertNotificationsAvailable, browserAlertNotificationsEnabled, browserBackgroundPushAvailable, disableBrowserAlertNotifications, enableBrowserAlertNotifications } from "@/components/browser-alert-notifications";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -13,18 +14,46 @@ export default function MonitoringPage() {
   const { org, can } = useOrg();
   const qc = useQueryClient();
   const [alertStatus, setAlertStatus] = useState<"active" | "resolved" | "all">("active");
+  const [browserAlerts, setBrowserAlerts] = useState(false);
+  const [browserPermission, setBrowserPermission] = useState<NotificationPermission | "unsupported">("unsupported");
+  const [browserAlertError, setBrowserAlertError] = useState<string | null>(null);
+  useEffect(() => {
+    const sync = () => {
+      const available = browserAlertNotificationsAvailable();
+      setBrowserPermission(available ? Notification.permission : "unsupported");
+      setBrowserAlerts(available && browserAlertNotificationsEnabled() && Notification.permission === "granted");
+    };
+    sync();
+    window.addEventListener("arcten:browser-alert-notifications-changed", sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener("arcten:browser-alert-notifications-changed", sync); window.removeEventListener("storage", sync); };
+  }, []);
   const overview = useQuery({ queryKey: ["monitoring", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/monitoring/overview", { params: { path: { orgId: org.id } } })), refetchInterval: 10_000 });
   const alerts = useQuery({
     queryKey: ["alerts", org.id, alertStatus],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/alerts", { params: { path: { orgId: org.id }, query: { status: alertStatus } } })),
     refetchInterval: 10_000,
   });
+  const push = useQuery({ queryKey: ["browser-push-config"], queryFn: () => unwrap(api.GET("/api/v1/settings/notifications/push")), retry: false });
   const manage = can("service.operate");
 
   async function act(id: string, action: "acknowledge" | "resolve") {
     await unwrap(api.POST("/api/v1/organizations/{orgId}/alerts/{alertId}/{action}", { params: { path: { orgId: org.id, alertId: id, action } } })).catch(() => {});
     qc.invalidateQueries({ queryKey: ["alerts", org.id] });
     qc.invalidateQueries({ queryKey: ["monitoring", org.id] });
+  }
+
+  async function toggleBrowserAlerts() {
+    setBrowserAlertError(null);
+    if (browserAlerts) {
+      await disableBrowserAlertNotifications().catch((error) => setBrowserAlertError(errorMessage(error)));
+      return;
+    }
+    try {
+      const permission = await enableBrowserAlertNotifications();
+      setBrowserPermission(permission);
+      if (permission === "granted") qc.invalidateQueries({ queryKey: ["browser-alert-notifications"] });
+    } catch (error) { setBrowserAlertError(errorMessage(error)); }
   }
 
   const o = overview.data;
@@ -39,6 +68,13 @@ export default function MonitoringPage() {
     <>
       <PageHeader title="Monitoring" description="Health across your workloads and nodes, with alerts when something goes wrong." />
       {overview.isError && <ErrorBanner message={errorMessage(overview.error)} onRetry={() => overview.refetch()} />}
+
+      <section className="card mt-4 flex flex-wrap items-center gap-3 p-3">
+        {browserAlerts ? <Bell className="h-4 w-4 text-accent" aria-hidden /> : <BellOff className="h-4 w-4 text-subtle" aria-hidden />}
+        <div className="min-w-0 flex-1"><h2 className="text-[13px] font-medium">Browser alerts</h2><p className="mt-0.5 text-xs text-muted">{browserPermission === "unsupported" ? "Browser notifications require a supported browser on HTTPS or localhost." : browserPermission === "denied" ? "Notifications are blocked in your browser settings." : push.data?.available && browserBackgroundPushAvailable() ? "Receive generic alert notifications even when Arcten is closed. Open Arcten to see alert details." : "Receive generic alert notifications while Arcten is open. Background push is unavailable or not configured on this installation."}</p></div>
+        {browserPermission !== "unsupported" && browserPermission !== "denied" && <Button size="sm" variant={browserAlerts ? "secondary" : "primary"} onClick={() => void toggleBrowserAlerts()}>{browserAlerts ? "Disable" : "Enable"}</Button>}
+        {browserAlertError && <p className="basis-full text-xs text-danger">{browserAlertError}</p>}
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {tiles.map((tl) => (
@@ -84,7 +120,7 @@ export default function MonitoringPage() {
             </div>}
       </section>
 
-      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Paper and Purpur report TPS and MSPT; custom Java servers can report Spark metrics when their console supports Spark commands. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support email, Discord, and signed webhooks.</p>
+      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Paper and Purpur report TPS and MSPT; custom Java servers can report Spark metrics when their console supports Spark commands. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support browser push, email, Discord, and signed webhooks.</p>
     </>
   );
 }

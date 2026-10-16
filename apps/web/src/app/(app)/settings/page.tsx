@@ -79,7 +79,7 @@ function BrandingCard() {
 }
 
 type AlertThresholds = { minecraftTpsMin: number; minecraftMsptMeanMax: number; minecraftMsptP95Max: number; minecraftMinimumSamples: number };
-const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = { minecraftTpsMin: 18, minecraftMsptMeanMax: 50, minecraftMsptP95Max: 50, minecraftMinimumSamples: 20 };
+const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = { minecraftTpsMin: 18, minecraftMsptMeanMax: 50, minecraftMsptP95Max: 50, minecraftMinimumSamples: 3 };
 
 function AlertThresholdsCard() {
   const { org } = useOrg();
@@ -124,7 +124,7 @@ function AlertThresholdsCard() {
           {input("minecraftTpsMin", "Warn below TPS", 1, 20, 0.1)}
           {input("minecraftMsptMeanMax", "Warn above mean MSPT (ms)", 1, 10000, 1)}
           {input("minecraftMsptP95Max", "Warn above p95 MSPT (ms)", 1, 10000, 1)}
-          {input("minecraftMinimumSamples", "Minimum reports in five minutes", 3, 100, 1)}
+          {input("minecraftMinimumSamples", "Minimum tick samples in five minutes", 3, 5, 1)}
         </>}
         <div className="flex justify-end border-t border-line pt-3">
           <Button variant="primary" type="submit" loading={busy} disabled={query.isLoading || query.isError}>Save thresholds</Button>
@@ -148,11 +148,6 @@ const PERM_LABEL: Record<string, string> = {
   "database.delete": "Delete databases",
   "node.manage": "Manage nodes",
 };
-
-const LATER = [
-  ["Single sign-on", "Microsoft Entra ID via OIDC", "Planned"],
-  ["More integrations", "Cloudflare DNS, Sentry", "Planned"],
-] as const;
 
 export default function OrgSettings() {
   const { org, user, can } = useOrg();
@@ -189,18 +184,6 @@ export default function OrgSettings() {
         <p className="px-4 pb-4 text-xs text-subtle">Enforced by the API on every request. The panel only uses this to show or hide controls.</p>
       </section>
 
-      <section className="card lg:col-span-2">
-        <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Planned capabilities</h2>
-        <ul className="divide-y divide-line">
-          {LATER.map(([t, d, m]) => (
-            <li key={t} className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-              <span className="w-56 shrink-0 text-[13px] font-medium">{t}</span>
-              <span className="flex-1 text-xs text-muted">{d}</span>
-              <Badge>{m}</Badge>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

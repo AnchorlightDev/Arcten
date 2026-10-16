@@ -19,8 +19,8 @@ const MAX_PER_SERVER = 10;
 
 async function requireManage(sql: Sql, auth: AuthContext, orgId: string, serverId: string) {
   const s = await orgSubject(sql, auth, orgId);
-  if (s.platformRole !== "none" || s.orgRole === "org_admin") return;
-  if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission: "ports.allocate" })) return;
+  if ((s.platformRole !== "none" || s.orgRole === "org_admin") && (!s.tokenScopes?.length || s.tokenScopes.includes("ports.allocate"))) return;
+  if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "minecraft_server", id: serverId }, permission: "ports.allocate" })) return;
   throw forbidden("ports.allocate");
 }
 

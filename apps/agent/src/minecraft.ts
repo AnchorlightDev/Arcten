@@ -18,9 +18,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FollowHandle, Runtime } from "./docker.js";
-import { run, type Log } from "./workloads.js";
+import { run, writableLayerQuotaSupport, type Log } from "./workloads.js";
 import { disablePaperVelocity, mergePaperGlobal, readPaperVelocity, readVelocityServers, velocityToml, type VelocityOptions } from "./network-config.js";
 import { BEDROCK_PORT, BEDROCK_PORTV6, bedrockServerProperties, extractBedrock } from "./bedrock.js";
+import { applyMinecraftDataQuota, clearMinecraftDataQuota, minecraftDataQuotaUsage } from "./volume-quota.js";
 
 export const MC_LABEL = "arcten.minecraft";
 const ID = /^[0-9a-f-]{36}$/;
@@ -39,12 +40,14 @@ const MANAGED_PROPERTIES: Record<string, string> = { "server-port": String(CONTA
 export interface ProvisionParams {
   serverId: string;
   slug: string;
-  software?: "paper" | "purpur" | "vanilla" | "custom";
+  software?: "paper" | "purpur" | "vanilla" | "fabric" | "forge" | "neoforge" | "custom";
   jarUrl: string;
   jarChecksum: string;       // "<sha256|sha1|md5>:<hex>"
   javaImage: string;
   memoryBytes: number;
   cpuMillis: number;
+  /** Reserved capacity and hard byte limit for the server's persistent data directory. */
+  diskBytes: number;
   hostPort: number;
   jvmPreset: "aikar" | "none";
   jvmExtraArgs: string;
@@ -71,6 +74,28 @@ export interface ProvisionParams {
 export const containerName = (slug: string, serverId: string) => `ls-mc-${slug}-${serverId.slice(0, 8)}`;
 const DOCKER_NET = /^ls-net-[a-z0-9-]{4,60}$/;
 
+function validateExtraPorts(ports: NonNullable<ProvisionParams["extraPorts"]>, requirePrivate: boolean) {
+  if (!Array.isArray(ports) || ports.length > 10) throw new Error("Invalid additional port list.");
+  const hostBindings = new Set<string>();
+  for (const port of ports) {
+    if (!port || typeof port !== "object"
+      || !Number.isInteger(port.container) || port.container < 1 || port.container > 65535
+      || !Number.isInteger(port.host) || port.host < 1024 || port.host > 65535
+      || port.protocol !== "tcp" && port.protocol !== "udp") {
+      throw new Error("An additional port has invalid host/container port or protocol values.");
+    }
+    const binding = `${port.host}/${port.protocol}`;
+    if (hostBindings.has(binding)) throw new Error("An additional host port is allocated more than once.");
+    hostBindings.add(binding);
+    if (port.hostIp !== undefined && port.hostIp !== "127.0.0.1") {
+      throw new Error("A private additional port must bind only to 127.0.0.1.");
+    }
+    if (requirePrivate && port.hostIp !== "127.0.0.1") {
+      throw new Error("Additional ports on a Minecraft network backend must stay private.");
+    }
+  }
+}
+
 export interface ConsoleLine { atUnixMs: number; stream: string; text: string }
 
 export interface MinecraftStatus {
@@ -92,7 +117,16 @@ export interface MinecraftStatus {
   msptMedianAvailable: boolean;
   msptP95: number;
   msptP95Available: boolean;
+  msptMin: number;
+  msptMinAvailable: boolean;
+  msptMax: number;
+  msptMaxAvailable: boolean;
   tickMetricsAvailable: boolean;
+  dataUsedBytes: number;
+  dataInodeCount: number;
+  dataUsageSampledAtUnixMs: number;
+  tickMetricsSampledAtUnixMs: number;
+  dataUsageAvailable: boolean;
 }
 
 export interface FileEntry { name: string; type: "file" | "dir"; size: number; modifiedUnixMs: number }
@@ -106,7 +140,9 @@ export class Minecraft {
   private waiters = new Set<{ serverId: string; re: RegExp; resolve: () => void }>();
   private tickQueryAt = new Map<string, number>();
   private tickMetricsUnsupported = new Set<string>();
-  private tickMetrics = new Map<string, { tps1m: number; tps5m: number; tps15m: number; msptMean: number; msptMedian: number; msptP95: number; sampledAt: number }>();
+  private tickMetrics = new Map<string, { tps1m: number; tps5m: number; tps15m: number; msptMean: number; msptMin: number; msptMedian: number; msptP95: number; msptMax: number; sampledAt: number }>();
+  private minecraftDataUsage = new Map<string, { usedBytes: number; inodeCount: number; sampledAtUnixMs: number }>();
+  private minecraftDataUsageQueryAt = new Map<string, number>();
 
   constructor(
     private runtime: Runtime,
@@ -135,8 +171,14 @@ export class Minecraft {
 
   async provision(p: ProvisionParams, log: Log) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(p.slug)) throw new Error("Invalid slug.");
-    if (p.edition === "bedrock") return this.provisionBedrock(p, log);
     const kind = p.kind ?? "server";
+    validateExtraPorts(p.extraPorts ?? [], kind === "server" && !!p.network);
+    if (!Number.isSafeInteger(p.diskBytes) || p.diskBytes < 256 * 1024 * 1024) throw new Error("Invalid Minecraft writable-layer disk limit.");
+    const quota = await writableLayerQuotaSupport(this.runtime);
+    if (!quota.supported) throw new Error(`Minecraft provisioning stopped because this node cannot enforce the configured ${p.diskBytes}-byte Docker writable-layer limit: ${quota.reason}`);
+    const storageBytes = p.diskBytes;
+    log(`Docker writable-layer limit enabled: ${storageBytes} bytes; the Minecraft data volume is separately mounted.`, "system");
+    if (p.edition === "bedrock") return this.provisionBedrock(p, log, storageBytes);
     const backend = kind === "server" && !!p.network;
     const overlayBackend = backend && !!p.network?.bindIp;
     if (backend ? (overlayBackend ? !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535 : p.hostPort !== 0) : !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
@@ -153,6 +195,8 @@ export class Minecraft {
     const data = this.dataDir(p.serverId);
     mkdirSync(path.join(data, ".arcten"), { recursive: true, mode: 0o750 });
     mkdirSync(path.join(this.base(p.serverId), "backups"), { recursive: true, mode: 0o700 });
+    await applyMinecraftDataQuota(p.serverId, p.diskBytes);
+    log(`Minecraft data-volume quotas enforced: ${p.diskBytes} bytes and 10,000,000 inodes`, "system");
 
     const jar = await this.ensureJar(p.serverId, p.jarUrl, p.jarChecksum, log);
 
@@ -194,10 +238,17 @@ export class Minecraft {
     const heap = heapBytes(p.memoryBytes);
     const flags = p.jvmPreset === "aikar" ? aikarFlags(heap) : [];
     const extra = splitArgs(p.jvmExtraArgs);
-    const cmd = ["java", `-Xms${mib(heap)}M`, `-Xmx${mib(heap)}M`, ...flags, ...extra, "-jar", `/data/.arcten/${path.basename(jar)}`, "nogui"];
+    const javaArgs = [`-Xms${mib(heap)}M`, `-Xmx${mib(heap)}M`, ...flags, ...extra];
+    const loaderInstaller = p.software === "forge" || p.software === "neoforge";
+    const checksumHash = loaderInstaller ? /^sha256:([0-9a-f]{64})$/.exec(p.jarChecksum)?.[1] : null;
+    if (loaderInstaller && !checksumHash) throw new Error("Forge and NeoForge installers require a verified SHA-256 checksum.");
+    const cmd = loaderInstaller
+      ? [`if [ ! -f /data/.arcten/${p.software}-${checksumHash}.installed ]; then java -jar /data/.arcten/${path.basename(jar)} --installServer; test -f /data/run.sh; chmod +x /data/run.sh; touch /data/.arcten/${p.software}-${checksumHash}.installed; fi; printf '%s\\n' "$@" > /data/user_jvm_args.txt; exec /bin/sh /data/run.sh nogui`, ...javaArgs]
+      : ["java", ...javaArgs, "-jar", `/data/.arcten/${path.basename(jar)}`, "nogui"];
     const id = await this.runtime.create({
       name: containerName(p.slug, p.serverId),
       image: p.javaImage,
+      ...(loaderInstaller ? { entrypoint: ["/bin/sh", "-ec"] } : {}),
       cmd,
       env: { HOME: "/data" },
       labels: { [MC_LABEL]: p.serverId, "arcten.minecraft.kind": kind, ...(p.software ? { "arcten.minecraft.software": p.software } : {}) },
@@ -205,6 +256,7 @@ export class Minecraft {
       network: p.network?.dockerNetwork ?? "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
+      ...(storageBytes ? { storageBytes } : {}),
       ports: [
         ...(overlayBackend ? [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" as const, hostIp: p.network!.bindIp! }] : backend ? [] : [{ container: CONTAINER_PORT, host: p.hostPort, protocol: "tcp" as const }]),
         ...(p.extraPorts ?? []),
@@ -224,7 +276,7 @@ export class Minecraft {
   }
 
   /** Provisions a native Bedrock Dedicated Server (UDP, no Java runtime). */
-  private async provisionBedrock(p: ProvisionParams, log: Log) {
+  private async provisionBedrock(p: ProvisionParams, log: Log, storageBytes?: number) {
     if (!Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535) throw new Error("Invalid port.");
     const image = p.bedrockImage ?? "ubuntu:24.04";
     if (!/^[\w.\-/:@]+$/.test(image)) throw new Error("Invalid Bedrock image reference.");
@@ -232,6 +284,9 @@ export class Minecraft {
     mkdirSync(path.join(data, ".arcten"), { recursive: true, mode: 0o750 });
     mkdirSync(path.join(this.base(p.serverId), "backups"), { recursive: true, mode: 0o700 });
 
+    if (storageBytes == null) throw new Error("Minecraft data-volume quota is missing.");
+    await applyMinecraftDataQuota(p.serverId, storageBytes);
+    log(`Minecraft data-volume quotas enforced: ${storageBytes} bytes and 10,000,000 inodes`, "system");
     await this.ensureBedrock(p.serverId, p.jarUrl, p.jarChecksum, data, log);
     writeFileSync(path.join(data, "server.properties"), bedrockServerProperties(p.properties, { port: BEDROCK_PORT, portV6: BEDROCK_PORTV6 }), { mode: 0o640 });
     log("Extracted Bedrock server and wrote server.properties", "system");
@@ -257,6 +312,7 @@ export class Minecraft {
       network: "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
+      ...(storageBytes ? { storageBytes } : {}),
       ports: [
         { container: BEDROCK_PORT, host: p.hostPort, protocol: "udp" as const },
         ...(p.extraPorts ?? []),
@@ -605,6 +661,7 @@ export class Minecraft {
     this.tickQueryAt.delete(serverId);
     this.tickMetrics.delete(serverId);
     if (deleteData) {
+      await clearMinecraftDataQuota(serverId);
       rmSync(this.base(serverId), { recursive: true, force: true });
       log("Deleted server files and backups from the node", "system");
     }
@@ -656,6 +713,23 @@ export class Minecraft {
     });
   }
 
+  private async sampleMinecraftDataUsage(serverId: string) {
+    const now = Date.now();
+    const cached = this.minecraftDataUsage.get(serverId);
+    if (now - (this.minecraftDataUsageQueryAt.get(serverId) ?? 0) < 60_000) return cached && now - cached.sampledAtUnixMs < 15 * 60_000 ? cached : undefined;
+    this.minecraftDataUsageQueryAt.set(serverId, now);
+    try {
+      const sample = await minecraftDataQuotaUsage(serverId);
+      if (!sample.initialized || sample.usedBytes == null || sample.inodeCount == null) return undefined;
+      const result = { usedBytes: sample.usedBytes, inodeCount: sample.inodeCount, sampledAtUnixMs: now };
+      this.minecraftDataUsage.set(serverId, result);
+      return result;
+    } catch {
+      // Retain a recent sample through a transient helper error; never make it look current indefinitely.
+      return cached && now - cached.sampledAtUnixMs < 15 * 60_000 ? cached : undefined;
+    }
+  }
+
   private async sampleSparkTicks(serverId: string, containerId: string, legacyFallback: boolean) {
     const now = Date.now();
     const cached = this.tickMetrics.get(serverId);
@@ -695,6 +769,8 @@ export class Minecraft {
       : undefined;
     const msptP95 = durationLine ? parseSparkMsptP95(durationLine) : null;
     const msptMedian = durationLine ? parseSparkMsptMedian(durationLine) : null;
+    const msptMin = durationLine ? parseSparkMsptMin(durationLine) : null;
+    const msptMax = durationLine ? parseSparkMsptMax(durationLine) : null;
     const msptMean = msptLine ? parsePaperMsptMean(msptLine) : null;
     // Older Paper/Purpur builds may not bundle Spark. Keep their native command
     // as a compatibility fallback, while preferring Spark wherever available.
@@ -714,16 +790,18 @@ export class Minecraft {
         // Keep the last fresh sample if the legacy command cannot be written.
       }
     }
-    const sparkReported = sparkTps != null || msptMedian != null || msptP95 != null;
+    const sparkReported = sparkTps != null || msptMin != null || msptMedian != null || msptP95 != null || msptMax != null;
     if (!legacyFallback && !sparkReported && !gotTpsHeader && !gotDurationHeader && !gotDurationValues) this.tickMetricsUnsupported.add(serverId);
-    if (tps1m == null && sparkTps?.get("5m") == null && sparkTps?.get("15m") == null && msptMean == null && msptMedian == null && msptP95 == null) return fresh;
+    if (tps1m == null && sparkTps?.get("5m") == null && sparkTps?.get("15m") == null && msptMean == null && msptMin == null && msptMedian == null && msptP95 == null && msptMax == null) return fresh;
     const result = {
       tps1m: tps1m ?? fresh?.tps1m ?? -1,
       tps5m: sparkTps?.get("5m") ?? fresh?.tps5m ?? -1,
       tps15m: sparkTps?.get("15m") ?? fresh?.tps15m ?? -1,
       msptMean: msptMean ?? fresh?.msptMean ?? -1,
+      msptMin: msptMin ?? fresh?.msptMin ?? -1,
       msptMedian: msptMedian ?? fresh?.msptMedian ?? -1,
       msptP95: msptP95 ?? fresh?.msptP95 ?? -1,
+      msptMax: msptMax ?? fresh?.msptMax ?? -1,
       sampledAt: now,
     };
     this.tickMetrics.set(serverId, result);
@@ -768,8 +846,9 @@ export class Minecraft {
         [ping, usage] = await Promise.all([this.ready.get(serverId) ? target : Promise.resolve(null), this.runtime.stats(c.id)]);
       }
       const software = ins?.labels["arcten.minecraft.software"];
+      const dataUsage = ID.test(serverId) ? await this.sampleMinecraftDataUsage(serverId) : undefined;
       const isJavaServerWithTickSource = ins?.labels["arcten.minecraft.kind"] === "server" && ins.labels["arcten.minecraft.edition"] !== "bedrock"
-        && (software === "paper" || software === "purpur" || software === "custom");
+        && (software === "paper" || software === "purpur" || software === "fabric" || software === "forge" || software === "neoforge" || software === "custom");
       const tick = running && this.ready.get(serverId) && isJavaServerWithTickSource && ins
         ? await this.sampleSparkTicks(serverId, c.id, software === "paper" || software === "purpur")
         : this.tickMetrics.get(serverId);
@@ -788,11 +867,20 @@ export class Minecraft {
         tpsFiveMinutes: tick?.tps5m ?? -1,
         tpsFifteenMinutes: tick?.tps15m ?? -1,
         msptMean: tick?.msptMean ?? -1,
+        msptMin: tick?.msptMin ?? -1,
+        msptMinAvailable: !!tick && tick.msptMin >= 0,
         msptMedian: tick?.msptMedian ?? -1,
         msptMedianAvailable: !!tick && tick.msptMedian >= 0,
         msptP95: tick?.msptP95 ?? -1,
         msptP95Available: !!tick && tick.msptP95 >= 0,
-        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.tps5m >= 0 || tick.tps15m >= 0 || tick.msptMean >= 0 || tick.msptMedian >= 0 || tick.msptP95 >= 0),
+        msptMax: tick?.msptMax ?? -1,
+        msptMaxAvailable: !!tick && tick.msptMax >= 0,
+        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.tps5m >= 0 || tick.tps15m >= 0 || tick.msptMean >= 0 || tick.msptMin >= 0 || tick.msptMedian >= 0 || tick.msptP95 >= 0 || tick.msptMax >= 0),
+        tickMetricsSampledAtUnixMs: tick?.sampledAt ?? 0,
+        dataUsedBytes: dataUsage?.usedBytes ?? -1,
+        dataInodeCount: dataUsage?.inodeCount ?? -1,
+        dataUsageSampledAtUnixMs: dataUsage?.sampledAtUnixMs ?? 0,
+        dataUsageAvailable: !!dataUsage,
       };
     })).then((r) => r.filter((s) => ID.test(s.serverId)));
   }
@@ -1058,6 +1146,16 @@ function parsePaperMsptMean(text: string): number | null {
 
 function parseSparkMsptP95(text: string): number | null {
   const value = parseSparkTickDurations(text)?.[2];
+  return value == null ? null : value;
+}
+
+function parseSparkMsptMin(text: string): number | null {
+  const value = parseSparkTickDurations(text)?.[0];
+  return value == null ? null : value;
+}
+
+function parseSparkMsptMax(text: string): number | null {
+  const value = parseSparkTickDurations(text)?.[3];
   return value == null ? null : value;
 }
 

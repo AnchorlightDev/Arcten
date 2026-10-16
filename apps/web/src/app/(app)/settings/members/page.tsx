@@ -88,6 +88,7 @@ export default function MembersPage() {
                   <div className="text-[13px] font-medium">{i.email}</div>
                   <div className="text-xs text-subtle">Invited by {i.invitedBy ?? "—"} · expires {new Date(i.expiresAt).toLocaleDateString("en-AU", { dateStyle: "medium" })}</div>
                 </div>
+                <Badge tone={i.emailStatus === "delivered" ? "ok" : i.emailStatus === "failed" ? "danger" : "neutral"}>{i.emailStatus === "delivered" ? "Emailed" : i.emailStatus === "failed" ? "Email failed" : i.emailStatus === "pending" ? "Email queued" : i.emailStatus === "expired" ? "Email expired" : i.emailStatus === "cancelled" ? "Email cancelled" : "No email"}</Badge>
                 <Badge>{ROLE_LABEL[i.role]}</Badge>
                 <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => revoke(i.id)}>Revoke</Button>
               </div>
@@ -129,7 +130,7 @@ function InviteModal({ open, onOpenChange, onDone }: { open: boolean; onOpenChan
 
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={link ? "Invitation created" : `Invite to ${org.name}`}
-      description={link ? "Share this one-time link with the invitee. It's shown once — Arcten only stores a hash of it." : "Create an invitation link, then share it directly with the invitee."}
+      description={link ? "An invitation email is queued. You can also share this one-time link; it's shown once and Arcten keeps only a temporary encrypted delivery copy." : "Create an invitation. Arcten will email the invitee and give you a one-time link to share directly."}
       footer={link ? <Button variant="primary" onClick={() => onOpenChange(false)}>Done</Button> :
         <><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="invite" loading={busy}>Create invitation</Button></>}>
       {link ? (

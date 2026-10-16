@@ -8,7 +8,7 @@ type ResourceScope = "organization" | "project" | "service" | "minecraft_server"
 
 /** Reads the API's effective resource grants; UI hints never replace API checks. */
 export function useResourceAccess(scopeType: ResourceScope, scopeId: string) {
-  const { org, can } = useOrg();
+  const { org } = useOrg();
   const query = useQuery({
     queryKey: ["resource-access", org.id, scopeType, scopeId],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/access/effective", {
@@ -18,6 +18,6 @@ export function useResourceAccess(scopeType: ResourceScope, scopeId: string) {
   });
   return {
     query,
-    has: (permission: string) => can("org.members.manage") || !!query.data?.permissions.includes(permission),
+    has: (permission: string) => !!query.data?.permissions.includes(permission),
   };
 }

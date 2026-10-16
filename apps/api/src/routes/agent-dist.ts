@@ -13,6 +13,7 @@ const FILES: Record<string, { file: string; type: string }> = {
   "arcten-agent.mjs": { file: path.join(DIST, "arcten-agent.mjs"), type: "text/javascript; charset=utf-8" },
   "agent.proto": { file: path.join(DIST, "agent.proto"), type: "text/plain; charset=utf-8" },
   "arcten-agent-launcher.sh": { file: process.env.ARCTEN_AGENT_LAUNCHER_PATH ?? path.join(path.dirname(INSTALLER), "arcten-agent-launcher.sh"), type: "text/x-shellscript; charset=utf-8" },
+  "arcten-volume-quota-helper.mjs": { file: path.join(path.dirname(INSTALLER), "arcten-volume-quota-helper.mjs"), type: "text/javascript; charset=utf-8" },
 };
 
 /** Public downloads used by the node installer. Contain no secrets. */

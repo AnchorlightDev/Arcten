@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { connect as connectTcp, type Socket } from "node:net";
 import { request } from "node:https";
 import { connect as connectTls, type TLSSocket } from "node:tls";
-import { createDecipheriv, createHmac } from "node:crypto";
+import { createDecipheriv, createECDH, createHmac, createPrivateKey, sign as signJwt } from "node:crypto";
 import type postgres from "postgres";
 
 type Sql = postgres.Sql;
@@ -178,9 +178,15 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     await command(`RCPT TO:<${to}>`, [250, 251]);
     await command("DATA", [354]);
     const data = payload && typeof payload === "object" ? payload as Record<string, unknown> : { payload };
-    const subject = `Arcten: ${event}`.replace(/[\r\n]/g, " ");
-    const body = JSON.stringify({ id: eventId, type: event, occurredAt: new Date().toISOString(), data }, null, 2)
-      .replace(/^\./gm, "..");
+    const resetUrl = typeof data.resetUrl === "string" ? data.resetUrl : "";
+    const subject = (event === "auth.password_reset" ? "Reset your Arcten password" : event === "auth.invitation" ? `You're invited to ${String(data.organizationName ?? "Arcten")}` : `Arcten: ${event}`).replace(/[\r\n]/g, " ");
+    const inviteUrl = typeof data.inviteUrl === "string" ? data.inviteUrl : "";
+    const message = event === "auth.password_reset"
+      ? `We received a request to reset your Arcten password.\n\nUse this link within one hour:\n${resetUrl}\n\nIf you did not request this, you can ignore this email. Your password will not change.\n`
+      : event === "auth.invitation"
+        ? `${String(data.inviterName ?? "An organisation administrator").replace(/[\r\n\u0000-\u001f]/g, " ")} invited you to join ${String(data.organizationName ?? "an Arcten organisation").replace(/[\r\n\u0000-\u001f]/g, " ")} as ${String(data.role ?? "a member").replace(/[\r\n\u0000-\u001f]/g, " ")}.\n\nAccept the invitation using this link:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.\n`
+        : JSON.stringify({ id: eventId, type: event, occurredAt: new Date().toISOString(), data }, null, 2);
+    const body = message.replace(/^\./gm, "..");
     socket.write(`From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${eventId.replace(/[^a-zA-Z0-9.-]/g, "-")}@arcten>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);
     const accepted = await response();
     if (!accepted.startsWith("250")) throw new Error(`SMTP message rejected: ${accepted.slice(0, 300)}`);
@@ -250,6 +256,220 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
       }
     }));
     return { enqueued: enqueued.count, delivered, retried };
+  };
+}
+
+function vapidToken(endpoint: URL, publicKey: Buffer, privateKey: Buffer, subject: string) {
+  if (publicKey.length !== 65 || publicKey[0] !== 4 || privateKey.length !== 32) throw new Error("VAPID keys must be a P-256 public key and 32-byte private scalar encoded as base64url.");
+  const encode = (value: Buffer) => value.toString("base64url");
+  const header = encode(Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payload = encode(Buffer.from(JSON.stringify({ aud: endpoint.origin, exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60, sub: subject })));
+  const key = createPrivateKey({ key: {
+    kty: "EC", crv: "P-256", d: encode(privateKey), x: encode(publicKey.subarray(1, 33)), y: encode(publicKey.subarray(33, 65)),
+  }, format: "jwk" });
+  const unsigned = `${header}.${payload}`;
+  const signature = signJwt("sha256", Buffer.from(unsigned), { key, dsaEncoding: "ieee-p1363" });
+  return `${unsigned}.${encode(signature)}`;
+}
+
+async function sendEmptyPush(raw: string, publicKey: Buffer, privateKey: Buffer, subject: string) {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" || isIP(url.hostname) !== 0) throw new Error("Push endpoint is not an allowed HTTPS hostname.");
+  let lookupTimer: ReturnType<typeof setTimeout> | undefined;
+  const addresses = await Promise.race([
+    lookup(url.hostname, { all: true, verbatim: true }),
+    new Promise<never>((_, reject) => { lookupTimer = setTimeout(() => reject(new Error("Push endpoint DNS lookup timed out.")), 5_000); }),
+  ]).finally(() => { if (lookupTimer) clearTimeout(lookupTimer); });
+  if (!addresses.length || addresses.some((address) => !publicAddress(address.address))) throw new Error("Push endpoint resolves to a private or reserved address.");
+  const authorization = `vapid t=${vapidToken(url, publicKey, privateKey, subject)}, k=${publicKey.toString("base64url")}`;
+  await new Promise<void>((resolve, reject) => {
+    const address = addresses[0]!;
+    const req = request({
+      protocol: "https:", hostname: address.address, family: address.family, servername: url.hostname, port: 443,
+      path: `${url.pathname}${url.search}`, method: "POST", timeout: 10_000,
+      headers: { host: url.host, authorization, ttl: "60", urgency: "normal", "content-length": "0", "user-agent": "Arcten-Push/1" },
+    }, (res) => {
+      res.resume();
+      if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) resolve();
+      else reject(new Error(`Push service returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Push request timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** Sends privacy-preserving empty Web Push messages; alert text and customer data stay out of push services. */
+export function browserPushDelivery(sql: Sql, masterKey: Buffer | null, publicKeyText: string | undefined, privateKeyText: string | undefined, subject: string | undefined) {
+  return async function tick(): Promise<Record<string, number>> {
+    if (!masterKey || !publicKeyText || !privateKeyText || !subject) return { skipped: 1 };
+    const publicKey = Buffer.from(publicKeyText, "base64url");
+    const privateKey = Buffer.from(privateKeyText, "base64url");
+    if (publicKey.length !== 65 || publicKey[0] !== 4 || privateKey.length !== 32 || !/^mailto:[^\s@]+@[^\s@]+$/.test(subject)) return { skipped: 1, invalidConfig: 1 };
+    try {
+      const curve = createECDH("prime256v1");
+      curve.setPrivateKey(privateKey);
+      if (!curve.getPublicKey().equals(publicKey)) return { skipped: 1, invalidConfig: 1 };
+    } catch { return { skipped: 1, invalidConfig: 1 }; }
+
+    const enqueued = await sql`
+      INSERT INTO push_notification_deliveries(user_id, alert_id, event)
+      SELECT DISTINCT s.user_id, a.id, CASE WHEN a.status = 'resolved' THEN 'alert.resolved' ELSE 'alert.firing' END
+      FROM alerts a JOIN push_subscriptions s ON s.created_at <= a.first_seen_at
+      JOIN users u ON u.id = s.user_id AND u.disabled_at IS NULL
+      WHERE (a.organization_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM organization_memberships m WHERE m.organization_id = a.organization_id AND m.user_id = s.user_id
+        ) OR a.organization_id IS NULL AND u.platform_role <> 'none')
+      ON CONFLICT DO NOTHING`;
+    const due = await sql.begin(async (tx) => tx<{ user_id: string; alert_id: string; event: string }[]>`
+      WITH claimed AS (
+        SELECT user_id, alert_id, event FROM push_notification_deliveries
+        WHERE status = 'pending' AND next_attempt_at <= now()
+        ORDER BY next_attempt_at, created_at FOR UPDATE SKIP LOCKED LIMIT 10
+      )
+      UPDATE push_notification_deliveries d SET attempts = attempts + 1, next_attempt_at = now() + interval '2 minutes'
+      FROM claimed c WHERE (d.user_id, d.alert_id, d.event) = (c.user_id, c.alert_id, c.event)
+      RETURNING d.user_id, d.alert_id, d.event`);
+    let delivered = 0;
+    let retried = 0;
+    for (const item of due) {
+      const subscriptions = await sql<{ id: string; endpoint_cipher: Buffer; key_version: number }[]>`
+        SELECT id, endpoint_cipher, key_version FROM push_subscriptions WHERE user_id = ${item.user_id}`;
+      if (!subscriptions.length) {
+        await sql`UPDATE push_notification_deliveries SET status = 'delivered', delivered_at = now() WHERE user_id = ${item.user_id} AND alert_id = ${item.alert_id} AND event = ${item.event}`;
+        delivered++;
+        continue;
+      }
+      const outcomes = await Promise.all(subscriptions.map(async (subscription) => {
+        try {
+          const endpoint = openSecret(masterKey, subscription.endpoint_cipher, subscription.key_version, `push-subscription:${subscription.id}`);
+          await sendEmptyPush(endpoint, publicKey, privateKey, subject);
+          return { delivered: true, error: null };
+        } catch (error) {
+          const message = (error as Error).message;
+          if (/HTTP (?:404|410)\./.test(message)) await sql`DELETE FROM push_subscriptions WHERE id = ${subscription.id}`;
+          return { delivered: false, error: /HTTP (?:404|410)\./.test(message) ? null : message.slice(0, 300) };
+        }
+      }));
+      const successes = outcomes.filter((outcome) => outcome.delivered).length;
+      const errors = outcomes.flatMap((outcome) => outcome.error ? [outcome.error] : []);
+      if (successes || errors.length === 0) {
+        await sql`UPDATE push_notification_deliveries SET status = 'delivered', delivered_at = now(), last_error = NULL WHERE user_id = ${item.user_id} AND alert_id = ${item.alert_id} AND event = ${item.event}`;
+        delivered++;
+      } else {
+        await sql`UPDATE push_notification_deliveries SET status = CASE WHEN attempts >= 10 THEN 'failed' ELSE 'pending' END,
+          next_attempt_at = now() + least(interval '6 hours', interval '15 seconds' * power(2, least(attempts, 10))),
+          last_error = ${errors.join("; ").slice(0, 500)}
+          WHERE user_id = ${item.user_id} AND alert_id = ${item.alert_id} AND event = ${item.event}`;
+        retried++;
+      }
+    }
+    return { enqueued: enqueued.count, delivered, retried };
+  };
+}
+
+/** Delivers one-time password-reset links from a durable, encrypted outbox. */
+export function passwordResetDelivery(sql: Sql, masterKey: Buffer | null, publicUrl: string) {
+  return async function tick(): Promise<Record<string, number>> {
+    if (!masterKey) return { skipped: 1, reason: 1 };
+    const expired = await sql`UPDATE password_reset_requests SET status = 'expired', token_cipher = NULL
+      WHERE status IN ('pending', 'delivered') AND expires_at <= now()`;
+    await sql`UPDATE password_reset_requests r SET status = 'cancelled', token_cipher = NULL
+      FROM users u WHERE u.id = r.user_id AND r.status = 'pending' AND u.disabled_at IS NOT NULL`;
+    const due = await sql.begin(async (tx) => tx<{
+      id: string; email: string; token_cipher: Buffer; key_version: number;
+    }[]>`
+      WITH claimed AS (
+        SELECT r.id FROM password_reset_requests r JOIN users u ON u.id = r.user_id
+        WHERE r.status = 'pending' AND r.next_attempt_at <= now() AND r.expires_at > now() AND u.disabled_at IS NULL
+        ORDER BY r.next_attempt_at, r.created_at FOR UPDATE OF r SKIP LOCKED LIMIT 25
+      )
+      UPDATE password_reset_requests r SET attempts = attempts + 1, next_attempt_at = now() + interval '2 minutes'
+      FROM claimed c, users u WHERE r.id = c.id AND u.id = r.user_id
+      RETURNING r.id, u.email::text AS email, r.token_cipher, r.key_version`);
+    let delivered = 0;
+    let retried = 0;
+    const base = new URL(publicUrl);
+    base.pathname = `${base.pathname.replace(/\/$/, "")}/reset-password`;
+    base.search = "";
+    base.hash = "";
+    for (const request of due) {
+      try {
+        const token = openSecret(masterKey, request.token_cipher, request.key_version, `password-reset:${request.id}`);
+        const url = new URL(base);
+        url.searchParams.set("token", token);
+        await sendEmail(request.email, request.id, "auth.password_reset", { resetUrl: url.toString() });
+        await sql`UPDATE password_reset_requests SET status = 'delivered', token_cipher = NULL, delivered_at = now(), last_error = NULL
+          WHERE id = ${request.id} AND status = 'pending'`;
+        delivered++;
+      } catch (err) {
+        const message = (err as Error).message.slice(0, 500);
+        await sql`UPDATE password_reset_requests SET status = CASE WHEN attempts >= 10 THEN 'failed' ELSE 'pending' END,
+          token_cipher = CASE WHEN attempts >= 10 THEN NULL ELSE token_cipher END,
+          next_attempt_at = now() + least(interval '6 hours', interval '15 seconds' * power(2, least(attempts, 10))),
+          last_error = ${message} WHERE id = ${request.id} AND status = 'pending'`;
+        retried++;
+      }
+    }
+    return { expired: expired.count, queued: due.length, delivered, retried };
+  };
+}
+
+/** Delivers one-time organisation invitations from an encrypted, durable outbox. */
+export function invitationEmailDelivery(sql: Sql, masterKey: Buffer | null, publicUrl: string) {
+  return async function tick(): Promise<Record<string, number>> {
+    if (!masterKey) return { skipped: 1, reason: 1 };
+    const expired = await sql`UPDATE invitation_email_outbox SET status = 'expired', token_cipher = NULL
+      WHERE status = 'pending' AND expires_at <= now()`;
+    await sql`UPDATE invitation_email_outbox e SET status = 'cancelled', token_cipher = NULL
+      FROM invitations i WHERE i.id = e.invitation_id AND e.status = 'pending'
+        AND (i.accepted_at IS NOT NULL OR i.revoked_at IS NOT NULL OR i.expires_at <= now())`;
+    const due = await sql.begin(async (tx) => tx<{
+      id: string; invitation_id: string; email: string; token_cipher: Buffer; key_version: number;
+      organization_name: string; inviter_name: string | null; role: string;
+    }[]>`
+      WITH claimed AS (
+        SELECT e.id, e.invitation_id FROM invitation_email_outbox e
+        JOIN invitations i ON i.id = e.invitation_id JOIN organizations o ON o.id = i.organization_id
+        WHERE e.status = 'pending' AND e.next_attempt_at <= now() AND e.expires_at > now()
+          AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+        ORDER BY e.next_attempt_at, e.created_at FOR UPDATE OF e SKIP LOCKED LIMIT 25
+      )
+      UPDATE invitation_email_outbox e SET attempts = attempts + 1, next_attempt_at = now() + interval '2 minutes'
+      FROM claimed c JOIN invitations i ON i.id = c.invitation_id
+      JOIN organizations o ON o.id = i.organization_id
+      LEFT JOIN users u ON u.id = i.invited_by
+      WHERE e.id = c.id
+      RETURNING e.id, i.id AS invitation_id, i.email::text AS email, e.token_cipher, e.key_version,
+        o.name AS organization_name, u.display_name AS inviter_name, i.role`);
+    let delivered = 0;
+    let retried = 0;
+    const base = new URL(publicUrl);
+    base.pathname = `${base.pathname.replace(/\/$/, "")}/invite`;
+    base.search = "";
+    base.hash = "";
+    for (const item of due) {
+      try {
+        const token = openSecret(masterKey, item.token_cipher, item.key_version, `invitation-email:${item.invitation_id}`);
+        const url = new URL(base);
+        url.pathname = `${base.pathname}/${encodeURIComponent(token)}`;
+        await sendEmail(item.email, item.id, "auth.invitation", {
+          inviteUrl: url.toString(), organizationName: item.organization_name,
+          inviterName: item.inviter_name, role: item.role,
+        });
+        await sql`UPDATE invitation_email_outbox SET status = 'delivered', token_cipher = NULL, delivered_at = now(), last_error = NULL
+          WHERE id = ${item.id} AND status = 'pending'`;
+        delivered++;
+      } catch (err) {
+        const message = (err as Error).message.slice(0, 500);
+        await sql`UPDATE invitation_email_outbox SET status = CASE WHEN attempts >= 10 THEN 'failed' ELSE 'pending' END,
+          token_cipher = CASE WHEN attempts >= 10 THEN NULL ELSE token_cipher END,
+          next_attempt_at = now() + least(interval '6 hours', interval '15 seconds' * power(2, least(attempts, 10))),
+          last_error = ${message} WHERE id = ${item.id} AND status = 'pending'`;
+        retried++;
+      }
+    }
+    return { expired: expired.count, queued: due.length, delivered, retried };
   };
 }
 

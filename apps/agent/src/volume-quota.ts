@@ -1,0 +1,58 @@
+import http from "node:http";
+
+const SOCKET = "/run/arcten-volume-quota.sock";
+
+async function request(path: string, body: Record<string, unknown>, timeoutMs = 5000): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: SOCKET, path, method: "POST", headers: { "content-type": "application/json" }, timeout: timeoutMs }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => {
+        let result: Record<string, unknown>;
+        try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return reject(new Error("Quota helper returned invalid data.")); }
+        if ((res.statusCode ?? 500) >= 300) return reject(new Error(typeof result.error === "string" ? result.error : "Quota helper rejected the request."));
+        resolve(result);
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("Quota helper timed out.")));
+    req.on("error", reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
+export async function persistentVolumeQuotaFacts(): Promise<{ persistentVolumeQuotaSupported: boolean; persistentVolumeQuotaReason: string }> {
+  try {
+    const result = await request("/v1/status", {});
+    return { persistentVolumeQuotaSupported: result.supported === true, persistentVolumeQuotaReason: typeof result.reason === "string" ? result.reason : "" };
+  } catch (error) {
+    return { persistentVolumeQuotaSupported: false, persistentVolumeQuotaReason: `Quota helper unavailable: ${(error as Error).message}` };
+  }
+}
+
+export async function applyPersistentVolumeQuota(serviceId: string, scheduleId: string, bytes: number, inodes: number): Promise<void> {
+  await request("/v1/apply", { serviceId, scheduleId, bytes, inodes });
+}
+
+export async function clearPersistentVolumeQuota(serviceId: string, scheduleId: string): Promise<void> {
+  await request("/v1/clear", { serviceId, scheduleId });
+}
+
+export async function applyMinecraftDataQuota(serverId: string, bytes: number, inodes = 10_000_000): Promise<void> {
+  // XFS project assignment walks the existing world directory and can take
+  // several minutes for large worlds; the helper itself caps that work at 120s.
+  await request("/v1/minecraft/apply", { serverId, bytes, inodes }, 150_000);
+}
+
+export async function clearMinecraftDataQuota(serverId: string): Promise<void> {
+  await request("/v1/minecraft/clear", { serverId }, 40_000);
+}
+
+export async function minecraftDataQuotaUsage(serverId: string): Promise<{ initialized: boolean; usedBytes?: number; inodeCount?: number }> {
+  const result = await request("/v1/minecraft/usage", { serverId }, 15_000);
+  if (result.initialized !== true) return { initialized: false };
+  if (!Number.isSafeInteger(result.usedBytes) || Number(result.usedBytes) < 0
+    || !Number.isSafeInteger(result.inodeCount) || Number(result.inodeCount) < 0) {
+    throw new Error("Quota helper returned invalid Minecraft usage values.");
+  }
+  return { initialized: true, usedBytes: Number(result.usedBytes), inodeCount: Number(result.inodeCount) };
+}

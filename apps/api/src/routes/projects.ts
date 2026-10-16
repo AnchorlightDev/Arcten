@@ -48,7 +48,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
     const [existing] = await find();
     if (existing) return existing;
     const id = newId();
-    const slug = (await sql`SELECT 1 FROM projects WHERE organization_id = ${orgId} AND slug = 'ungrouped'`).length ? `ungrouped-${id.slice(0, 8)}` : "ungrouped";
+    const slug = (await sql`SELECT 1 FROM projects WHERE organization_id = ${orgId} AND slug = 'ungrouped' AND archived_at IS NULL`).length ? `ungrouped-${id.slice(0, 8)}` : "ungrouped";
     try {
       await sql`INSERT INTO projects (id, organization_id, slug, name, description, is_default, created_by)
                 VALUES (${id}, ${orgId}, ${slug}, 'Ungrouped', 'Resources not grouped into a project.', true, ${userId})`;

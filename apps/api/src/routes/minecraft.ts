@@ -28,8 +28,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function canServerAccess(auth: AuthContext, orgId: string, serverId: string, permission: string) {
     const subject = await orgSubject(sql, auth, orgId);
-    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return true;
-    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission });
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return true;
+    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "minecraft_server", id: serverId }, permission });
   }
 
   async function requireServerAccess(auth: AuthContext, orgId: string, serverId: string, permission: string) {
@@ -39,27 +39,27 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function requireProjectAccess(auth: AuthContext, orgId: string, projectId: string, permission: string) {
     const subject = await orgSubject(sql, auth, orgId);
-    if (subject.platformRole !== "none" || subject.orgRole === "org_admin") return;
-    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "project", id: projectId }, permission })) return;
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return;
+    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "project", id: projectId }, permission })) return;
     throw forbidden(permission);
   }
 
   app.get("/organizations/:orgId/minecraft-backups", {
     schema: { tags: ["Minecraft backups"], summary: "List off-node Minecraft backups available for recovery", params: OrgParams,
-      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serverId: Id, serverName: z.string(), sourceDeleted: z.boolean(), edition: z.enum(["java", "bedrock"]), kind: z.enum(["server", "proxy"]), software: z.string(), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), networkId: Id.nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }) } },
+      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serverId: Id, serverName: z.string(), sourceDeleted: z.boolean(), edition: z.enum(["java", "bedrock"]), kind: z.enum(["server", "proxy"]), software: z.string(), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), networkId: Id.nullable(), sizeBytes: z.number().nullable(), protectedAt: z.string().nullable(), createdAt: z.string() })) }) } },
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    const rows = await sql<{ backup_id: string; server_id: string; server_name: string; source_deleted: boolean; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; node_id: string | null; node_name: string | null; network_id: string | null; size_bytes: string | null; created_at: Date }[]>`
+    const rows = await sql<{ backup_id: string; server_id: string; server_name: string; source_deleted: boolean; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; node_id: string | null; node_name: string | null; network_id: string | null; size_bytes: string | null; protected_at: Date | null; created_at: Date }[]>`
       SELECT b.id AS backup_id, m.id AS server_id, m.name AS server_name, m.deleted_at IS NOT NULL AS source_deleted, m.edition, m.kind, m.software, m.mc_version AS version,
-             m.node_id, n.name AS node_name, m.network_id, b.size_bytes, b.created_at
+             m.node_id, n.name AS node_name, m.network_id, b.size_bytes, b.protected_at, b.created_at
       FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
       WHERE m.organization_id = ${req.params.orgId} AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
       ORDER BY b.created_at DESC LIMIT 200`;
-    const visible = subject.platformRole !== "none" || subject.orgRole === "org_admin"
+    const visible = (subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes("service.view"))
       ? rows
       : (await Promise.all(rows.map(async (row) => await canServerAccess(auth, req.params.orgId, row.server_id, "service.view") ? row : null))).filter((row): row is (typeof rows)[number] => row !== null);
-    return { items: visible.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, sourceDeleted: x.source_deleted, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
+    return { items: visible.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, sourceDeleted: x.source_deleted, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), protectedAt: iso(x.protected_at), createdAt: isoReq(x.created_at) })) };
   });
 
   // ── Catalogue ───────────────────────────────────────────────────────────────
@@ -91,7 +91,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
     const rows = await select(req.query.projectId ? sql`m.organization_id = ${req.params.orgId} AND m.project_id = ${req.query.projectId}` : sql`m.organization_id = ${req.params.orgId}`);
-    const items = subject.platformRole !== "none" || subject.orgRole === "org_admin"
+    const items = (subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes("service.view"))
       ? rows
       : (await Promise.all(rows.map(async (row) => await canServerAccess(auth, req.params.orgId, row.id, "service.view") ? row : null))).filter((row): row is (typeof rows)[number] => row !== null);
     return { items: items.map(toOut) };
@@ -154,6 +154,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
     const placement = place({
       cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes, ports: b.port ? [{ port: b.port, protocol: "tcp" }] : [],
+      requiresPersistentVolumeQuota: true,
       preferredRoles: ["minecraft", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined,
     }, nodes);
     if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
@@ -245,7 +246,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_mem,
           coalesce((SELECT sum(disk_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_disk, null AS ports
         FROM nodes n WHERE n.id = ${r.node_id}`;
-      const fit = place({ cpuMillis: b.cpuMillis ?? r.cpu_millis, memoryBytes: b.memoryBytes ?? Number(r.memory_bytes), diskBytes: b.diskBytes ?? Number(r.disk_bytes), ports: [] },
+      const fit = place({ cpuMillis: b.cpuMillis ?? r.cpu_millis, memoryBytes: b.memoryBytes ?? Number(r.memory_bytes), diskBytes: b.diskBytes ?? Number(r.disk_bytes), ports: [], requiresPersistentVolumeQuota: true },
         [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
       if (!fit.chosen) throw new ApiError(409, "no_capacity", `The node can't fit that: ${fit.candidates[0]?.reasons.join("; ")}`);
     }
@@ -381,6 +382,33 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     return reply.code(202).send({ sent: true });
   });
 
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/players/actions", {
+    schema: {
+      tags: ["Minecraft"], summary: "Run an allowlisted player-management action", params: SrvParams,
+      body: z.object({ action: z.enum(["kick", "ban", "pardon", "op", "deop", "allowlist_add", "allowlist_remove"]), player: z.string().trim().regex(/^[A-Za-z0-9_]{3,16}$/, "Enter a valid Java username") }),
+      response: { 202: z.object({ sent: z.boolean() }), 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const { action, player } = req.body;
+    const permission = action === "kick" || action === "op" || action === "deop" ? "mc.players.manage" : "mc.allowlist.manage";
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, permission);
+    const r = await load(req.params.orgId, req.params.serverId);
+    if (r.edition !== "java" || r.kind !== "server") throw new ApiError(409, "unsupported_server", "Player management actions are available for standalone Java servers.");
+    if (r.observed_state !== "running" || r.node_connected === false) throw new ApiError(409, "server_not_running", "Start the server and reconnect its node before managing players.");
+    const command = action === "allowlist_add" ? `whitelist add ${player}`
+      : action === "allowlist_remove" ? `whitelist remove ${player}`
+        : `${action} ${player}`;
+    try {
+      await runOp(r, "mc.command", { command }, auth.userId, { timeoutS: 10 });
+      await audit(sql, req, { organizationId: req.params.orgId, action: `minecraft.player.${action}`, targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, player } });
+    } catch (e) {
+      await audit(sql, req, { organizationId: req.params.orgId, action: `minecraft.player.${action}`, targetType: "minecraft_server", targetId: r.id, outcome: "failure", metadata: { name: r.name, player, error: (e as Error).message } });
+      throw e;
+    }
+    return reply.code(202).send({ sent: true });
+  });
+
   // ── Files ───────────────────────────────────────────────────────────────────
 
   const Entry = z.object({ name: z.string(), type: z.enum(["file", "dir"]), size: z.number(), modifiedAt: z.string() });
@@ -482,12 +510,12 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const Backup = z.object({
     id: Id, kind: z.string(), status: z.string(), note: z.string().nullable(), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), offsite: z.boolean(),
-    error: z.string().nullable(), requestedBy: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
+    protectedAt: z.string().nullable(), error: z.string().nullable(), requestedBy: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
     restoring: z.boolean(),
   });
   const BackupSchedule = z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int(), nextRunAt: z.string().nullable() });
-  type BRow = { id: string; kind: string; status: string; note: string | null; size_bytes: string | null; sha256: string | null; storage_key: string | null; error: string | null; requester: string | null; created_at: Date; finished_at: Date | null; restoring: boolean };
-  const toBackup = (b: BRow) => ({ id: b.id, kind: b.kind, status: b.status, note: b.note, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, offsite: !!b.storage_key, error: b.error, requestedBy: b.requester, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at), restoring: b.restoring });
+  type BRow = { id: string; kind: string; status: string; note: string | null; size_bytes: string | null; sha256: string | null; storage_key: string | null; protected_at: Date | null; error: string | null; requester: string | null; created_at: Date; finished_at: Date | null; restoring: boolean };
+  const toBackup = (b: BRow) => ({ id: b.id, kind: b.kind, status: b.status, note: b.note, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, offsite: !!b.storage_key, protectedAt: iso(b.protected_at), error: b.error, requestedBy: b.requester, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at), restoring: b.restoring });
   const selectBackups = (serverId: string) => sql<BRow[]>`
     SELECT b.*, u.display_name AS requester,
       EXISTS (SELECT 1 FROM minecraft_restores x WHERE x.backup_id = b.id AND x.status = 'pending') AS restoring
@@ -685,9 +713,10 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const operationId = newId();
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
-      const [b] = await tx<{ id: string; status: string; storage_key: string | null }[]>`
-        SELECT id, status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id} FOR UPDATE`;
+      const [b] = await tx<{ id: string; status: string; storage_key: string | null; protected_at: Date | null }[]>`
+        SELECT id, status, storage_key, protected_at FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id} FOR UPDATE`;
       if (!b || b.status === "deleted") throw notFound("Backup");
+      if (b.protected_at) throw new ApiError(409, "backup_protected", "Release this recovery point before deleting it.");
       if (["running", "pending", "deleting"].includes(b.status)) throw new ApiError(409, "backup_in_progress", "Wait for this backup operation to finish.");
       const [restore] = await tx`SELECT 1 FROM minecraft_restores WHERE backup_id = ${b.id} AND status = 'pending' LIMIT 1`;
       if (restore) throw new ApiError(409, "restore_in_progress", "This backup is currently being restored.");
@@ -702,20 +731,49 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     return noContent(reply);
   });
 
+  app.put("/organizations/:orgId/minecraft/servers/:serverId/backups/:backupId/protection", {
+    schema: { tags: ["Minecraft backups"], summary: "Protect or release an off-node Minecraft recovery point from retention", params: SrvParams.extend({ backupId: Id }), body: z.object({ protected: z.boolean() }), response: { 200: z.object({ protectedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "backups.manage");
+    const result = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
+      const [backup] = await tx<{ id: string; status: string; storage_key: string | null; protected_at: Date | null }[]>`
+        SELECT id, status, storage_key, protected_at FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id} FOR UPDATE`;
+      if (!backup || backup.status === "deleted") throw notFound("Backup");
+      if (backup.status !== "succeeded") throw new ApiError(409, "backup_not_ready", "Only a completed backup can be protected.");
+      if (req.body.protected && !backup.storage_key) throw new ApiError(409, "backup_not_offsite", "Copy this backup to off-node storage before protecting it as a recovery point.");
+      const [updated] = await tx<{ protected_at: Date | null }[]>`
+        UPDATE minecraft_backups SET protected_at = CASE WHEN ${req.body.protected} THEN coalesce(protected_at, now()) ELSE NULL END,
+          protected_by = CASE WHEN ${req.body.protected} THEN coalesce(protected_by, ${auth.userId}) ELSE NULL END
+        WHERE id = ${backup.id} RETURNING protected_at`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: req.body.protected ? "minecraft.backup.protect" : "minecraft.backup.release", targetType: "minecraft_backup", targetId: backup.id, outcome: "success", metadata: { serverId: r.id } });
+      return updated!.protected_at;
+    });
+    return { protectedAt: iso(result) };
+  });
+
   // ── Metrics ─────────────────────────────────────────────────────────────────
 
   app.get("/organizations/:orgId/minecraft/servers/:serverId/metrics", {
-    schema: { tags: ["Minecraft"], summary: "Players, CPU, memory and supported Java server tick metrics (kept 24 h)", params: SrvParams,
+    schema: { tags: ["Minecraft"], summary: "Players, CPU, memory, tick and persistent data usage metrics (kept 24 h)", params: SrvParams,
       querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
-      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(), msptMean: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable() })) }) } },
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), tickAt: z.string().nullable(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(), msptMean: z.number().nullable(), msptMin: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(), msptMax: z.number().nullable() })), dataUsage: z.object({ byteLimit: z.number(), inodeLimit: z.number(), points: z.array(z.object({ at: z.string(), usedBytes: z.number(), inodeCount: z.number() })) }) }) } },
   }, async (req) => {
     const auth = requireAuth(req);
     await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.metrics.view");
     const r = await load(req.params.orgId, req.params.serverId);
-    const rows = await sql<{ sampled_at: Date; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; tps_1m: number | null; tps_5m: number | null; tps_15m: number | null; mspt_mean: number | null; mspt_median: number | null; mspt_p95: number | null }[]>`
-      SELECT sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95 FROM minecraft_metrics
+    const rows = await sql<{ sampled_at: Date; tick_sampled_at: Date | null; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; tps_1m: number | null; tps_5m: number | null; tps_15m: number | null; mspt_mean: number | null; mspt_min: number | null; mspt_median: number | null; mspt_p95: number | null; mspt_max: number | null }[]>`
+      SELECT sampled_at, tick_sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max FROM minecraft_metrics
       WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
-    return { points: rows.map((x) => ({ at: isoReq(x.sampled_at), players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), tps1m: x.tps_1m, tps5m: x.tps_5m, tps15m: x.tps_15m, msptMean: x.mspt_mean, msptMedian: x.mspt_median, msptP95: x.mspt_p95 })) };
+    const dataUsageRows = await sql<{ sampled_at: Date; used_bytes: string; inode_count: string }[]>`
+      SELECT sampled_at, used_bytes, inode_count FROM minecraft_data_usage_samples
+      WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
+    return {
+      points: rows.map((x) => ({ at: isoReq(x.sampled_at), tickAt: x.tick_sampled_at ? isoReq(x.tick_sampled_at) : null, players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), tps1m: x.tps_1m, tps5m: x.tps_5m, tps15m: x.tps_15m, msptMean: x.mspt_mean, msptMin: x.mspt_min, msptMedian: x.mspt_median, msptP95: x.mspt_p95, msptMax: x.mspt_max })),
+      dataUsage: { byteLimit: Number(r.disk_bytes), inodeLimit: 10_000_000, points: dataUsageRows.map((x) => ({ at: isoReq(x.sampled_at), usedBytes: Number(x.used_bytes), inodeCount: Number(x.inode_count) })) },
+    };
   });
 
   // ── Platform settings ───────────────────────────────────────────────────────

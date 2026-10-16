@@ -96,7 +96,17 @@ export function mcHelpers(app: FastifyInstance) {
 
   async function settings() {
     const [row] = await sql<{ value: { javaImages: Record<string, string>; portRangeStart: number; portRangeEnd: number } }[]>`SELECT value FROM platform_settings WHERE key = 'minecraft'`;
-    return row?.value ?? { javaImages: { "21": "eclipse-temurin:21-jre" }, portRangeStart: 25565, portRangeEnd: 25665 };
+    return row?.value ?? {
+      javaImages: {
+        "8": "eclipse-temurin:8-jre",
+        "11": "eclipse-temurin:11-jre",
+        "17": "eclipse-temurin:17-jre",
+        "21": "eclipse-temurin:21-jre",
+        "25": "eclipse-temurin:25-jre",
+      },
+      portRangeStart: 25565,
+      portRangeEnd: 25665,
+    };
   }
 
   async function settingsBedrock(): Promise<BedrockSettings> {
@@ -112,7 +122,7 @@ export function mcHelpers(app: FastifyInstance) {
     if (r.network_id && extra.some((entry) => entry.exposure === "public")) throw new ApiError(409, "network_backend_public_port", "A Minecraft network backend has a public extra port. Change it to private before applying the network.");
     const opId = await queueOp(r.node_id!, "mc.provision", {
       serverId: r.id, slug: r.slug, kind: "server", edition: "bedrock", bedrockImage: bs.image,
-      jarUrl: r.jar_url, jarChecksum: r.jar_checksum, memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis,
+      jarUrl: r.jar_url, jarChecksum: r.jar_checksum, memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, diskBytes: Number(r.disk_bytes),
       hostPort: r.port ?? 0, properties: r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start,
       extraPorts: extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol, ...(e.exposure === "private" ? { hostIp: "127.0.0.1" } : {}) })),
     }, userId, 900);
@@ -173,8 +183,8 @@ export function mcHelpers(app: FastifyInstance) {
       SELECT port, container_port, protocol, exposure FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
     const extraPorts = extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol, ...(e.exposure === "private" ? { hostIp: "127.0.0.1" } : {}) }));
     const opId = await queueOp(r.node_id!, "mc.provision", {
-      serverId: r.id, slug: r.slug, kind: r.kind, software: r.software, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
-      memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, hostPort: r.port ?? 0, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
+      serverId: r.id, slug: r.slug, kind: r.kind, software: r.software, version: r.mc_version, build: r.build, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
+      memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, diskBytes: Number(r.disk_bytes), hostPort: r.port ?? 0, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
       properties: r.kind === "proxy" ? {} : r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start, extraPorts,
       ...(r.jar_id && !r.network_id ? { $inject: jarInject } : {}), ...net,
     }, userId, 900);

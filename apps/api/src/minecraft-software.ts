@@ -1,6 +1,6 @@
 /**
  * Resolves Minecraft server software to an exact download + checksum.
- * The node downloads the jar itself and refuses it unless the checksum matches.
+ * The node downloads the artifact itself and refuses it unless the checksum matches.
  *
  *   paper    → PaperMC Fill API v3   (sha256)
  *   velocity → PaperMC Fill API v3   (sha256; proxy, created through Minecraft Networks)
@@ -10,9 +10,10 @@
  *
  * Upstream base URLs are configurable (mirrors, tests).
  */
+import { createHash } from "node:crypto";
 import { ApiError } from "./http.js";
 
-export const SOFTWARE = ["paper", "purpur", "vanilla", "velocity", "custom"] as const;
+export const SOFTWARE = ["paper", "purpur", "vanilla", "velocity", "fabric", "forge", "neoforge", "custom"] as const;
 /** Server software that can sit behind a Velocity proxy (needs Paper's modern-forwarding support). */
 export const BACKEND_SOFTWARE = ["paper", "purpur", "custom"] as const;
 export type Software = (typeof SOFTWARE)[number];
@@ -22,6 +23,9 @@ export const SOFTWARE_INFO: Record<Software, { name: string; description: string
   purpur: { name: "Purpur", description: "Paper fork with extra gameplay configuration. Plugin compatible." },
   vanilla: { name: "Vanilla", description: "Mojang's official server. No plugins. Can't sit behind a Velocity proxy." },
   velocity: { name: "Velocity", description: "PaperMC's modern proxy. Joins several servers into one network." },
+  fabric: { name: "Fabric", description: "Lightweight mod loader with an official server launcher. Add compatible mods through the server files." },
+  forge: { name: "Forge", description: "Install a standalone Forge server. Add compatible mods through the server files; modpacks are not installed." },
+  neoforge: { name: "NeoForge", description: "Install a standalone NeoForge server. Add compatible mods through the server files; modpacks are not installed." },
   custom: { name: "Custom JAR", description: "Any server jar from an https:// URL you provide, verified by SHA-256." },
 };
 
@@ -37,10 +41,14 @@ export interface Resolved {
 const bases = () => ({
   paper: (process.env.ARCTEN_PAPER_API ?? "https://fill.papermc.io").replace(/\/$/, ""),
   purpur: (process.env.ARCTEN_PURPUR_API ?? "https://api.purpurmc.org").replace(/\/$/, ""),
+  fabric: (process.env.ARCTEN_FABRIC_META_API ?? "https://meta.fabricmc.net").replace(/\/$/, ""),
+  forgePromotions: process.env.ARCTEN_FORGE_PROMOTIONS ?? "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json",
+  forgeMaven: (process.env.ARCTEN_FORGE_MAVEN ?? "https://maven.minecraftforge.net").replace(/\/$/, ""),
+  neoMaven: (process.env.ARCTEN_NEOFORGE_MAVEN ?? "https://maven.neoforged.net/releases").replace(/\/$/, ""),
   mojang: process.env.ARCTEN_MOJANG_MANIFEST ?? "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
 });
 
-const UA = { "user-agent": "Arcten/0.6 (https://anchorlight.dev; self-hosted control plane)" };
+const UA = { "user-agent": "Arcten/0.1.0 (https://anchorlight.dev; self-hosted control plane)" };
 const cache = new Map<string, { at: number; value: unknown }>();
 
 async function getJson<T>(url: string): Promise<T> {
@@ -78,7 +86,28 @@ const VERSION = /^[0-9][0-9A-Za-z.\-_]{0,30}$/;
 export async function listVersions(software: Software): Promise<{ versions: { id: string; java: number }[]; latest: string | null }> {
   const b = bases();
   let ids: string[] = [];
-  if (software === "paper" || software === "velocity") {
+  if (software === "fabric") {
+    const releases = await getJson<{ version: string; stable: boolean }[]>(`${b.fabric}/v2/versions/game`);
+    ids = releases.filter((release) => release.stable).map((release) => release.version);
+  } else if (software === "forge") {
+    const data = await getJson<{ promos?: Record<string, string> }>(b.forgePromotions);
+    ids = [...new Set(Object.keys(data.promos ?? {}).flatMap((key) => {
+      const match = /^(\d+\.\d+(?:\.\d+)?)-(?:recommended|latest)$/.exec(key);
+      return match && isModernForgeGame(match[1]!) ? [match[1]!] : [];
+    }))].sort(cmpVersionDesc);
+  } else if (software === "neoforge") {
+    const xml = await getText(`${b.neoMaven}/net/neoforged/neoforge/maven-metadata.xml`);
+    const neoVersions = [...xml.matchAll(/<version>([^<]+)<\/version>/g)].map((match) => match[1]!)
+      .filter((value) => /^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(value));
+    const gameVersions = new Set<string>();
+    for (const value of neoVersions) {
+      const match = /^(\d+)\.(\d+)\./.exec(value);
+      if (!match) continue;
+      const game = Number(match[1]) >= 26 ? `${match[1]}.${match[2]}` : Number(match[2]) === 0 ? `1.${match[1]}` : `1.${match[1]}.${match[2]}`;
+      gameVersions.add(game);
+    }
+    ids = [...gameVersions].sort(cmpVersionDesc);
+  } else if (software === "paper" || software === "velocity") {
     const p = await getJson<{ versions: Record<string, string[]> }>(`${b.paper}/v3/projects/${software}`);
     ids = Object.values(p.versions ?? {}).flat();
     ids.sort(cmpVersionDesc);
@@ -103,6 +132,45 @@ export async function resolve(software: Software, version: string, custom?: { ur
     return { software, version, build: null, url: custom.url, checksum: `sha256:${custom.sha256.toLowerCase()}`, javaVersion: javaFor(version) };
   }
   if (!VERSION.test(version)) throw new ApiError(400, "validation_failed", "Invalid Minecraft version.");
+  if (software === "fabric") {
+    const [loaders, installers] = await Promise.all([
+      getJson<{ loader: { version: string; stable: boolean } }[]>(`${b.fabric}/v2/versions/loader/${encodeURIComponent(version)}`),
+      getJson<{ version: string; stable: boolean }[]>(`${b.fabric}/v2/versions/installer`),
+    ]);
+    const loader = loaders.find((entry) => entry.loader.stable) ?? loaders[0];
+    const installer = installers.find((entry) => entry.stable) ?? installers[0];
+    if (!loader?.loader.version || !installer?.version || !/^[\w.-]{1,40}$/.test(loader.loader.version) || !/^[\w.-]{1,40}$/.test(installer.version)) {
+      throw new ApiError(502, "upstream_error", `Fabric has no stable server loader for Minecraft ${version}.`);
+    }
+    const url = `${b.fabric}/v2/versions/loader/${encodeURIComponent(version)}/${encodeURIComponent(loader.loader.version)}/${encodeURIComponent(installer.version)}/server/jar`;
+    const checksum = await calculateSha256(url);
+    return { software, version, build: `${loader.loader.version}+${installer.version}`, url, checksum: `sha256:${checksum}`, javaVersion: javaFor(version) };
+  }
+  if (software === "forge") {
+    if (!isModernForgeGame(version)) throw new ApiError(400, "unsupported_version", "Arcten currently provisions Forge server installers for Minecraft 1.17 and newer, plus calendar-version releases.");
+    const data = await getJson<{ promos?: Record<string, string> }>(b.forgePromotions);
+    const build = data.promos?.[`${version}-recommended`] ?? data.promos?.[`${version}-latest`];
+    if (!build || !/^\d+\.\d+(?:\.\d+)?$/.test(build)) throw new ApiError(404, "version_not_found", `Forge has no promoted installer for Minecraft ${version}.`);
+    const coordinate = `${version}-${build}`;
+    const url = `${b.forgeMaven}/net/minecraftforge/forge/${coordinate}/forge-${coordinate}-installer.jar`;
+    const checksum = await calculateSha256(url, "Forge");
+    return { software, version, build, url, checksum: `sha256:${checksum}`, javaVersion: javaFor(version) };
+  }
+  if (software === "neoforge") {
+    const xml = await getText(`${b.neoMaven}/net/neoforged/neoforge/maven-metadata.xml`);
+    const parts = version.split(".");
+    const expectedMajor = version.startsWith("1.") ? parts[1] : parts[0];
+    const expectedMinor = version.startsWith("1.") ? (parts[2] ?? "0") : parts[1];
+    const prefix = `${expectedMajor}.${expectedMinor}.`;
+    if (!expectedMajor || !expectedMinor || !xml.includes(`<version>${prefix}`)) throw new ApiError(404, "version_not_found", `NeoForge has no installer for Minecraft ${version}.`);
+    const neoVersion = [...xml.matchAll(/<version>([^<]+)<\/version>/g)].map((entry) => entry[1]!)
+      .filter((value) => value.startsWith(prefix) && /^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(value))
+      .sort(cmpVersionDesc)[0];
+    if (!neoVersion) throw new ApiError(404, "version_not_found", `NeoForge has no stable installer for Minecraft ${version}.`);
+    const url = `${b.neoMaven}/net/neoforged/neoforge/${neoVersion}/neoforge-${neoVersion}-installer.jar`;
+    const checksum = await calculateSha256(url, "NeoForge");
+    return { software, version, build: neoVersion, url, checksum: `sha256:${checksum}`, javaVersion: javaFor(version) };
+  }
   if (software === "paper" || software === "velocity") {
     const builds = await getJson<{ id: number; channel: string; downloads: Record<string, { url: string; checksums: { sha256: string } }> }[]>(
       `${b.paper}/v3/projects/${software}/versions/${encodeURIComponent(version)}/builds`,
@@ -130,6 +198,63 @@ export async function resolve(software: Software, version: string, custom?: { ur
   if (!srv || !/^[0-9a-f]{40}$/.test(srv.sha1)) throw new ApiError(400, "no_server_jar", `Mojang doesn't publish a server jar for ${version}.`);
   const java = meta.javaVersion?.majorVersion;
   return { software, version, build: null, url: srv.url, checksum: `sha1:${srv.sha1}`, javaVersion: java && [8, 11, 17, 21, 25].includes(java) ? java : javaFor(version) };
+}
+
+/** Generated launchers and provider installers have no published checksum endpoint.
+ * Hash the official HTTPS artifact here; the node independently verifies its copy. */
+async function calculateSha256(url: string, provider = "Fabric"): Promise<string> {
+  const key = `artifact-sha256:${url}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60_000 && typeof hit.value === "string") return hit.value;
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: UA, signal: AbortSignal.timeout(60_000) });
+  } catch (e) {
+    throw new ApiError(502, "upstream_unreachable", `Couldn't download the ${provider} server artifact (${(e as Error).message}).`);
+  }
+  if (response.status === 404) throw new ApiError(404, "version_not_found", `${provider} doesn't publish an installer for that version.`);
+  if (!response.ok) throw new ApiError(502, "upstream_error", `${provider} returned HTTP ${response.status} while preparing the server artifact.`);
+  const length = Number(response.headers.get("content-length") ?? 0);
+  if (length > 128 * 1024 * 1024) throw new ApiError(502, "upstream_error", `${provider}'s server artifact exceeded the 128 MiB download limit.`);
+  const reader = response.body?.getReader();
+  if (!reader) throw new ApiError(502, "upstream_error", `${provider} returned an empty server artifact.`);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (true) {
+    const next = await reader.read();
+    if (next.done) break;
+    total += next.value.byteLength;
+    if (total > 128 * 1024 * 1024) {
+      await reader.cancel();
+      throw new ApiError(502, "upstream_error", `${provider}'s server artifact exceeded the 128 MiB download limit.`);
+    }
+    chunks.push(Buffer.from(next.value));
+  }
+  const bytes = Buffer.concat(chunks, total);
+  if (!bytes.length || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw new ApiError(502, "upstream_error", `${provider} returned an invalid server artifact archive.`);
+  }
+  const checksum = createHash("sha256").update(bytes).digest("hex");
+  cache.set(key, { at: Date.now(), value: checksum });
+  return checksum;
+}
+
+async function getText(url: string): Promise<string> {
+  let response: Response;
+  try { response = await fetch(url, { headers: UA, signal: AbortSignal.timeout(10_000) }); }
+  catch (e) { throw new ApiError(502, "upstream_unreachable", `Couldn't reach ${new URL(url).host} (${(e as Error).message}).`); }
+  if (response.status === 404) throw new ApiError(404, "version_not_found", "That loader version catalogue is unavailable.");
+  if (!response.ok) throw new ApiError(502, "upstream_error", `${new URL(url).host} returned HTTP ${response.status}.`);
+  const value = await response.text();
+  if (value.length > 8 * 1024 * 1024) throw new ApiError(502, "upstream_error", "The upstream version catalogue exceeded 8 MiB.");
+  return value;
+}
+
+function isModernForgeGame(version: string) {
+  const match = /^1\.(\d+)(?:\.(\d+))?$/.exec(version);
+  if (match) return Number(match[1]) >= 17;
+  const calendar = /^(\d{2})\.\d+(?:\.\d+)?$/.exec(version);
+  return !!calendar && Number(calendar[1]) >= 26;
 }
 
 function cmpVersionDesc(a: string, b: string) {

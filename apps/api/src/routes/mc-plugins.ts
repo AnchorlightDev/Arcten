@@ -4,7 +4,7 @@ import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import type { Sql } from "../db.js";
 import { ApiError, ErrorBody, forbidden, noContent, orgSubject, requireAuth, type AuthContext } from "../http.js";
-import { getVersion, listProjectVersions, pluginDir, searchPlugins, supportsPlugins } from "../modrinth.js";
+import { getVersion, latestSparkMod, listProjectVersions, pluginDir, searchPlugins, supportsPlugins } from "../modrinth.js";
 import { mcHelpers } from "./minecraft-common.js";
 import { Id } from "../schemas.js";
 
@@ -12,8 +12,8 @@ const Params = z.object({ orgId: Id, serverId: Id });
 
 async function requireManage(sql: Sql, auth: AuthContext, orgId: string, serverId: string) {
   const s = await orgSubject(sql, auth, orgId);
-  if (s.platformRole !== "none" || s.orgRole === "org_admin") return;
-  if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission: "mc.plugins.manage" })) return;
+  if ((s.platformRole !== "none" || s.orgRole === "org_admin") && (!s.tokenScopes?.length || s.tokenScopes.includes("mc.plugins.manage"))) return;
+  if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "minecraft_server", id: serverId }, permission: "mc.plugins.manage" })) return;
   throw forbidden("mc.plugins.manage");
 }
 
@@ -31,7 +31,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ["Minecraft"],
         summary: "List installed plugins/mods",
         params: Params,
-        response: { 200: z.object({ dir: z.string(), supported: z.boolean(), plugins: z.array(z.object({ name: z.string(), size: z.number(), modifiedUnixMs: z.number() })) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+        response: { 200: z.object({ dir: z.string(), supported: z.boolean(), plugins: z.array(z.object({ name: z.string(), size: z.number(), modifiedUnixMs: z.number() })), sparkInstallAvailable: z.boolean(), sparkInstalled: z.boolean(), serverStopped: z.boolean() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
     async (req) => {
@@ -39,9 +39,49 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       await orgSubject(sql, auth, req.params.orgId);
       const r = await load(req.params.orgId, req.params.serverId);
       const dir = pluginDir(r.software);
-      if (!supportsPlugins(r.software)) return { dir, supported: false, plugins: [] };
+      if (!supportsPlugins(r.software)) return { dir, supported: false, plugins: [], sparkInstallAvailable: false, sparkInstalled: false, serverStopped: false };
       const res = await runOp<{ plugins: { name: string; size: number; modifiedUnixMs: number }[] }>(r, "mc.plugins.list", { dir }, auth.userId, { timeoutS: 15 });
-      return { dir, supported: true, plugins: res.plugins };
+      const sparkCompatible = r.edition === "java" && (["fabric", "forge", "neoforge"] as string[]).includes(r.software);
+      return {
+        dir, supported: true, plugins: res.plugins,
+        sparkInstallAvailable: sparkCompatible && /^\d+\.\d+(?:\.\d+)?$/.test(r.mc_version),
+        sparkInstalled: sparkCompatible && res.plugins.some((plugin) => /^spark(?:[-_. ]|\.jar)/i.test(plugin.name)),
+        serverStopped: r.observed_state === "stopped" && r.desired_state === "stopped" && r.pending_operation_id == null,
+      };
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/install-spark",
+    {
+      schema: {
+        tags: ["Minecraft"],
+        summary: "Install the latest stable Spark mod compatible with this Minecraft server",
+        params: Params,
+        response: { 200: z.object({ filename: z.string(), size: z.number(), version: z.string() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      await requireManage(sql, auth, req.params.orgId, req.params.serverId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      if (r.edition !== "java" || !(["fabric", "forge", "neoforge"] as string[]).includes(r.software)) {
+        throw new ApiError(400, "spark_mod_unsupported", "Spark auto-install is available for Fabric, Forge, and NeoForge servers.");
+      }
+      if (r.observed_state !== "stopped" || r.desired_state !== "stopped" || r.pending_operation_id != null) {
+        throw new ApiError(409, "server_must_be_stopped", "Stop the server and wait for pending operations before installing a mod.");
+      }
+      const installed = await runOp<{ plugins: { name: string }[] }>(r, "mc.plugins.list", { dir: "mods" }, auth.userId, { timeoutS: 15 });
+      if (installed.plugins.some((plugin) => /^spark(?:[-_. ]|\.jar)/i.test(plugin.name))) {
+        throw new ApiError(409, "spark_already_installed", "A Spark mod file is already present. Remove or update it from the mods page first.");
+      }
+      const version = await latestSparkMod(r.software, r.mc_version);
+      if (!version?.file) throw new ApiError(404, "spark_version_unavailable", `No stable Spark mod build is currently available for ${r.software} on Minecraft ${r.mc_version}.`);
+      const result = await runOp<{ filename: string; size: number }>(r, "mc.plugins.install", {
+        dir: "mods", url: version.file.url, checksum: `sha512:${version.file.sha512}`, filename: version.file.filename,
+      }, auth.userId, { timeoutS: 120 });
+      await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.spark.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: result.filename, version: version.versionNumber, minecraftVersion: r.mc_version, software: r.software } });
+      return { ...result, version: version.versionNumber };
     },
   );
 

@@ -1,27 +1,53 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, XCircle } from "lucide-react";
+import { Activity, AlertTriangle, XCircle } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { fmtBytes, fmtCpu, fmtPct, TimeChart } from "@/components/charts";
-import { cx, timeAgo } from "@/components/ui";
-import { api, unwrap } from "@/lib/api";
+import { Button, cx, ErrorBanner, timeAgo } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 const WINDOWS = [[60, "1 h"], [360, "6 h"], [1440, "24 h"]] as const;
 
 export default function MinecraftOverview() {
   const { server: s } = useMcServer();
   const { org } = useOrg();
+  const access = useResourceAccess("minecraft_server", s.id);
   const [minutes, setMinutes] = useState<number>(60);
+  const [profileStarting, setProfileStarting] = useState(false);
+  const [profileStarted, setProfileStarted] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const metrics = useQuery({
     queryKey: ["mc-metrics", s.id, minutes],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/metrics", { params: { path: { orgId: org.id, serverId: s.id }, query: { minutes } } })),
     refetchInterval: 10_000,
   });
   const pts = metrics.data?.points ?? [];
-  const latestTick = [...pts].reverse().find((point) => point.tps1m != null || point.tps5m != null || point.tps15m != null || point.msptMean != null || point.msptMedian != null || point.msptP95 != null);
+  const dataUsage = metrics.data?.dataUsage;
+  const usagePoints = dataUsage?.points ?? [];
+  const latestUsage = usagePoints.at(-1);
+  const latestTick = [...pts].reverse().find((point) => point.tps1m != null || point.tps5m != null || point.tps15m != null || point.msptMean != null || point.msptMin != null || point.msptMedian != null || point.msptP95 != null || point.msptMax != null);
+
+  async function startSparkProfile() {
+    setProfileStarting(true);
+    setProfileError(null);
+    setProfileStarted(false);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/console", {
+        params: { path: { orgId: org.id, serverId: s.id } },
+        body: { command: "spark profiler start --timeout 60" },
+      }));
+      setProfileStarted(true);
+    } catch (err) {
+      setProfileError(errorMessage(err));
+    } finally {
+      setProfileStarting(false);
+    }
+  }
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -36,6 +62,26 @@ export default function MinecraftOverview() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
             <span>Settings changed since the server last started. They apply the next time you start or restart it.</span>
           </div>
+        )}
+
+        {s.edition !== "bedrock" && ["paper", "purpur", "fabric", "forge", "neoforge", "custom"].includes(s.software) && access.has("service.console") && (
+          <section className="card flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Activity className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+              <div>
+                <h2 className="text-[13px] font-semibold">Spark performance profile</h2>
+                <p className="mt-0.5 text-xs text-muted">Capture a 60-second CPU profile to identify what is slowing ticks. Spark must be installed and enabled; it uploads the report to spark.lucko.me.</p>
+                {profileStarted && <p className="mt-1 text-xs text-ok">Profile started. Open the console to follow progress and view the Spark report link when it finishes.</p>}
+                {profileError && <div className="mt-2"><ErrorBanner message={profileError} /></div>}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {profileStarted && <Link href={`/minecraft/${s.id}/console`} className="text-xs text-accent hover:underline">Open console</Link>}
+              <Button icon={<Activity className="h-3.5 w-3.5" />} loading={profileStarting} disabled={s.status !== "running"} onClick={() => void startSparkProfile()}>
+                Capture profile
+              </Button>
+            </div>
+          </section>
         )}
 
         <section className="card grid grid-cols-2 divide-line sm:grid-cols-4 sm:divide-x">
@@ -56,16 +102,18 @@ export default function MinecraftOverview() {
           <section className="card px-4 py-3" aria-label="Latest tick performance">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-[13px] font-semibold">Latest tick performance</h2>
-              <span className="text-2xs text-subtle">Sampled {timeAgo(latestTick.at)}</span>
+              <span className="text-2xs text-subtle">Tick sample {timeAgo(latestTick.tickAt ?? latestTick.at)}</span>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
               {[
                 ["TPS · 1m", latestTick.tps1m, (value: number) => value.toFixed(1)],
                 ["TPS · 5m Spark", latestTick.tps5m, (value: number) => value.toFixed(1)],
                 ["TPS · 15m Spark", latestTick.tps15m, (value: number) => value.toFixed(1)],
                 ["Mean MSPT", latestTick.msptMean, (value: number) => `${value.toFixed(1)} ms`],
+                ["Min MSPT · Spark", latestTick.msptMin, (value: number) => `${value.toFixed(1)} ms`],
                 ["Median MSPT · Spark", latestTick.msptMedian, (value: number) => `${value.toFixed(1)} ms`],
                 ["P95 MSPT · Spark", latestTick.msptP95, (value: number) => `${value.toFixed(1)} ms`],
+                ["Max MSPT · Spark", latestTick.msptMax, (value: number) => `${value.toFixed(1)} ms`],
               ].filter((item): item is [string, number, (value: number) => string] => item[1] != null).map(([label, value, format]) => (
                 <div key={label}>
                   <div className="text-xs text-muted">{label}</div>
@@ -95,15 +143,17 @@ export default function MinecraftOverview() {
               <TimeChart title="Players online" points={pts.map((p) => ({ t: p.at, v: p.players }))} format={(v) => String(Math.round(v))} />
               <TimeChart title="CPU (% of one core)" points={pts.map((p) => ({ t: p.at, v: p.cpuPercent }))} format={fmtPct} />
               <TimeChart title="Memory" points={pts.map((p) => ({ t: p.at, v: p.memoryUsedBytes }))} format={fmtBytes} max={s.memoryBytes} />
-              {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes, Spark)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes, Spark)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
-              {pts.some((p) => p.msptMedian != null) && <TimeChart title="MSPT median (1 minute, Spark)" points={pts.filter((p) => p.msptMedian != null).map((p) => ({ t: p.at, v: p.msptMedian! }))} format={(v) => `${v.toFixed(1)} ms`} />}
-              {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, 1 minute)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes, Spark)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes, Spark)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMin != null) && <TimeChart title="MSPT minimum (1 minute, Spark)" points={pts.filter((p) => p.msptMin != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMin! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMedian != null) && <TimeChart title="MSPT median (1 minute, Spark)" points={pts.filter((p) => p.msptMedian != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMedian! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, 1 minute)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMax != null) && <TimeChart title="MSPT maximum (1 minute, Spark)" points={pts.filter((p) => p.msptMax != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMax! }))} format={(v) => `${v.toFixed(1)} ms`} />}
             </div>
           )}
-          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report one-minute TPS and mean MSPT. Spark adds five- and fifteen-minute TPS plus one-minute median and p95 tick duration when available. Custom Java jars can report Spark metrics when their console supports the Spark commands.</p>
+          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report one-minute TPS and mean MSPT. Spark adds five- and fifteen-minute TPS plus one-minute minimum, median, p95 and maximum tick duration when available. Custom Java jars can report Spark metrics when their console supports the Spark commands.</p>
         </section>
       </div>
 
@@ -123,6 +173,33 @@ export default function MinecraftOverview() {
             <div key={k} className="flex justify-between gap-4 px-4 py-2"><dt className="text-muted">{k}</dt><dd className="text-right font-mono text-xs">{v}</dd></div>
           ))}
         </dl>
+        <section className="card mt-4 px-4 py-3" aria-label="Persistent world storage usage">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[13px] font-semibold">World storage</h2>
+              {latestUsage ? <p className="mt-0.5 text-2xs text-subtle">Sampled {timeAgo(latestUsage.at)}</p> : <p className="mt-0.5 text-2xs text-subtle">Waiting for an XFS quota sample</p>}
+            </div>
+            <span className="text-xs text-muted">Hard limit</span>
+          </div>
+          {latestUsage ? (
+            <div className="mt-3 space-y-3">
+              <div>
+                <div className="flex justify-between gap-2 text-xs"><span className="text-muted">Bytes</span><span className="tabular-nums">{fmtBytes(latestUsage.usedBytes)} / {fmtBytes(dataUsage!.byteLimit)}</span></div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, latestUsage.usedBytes / dataUsage!.byteLimit * 100)}%` }} /></div>
+              </div>
+              <div>
+                <div className="flex justify-between gap-2 text-xs"><span className="text-muted">Files and folders</span><span className="tabular-nums">{latestUsage.inodeCount.toLocaleString()} / {dataUsage!.inodeLimit.toLocaleString()}</span></div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, latestUsage.inodeCount / dataUsage!.inodeLimit * 100)}%` }} /></div>
+              </div>
+              {usagePoints.length > 1 && <div className="space-y-3 pt-1">
+                <TimeChart title="World data used" points={usagePoints.map((p) => ({ t: p.at, v: p.usedBytes }))} format={fmtBytes} max={dataUsage!.byteLimit} />
+                <TimeChart title="World files and folders" points={usagePoints.map((p) => ({ t: p.at, v: p.inodeCount }))} format={(value) => Math.round(value).toLocaleString()} max={dataUsage!.inodeLimit} />
+              </div>}
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-muted">Usage appears once the node reports a persistent XFS quota sample. The displayed reservation is {fmtBytes(s.diskBytes)}.</p>
+          )}
+        </section>
       </aside>
     </div>
   );

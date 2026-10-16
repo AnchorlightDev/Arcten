@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, ChevronRight, Database, Globe, Network, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ServiceStatusBadge } from "@/components/service-status";
 import { Badge, Button, cx, EnvBadge, ErrorBanner, Field, initials, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, ENV_LABEL, errorMessage, ArctenApiError, unwrap, type Environment } from "@/lib/api";
@@ -25,6 +25,18 @@ export default function ProjectPage() {
     queryKey: ["services", org.id, "project", projectId],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services", { params: { path: { orgId: org.id }, query: { projectId } } })),
   });
+  const minecraft = useQuery({
+    queryKey: ["minecraft-servers", org.id, "project", projectId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers", { params: { path: { orgId: org.id }, query: { projectId } } })),
+  });
+  const networks = useQuery({
+    queryKey: ["minecraft-networks", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/networks", { params: { path: { orgId: org.id } } })),
+  });
+  const databases = useQuery({
+    queryKey: ["databases", org.id, "project", projectId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases", { params: { path: { orgId: org.id }, query: { projectId } } })),
+  });
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
 
@@ -40,11 +52,7 @@ export default function ProjectPage() {
   if (q.isError) return <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />;
   const p = q.data;
 
-  const workloads = [
-    { icon: Boxes, title: "Minecraft servers", body: "Paper, Purpur and Vanilla with a live console, files, worlds and backups.", m: "Milestone 3" },
-    { icon: Network, title: "Minecraft networks", body: "Velocity proxies with secure forwarding to private backends.", m: "Milestone 4" },
-    { icon: Database, title: "Managed databases", body: "PostgreSQL, MySQL, MariaDB and Redis with engine-native backups.", m: "Milestone 5" },
-  ];
+  const projectNetworks = networks.data?.items.filter((network) => network.projectId === projectId) ?? [];
 
   return (
     <>
@@ -95,16 +103,35 @@ export default function ProjectPage() {
             {services.data && services.data.items.length === 0 && (
               <div className="px-4 py-5 text-sm text-muted">No web services yet. Deploy one from a Git repository.</div>
             )}
-            {workloads.map((w) => (
-              <div key={w.title} className="flex items-start gap-3.5 px-4 py-3.5 opacity-80">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded border border-line bg-bg text-subtle"><w.icon className="h-4 w-4" /></span>
-                <div className="flex-1">
-                  <div className="text-[13px] font-medium">{w.title}</div>
-                  <div className="mt-0.5 text-xs text-muted">{w.body}</div>
-                </div>
-                <Badge>{w.m}</Badge>
-              </div>
-            ))}
+          </div>
+        </section>
+
+        <section className="lg:col-span-2" aria-label="Other project resources">
+          <div className="grid gap-4 md:grid-cols-2">
+            <ResourceCard title="Minecraft servers" icon={<Boxes className="h-4 w-4" />} loading={minecraft.isPending} error={minecraft.isError ? errorMessage(minecraft.error) : undefined} empty="No Minecraft servers in this project yet." count={minecraft.data?.items.length}>
+              {minecraft.data?.items.map((server) => (
+                <Link key={server.id} href={`/minecraft/${server.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-raised/40">
+                  <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{server.name}</div><div className="text-xs text-muted">{server.software} {server.version} · {server.node?.name ?? "unplaced"}</div></div>
+                  <Badge>{server.status}</Badge>
+                </Link>
+              ))}
+            </ResourceCard>
+            <ResourceCard title="Minecraft networks" icon={<Network className="h-4 w-4" />} loading={networks.isPending} error={networks.isError ? errorMessage(networks.error) : undefined} empty="No Minecraft networks in this project yet." count={projectNetworks.length}>
+              {projectNetworks.map((network) => (
+                <Link key={network.id} href={`/networks/${network.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-raised/40">
+                  <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{network.name}</div><div className="text-xs text-muted">{network.backends.length} backend{network.backends.length === 1 ? "" : "s"} · {network.node.name}</div></div>
+                  <Badge tone={network.node.connected ? "ok" : "warn"}>{network.node.connected ? "Online" : "Offline"}</Badge>
+                </Link>
+              ))}
+            </ResourceCard>
+            <ResourceCard title="Databases" icon={<Database className="h-4 w-4" />} loading={databases.isPending} error={databases.isError ? errorMessage(databases.error) : undefined} empty="No databases in this project yet." count={databases.data?.items.length}>
+              {databases.data?.items.map((database) => (
+                <Link key={database.id} href={`/databases/${database.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-raised/40">
+                  <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{database.name}</div><div className="text-xs text-muted">{database.engineName} {database.version} · {database.node?.name ?? "unplaced"}</div></div>
+                  <Badge>{database.status.replaceAll("_", " ")}</Badge>
+                </Link>
+              ))}
+            </ResourceCard>
           </div>
         </section>
 
@@ -136,6 +163,15 @@ export default function ProjectPage() {
         </>
       )}
     </>
+  );
+}
+
+function ResourceCard({ title, icon, loading, error, empty, count, children }: { title: string; icon: ReactNode; loading: boolean; error?: string; empty: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="card overflow-hidden" aria-label={title}>
+      <div className="flex items-center justify-between border-b border-line px-4 py-3"><h3 className="flex items-center gap-2 text-[13px] font-semibold">{icon}{title}</h3>{count != null && <span className="text-xs text-muted">{count}</span>}</div>
+      {loading ? <div className="space-y-3 p-4"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/2" /></div> : error ? <p className="px-4 py-5 text-sm text-danger">{error}</p> : count === 0 ? <p className="px-4 py-5 text-sm text-muted">{empty}</p> : <div className="divide-y divide-line">{children}</div>}
+    </section>
   );
 }
 
@@ -215,7 +251,7 @@ function ArchiveProject({ open, onOpenChange, project, onArchived }: { open: boo
 
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={`Archive ${project.name}?`}
-      description="The project will be hidden from Arcten. Its audit history is kept."
+      description="The project will be hidden from Arcten. Its audit history and resources are kept, and its slug becomes available for a new project."
       footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="danger" onClick={archive} loading={busy} disabled={confirm !== project.slug}>Archive project</Button></>}>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       <Field label={`Type ${project.slug} to confirm`} htmlFor="confirm">

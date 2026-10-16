@@ -19,7 +19,9 @@
       <img src="/arcten-symbol.svg" alt="Arcten by Anchorlight" width="56" height="56">
       <h1>You’re offline</h1>
       <p>Arcten needs a connection to the control plane to show live data or run actions. Reconnect, then try again.</p>
-      <button onclick="location.reload()">Try again</button>
+      <form method="get" action="/">
+        <button type="submit">Try again</button>
+      </form>
     </main>
   </body>
 </html>

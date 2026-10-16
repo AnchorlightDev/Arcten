@@ -1,13 +1,14 @@
 /**
  * Native Bedrock Dedicated Server resolution (spec §12).
  *
- * Mojang publishes the Bedrock server as a versioned .zip behind a dynamic link
- * with no stable JSON API (and the binary isn't freely redistributable), so
- * Arcten resolves a download two ways:
+ * Mojang publishes the Bedrock server as a versioned .zip. Arcten reads the
+ * official download-links endpoint and lets a platform administrator refresh
+ * the latest Linux release into a checksum-pinned catalogue. The archive is
+ * not redistributed by Arcten; each node downloads it from the official URL.
+ * Custom downloads remain available as a third-party fallback:
  *
  *   • operator-supplied URL + SHA-256 (always available, like a custom jar), or
- *   • a curated catalogue of {version → url, sha256} an administrator fills in
- *     under platform settings.
+ *   • a checksum-pinned catalogue populated from Minecraft's official release.
  *
  * The node downloads the zip itself and refuses it unless the checksum matches.
  * Bedrock has no Java runtime; it runs in a small Linux image.
@@ -55,7 +56,7 @@ export function resolveBedrock(
     throw new ApiError(
       400,
       "no_bedrock_download",
-      `Bedrock ${opts.version} isn't in the catalogue. Add it under Settings → Integrations, or provide a download URL and SHA-256. Bedrock downloads aren't fetched automatically because Mojang publishes no stable API.`,
+      `Bedrock ${opts.version} isn't in the catalogue. Ask a platform administrator to fetch the latest official release under Settings → Integrations, or provide a download URL and SHA-256.`,
     );
   }
   return { version: opts.version, url: entry.url, checksum: `sha256:${entry.sha256.toLowerCase()}` };

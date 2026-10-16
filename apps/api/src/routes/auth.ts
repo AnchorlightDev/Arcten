@@ -1,28 +1,104 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { ApiError, ErrorBody, noContent, notFound, requireAuth } from "../http.js";
-import { permissionsOf, type OrgRole, type PlatformRole } from "../rbac.js";
-import { Email, Id, Organization, Session, User, iso, isoReq } from "../schemas.js";
-import { burnVerify, newId, newToken, verifyPassword } from "../security.js";
+import { ACCESS_PERMISSION_KEYS, isValidPermission } from "../access.js";
+import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { PERMISSIONS, permissionsOf, type OrgRole, type Permission, type PlatformRole } from "../rbac.js";
+import { Email, Id, Organization, Password, Session, User, iso, isoReq } from "../schemas.js";
+import { burnVerify, hashPassword, hashToken, newId, newToken, verifyPassword } from "../security.js";
+import { sealValue } from "../secrets.js";
 import { clearSessionCookie, rateLimit, startSession } from "../sessions.js";
 import { hasConfirmedMfa, verifySecondFactor } from "./mfa.js";
 
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, config, redis, mk } = app.deps;
+  const validTokenScope = (value: string) =>
+    (isValidPermission(value) || PERMISSIONS.includes(value as Permission))
+    && !["node.manage", "nodes.manage", "firewall.manage", "protection.manage"].includes(value);
+  const defaultCliScopes = ["org.read", "project.read", "service.view", "service.metrics.view", "service.logs.view"];
+
+  app.post(
+    "/auth/password-reset",
+    { schema: {
+      tags: ["Authentication"], summary: "Request a password-reset email", security: [],
+      body: z.object({ email: Email }),
+      response: { 202: z.object({ message: z.string() }), 429: ErrorBody },
+    } },
+    async (req, reply) => {
+      await rateLimit(redis, req, "password-reset-request", Math.min(config.loginRateLimit, 5));
+      const [user] = await sql<{ id: string }[]>`SELECT id FROM users WHERE email = ${req.body.email} AND disabled_at IS NULL`;
+      const id = newId();
+      const token = newToken("lsr_");
+      const encrypted = sealValue(mk, token.raw, `password-reset:${id}`);
+      const [queued] = await sql.begin(async (tx) => {
+        if (!user) return [];
+        const [activeUser] = await tx<{ id: string }[]>`SELECT id FROM users WHERE id = ${user.id} AND disabled_at IS NULL FOR UPDATE`;
+        if (!activeUser) return [];
+        await tx`UPDATE password_reset_requests SET status = 'cancelled', token_cipher = NULL
+          WHERE user_id = ${user.id} AND status IN ('pending', 'delivered')`;
+        return tx<{ id: string }[]>`INSERT INTO password_reset_requests
+          (id, user_id, token_hash, token_cipher, key_version, expires_at)
+          VALUES (${id}, ${user.id}, ${token.hash}, ${encrypted.cipher}, ${encrypted.version}, now() + interval '1 hour')
+          RETURNING id`;
+      });
+      if (queued && user) await audit(sql, req, { action: "auth.password_reset.request", targetType: "user", targetId: user.id, outcome: "success" });
+      return reply.code(202).send({ message: "If an account exists for that email, a password-reset link will be sent shortly." });
+    },
+  );
+
+  app.post(
+    "/auth/password-reset/complete",
+    { schema: {
+      tags: ["Authentication"], summary: "Set a new password using a one-time reset token", security: [],
+      body: z.object({ token: z.string().min(16).max(256), password: Password }),
+      response: { 204: z.null(), 400: ErrorBody, 429: ErrorBody },
+    } },
+    async (req, reply) => {
+      await rateLimit(redis, req, "password-reset-complete", Math.min(config.loginRateLimit, 5));
+      const tokenHash = hashToken(req.body.token);
+      const [candidate] = await sql<{ id: string; user_id: string }[]>`
+        SELECT id, user_id FROM password_reset_requests WHERE token_hash = ${tokenHash}
+          AND status = 'delivered' AND expires_at > now()`;
+      if (!candidate) {
+        await burnVerify(req.body.password);
+        throw new ApiError(400, "invalid_reset_token", "This password-reset link is invalid or expired. Request a new one.");
+      }
+      const passwordHash = await hashPassword(req.body.password);
+      const changed = await sql.begin(async (tx) => {
+        const [user] = await tx<{ id: string; disabled_at: Date | null }[]>`
+          SELECT id, disabled_at FROM users WHERE id = ${candidate.user_id} FOR UPDATE`;
+        if (!user || user.disabled_at) return false;
+        const [reset] = await tx<{ id: string }[]>`
+          SELECT id FROM password_reset_requests WHERE id = ${candidate.id} AND user_id = ${user.id}
+            AND token_hash = ${tokenHash} AND status = 'delivered' AND expires_at > now() FOR UPDATE`;
+        if (!reset) return false;
+        await tx`UPDATE users SET password_hash = ${passwordHash}, failed_login_count = 0, locked_until = NULL WHERE id = ${user.id}`;
+        await tx`UPDATE sessions SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
+        await tx`UPDATE api_tokens SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
+        await tx`UPDATE password_reset_requests SET status = 'cancelled', token_cipher = NULL
+          WHERE user_id = ${user.id} AND id <> ${reset.id} AND status IN ('pending', 'delivered')`;
+        await tx`UPDATE password_reset_requests SET status = 'consumed', token_cipher = NULL WHERE id = ${reset.id}`;
+        return true;
+      });
+      if (!changed) throw new ApiError(400, "invalid_reset_token", "This password-reset link is invalid or expired. Request a new one.");
+      await audit(sql, req, { action: "auth.password_reset.complete", targetType: "user", targetId: candidate.user_id, outcome: "success" });
+      return reply.code(204).send(null);
+    },
+  );
 
   app.post(
     "/auth/cli-token",
     {
       schema: {
         tags: ["Authentication"], summary: "Authenticate a CLI client and issue a one-time API token", security: [],
-        body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(), name: z.string().trim().min(1).max(80).default("Arcten CLI") }),
+        body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(), name: z.string().trim().min(1).max(80).default("Arcten CLI"), organization: z.string().trim().min(1).max(200), scopes: z.array(z.string().refine(validTokenScope, "Unknown permission scope.")).min(1).max(64).default(defaultCliScopes) })
+          .refine((body) => body.scopes.includes("org.read"), { path: ["scopes"], message: "Include org.read so the token can access its organisation." }),
         response: { 201: z.object({ id: Id, token: z.string(), expiresAt: z.string() }), 401: ErrorBody, 403: ErrorBody, 409: ErrorBody, 423: ErrorBody, 429: ErrorBody },
       },
     },
     async (req, reply) => {
       await rateLimit(redis, req, "login", config.loginRateLimit);
-      const { email, password, totp, name } = req.body;
+      const { email, password, totp, name, organization, scopes } = req.body;
       const [user] = await sql<{ id: string; password_hash: string; locked: boolean; disabled: boolean }[]>`
         SELECT id, password_hash, coalesce(locked_until > now(), false) AS locked, disabled_at IS NOT NULL AS disabled
         FROM users WHERE email = ${email}`;
@@ -52,18 +128,23 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         }
       }
 
+      const [organizationRow] = await sql<{ id: string }[]>`
+        SELECT o.id FROM organizations o JOIN organization_memberships m ON m.organization_id = o.id
+        WHERE m.user_id = ${user.id} AND (o.id::text = ${organization} OR o.slug = ${organization})`;
+      if (!organizationRow) throw new ApiError(403, "organization_access_denied", "Choose an organisation you belong to.");
+
       const id = newId();
       const token = newToken("lsat_");
       const [created] = await sql.begin(async (tx) => {
         await tx`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
         const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens WHERE user_id = ${user.id} AND revoked_at IS NULL AND expires_at > now()`;
         if ((count?.n ?? 0) >= 20) throw new ApiError(409, "api_token_limit", "Revoke an unused API token before creating another.");
-        const rows = await tx<{ expires_at: Date }[]>`INSERT INTO api_tokens (id, user_id, name, token_hash, expires_at)
-          VALUES (${id}, ${user.id}, ${name}, ${token.hash}, now() + interval '90 days') RETURNING expires_at`;
+        const rows = await tx<{ expires_at: Date }[]>`INSERT INTO api_tokens (id, user_id, organization_id, name, token_hash, scopes, expires_at)
+          VALUES (${id}, ${user.id}, ${organizationRow.id}, ${name}, ${token.hash}, ${scopes}, now() + interval '90 days') RETURNING expires_at`;
         await tx`UPDATE users SET last_login_at = now(), failed_login_count = 0, locked_until = NULL WHERE id = ${user.id}`;
         return rows;
       });
-      await audit(sql, req, { action: "auth.cli_token", targetType: "api_token", targetId: id, outcome: "success", actorLabel: email, metadata: { name } });
+      await audit(sql, req, { action: "auth.cli_token", targetType: "api_token", targetId: id, outcome: "success", actorLabel: email, metadata: { name, organizationId: organizationRow.id, scopes } });
       return reply.code(201).send({ id, token: token.raw, expiresAt: isoReq(created!.expires_at) });
     },
   );
@@ -73,15 +154,66 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Authentication"], summary: "List your active API tokens",
-        response: { 200: z.object({ items: z.array(z.object({ id: Id, name: z.string(), createdAt: z.string(), lastUsedAt: z.string().nullable(), expiresAt: z.string() })) }) },
+        response: { 200: z.object({ items: z.array(z.object({ id: Id, name: z.string(), organizationId: Id.nullable(), organizationName: z.string().nullable(), scopes: z.array(z.string()), createdAt: z.string(), lastUsedAt: z.string().nullable(), expiresAt: z.string() })) }) },
       },
     },
     async (req) => {
       const auth = requireAuth(req);
-      const rows = await sql<{ id: string; name: string; created_at: Date; last_used_at: Date | null; expires_at: Date }[]>`
-        SELECT id, name, created_at, last_used_at, expires_at FROM api_tokens
-        WHERE user_id = ${auth.userId} AND revoked_at IS NULL ORDER BY created_at DESC`;
-      return { items: rows.map((r) => ({ id: r.id, name: r.name, createdAt: isoReq(r.created_at), lastUsedAt: iso(r.last_used_at), expiresAt: isoReq(r.expires_at) })) };
+      if (auth.apiTokenId) throw forbidden("api.token.manage");
+      const rows = await sql<{ id: string; name: string; organization_id: string | null; organization_name: string | null; scopes: string[]; created_at: Date; last_used_at: Date | null; expires_at: Date }[]>`
+        SELECT t.id, t.name, t.organization_id, o.name AS organization_name, t.scopes, t.created_at, t.last_used_at, t.expires_at
+        FROM api_tokens t LEFT JOIN organizations o ON o.id = t.organization_id
+        WHERE t.user_id = ${auth.userId} AND t.revoked_at IS NULL ORDER BY t.created_at DESC`;
+      return { items: rows.map((r) => ({ id: r.id, name: r.name, organizationId: r.organization_id, organizationName: r.organization_name, scopes: r.scopes, createdAt: isoReq(r.created_at), lastUsedAt: iso(r.last_used_at), expiresAt: isoReq(r.expires_at) })) };
+    },
+  );
+
+  app.post(
+    "/auth/api-tokens",
+    {
+      schema: {
+        tags: ["Authentication"], summary: "Create a one-time, organisation-bound API token with permission scopes",
+        body: z.object({
+          organizationId: Id, name: z.string().trim().min(1).max(80), scopes: z.array(z.string().refine(validTokenScope, "Unknown permission scope.")).min(1).max(64).refine((items) => new Set(items).size === items.length, "Remove duplicate scopes."),
+          password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(),
+        }).refine((body) => body.scopes.includes("org.read"), { path: ["scopes"], message: "Include org.read so the token can access its organisation." }),
+        response: { 201: z.object({ id: Id, token: z.string(), expiresAt: z.string() }), 400: ErrorBody, 403: ErrorBody, 409: ErrorBody, 429: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      await rateLimit(redis, req, "api-token-create", Math.min(config.loginRateLimit, 5));
+      if (auth.apiTokenId) throw forbidden("api.token.manage");
+      if (auth.tokenOrganizationId && auth.tokenOrganizationId !== req.body.organizationId) throw notFound("Organisation");
+      await orgSubject(sql, auth, req.body.organizationId);
+      const [membership] = await sql`SELECT 1 FROM organization_memberships WHERE organization_id = ${req.body.organizationId} AND user_id = ${auth.userId}`;
+      if (!membership) throw new ApiError(403, "organization_access_denied", "Scoped API tokens require organisation membership.");
+      if (auth.tokenScopes?.length && req.body.scopes.some((scope) => !auth.tokenScopes!.includes(scope))) {
+        throw new ApiError(403, "token_scope_escalation", "A token can only create tokens with scopes it already holds.");
+      }
+      const [user] = await sql<{ password_hash: string }[]>`SELECT password_hash FROM users WHERE id = ${auth.userId} AND disabled_at IS NULL`;
+      if (!user || !(await verifyPassword(user.password_hash, req.body.password))) {
+        await burnVerify(req.body.password);
+        throw new ApiError(403, "reauthentication_failed", "Confirm your password before creating an API token.");
+      }
+      if (await hasConfirmedMfa(sql, auth.userId)) {
+        if (!req.body.totp || !(await verifySecondFactor(sql, mk, auth.userId, req.body.totp))) {
+          throw new ApiError(403, "mfa_required", "Enter a valid authenticator or recovery code before creating an API token.");
+        }
+      }
+      const id = newId();
+      const token = newToken("lsat_");
+      const [created] = await sql.begin(async (tx) => {
+        await tx`SELECT id FROM users WHERE id = ${auth.userId} FOR UPDATE`;
+        const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens
+          WHERE user_id = ${auth.userId} AND revoked_at IS NULL AND expires_at > now()`;
+        if ((count?.n ?? 0) >= 20) throw new ApiError(409, "api_token_limit", "Revoke an unused API token before creating another.");
+        return tx<{ expires_at: Date }[]>`INSERT INTO api_tokens (id, user_id, organization_id, name, token_hash, scopes, expires_at)
+          VALUES (${id}, ${auth.userId}, ${req.body.organizationId}, ${req.body.name}, ${token.hash}, ${req.body.scopes}, now() + interval '90 days')
+          RETURNING expires_at`;
+      });
+      await audit(sql, req, { action: "auth.api_token.create", targetType: "api_token", targetId: id, outcome: "success", metadata: { name: req.body.name, organizationId: req.body.organizationId, scopes: req.body.scopes } });
+      return reply.code(201).send({ id, token: token.raw, expiresAt: isoReq(created!.expires_at) });
     },
   );
 
@@ -90,6 +222,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Authentication"], summary: "Revoke one of your API tokens", params: z.object({ tokenId: Id }), response: { 204: z.null(), 404: ErrorBody } } },
     async (req, reply) => {
       const auth = requireAuth(req);
+      if (auth.apiTokenId) throw forbidden("api.token.manage");
       const rows = await sql`UPDATE api_tokens SET revoked_at = now() WHERE id = ${req.params.tokenId} AND user_id = ${auth.userId} AND revoked_at IS NULL RETURNING id`;
       if (!rows.length) throw notFound("API token");
       await audit(sql, req, { action: "auth.api_token.revoke", targetType: "api_token", targetId: req.params.tokenId, outcome: "success" });
@@ -190,7 +323,8 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         SELECT o.id, o.slug, o.name, m.role, o.brand_color, o.logo_url, o.created_at
         FROM organizations o
         LEFT JOIN organization_memberships m ON m.organization_id = o.id AND m.user_id = ${auth.userId}
-        WHERE m.user_id IS NOT NULL OR ${auth.platformRole !== "none"}
+        WHERE (m.user_id IS NOT NULL OR ${auth.platformRole !== "none"})
+          AND (${auth.tokenOrganizationId ?? null}::uuid IS NULL OR o.id = ${auth.tokenOrganizationId ?? null}::uuid)
         ORDER BY o.name`;
       return {
         user: { id: auth.userId, email: auth.email, displayName: auth.displayName, platformRole: auth.platformRole as PlatformRole },
@@ -199,7 +333,8 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
           slug: o.slug,
           name: o.name,
           role: o.role,
-          permissions: permissionsOf({ platformRole: auth.platformRole, orgRole: o.role }),
+          permissions: permissionsOf({ platformRole: auth.platformRole, orgRole: o.role })
+            .filter((permission) => !auth.tokenScopes?.length || auth.tokenScopes.includes(permission)),
           brandColor: o.brand_color,
           logoUrl: o.logo_url,
           createdAt: isoReq(o.created_at),

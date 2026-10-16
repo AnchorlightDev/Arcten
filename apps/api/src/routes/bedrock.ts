@@ -1,7 +1,8 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { resolveBedrock } from "../bedrock.js";
+import { DEFAULT_BEDROCK, resolveBedrock, type BedrockSettings } from "../bedrock.js";
 import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth } from "../http.js";
 import { place } from "../scheduler.js";
 import { Id } from "../schemas.js";
@@ -13,6 +14,64 @@ const MiB = 1024 * 1024;
 // server.properties keys Arcten owns for Bedrock (the listener is fixed inside the container).
 const LOCKED = new Set(["server-port", "server-portv6"]);
 const PropKey = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "Bedrock property keys are lowercase, e.g. max-players");
+const BEDROCK_LINKS_API = "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links";
+const MAX_BEDROCK_ARCHIVE_BYTES = 512 * 1024 * 1024;
+const ALLOWED_DOWNLOAD_HOSTS = new Set(["www.minecraft.net", "minecraft.net", "minecraft.azureedge.net"]);
+
+interface BedrockRefresh { version: string; url: string; sha256: string; alreadyCatalogued: boolean }
+let latestRefresh: Promise<BedrockRefresh> | undefined;
+
+async function refreshLatestBedrockRelease(versions: BedrockSettings["versions"]) {
+  const linksResponse = await fetch(BEDROCK_LINKS_API, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+  if (!linksResponse.ok) throw new ApiError(502, "bedrock_catalogue_unavailable", "Minecraft's official Bedrock release catalogue is unavailable. Try again later.");
+  const body = await linksResponse.json() as { result?: { links?: { downloadType?: string; downloadUrl?: string }[] } };
+  const downloadUrl = body.result?.links?.find((link) => link.downloadType === "serverBedrockLinux")?.downloadUrl;
+  if (typeof downloadUrl !== "string") throw new ApiError(502, "bedrock_catalogue_invalid", "Minecraft's official catalogue did not include a Linux Bedrock server download.");
+
+  const source = new URL(downloadUrl);
+  const filename = source.pathname.split("/").at(-1) ?? "";
+  const match = /^bedrock-server-(\d+(?:\.\d+){2,3})\.zip$/.exec(filename);
+  if (source.protocol !== "https:" || source.hostname !== "www.minecraft.net" || source.pathname !== `/bedrockdedicatedserver/bin-linux/${filename}` || !match) {
+    throw new ApiError(502, "bedrock_catalogue_invalid", "Minecraft's official catalogue returned an unexpected Linux download URL.");
+  }
+  const version = match[1]!;
+  const known = versions[version];
+  if (known?.url === source.href && /^[0-9a-f]{64}$/i.test(known.sha256)) {
+    return { version, url: source.href, sha256: known.sha256.toLowerCase(), alreadyCatalogued: true };
+  }
+
+  let response = await fetch(source, { redirect: "manual", signal: AbortSignal.timeout(10 * 60_000) });
+  for (let redirects = 0; response.status >= 300 && response.status < 400 && redirects < 5; redirects++) {
+    const location = response.headers.get("location");
+    if (!location) break;
+    const next = new URL(location, source);
+    if (next.protocol !== "https:" || !ALLOWED_DOWNLOAD_HOSTS.has(next.hostname) || !next.pathname.endsWith(`/${filename}`)) {
+      throw new ApiError(502, "bedrock_download_redirect_invalid", "Minecraft's Bedrock download redirected to an unexpected host or file.");
+    }
+    response = await fetch(next, { redirect: "manual", signal: AbortSignal.timeout(10 * 60_000) });
+  }
+  if (!response.ok || !response.body) throw new ApiError(502, "bedrock_download_unavailable", "The official Bedrock server archive could not be downloaded.");
+  const contentLength = Number(response.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_BEDROCK_ARCHIVE_BYTES) throw new ApiError(502, "bedrock_archive_too_large", "The official Bedrock archive exceeded Arcten's 512 MiB catalogue limit.");
+
+  const hash = createHash("sha256");
+  let totalBytes = 0;
+  try {
+    for await (const chunk of response.body) {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > MAX_BEDROCK_ARCHIVE_BYTES) {
+        await response.body.cancel().catch(() => {});
+        throw new ApiError(502, "bedrock_archive_too_large", "The official Bedrock archive exceeded Arcten's 512 MiB catalogue limit.");
+      }
+      hash.update(chunk);
+    }
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(502, "bedrock_download_incomplete", "The official Bedrock archive download did not complete. Try again later.");
+  }
+  if (totalBytes === 0) throw new ApiError(502, "bedrock_archive_empty", "Minecraft returned an empty Bedrock server archive.");
+  return { version, url: source.href, sha256: hash.digest("hex"), alreadyCatalogued: false };
+}
 const Properties = z
   .record(PropKey, z.string().max(1000))
   .refine((p) => Object.keys(p).every((k) => !LOCKED.has(k)), "server-port and server-portv6 are managed by Arcten.");
@@ -20,6 +79,36 @@ const Properties = z
 export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
   const h = mcHelpers(app);
+
+  app.post(
+    "/settings/bedrock/refresh",
+    { schema: { tags: ["Settings"], summary: "Fetch the latest official Bedrock Linux release and catalogue its checksum", response: { 200: z.object({ version: z.string(), url: z.string().url(), sha256: z.string().regex(/^[0-9a-f]{64}$/), alreadyCatalogued: z.boolean() }), 403: ErrorBody, 502: ErrorBody } } },
+    async (req) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can refresh the Bedrock catalogue.");
+      const [row] = await app.deps.sql<{ value: Record<string, unknown> }[]>`SELECT value FROM platform_settings WHERE key = 'bedrock'`;
+      const settings = { ...DEFAULT_BEDROCK, ...(row?.value ?? {}) } as BedrockSettings;
+
+      // Reuse a verified catalogue entry for the current release. Concurrent
+      // admin refreshes share one bounded download instead of duplicating it.
+      let current: BedrockRefresh;
+      try {
+        latestRefresh ??= refreshLatestBedrockRelease(settings.versions).finally(() => { latestRefresh = undefined; });
+        current = await latestRefresh;
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        throw new ApiError(502, "bedrock_refresh_failed", "Arcten couldn't refresh the official Bedrock release. Check control-plane internet access and try again.");
+      }
+      if (current.alreadyCatalogued) return current;
+      const versionEntry = { versions: { [current.version]: { url: current.url, sha256: current.sha256 } } };
+      await app.deps.sql`INSERT INTO platform_settings (key, value) VALUES ('bedrock', ${app.deps.sql.json(versionEntry as never)})
+        ON CONFLICT (key) DO UPDATE SET value = platform_settings.value || jsonb_build_object(
+          'versions', coalesce(platform_settings.value->'versions', '{}'::jsonb) || EXCLUDED.value->'versions'
+        ), updated_at = now()`;
+      await audit(app.deps.sql, req, { action: "settings.bedrock.refresh", targetType: "platform", outcome: "success", metadata: { version: current.version } });
+      return current;
+    },
+  );
 
   app.get(
     "/organizations/:orgId/minecraft/bedrock/catalogue",

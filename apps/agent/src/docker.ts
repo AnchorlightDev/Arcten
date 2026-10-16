@@ -43,6 +43,8 @@ export interface CreateSpec {
   network: string;
   cpuMillis: number;
   memoryBytes: number;
+  /** Maximum Docker writable-layer size where the storage driver supports it. */
+  storageBytes?: number;
   ports?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp?: string }[];
   mounts?: { source: string; target: string; readOnly: boolean }[];
   capAdd?: string[];
@@ -244,6 +246,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           Memory: spec.memoryBytes,
           MemorySwap: spec.memoryBytes, // no swap beyond the limit
           NanoCpus: spec.cpuMillis * 1_000_000,
+          ...(spec.storageBytes ? { StorageOpt: { size: `${spec.storageBytes}b` } } : {}),
           PidsLimit: 1024,
           CapDrop: ["ALL"],
           CapAdd: spec.capAdd ?? [],

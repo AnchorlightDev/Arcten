@@ -15,12 +15,36 @@
  * If it doesn't, it rolls itself back. If it can't even start, the launcher rolls back after 3 tries.
  * Workloads (containers) are never touched by any of this.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { compareVersions, verifyPackage, type ReleasePackage } from "./release-format.js";
 
 export const RESTART_EXIT_CODE = 75;
 export const CONFIRM_WITHIN_SECONDS = 120;
+
+function syncFile(file: string) {
+  const fd = openSync(file, "r+");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function syncDirectory(directory: string) {
+  const fd = openSync(directory, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function writeAtomic(file: string, contents: string, mode = 0o600) {
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, contents, { mode, flag: "wx" });
+    syncFile(tmp);
+    renameSync(tmp, file);
+    syncDirectory(path.dirname(file));
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
 
 interface Pending { version: string; from: string; stagedAt: string; confirmWithinSeconds: number }
 export interface RollbackRecord { from: string; to: string; reason: string; at: string }
@@ -46,7 +70,7 @@ export class Updater {
   }
 
   private saveKeys(keys: string[]) {
-    writeFileSync(path.join(this.stateDir, "release-keys.json"), JSON.stringify([...new Set(keys)], null, 2), { mode: 0o600 });
+    writeAtomic(path.join(this.stateDir, "release-keys.json"), JSON.stringify([...new Set(keys)], null, 2));
   }
 
   /** Trust-on-first-use: keys from enrollment or the first welcome are pinned; later ones need a signed release to add. */
@@ -68,18 +92,25 @@ export class Updater {
     const tmp = `${target}.staging`;
     rmSync(tmp, { recursive: true, force: true });
     mkdirSync(tmp, { mode: 0o700 });
-    for (const [name, buf] of Object.entries(files)) writeFileSync(path.join(tmp, name), buf, { mode: name.endsWith(".mjs") ? 0o700 : 0o600 });
+    for (const [name, buf] of Object.entries(files)) {
+      const file = path.join(tmp, name);
+      writeFileSync(file, buf, { mode: name.endsWith(".mjs") ? 0o700 : 0o600, flag: "wx" });
+      syncFile(file);
+    }
+    syncDirectory(tmp);
     rmSync(target, { recursive: true, force: true });
+    syncDirectory(this.dir);
     renameSync(tmp, target);
+    syncDirectory(this.dir);
 
     // Remember where we came from, then flip `current` atomically.
     const prev = this.currentTarget();
-    writeFileSync(path.join(this.dir, "previous"), prev ?? "builtin");
+    writeAtomic(path.join(this.dir, "previous"), prev ?? "builtin");
     const pending: Pending = { version: manifest.version, from: this.currentVersion, stagedAt: new Date().toISOString(), confirmWithinSeconds: CONFIRM_WITHIN_SECONDS };
-    writeFileSync(path.join(this.dir, "pending.json"), JSON.stringify(pending));
-    writeFileSync(path.join(this.dir, "pending.attempts"), "0");
-    this.point(target);
+    writeAtomic(path.join(this.dir, "pending.json"), JSON.stringify(pending));
+    writeAtomic(path.join(this.dir, "pending.attempts"), "0");
     if (manifest.addTrustedKeys?.length) this.saveKeys([...this.trustedKeys(), ...manifest.addTrustedKeys]);
+    this.point(target);
     this.prune(manifest.version, prev);
     return { version: manifest.version, from: this.currentVersion };
   }
@@ -99,7 +130,7 @@ export class Updater {
     const p = this.pendingForMe();
     rmSync(path.join(this.dir, "pending.json"), { force: true });
     rmSync(path.join(this.dir, "pending.attempts"), { force: true });
-    if (p) writeFileSync(path.join(this.dir, "last-update.json"), JSON.stringify({ version: p.version, from: p.from, confirmedAt: new Date().toISOString() }));
+    if (p) writeAtomic(path.join(this.dir, "last-update.json"), JSON.stringify({ version: p.version, from: p.from, confirmedAt: new Date().toISOString() }));
   }
 
   /** Puts the previous version back. The caller must exit so the launcher starts it. */
@@ -107,10 +138,15 @@ export class Updater {
     const p = this.pendingForMe();
     let prev = "builtin";
     try { prev = readFileSync(path.join(this.dir, "previous"), "utf8").trim() || "builtin"; } catch { /* builtin */ }
+    if (prev !== "builtin") {
+      const resolved = path.resolve(prev);
+      if (!this.validReleaseTarget(resolved)) prev = "builtin";
+      else prev = resolved;
+    }
     if (prev === "builtin") rmSync(path.join(this.dir, "current"), { force: true });
     else this.point(prev);
     const rec: RollbackRecord = { from: this.currentVersion, to: p?.from ?? (prev === "builtin" ? "installed" : path.basename(prev)), reason, at: new Date().toISOString() };
-    writeFileSync(path.join(this.dir, "rolled-back.json"), JSON.stringify(rec));
+    writeAtomic(path.join(this.dir, "rolled-back.json"), JSON.stringify(rec));
     rmSync(path.join(this.dir, "pending.json"), { force: true });
     rmSync(path.join(this.dir, "pending.attempts"), { force: true });
     return rec;
@@ -126,9 +162,25 @@ export class Updater {
 
   private currentTarget(): string | null {
     try {
-      return path.resolve(this.dir, readlinkSync(path.join(this.dir, "current")));
+      const target = path.resolve(this.dir, readlinkSync(path.join(this.dir, "current")));
+      return this.validReleaseTarget(target) ? target : null;
     } catch {
       return null;
+    }
+  }
+
+  private validReleaseTarget(target: string): boolean {
+    const resolved = path.resolve(target);
+    if (path.dirname(resolved) !== path.resolve(this.dir) || !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(path.basename(resolved))) return false;
+    try {
+      if (!lstatSync(resolved).isDirectory() || lstatSync(resolved).isSymbolicLink()) return false;
+      for (const name of ["arcten-agent.mjs", "agent.proto"]) {
+        const file = lstatSync(path.join(resolved, name));
+        if (!file.isFile() || file.isSymbolicLink()) return false;
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -138,6 +190,7 @@ export class Updater {
     rmSync(tmp, { force: true });
     symlinkSync(target, tmp);
     renameSync(tmp, link);
+    syncDirectory(this.dir);
   }
 
   /** Keep the new and previous versions; remove older staged copies. */

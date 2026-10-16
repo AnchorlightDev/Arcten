@@ -23,7 +23,8 @@ RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile --filter "
 FROM deps AS build
 COPY . .
 ARG ARCTEN_API_ORIGIN=http://api:8080
-ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_TELEMETRY_DISABLED=1
+ARG NEXT_PUBLIC_ARCTEN_SENTRY_DSN=
+ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUBLIC_ARCTEN_SENTRY_DSN NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
 RUN pnpm --filter @arcten/api deploy --prod --legacy /out/api && pnpm --filter @arcten/worker deploy --prod --legacy /out/worker
 
@@ -37,6 +38,7 @@ COPY --from=build --chown=arcten:arcten /repo/packages/contracts/agent.proto ./c
 COPY --from=build --chown=arcten:arcten /repo/apps/agent/dist ./agent-dist
 COPY --from=build --chown=arcten:arcten /repo/deploy/linux/install-agent.sh ./agent-dist/install-agent.sh
 COPY --from=build --chown=arcten:arcten /repo/deploy/linux/arcten-agent-launcher.sh ./agent-dist/arcten-agent-launcher.sh
+COPY --from=build --chown=arcten:arcten /repo/deploy/linux/arcten-volume-quota-helper.mjs ./agent-dist/arcten-volume-quota-helper.mjs
 ENV NODE_ENV=production ARCTEN_MIGRATIONS_DIR=/app/migrations ARCTEN_API_PORT=8080 \
     ARCTEN_PROTO_PATH=/app/contracts/agent.proto ARCTEN_AGENT_DIST_DIR=/app/agent-dist \
     ARCTEN_AGENT_INSTALLER=/app/agent-dist/install-agent.sh

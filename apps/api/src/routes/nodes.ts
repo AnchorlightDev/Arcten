@@ -53,8 +53,12 @@ const Facts = z.object({
   hostname: z.string(), os: z.string(), kernel: z.string(), arch: z.string(), cpuModel: z.string(), cpuCores: z.number(),
   memoryTotalBytes: z.number(), diskTotalBytes: z.number(), diskPath: z.string(), dockerVersion: z.string(),
   internalIps: z.array(z.string()), runtimeError: z.string(), autoUpdate: z.boolean(), releaseKeys: z.number(), lastRollbackJson: z.string(),
+  storageQuotaSupported: z.boolean(), storageQuotaReason: z.string(),
+  persistentVolumeQuotaSupported: z.boolean(), persistentVolumeQuotaReason: z.string(),
   wireguardEnabled: z.boolean(), wireguardAvailable: z.boolean(), wireguardConfigured: z.boolean(), wireguardPublicKey: z.string(),
   wireguardRoutingEnabled: z.boolean(), wireguardRoutingConfigured: z.boolean(),
+  wireguardPeerCount: z.number().int().nonnegative(), wireguardPeersHandshakenRecently: z.number().int().nonnegative(), wireguardLatestHandshakeUnixSeconds: z.number().int().nonnegative(),
+  wireguardHandshakeTelemetryAvailable: z.boolean(),
 }).partial();
 
 const Metrics = z.object({
@@ -162,6 +166,9 @@ export function toCapacity(r: NodeRow): NodeCapacity {
     maintenance: r.maintenance, draining: r.draining,
     cpuCores: r.facts?.cpuCores ?? null, memoryTotalBytes: r.facts?.memoryTotalBytes ?? null,
     diskFreeBytes: r.last_metrics?.diskFreeBytes ?? null,
+    diskTotalBytes: r.facts?.diskTotalBytes ?? null,
+    storageQuotaSupported: r.facts?.storageQuotaSupported ?? false,
+    persistentVolumeQuotaSupported: r.facts?.persistentVolumeQuotaSupported ?? false,
     systemReservedCpuMillis: r.system_reserved_cpu_millis, systemReservedMemoryBytes: Number(r.system_reserved_memory_bytes),
     cpuOvercommit: Number(r.cpu_overcommit_ratio), memoryOvercommit: Number(r.memory_overcommit_ratio),
     reservedCpuMillis: Number(r.reserved_cpu), reservedMemoryBytes: Number(r.reserved_mem), reservedDiskBytes: Number(r.reserved_disk),

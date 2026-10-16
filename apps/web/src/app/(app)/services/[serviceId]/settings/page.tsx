@@ -77,10 +77,12 @@ function RegistryCredentialsCard({ orgId, serviceId }: { orgId: string; serviceI
 
 export default function SettingsTab() {
   const { service: s, refresh } = useService();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", s.id);
   const router = useRouter();
   const qc = useQueryClient();
-  const editable = can("project.update");
+  const editable = access.has("service.settings.edit");
+  const canRetryFailover = access.has("service.deploy");
   const failover = useQuery({
     queryKey: ["service-failover", org.id, s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/failover", { params: { path: { orgId: org.id, serviceId: s.id } } })),
@@ -159,13 +161,13 @@ export default function SettingsTab() {
       {saved && <div className="rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]">Saved. Build settings apply on the next deploy; runtime settings on the next deploy or redeploy.</div>}
       {(s.kind === "web_application" || s.kind === "static_site") && <section className="card p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h2 className="text-[13px] font-semibold">Cold failover</h2><p className="mt-1 max-w-2xl text-xs text-muted">When this node is confirmed disconnected, Arcten can start the last published image on another eligible node and move the shared ingress route after its health check passes.</p></div>
+          <div><h2 className="text-[13px] font-semibold">Cold failover</h2><p className="mt-1 max-w-2xl text-xs text-muted">Arcten can recover the last published image after this node disconnects or a connected service stays unhealthy. For an unhealthy service, Arcten confirms the source container is stopped before starting it elsewhere.</p></div>
           {failover.data && <Badge tone={failover.data.enabled ? "ok" : "neutral"}>{failover.data.enabled ? "Enabled" : "Disabled"}</Badge>}
         </div>
         {failover.isError && <div className="mt-3"><ErrorBanner message={errorMessage(failover.error)} /></div>}
         {failover.data && <>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-            <Field label="Confirm node loss for (minutes)" htmlFor="failover-delay" hint="Longer windows reduce false failovers during brief network outages.">
+            <Field label="Failover delay (minutes)" htmlFor="failover-delay" hint="For node loss, this confirms the disconnect. For an unhealthy service, this waits from its first consecutive failed health probe.">
               <input id="failover-delay" className="input max-w-40" type="number" min={1} max={60} value={failoverDelay} onChange={(e) => setFailoverDelay(e.target.value)} disabled={!editable} />
             </Field>
             {editable && <Button variant={failover.data.enabled ? "secondary" : "primary"} loading={failoverBusy} disabled={!failover.data.enabled && !failover.data.eligible} onClick={() => void saveFailover(!failover.data!.enabled)}>{failover.data.enabled ? "Disable failover" : "Enable failover"}</Button>}
@@ -173,7 +175,7 @@ export default function SettingsTab() {
           {!failover.data.eligible && !failover.data.enabled && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted">{failover.data.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
           {failover.data.attempts.length > 0 && <div className="mt-4 space-y-2 border-t border-line pt-3">
             <h3 className="text-xs font-medium">Recent recovery attempts</h3>
-            {failover.data.attempts.map((attempt) => <div key={attempt.id} className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={attempt.status === "succeeded" ? "ok" : attempt.status === "failed" || attempt.status === "needs_operator" ? "danger" : "neutral"}>{attempt.status.replace("_", " ")}</Badge><span>{attempt.stage}</span><span className="text-subtle">{attempt.sourceNode ?? "Unknown source"} → {attempt.targetNode ?? "No target"} · {timeAgo(attempt.startedAt)}</span>{attempt.error && <span className="basis-full text-danger">{attempt.error}</span>}{(attempt.status === "needs_operator" || attempt.status === "failed") && editable && <Button size="sm" variant="secondary" loading={failoverBusy} onClick={() => void retryFailover()}>Retry after fixing</Button>}</div>)}
+            {failover.data.attempts.map((attempt) => <div key={attempt.id} className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={attempt.status === "succeeded" ? "ok" : attempt.status === "failed" || attempt.status === "needs_operator" ? "danger" : "neutral"}>{attempt.status.replace("_", " ")}</Badge><span>{attempt.stage}</span><span className="text-subtle">{attempt.sourceNode ?? "Unknown source"} → {attempt.targetNode ?? "No target"} · {timeAgo(attempt.startedAt)}</span>{attempt.error && <span className="basis-full text-danger">{attempt.error}</span>}{(attempt.status === "needs_operator" || attempt.status === "failed") && canRetryFailover && <Button size="sm" variant="secondary" loading={failoverBusy} onClick={() => void retryFailover()}>Retry after fixing</Button>}</div>)}
           </div>}
         </>}
       </section>}
@@ -197,7 +199,7 @@ export default function SettingsTab() {
           <div />
           <Field label="CPU (vCPU)" htmlFor="st-cpu" error={errors.cpuMillis}><input id="st-cpu" className="input" inputMode="decimal" value={f.cpu} onChange={set("cpu")} /></Field>
           <Field label="Memory (MiB)" htmlFor="st-mem" error={errors.memoryBytes} hint="Must fit on the node."><input id="st-mem" className="input" inputMode="numeric" value={f.mem} onChange={set("mem")} /></Field>
-          <Field label="Disk reservation (GiB)" htmlFor="st-disk" error={errors.diskBytes} hint="Reserved against node free space."><input id="st-disk" className="input" inputMode="decimal" value={f.diskGiB} onChange={set("diskGiB")} /></Field>
+          <Field label="Disk reservation (GiB)" htmlFor="st-disk" error={errors.diskBytes} hint="Reserved against node free space. Docker also enforces a writable-layer limit on supported storage drivers; mounted persistent data is not capped."><input id="st-disk" className="input" inputMode="decimal" value={f.diskGiB} onChange={set("diskGiB")} /></Field>
         </fieldset>
         {editable && <div className="flex justify-end p-3"><Button variant="primary" type="submit" loading={busy}>Save settings</Button></div>}
       </form>

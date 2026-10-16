@@ -57,7 +57,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
         FROM minecraft_backups b JOIN minecraft_backup_schedules p ON p.server_id = b.server_id
         JOIN minecraft_servers s ON s.id = b.server_id
         JOIN nodes n ON n.id = s.node_id AND n.connection_state = 'connected'
-        WHERE b.kind = 'scheduled' AND b.status = 'succeeded' AND s.deleted_at IS NULL
+        WHERE b.kind = 'scheduled' AND b.status = 'succeeded' AND b.protected_at IS NULL AND s.deleted_at IS NULL
       ) old WHERE position > retention_count AND cleanup_attempted_at IS NULL LIMIT 20`;
     for (const backup of excess) {
       const operationId = randomUUID();
@@ -66,7 +66,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
         const [restoring] = await tx`SELECT 1 FROM minecraft_restores WHERE backup_id = ${backup.id} AND status = 'pending' LIMIT 1`;
         if (restoring) return false;
         const row = await tx`UPDATE minecraft_backups SET status = 'deleting', cleanup_operation_id = ${operationId}
-                             WHERE id = ${backup.id} AND status = 'succeeded' AND cleanup_attempted_at IS NULL RETURNING id`;
+                             WHERE id = ${backup.id} AND status = 'succeeded' AND cleanup_attempted_at IS NULL AND protected_at IS NULL RETURNING id`;
         if (!row.length) return false;
         await tx`INSERT INTO operations (id, node_id, kind, params, deadline_at)
                  VALUES (${operationId}, ${backup.node_id}, 'mc.backup.delete', ${tx.json({ serverId: backup.server_id, backupId: backup.id, ...(backup.storage_key ? { $inject: { backupStorage: { serverId: backup.server_id, backupId: backup.id, action: "delete", storageKey: backup.storage_key } } } : {}) } as never)}, now() + interval '1 hour')`;

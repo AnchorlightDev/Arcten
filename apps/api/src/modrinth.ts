@@ -87,15 +87,16 @@ export interface PluginVersion {
   id: string;
   name: string;
   versionNumber: string;
+  versionType: "release" | "beta" | "alpha";
   gameVersions: string[];
   datePublished: string;
   file: { url: string; filename: string; sha512: string } | null;
 }
 
-function toVersion(v: { id: string; name: string; version_number: string; game_versions: string[]; date_published: string; files: { url: string; filename: string; hashes: { sha512?: string }; primary: boolean }[] }): PluginVersion {
+function toVersion(v: { id: string; name: string; version_number: string; version_type: "release" | "beta" | "alpha"; game_versions: string[]; date_published: string; files: { url: string; filename: string; hashes: { sha512?: string }; primary: boolean }[] }): PluginVersion {
   const f = v.files.find((x) => x.primary) ?? v.files[0];
   return {
-    id: v.id, name: v.name, versionNumber: v.version_number, gameVersions: v.game_versions, datePublished: v.date_published,
+    id: v.id, name: v.name, versionNumber: v.version_number, versionType: v.version_type, gameVersions: v.game_versions, datePublished: v.date_published,
     file: f && f.hashes.sha512 ? { url: f.url, filename: f.filename, sha512: f.hashes.sha512 } : null,
   };
 }
@@ -104,8 +105,20 @@ export async function listProjectVersions(projectId: string, software: string, g
   const loaders = modrinthLoaders(software);
   const qs = new URLSearchParams({ loaders: JSON.stringify(loaders) });
   if (gameVersion) qs.set("game_versions", JSON.stringify([gameVersion]));
+  qs.set("include_changelog", "false");
   const r = await get<Parameters<typeof toVersion>[0][]>(`/v2/project/${encodeURIComponent(projectId)}/version?${qs}`);
   return r.map(toVersion);
+}
+
+/** Resolve the latest stable, exact-version Spark mod without installing dependencies or modpacks. */
+export async function latestSparkMod(software: string, gameVersion: string): Promise<PluginVersion | null> {
+  if (!(["fabric", "forge", "neoforge"] as string[]).includes(software) || !/^\d+\.\d+(?:\.\d+)?$/.test(gameVersion)) return null;
+  const versions = await listProjectVersions("spark", software, gameVersion);
+  return versions.find((version) => version.versionType === "release"
+    && version.gameVersions.includes(gameVersion)
+    && !!version.file
+    && /^.+\.jar$/i.test(version.file.filename)
+    && /^https:\/\/cdn\.modrinth\.com\//i.test(version.file.url)) ?? null;
 }
 
 export async function getVersion(versionId: string): Promise<PluginVersion> {

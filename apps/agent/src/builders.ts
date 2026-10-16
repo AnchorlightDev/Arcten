@@ -2,15 +2,15 @@
  * Build-engine providers (spec §10.2): turn a source checkout with no Dockerfile
  * into a runnable image by detecting the runtime and generating a Dockerfile.
  *
- *   node    → install deps, run the build script (if any), run the start command.
- *   static  → build, then serve the output directory with `serve` on $PORT.
+ *   node/ruby/... → install runtime dependencies, build when configured, start the process.
+ *   static         → build, then serve the output directory with `serve` on $PORT.
  *
  * The generator is pure (easy to test); detection reads the checkout.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-export type Builder = "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java";
+export type Builder = "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
 
 export interface BuilderInputs {
   buildCommand?: string | null;
@@ -26,7 +26,10 @@ export interface Detected {
   packageManager: PackageManager;
   hasBuildScript: boolean;
   hasStartScript: boolean;
-  runtime: "node" | "python" | "php" | "go" | "java" | "unknown";
+  runtime: "node" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "unknown";
+  dotnetProject: string | null;
+  dotnetWeb: boolean;
+  dotnetAssemblyName: string | null;
   javaBuildTool: "maven" | "gradle" | null;
   hasMavenWrapper: boolean;
   hasGradleWrapper: boolean;
@@ -50,16 +53,39 @@ export function detectNode(contextDir: string): Detected {
     : existsSync(path.join(contextDir, "yarn.lock"))
       ? "yarn"
       : "npm";
-  const runtime = hasPackageJson ? "node"
-    : existsSync(path.join(contextDir, "requirements.txt")) || existsSync(path.join(contextDir, "pyproject.toml")) ? "python"
-      : existsSync(path.join(contextDir, "composer.json")) ? "php"
-        : existsSync(path.join(contextDir, "go.mod")) ? "go"
-          : existsSync(path.join(contextDir, "pom.xml")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "java"
-            : "unknown";
+  const projectFiles: string[] = [];
+  const walkProjects = (dir: string, relative = "", depth = 0) => {
+    if (depth > 5 || projectFiles.length > 100) return;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); }
+    catch { return; }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!new Set([".git", "node_modules", "bin", "obj", "dist", "build", ".next"]).has(entry.name)) walkProjects(path.join(dir, entry.name), path.posix.join(relative, entry.name), depth + 1);
+      } else if (entry.isFile() && /\.(?:cs|fs|vb)proj$/i.test(entry.name)) {
+        projectFiles.push(path.posix.join(relative, entry.name));
+      }
+    }
+  };
+  walkProjects(contextDir);
+  const dotnetProject = projectFiles.length === 1 ? projectFiles[0]! : null;
+  const dotnetProjectText = dotnetProject ? readFileSync(path.join(contextDir, dotnetProject), "utf8") : "";
+  const dotnetWeb = /Microsoft\.NET\.Sdk\.Web/i.test(dotnetProjectText);
+  const dotnetAssemblyName = /<AssemblyName>\s*([^<]+)\s*<\/AssemblyName>/i.exec(dotnetProjectText)?.[1]?.trim()
+    ?? (dotnetProject ? path.basename(dotnetProject, path.extname(dotnetProject)) : null);
+  const runtime = existsSync(path.join(contextDir, "Gemfile")) ? "ruby"
+    : projectFiles.length > 0 ? "dotnet"
+      : hasPackageJson ? "node"
+      : existsSync(path.join(contextDir, "requirements.txt")) || existsSync(path.join(contextDir, "pyproject.toml")) ? "python"
+        : existsSync(path.join(contextDir, "composer.json")) ? "php"
+          : existsSync(path.join(contextDir, "go.mod")) ? "go"
+            : existsSync(path.join(contextDir, "pom.xml")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "java"
+              : "unknown";
   const javaBuildTool = existsSync(path.join(contextDir, "pom.xml")) ? "maven"
     : existsSync(path.join(contextDir, "gradlew")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "gradle" : null;
   return {
     hasPackageJson, packageManager, hasBuildScript: !!scripts.build, hasStartScript: !!scripts.start, runtime, javaBuildTool,
+    dotnetProject, dotnetWeb, dotnetAssemblyName,
     hasMavenWrapper: existsSync(path.join(contextDir, "mvnw")), hasGradleWrapper: existsSync(path.join(contextDir, "gradlew")),
     hasStaticEntry: existsSync(path.join(contextDir, "index.html")) || existsSync(path.join(contextDir, "public", "index.html")),
   };
@@ -196,6 +222,47 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
       "WORKDIR /app",
       "COPY --from=build /out/app.jar /app/app.jar",
       `CMD [\"sh\", \"-c\", ${JSON.stringify(runtime)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "ruby") {
+    if (detected.runtime !== "ruby") throw new Error("No Gemfile found. Choose the builder that matches this repository or add a Dockerfile.");
+    const ruby = version("3.4", 2);
+    const start = inputs.startCommand?.trim();
+    if (!start) throw new Error("Set a Ruby start command, for example `bundle exec rackup -o 0.0.0.0` or `bundle exec puma -b tcp://0.0.0.0:$PORT`.");
+    return [
+      `FROM ruby:${ruby}-slim`,
+      "ENV BUNDLE_WITHOUT=development:test",
+      "WORKDIR /app",
+      "COPY . .",
+      "RUN bundle install",
+      ...(inputs.buildCommand?.trim() ? [`RUN ${inputs.buildCommand.trim()}`] : []),
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "dotnet") {
+    if (detected.runtime !== "dotnet") throw new Error("No .NET project file found. Choose the builder that matches this repository or add a Dockerfile.");
+    if (!detected.dotnetProject) throw new Error("This repository has multiple .NET project files. Use a Dockerfile to select and publish the intended project.");
+    const assembly = detected.dotnetAssemblyName;
+    if (!assembly || !/^[A-Za-z0-9._-]+$/.test(assembly)) throw new Error("The .NET assembly name is not a simple file name. Set a custom start command or use a Dockerfile.");
+    const dotnet = version("10.0", 2);
+    const start = inputs.startCommand?.trim() || `dotnet /app/${assembly}.dll`;
+    const projectPath = detected.dotnetProject.replace(/\\/g, "/");
+    const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+    const publish = inputs.buildCommand?.trim() || `dotnet publish ${shellQuote(projectPath)} -c Release -o /out`;
+    return [
+      `FROM mcr.microsoft.com/dotnet/sdk:${dotnet} AS build`,
+      "WORKDIR /src",
+      "COPY . .",
+      `RUN ${publish}`,
+      `FROM mcr.microsoft.com/dotnet/${detected.dotnetWeb ? "aspnet" : "runtime"}:${dotnet}`,
+      "WORKDIR /app",
+      "COPY --from=build /out/ ./",
+      ...(detected.dotnetWeb ? ["ENV ASPNETCORE_HTTP_PORTS=8080"] : []),
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
       "",
     ].join("\n");
   }

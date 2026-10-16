@@ -61,6 +61,7 @@ export const Invitation = z.object({
   invitedBy: z.string().nullable(),
   createdAt: Timestamp,
   expiresAt: Timestamp,
+  emailStatus: z.enum(["pending", "delivered", "failed", "cancelled", "expired", "not_sent"]),
 });
 
 export const AuditEvent = z.object({

@@ -9,11 +9,13 @@ import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/c
 import { Badge, Button, EmptyState, ErrorBanner, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
 
 export default function DeploymentsTab() {
   const { service: s, refresh } = useService();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", s.id);
   const router = useRouter();
   const qc = useQueryClient();
   const [rollback, setRollback] = useState<{ id: string; number: number; commit: string | null } | null>(null);
@@ -86,7 +88,7 @@ export default function DeploymentsTab() {
                 <div className="truncate text-xs text-subtle">{shortSha(r.commitSha)} · {r.commitMessage ?? "—"}</div>
                 <div className="font-mono text-2xs text-subtle" title={r.imageDigest}>{shortDigest(r.imageDigest)}</div>
               </div>
-              {can("service.deploy") && (
+              {access.has("service.deploy") && (
                 r.current ? (
                   <Button size="sm" variant="ghost" icon={<RotateCw className="h-3 w-3" />} onClick={() => deployRevision(r.id)} disabled={busy} title="Same image with the current environment and settings">Redeploy</Button>
                 ) : (

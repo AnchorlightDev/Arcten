@@ -1,25 +1,32 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, timeAgo } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
 
 export default function DomainsTab() {
   const { service: s, refresh } = useService();
-  const { org, can } = useOrg();
+  const { org } = useOrg();
+  const access = useResourceAccess("service", s.id);
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["domains", s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/domains", { params: { path: { orgId: org.id, serviceId: s.id } } })),
   });
+  const protection = useQuery({
+    queryKey: ["dns-protection", org.id, s.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/dns-protection", { params: { path: { orgId: org.id, serviceId: s.id } } })),
+  });
   const [host, setHost] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const editable = can("project.update");
+  const editable = access.has("domains.manage");
+  const canManageDns = access.has("service.deploy");
 
   const reload = () => { qc.invalidateQueries({ queryKey: ["domains", s.id] }); refresh(); };
 
@@ -45,7 +52,20 @@ export default function DomainsTab() {
     catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
   }
 
+  async function setCloudflareProxy(proxied: boolean) {
+    setBusy("cloudflare"); setErr(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/dns", {
+        params: { path: { orgId: org.id, serviceId: s.id } }, body: { proxied },
+      }));
+      await protection.refetch();
+    } catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
+  }
+
   const ip = q.data?.items[0]?.expectedIp;
+  const allProtected = !!protection.data?.endpoints.length && protection.data.endpoints.every((endpoint) => endpoint.status === "protected");
+  const applyingAllowlist = !!protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested && endpoint.originMatches && !endpoint.originFirewallActive);
+  const protectionLabel = protection.isLoading ? "Checking" : protection.isError ? "Unknown" : !protection.data?.configured ? "Not configured" : allProtected ? "Verified" : applyingAllowlist ? "Applying origin allowlist" : "Not verified";
 
   return (
     <div className="max-w-3xl">
@@ -53,6 +73,19 @@ export default function DomainsTab() {
         Requests for these hostnames reach this service through the edge proxy on <span className="font-mono">{s.node?.name ?? "its node"}</span>.
         Point an A record at {ip ? <span className="font-mono text-fg">{ip}</span> : "the node's public IP (set it on the node page)"}. Routing changes apply immediately, with no redeploy.
       </p>
+      <div className="mb-4 rounded border border-line bg-raised/40 p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-subtle" />
+          <span className="text-xs font-medium">Cloudflare HTTP protection</span>
+          <Badge tone={allProtected ? "ok" : "neutral"}>{protectionLabel}</Badge>
+          {canManageDns && <Button size="sm" variant="secondary" loading={busy === "cloudflare"} disabled={!q.data?.items.length}
+            onClick={() => void setCloudflareProxy(!allProtected)}>
+            {allProtected ? "Disable proxy" : "Enable Cloudflare proxy"}
+          </Button>}
+        </div>
+        <p className="mt-1 text-2xs text-muted">Verified when each Cloudflare A record is proxied to the configured ingress and that ingress allows Cloudflare source ranges only for the hostname. This covers HTTP and HTTPS at shared ingress; it does not protect Minecraft TCP/UDP traffic, node-edge routes, or other DNS records. Restrict direct access to node edge ports with host firewalls.</p>
+        {protection.data?.endpoints.map((endpoint) => <p key={endpoint.hostname} className="mt-1 text-2xs text-subtle">{endpoint.hostname}: {endpoint.status.replaceAll("_", " ")}{endpoint.originMatches === false ? " · origin does not match" : ""}{endpoint.proxyRequested && !endpoint.originFirewallActive ? " · ingress policy pending" : ""}</p>)}
+      </div>
       {err && <div className="mb-3"><ErrorBanner message={err} /></div>}
       {editable && (
         <form onSubmit={add} className="mb-4 flex items-end gap-2">

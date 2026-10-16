@@ -14,14 +14,17 @@ import { evaluateAlerts } from "./alerts.js";
 import { rolloutDriver } from "./rollouts.js";
 import { deploymentOrchestrator } from "./deployments.js";
 import { scheduledMinecraftBackups } from "./scheduled-backups.js";
-import { alertNotificationDelivery, notificationMasterKey } from "./notifications.js";
+import { alertNotificationDelivery, browserPushDelivery, invitationEmailDelivery, notificationMasterKey, passwordResetDelivery } from "./notifications.js";
 import { databaseReconciler } from "./databases.js";
 import { databaseReplicationMonitor } from "./database-replication-monitor.js";
+import { databaseAutoFailover } from "./database-auto-failover.js";
 import { scheduledDatabaseBackups } from "./scheduled-database-backups.js";
 import { sharedRedisAclReconciler } from "./shared-redis-acls.js";
 import { sharedIngressReconciler } from "./shared-ingress.js";
 import { serviceFailoverWorker } from "./service-failover.js";
 import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
+import { scheduledServiceBackupReconciler } from "./scheduled-service-backups.js";
+import { databaseBindingRedeployer } from "./database-bindings.js";
 import { captureException } from "@arcten/observability/sentry";
 
 const DATABASE_URL = process.env.ARCTEN_DATABASE_URL;
@@ -36,7 +39,11 @@ const workerId = `worker-${randomUUID().slice(0, 8)}`;
 const sentryDsn = process.env.ARCTEN_SENTRY_DSN || null;
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
-const deliverNotifications = alertNotificationDelivery(sql, notificationMasterKey(process.env.ARCTEN_MASTER_KEY));
+const notificationKey = notificationMasterKey(process.env.ARCTEN_MASTER_KEY);
+const deliverNotifications = alertNotificationDelivery(sql, notificationKey);
+const deliverBrowserPush = browserPushDelivery(sql, notificationKey, process.env.ARCTEN_VAPID_PUBLIC_KEY, process.env.ARCTEN_VAPID_PRIVATE_KEY, process.env.ARCTEN_VAPID_SUBJECT);
+const deliverPasswordResets = passwordResetDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
+const deliverInvitations = invitationEmailDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
 const reportWorkerError = (message: string, error: Error) => {
   log(message, { error: error.message });
   void captureException(sentryDsn, "worker", error);
@@ -87,10 +94,56 @@ const JOBS: Job[] = [
     run: () => evaluateAlerts(sql),
   },
   {
+    name: "redeploy-services-after-database-endpoint-change",
+    everyMs: 5_000,
+    timeoutMs: 10_000,
+    run: () => databaseBindingRedeployer(sql),
+  },
+  {
     name: "deliver-alert-notifications",
     everyMs: 10_000,
     timeoutMs: 30_000,
     run: deliverNotifications,
+  },
+  {
+    name: "deliver-browser-push-notifications",
+    everyMs: 10_000,
+    timeoutMs: 30_000,
+    run: deliverBrowserPush,
+  },
+  {
+    name: "deliver-password-reset-emails",
+    everyMs: 10_000,
+    timeoutMs: 30_000,
+    run: deliverPasswordResets,
+  },
+  {
+    name: "deliver-invitation-emails",
+    everyMs: 10_000,
+    timeoutMs: 30_000,
+    run: deliverInvitations,
+  },
+  {
+    name: "purge-invitation-email-history",
+    everyMs: 24 * 60 * 60_000,
+    timeoutMs: 60_000,
+    run: async () => {
+      const r = await sql`DELETE FROM invitation_email_outbox
+        WHERE status IN ('delivered', 'failed', 'cancelled', 'expired')
+          AND created_at < now() - interval '30 days'`;
+      return { deleted: r.count };
+    },
+  },
+  {
+    name: "purge-password-reset-history",
+    everyMs: 24 * 60 * 60_000,
+    timeoutMs: 60_000,
+    run: async () => {
+      const r = await sql`DELETE FROM password_reset_requests
+        WHERE status IN ('failed', 'consumed', 'cancelled', 'expired')
+          AND created_at < now() - interval '30 days'`;
+      return { deleted: r.count };
+    },
   },
   {
     name: "prune-node-metrics",
@@ -198,15 +251,18 @@ async function main() {
   );
   const deployTick = tick;
   const mcTick = minecraftReconciler(sql, log);
-  const dbTick = databaseReconciler(sql, log);
+  const dbTick = databaseReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
   const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const serviceBackupTick = scheduledServiceBackupReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const replicationMonitorTick = databaseReplicationMonitor(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const replicationMonitorJob: Job = { name: "monitor-database-replication", everyMs: 30_000, timeoutMs: 15_000, run: replicationMonitorTick };
+  const databaseAutoFailoverTick = databaseAutoFailover(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const databaseAutoFailoverJob: Job = { name: "automatic-database-failover", everyMs: 10_000, timeoutMs: 8_000, run: databaseAutoFailoverTick };
   const ingressTick = sharedIngressReconciler(sql, log);
   const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => reportWorkerError("scheduled backup tick failed", err));
@@ -218,10 +274,15 @@ async function main() {
   const runServiceJobs = () => void serviceJobTick().catch((err) => reportWorkerError("scheduled application jobs tick failed", err));
   runServiceJobs();
   timers.push(setInterval(runServiceJobs, 15_000));
+  const runServiceBackups = () => void serviceBackupTick().catch((err) => reportWorkerError("scheduled workload data backup reconciliation failed", err));
+  runServiceBackups();
+  timers.push(setInterval(runServiceBackups, 15_000));
   void runJob(redisAclJob);
   timers.push(setInterval(() => !stopping && void runJob(redisAclJob), redisAclJob.everyMs));
   void runJob(replicationMonitorJob);
   timers.push(setInterval(() => !stopping && void runJob(replicationMonitorJob), replicationMonitorJob.everyMs));
+  void runJob(databaseAutoFailoverJob);
+  timers.push(setInterval(() => !stopping && void runJob(databaseAutoFailoverJob), databaseAutoFailoverJob.everyMs));
   const runIngress = () => void ingressTick().catch((err) => reportWorkerError("shared ingress reconciliation failed", err));
   runIngress();
   timers.push(setInterval(runIngress, 5_000));

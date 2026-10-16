@@ -89,6 +89,7 @@ export async function pruneConsoleAndWorkloadMetrics(sql: postgres.Sql) {
       SELECT server_id, max(seq) AS top FROM minecraft_console_lines GROUP BY server_id) m
     WHERE l.server_id = m.server_id AND l.seq <= m.top - 5000`;
   const m = await sql`DELETE FROM minecraft_metrics WHERE sampled_at < now() - interval '24 hours'`;
+  const u = await sql`DELETE FROM minecraft_data_usage_samples WHERE sampled_at < now() - interval '24 hours'`;
   const s = await sql`DELETE FROM service_metrics WHERE sampled_at < now() - interval '30 days'`;
-  return { consoleLines: c.count, minecraftMetrics: m.count, serviceMetrics: s.count };
+  return { consoleLines: c.count, minecraftMetrics: m.count, minecraftDataUsage: u.count, serviceMetrics: s.count };
 }

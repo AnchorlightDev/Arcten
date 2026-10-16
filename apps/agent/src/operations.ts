@@ -7,7 +7,7 @@
  * (e.g. after a reconnect) returns the stored result instead of running again.
  */
 import type { Runtime } from "./docker.js";
-import type { Workloads, Log } from "./workloads.js";
+import type { Workloads, Log, ScheduledDataBackupDeleteParams, ScheduledDataBackupParams, ScheduledDataRestoreParams, ScheduledDataUsageParams } from "./workloads.js";
 import type { State } from "./state.js";
 import type { Minecraft } from "./minecraft.js";
 import type { ReleasePackage } from "./release-format.js";
@@ -152,11 +152,38 @@ export class Executor {
         const r = await w!.runScheduledJob(p as never, log);
         return { message: "Scheduled command completed", data: r };
       }
+      case "service.schedule.backup": {
+        sid();
+        const r = await w!.backupScheduledData(p as unknown as ScheduledDataBackupParams, log);
+        return { message: "Scheduled workload data backup complete", data: r };
+      }
+      case "service.schedule.restore": {
+        sid();
+        const r = await w!.restoreScheduledData(p as unknown as ScheduledDataRestoreParams, log);
+        return { message: "Scheduled workload data restore complete", data: r };
+      }
+      case "service.schedule.backup.delete": {
+        sid();
+        const r = await w!.deleteScheduledDataBackup(p as unknown as ScheduledDataBackupDeleteParams);
+        return { message: "Scheduled workload data backup deleted", data: r };
+      }
+      case "service.schedule.data-usage": {
+        sid();
+        const r = w!.scheduledDataUsage(p as unknown as ScheduledDataUsageParams);
+        return { message: "Scheduled workload data usage sampled", data: r };
+      }
       case "service.start":
       case "service.stop":
       case "service.restart": {
         const r = await w!.lifecycle(sid(), kind.split(".")[1] as "start");
         return { message: `${kind.split(".")[1]} complete`, data: r };
+      }
+      case "service.failover.stop":
+      case "service.failover.start": {
+        if (!/^[0-9a-f-]{36}$/i.test(String(p.failoverAttemptId ?? ""))) throw new Error("Invalid service failover operation.");
+        const action = kind.endsWith(".stop") ? "stop" : "start";
+        const r = await w!.lifecycle(sid(), action);
+        return { message: `Failover source ${action} complete`, data: r };
       }
       case "service.routes": {
         const r = await w!.routes(sid(), (p.domains as never) ?? [], String(p.healthPath ?? "/"), p.edge as never, log);
@@ -248,17 +275,22 @@ export class Executor {
           dbName: String(p.dbName ?? "app"), username: String(p.username ?? "app"), password: String(p.password ?? ""),
           hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 500), memoryBytes: Number(p.memoryBytes ?? 0), start: p.start !== false,
         }, log) };
+      case "db.binding.inspect":
+        return { message: "Database private endpoint verified", data: await db.inspectBindAddress({
+          databaseId: id, ...(typeof p.serverId === "string" ? { serverId: p.serverId } : {}), engine: p.engine as DbEngine, hostPort: Number(p.hostPort ?? 0),
+        }) };
       case "db.shared.provision": {
         const serverId = String(p.serverId ?? "");
         const engine = p.engine as DbEngine;
-        await db.provisionSharedServer({
+        const server = await db.provisionSharedServer({
           serverId, slug: String(p.serverSlug ?? ""), engine, version: String(p.version ?? ""), image: String(p.image ?? ""),
           adminUsername: String(p.adminUsername ?? "arcten_admin"), adminPassword: String(p.adminPassword ?? ""),
           hostPort: Number(p.hostPort ?? 0), ...(typeof p.bindIp === "string" ? { bindIp: p.bindIp } : {}), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
         }, log);
-        return { message: "Shared database server ready", data: await db.createSharedInstance({
+        const instance = await db.createSharedInstance({
           serverId, databaseId: id, engine, dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""),
-        }, log) };
+        }, log);
+        return { message: "Shared database server ready", data: { ...instance, bindIp: server.bindIp } };
       }
       case "db.shared.create":
         return { message: "Logical database created", data: await db.createSharedInstance({
