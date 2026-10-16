@@ -10,6 +10,7 @@ import postgres from "postgres";
 import { Redis } from "ioredis";
 import { randomUUID } from "node:crypto";
 import { minecraftReconciler, pruneMinecraft } from "./minecraft.js";
+import { evaluateAlerts } from "./alerts.js";
 import { rolloutDriver } from "./rollouts.js";
 import { deploymentOrchestrator } from "./deployments.js";
 
@@ -62,6 +63,12 @@ const JOBS: Job[] = [
     everyMs: 5 * 60_000,
     timeoutMs: 120_000,
     run: () => pruneMinecraft(sql),
+  },
+  {
+    name: "evaluate-alerts",
+    everyMs: 20_000,
+    timeoutMs: 15_000,
+    run: () => evaluateAlerts(sql),
   },
   {
     name: "prune-node-metrics",

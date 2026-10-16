@@ -3,6 +3,26 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Monitoring & alerts (Milestone 5)
+
+### Added
+- **Monitoring overview** (`GET …/monitoring/overview`): health counts across
+  services, Minecraft servers, databases and nodes (totals + unhealthy/offline),
+  plus active-alert and critical-alert counts.
+- **Alerts** (migration `0017`): the worker evaluates conditions every ~20s and
+  upserts one alert per problem (offline node, failed/unhealthy service, crashed
+  Minecraft server, failed database), deduped by a key, and **auto-resolves** when
+  the condition clears. Node alerts are platform-wide. API: list (active/resolved),
+  acknowledge and resolve (audited; `service.operate`, platform-only for node
+  alerts).
+- Panel: the **Monitoring** page is now live — health tiles and an active-alerts
+  list with acknowledge/resolve; the Milestone-5 badge is gone.
+- Tests: 4 integration (overview counts, alert raise + dedupe across passes, ack
+  then resolve, and auto-resolve on recovery).
+
+### Notes
+- Notification channels (email/Discord), Prometheus export and TPS are still to come.
+
 ## 0.1.0 — Workspace branding; roomier layout
 
 ### Added

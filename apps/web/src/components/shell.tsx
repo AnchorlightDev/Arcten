@@ -38,7 +38,7 @@ const NAV: { group?: string; items: NavItem[] }[] = [
     group: "Operations",
     items: [
       { href: "/backups", label: "Backups", icon: Archive, milestone: 5 },
-      { href: "/monitoring", label: "Monitoring", icon: Gauge, milestone: 5 },
+      { href: "/monitoring", label: "Monitoring", icon: Gauge },
       { href: "/activity", label: "Activity", icon: Activity },
       { href: "/settings", label: "Settings", icon: Settings },
     ],

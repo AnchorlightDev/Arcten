@@ -32,7 +32,8 @@
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Managed databases (§9): PostgreSQL/MySQL/MariaDB/Redis, persistent volume, connection reveal | ✅ |
-| Platform backups, alerts, monitoring | ⏳ Milestone 5 |
+| Monitoring & alerts (M5): health overview + auto-resolving alerts (node offline, workload failures) | ✅ |
+| Platform backups, notification channels | ⏳ Milestone 5 |
 | Per-node port bind address (`LODESTAR_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
 | WireGuard multi-node networking | ⏳ Deferred — only needed for private cross-node traffic (single/LAN installs don't) |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
