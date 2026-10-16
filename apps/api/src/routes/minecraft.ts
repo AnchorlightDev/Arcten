@@ -678,16 +678,16 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Metrics ─────────────────────────────────────────────────────────────────
 
   app.get("/organizations/:orgId/minecraft/servers/:serverId/metrics", {
-    schema: { tags: ["Minecraft"], summary: "Players, CPU and memory samples (one per heartbeat, kept 24 h)", params: SrvParams,
+    schema: { tags: ["Minecraft"], summary: "Players, CPU, memory and supported Java server tick metrics (kept 24 h)", params: SrvParams,
       querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
-      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable() })) }) } },
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), tps1m: z.number().nullable(), msptMean: z.number().nullable() })) }) } },
   }, async (req) => {
     demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
     const r = await load(req.params.orgId, req.params.serverId);
-    const rows = await sql<{ sampled_at: Date; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null }[]>`
-      SELECT sampled_at, players_online, cpu_percent, memory_used_bytes FROM minecraft_metrics
+    const rows = await sql<{ sampled_at: Date; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; tps_1m: number | null; mspt_mean: number | null }[]>`
+      SELECT sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean FROM minecraft_metrics
       WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
-    return { points: rows.map((x) => ({ at: isoReq(x.sampled_at), players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes) })) };
+    return { points: rows.map((x) => ({ at: isoReq(x.sampled_at), players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), tps1m: x.tps_1m, msptMean: x.mspt_mean })) };
   });
 
   // ── Platform settings ───────────────────────────────────────────────────────

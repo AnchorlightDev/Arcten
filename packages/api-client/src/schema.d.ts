@@ -6068,6 +6068,7 @@ export interface paths {
                                 command: string;
                                 enabled: boolean;
                                 timeoutSeconds: number;
+                                persistentMountPath: string | null;
                                 nextRunAt: string;
                                 createdAt: string;
                                 runs: {
@@ -6145,6 +6146,7 @@ export interface paths {
                         command: string;
                         /** @default 600 */
                         timeoutSeconds?: number;
+                        persistentMountPath?: string | null;
                         /** @default true */
                         enabled?: boolean;
                     };
@@ -6168,6 +6170,7 @@ export interface paths {
                             command: string;
                             enabled: boolean;
                             timeoutSeconds: number;
+                            persistentMountPath: string | null;
                             nextRunAt: string;
                             createdAt: string;
                         };
@@ -6334,6 +6337,7 @@ export interface paths {
                         timeZone?: string;
                         command?: string;
                         timeoutSeconds?: number;
+                        persistentMountPath?: string | null;
                         enabled?: boolean;
                     };
                 };
@@ -6356,6 +6360,7 @@ export interface paths {
                             command: string;
                             enabled: boolean;
                             timeoutSeconds: number;
+                            persistentMountPath: string | null;
                             nextRunAt: string;
                             createdAt: string;
                         };
@@ -9219,7 +9224,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Players, CPU and memory samples (one per heartbeat, kept 24 h) */
+        /** Players, CPU, memory and supported Java server tick metrics (kept 24 h) */
         get: {
             parameters: {
                 query?: {
@@ -9246,6 +9251,8 @@ export interface paths {
                                 players: number | null;
                                 cpuPercent: number | null;
                                 memoryUsedBytes: number | null;
+                                tps1m: number | null;
+                                msptMean: number | null;
                             }[];
                         };
                     };

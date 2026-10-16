@@ -70,7 +70,7 @@ Run the checklist at the end on a node with internet access before calling M3 do
 ## Known issues / limitations
 
 - **Real Paper/Purpur/Vanilla downloads are untested** against the live APIs (they're only tested against mocks matching the documented formats). If PaperMC's Fill API format differs, servers would fail at the provisioning step with a clear error, and the Custom JAR option is the workaround.
-- **TPS isn't collected** (it needs a plugin); planned with monitoring in M5.
+- At the time of this report, TPS wasn't collected. Paper and Purpur tick metrics were added later through their built-in `/tps` and `/mspt` commands; vanilla, Bedrock, and custom jars remain unsupported.
 - **Backups stay on the node.** Off-node targets and schedules come in M5.
 - **A crash-looping server keeps being restarted** by Docker with back-off. The panel shows "Crashed" with the exit code, but nothing stops the loop automatically yet.
 - **Changing the jar of a Custom JAR server** isn't supported yet; create a new server instead.

@@ -160,7 +160,7 @@ export function mcHelpers(app: FastifyInstance) {
       SELECT port, container_port, protocol, exposure FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
     const extraPorts = extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol, ...(e.exposure === "private" ? { hostIp: "127.0.0.1" } : {}) }));
     const opId = await queueOp(r.node_id!, "mc.provision", {
-      serverId: r.id, slug: r.slug, kind: r.kind, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
+      serverId: r.id, slug: r.slug, kind: r.kind, software: r.software, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
       memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, hostPort: r.port ?? 0, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
       properties: r.kind === "proxy" ? {} : r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start, extraPorts,
       ...(r.jar_id && !r.network_id ? { $inject: jarInject } : {}), ...net,

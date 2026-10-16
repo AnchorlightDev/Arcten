@@ -75,6 +75,20 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), m.organization_id, 'minecraft_tick_performance', 'warning', 'minecraft_server', m.id, m.name,
+           'Tick performance is degraded on ' || m.name || ' (recent one-minute TPS average ' || coalesce(round(avg(x.tps_1m)::numeric, 1)::text, 'unavailable') ||
+           ', mean MSPT ' || coalesce(round(avg(x.mspt_mean)::numeric, 1)::text, 'unavailable') || ' ms).',
+           'minecraft_tick_performance:' || m.id, now()
+    FROM minecraft_servers m JOIN minecraft_metrics x ON x.server_id = m.id AND x.sampled_at > now() - interval '5 minutes'
+    WHERE m.deleted_at IS NULL AND m.edition = 'java' AND m.kind = 'server' AND m.software IN ('paper', 'purpur') AND m.observed_state = 'running'
+    GROUP BY m.id, m.organization_id, m.name
+    HAVING (count(x.tps_1m) >= 20 AND avg(x.tps_1m) < 18)
+        OR (count(x.mspt_mean) >= 20 AND avg(x.mspt_mean) > 50)
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
   // Surface the latest failed deployment/backup in the active alert list. The
   // alert message avoids copying build or engine errors, which may contain
   // customer-provided text; operators can open the resource for diagnostics.

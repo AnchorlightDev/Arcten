@@ -70,9 +70,11 @@ export default function MinecraftOverview() {
               <TimeChart title="Players online" points={pts.map((p) => ({ t: p.at, v: p.players }))} format={(v) => String(Math.round(v))} />
               <TimeChart title="CPU (% of one core)" points={pts.map((p) => ({ t: p.at, v: p.cpuPercent }))} format={fmtPct} />
               <TimeChart title="Memory" points={pts.map((p) => ({ t: p.at, v: p.memoryUsedBytes }))} format={fmtBytes} max={s.memoryBytes} />
+              {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
             </div>
           )}
-          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Tick rate (TPS) isn&apos;t collected yet; it needs a server-side plugin and arrives with monitoring in Milestone 5.</p>
+          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report one-minute TPS and mean MSPT through their built-in console commands. Other server software does not report tick metrics here.</p>
         </section>
       </div>
 

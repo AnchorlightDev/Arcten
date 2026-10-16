@@ -878,7 +878,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
     demand(subj, "project.read");
     const s = await load(req.params.orgId, req.params.serviceId);
-    const schedules = await sql<{ id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; next_run_at: Date; created_at: Date }[]>`
+    const schedules = await sql<{ id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; persistent_mount_path: string | null; next_run_at: Date; created_at: Date }[]>`
       SELECT * FROM service_schedules WHERE service_id = ${s.id} ORDER BY created_at LIMIT 10`;
     const items = [];
     for (const j of schedules) {

@@ -13782,6 +13782,12 @@
                           "timeoutSeconds": {
                             "type": "number"
                           },
+                          "persistentMountPath": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "nextRunAt": {
                             "type": "string"
                           },
@@ -13865,6 +13871,7 @@
                           "command",
                           "enabled",
                           "timeoutSeconds",
+                          "persistentMountPath",
                           "nextRunAt",
                           "createdAt",
                           "runs"
@@ -13996,6 +14003,13 @@
                     "maximum": 3600,
                     "default": 600
                   },
+                  "persistentMountPath": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 240
+                  },
                   "enabled": {
                     "type": "boolean",
                     "default": true
@@ -14065,6 +14079,12 @@
                     "timeoutSeconds": {
                       "type": "number"
                     },
+                    "persistentMountPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "nextRunAt": {
                       "type": "string"
                     },
@@ -14081,6 +14101,7 @@
                     "command",
                     "enabled",
                     "timeoutSeconds",
+                    "persistentMountPath",
                     "nextRunAt",
                     "createdAt"
                   ],
@@ -14278,6 +14299,13 @@
                     "minimum": 10,
                     "maximum": 3600
                   },
+                  "persistentMountPath": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 240
+                  },
                   "enabled": {
                     "type": "boolean"
                   }
@@ -14350,6 +14378,12 @@
                     "timeoutSeconds": {
                       "type": "number"
                     },
+                    "persistentMountPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "nextRunAt": {
                       "type": "string"
                     },
@@ -14366,6 +14400,7 @@
                     "command",
                     "enabled",
                     "timeoutSeconds",
+                    "persistentMountPath",
                     "nextRunAt",
                     "createdAt"
                   ],
@@ -20877,7 +20912,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/metrics": {
       "get": {
-        "summary": "Players, CPU and memory samples (one per heartbeat, kept 24 h)",
+        "summary": "Players, CPU, memory and supported Java server tick metrics (kept 24 h)",
         "tags": [
           "Minecraft"
         ],
@@ -20945,13 +20980,27 @@
                               "number",
                               "null"
                             ]
+                          },
+                          "tps1m": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "msptMean": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
                           "at",
                           "players",
                           "cpuPercent",
-                          "memoryUsedBytes"
+                          "memoryUsedBytes",
+                          "tps1m",
+                          "msptMean"
                         ],
                         "additionalProperties": false
                       }

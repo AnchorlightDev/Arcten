@@ -35,7 +35,7 @@ type Metrics = {
 };
 type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
-  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number;
+  cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; msptMean: number; tickMetricsAvailable: boolean;
 };
 type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string };
 type ControlMessage =
@@ -277,8 +277,8 @@ export class AgentGateway {
         WHERE id = ${m.serverId} AND node_id = ${nodeId} AND deleted_at IS NULL
         RETURNING id`;
       if (r.length && running) {
-        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, players_online, cpu_percent, memory_used_bytes)
-                  VALUES (${m.serverId}, now(), ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)})
+        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean)
+                  VALUES (${m.serverId}, now(), ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null})
                   ON CONFLICT DO NOTHING`;
       }
     }

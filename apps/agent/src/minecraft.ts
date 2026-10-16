@@ -39,6 +39,7 @@ const MANAGED_PROPERTIES: Record<string, string> = { "server-port": String(CONTA
 export interface ProvisionParams {
   serverId: string;
   slug: string;
+  software?: "paper" | "purpur" | "vanilla" | "custom";
   jarUrl: string;
   jarChecksum: string;       // "<sha256|sha1|md5>:<hex>"
   javaImage: string;
@@ -82,6 +83,9 @@ export interface MinecraftStatus {
   memoryUsedBytes: number;
   exitCode: number;
   restartCount: number;
+  tpsOneMinute: number;
+  msptMean: number;
+  tickMetricsAvailable: boolean;
 }
 
 export interface FileEntry { name: string; type: "file" | "dir"; size: number; modifiedUnixMs: number }
@@ -93,6 +97,8 @@ export class Minecraft {
   private startedAt = new Map<string, string>();
   private recent = new Map<string, ConsoleLine[]>();     // small ring for wait-for-line
   private waiters = new Set<{ serverId: string; re: RegExp; resolve: () => void }>();
+  private tickQueryAt = new Map<string, number>();
+  private tickMetrics = new Map<string, { tps1m: number; msptMean: number; sampledAt: number }>();
 
   constructor(
     private runtime: Runtime,
@@ -179,7 +185,7 @@ export class Minecraft {
       image: p.javaImage,
       cmd,
       env: { HOME: "/data" },
-      labels: { [MC_LABEL]: p.serverId, "arcten.minecraft.kind": kind },
+      labels: { [MC_LABEL]: p.serverId, "arcten.minecraft.kind": kind, ...(p.software ? { "arcten.minecraft.software": p.software } : {}) },
       // Network members share a private bridge; only the proxy (or a standalone server) publishes a port.
       network: p.network?.dockerNetwork ?? "bridge",
       cpuMillis: p.cpuMillis,
@@ -570,6 +576,8 @@ export class Minecraft {
     }
     this.followers.get(serverId)?.handle.stop();
     this.followers.delete(serverId);
+    this.tickQueryAt.delete(serverId);
+    this.tickMetrics.delete(serverId);
     if (deleteData) {
       rmSync(this.base(serverId), { recursive: true, force: true });
       log("Deleted server files and backups from the node", "system");
@@ -621,6 +629,33 @@ export class Minecraft {
     });
   }
 
+  private async samplePaperTicks(serverId: string, containerId: string) {
+    const now = Date.now();
+    const cached = this.tickMetrics.get(serverId);
+    const fresh = cached && now - cached.sampledAt <= 90_000 ? cached : undefined;
+    if (now - (this.tickQueryAt.get(serverId) ?? 0) < 60_000) return fresh;
+    this.tickQueryAt.set(serverId, now);
+    // Register the waiters before writing so a fast server response cannot race them.
+    const tpsResponse = this.waitForLine(serverId, /TPS from last/i, 4_000);
+    const msptResponse = this.waitForLine(serverId, /(?:Average|Mean):\s*[\d.]+\s*ms/i, 4_000);
+    try {
+      await this.runtime.writeStdin(containerId, "tps\nmspt\n");
+    } catch {
+      return fresh;
+    }
+    const [gotTps, gotMspt] = await Promise.all([tpsResponse, msptResponse]);
+    if (!gotTps && !gotMspt) return fresh;
+    const recent = this.recent.get(serverId) ?? [];
+    const tpsLine = gotTps ? [...recent].reverse().find((entry) => /TPS from last/i.test(entry.text))?.text : undefined;
+    const msptLine = gotMspt ? [...recent].reverse().find((entry) => /(?:Average|Mean):\s*[\d.]+\s*ms/i.test(entry.text))?.text : undefined;
+    const tps1m = tpsLine ? parsePaperTps1m(tpsLine) : null;
+    const msptMean = msptLine ? parsePaperMsptMean(msptLine) : null;
+    if (tps1m == null && msptMean == null) return fresh;
+    const result = { tps1m: tps1m ?? fresh?.tps1m ?? -1, msptMean: msptMean ?? fresh?.msptMean ?? -1, sampledAt: now };
+    this.tickMetrics.set(serverId, result);
+    return result;
+  }
+
   /** Called on every heartbeat: follow running consoles, ping servers, sample usage. */
   async statuses(): Promise<MinecraftStatus[]> {
     let list;
@@ -635,7 +670,11 @@ export class Minecraft {
       const running = c.state === "running";
       if (running && ID.test(serverId) && ins) {
         const prevStart = this.startedAt.get(serverId);
-        if (prevStart && prevStart !== ins.state.startedAt) this.ready.set(serverId, false); // restarted (crash or runtime restart)
+        if (prevStart && prevStart !== ins.state.startedAt) {
+          this.ready.set(serverId, false); // restarted (crash or runtime restart)
+          this.tickQueryAt.delete(serverId);
+          this.tickMetrics.delete(serverId);
+        }
         this.startedAt.set(serverId, ins.state.startedAt);
         if (!this.ready.has(serverId)) {
           // Agent restarted while the server was running: learn readiness from recent output.
@@ -653,6 +692,10 @@ export class Minecraft {
         const target = port ? slp("127.0.0.1", port, 1500) : privateIp ? slp(privateIp, CONTAINER_PORT, 1500) : Promise.resolve(null);
         [ping, usage] = await Promise.all([this.ready.get(serverId) ? target : Promise.resolve(null), this.runtime.stats(c.id)]);
       }
+      const software = ins?.labels["arcten.minecraft.software"];
+      const tick = running && this.ready.get(serverId) && ins?.labels["arcten.minecraft.kind"] === "server" && (software === "paper" || software === "purpur") && ins
+        ? await this.samplePaperTicks(serverId, c.id)
+        : this.tickMetrics.get(serverId);
       return {
         serverId,
         containerState: c.state,
@@ -664,6 +707,9 @@ export class Minecraft {
         memoryUsedBytes: usage?.memoryUsedBytes ?? 0,
         exitCode: ins?.state.exitCode ?? 0,
         restartCount: ins?.state.restartCount ?? 0,
+        tpsOneMinute: tick?.tps1m ?? -1,
+        msptMean: tick?.msptMean ?? -1,
+        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.msptMean >= 0),
       };
     })).then((r) => r.filter((s) => ID.test(s.serverId)));
   }
@@ -904,6 +950,23 @@ export function splitArgs(s: string): string[] {
 
 function escapeProp(v: string) {
   return v.replace(/\\/g, "\\\\");
+}
+
+function parsePaperTps1m(text: string): number | null {
+  const clean = text.replace(/\u001b\[[0-9;]*m/g, "").replace(/§[0-9A-FK-OR]/gi, "");
+  const match = /TPS from last\s+([^:]+):\s*([^|]+)/i.exec(clean);
+  if (!match) return null;
+  const periods = match[1]!.match(/\b\d+\s*[smh]\b/gi)?.map((period) => period.replace(/\s+/g, "").toLowerCase()) ?? [];
+  const values = match[2]!.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const value = values[periods.indexOf("1m")];
+  return value != null && Number.isFinite(value) && value >= 0 && value <= 1000 ? value : null;
+}
+
+function parsePaperMsptMean(text: string): number | null {
+  const clean = text.replace(/\u001b\[[0-9;]*m/g, "").replace(/§[0-9A-FK-OR]/gi, "");
+  const value = /\b(?:Average|Mean):\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(clean)?.[1];
+  const number = value == null ? NaN : Number(value);
+  return Number.isFinite(number) && number >= 0 && number <= 360000 ? number : null;
 }
 
 async function hashFile(file: string, algo: string): Promise<string> {

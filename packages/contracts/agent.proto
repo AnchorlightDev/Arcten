@@ -73,6 +73,9 @@ message MinecraftState {
   double memory_used_bytes = 8;
   int32 exit_code = 9;
   int32 restart_count = 10;
+  double tps_one_minute = 11; // -1 when unavailable (unsupported software or no response)
+  double mspt_mean = 12;    // -1 when unavailable
+  bool tick_metrics_available = 13; // protects older agents whose unset numeric fields decode as zero
 }
 
 // Console output from a Minecraft server (batched).
