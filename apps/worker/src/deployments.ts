@@ -20,7 +20,7 @@ interface DepRow {
   commit_sha: string | null; from_revision_id: string | null; revision_id: string | null;
   build_operation_id: string | null; deploy_operation_id: string | null;
   // service
-  slug: string; node_id: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
+  slug: string; node_id: string | null; target_node_id: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
   builder: "dockerfile" | "node" | "static"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
@@ -30,7 +30,7 @@ const BUILD_TIMEOUT_S = 20 * 60;
 
 export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
-    SELECT d.*, s.slug, s.node_id, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
+    SELECT d.*, s.slug, coalesce(d.node_id, s.node_id) AS target_node_id, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
            s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
            s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
     FROM deployments d JOIN services s ON s.id = d.service_id`;
@@ -53,7 +53,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
     const domains = await sql<{ hostname: string; https: boolean; redirect_to: string | null }[]>`
       SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
     const [edge] = await sql<{ value: unknown }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
-    const opId = await op(d.node_id!, "service.deploy", {
+    const opId = await op(d.target_node_id!, "service.deploy", {
       serviceId: d.service_id, slug: d.slug, deploymentId: d.id, revision: rev!.number, image: rev!.image_ref,
       port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
@@ -85,7 +85,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
         await finish(d, "cancelled", d.deleted_at ? "Service deleted" : "Cancelled");
         continue;
       }
-      if (!d.node_id) {
+      if (!d.target_node_id) {
         await finish(d, "failed", "No node", { error: "This service isn't placed on a node.", previousKept: !!d.current_revision_id });
         continue;
       }
@@ -108,7 +108,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
                                     WHERE id = ${d.id} AND status = 'queued' RETURNING id`;
           if (!claimed.length) continue;
           const ref = d.commit_sha ?? d.branch!;
-          const opId = await op(d.node_id, "image.build", {
+          const opId = await op(d.target_node_id, "image.build", {
             serviceId: d.service_id, deploymentId: d.id, slug: d.slug, repoUrl: d.repo_url, ref,
             dockerfilePath: d.dockerfile_path, buildContext: d.build_context, buildArgs: {}, timeoutSeconds: BUILD_TIMEOUT_S,
             builder: d.builder, buildCommand: d.build_command, startCommand: d.start_command, outputDir: d.output_dir, runtimeVersion: d.runtime_version,
@@ -169,7 +169,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
     for (const d of rows) {
       if (d.op_status === "succeeded") {
         await sql.begin(async (tx) => {
-          await tx`UPDATE services SET current_revision_id = ${d.revision_id}, observed_state = 'running', observed_at = now(), desired_state = 'running', updated_at = now()
+          await tx`UPDATE services SET current_revision_id = ${d.revision_id}, node_id = ${d.target_node_id}, observed_state = 'running', observed_at = now(), desired_state = 'running', updated_at = now()
                    WHERE id = ${d.service_id}`;
           await tx`UPDATE deployments SET status = 'succeeded', stage = 'Live', finished_at = now() WHERE id = ${d.id}`;
         });

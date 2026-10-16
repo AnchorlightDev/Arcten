@@ -27,8 +27,11 @@ export default function DatabasePage() {
   const [backupError, setBackupError] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoreId, setRestoreId] = useState<string | null>(null);
+  const [restoreConsumersStopped, setRestoreConsumersStopped] = useState(false);
   const [crossBackupId, setCrossBackupId] = useState("");
   const [confirmCrossRestore, setConfirmCrossRestore] = useState(false);
+  const [crossConsumersStopped, setCrossConsumersStopped] = useState(false);
+  const [crossSourceFenced, setCrossSourceFenced] = useState(false);
   const [backupInterval, setBackupInterval] = useState("24");
   const [retentionCount, setRetentionCount] = useState("7");
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
@@ -66,11 +69,12 @@ export default function DatabasePage() {
   }
 
   async function restoreBackup() {
-    if (!restoreId) return;
+    if (!restoreId || !restoreConsumersStopped) return;
     setBackupBusy(true); setBackupError(null);
     try {
-      await unwrap(api.POST("/api/v1/organizations/{orgId}/databases/{dbId}/backups/{backupId}/restore", { params: { path: { ...path, backupId: restoreId } }, body: { confirm: true } }));
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/databases/{dbId}/backups/{backupId}/restore", { params: { path: { ...path, backupId: restoreId } }, body: { confirm: true, targetConsumersStopped: true } }));
       setRestoreId(null);
+      setRestoreConsumersStopped(false);
       await qc.invalidateQueries({ queryKey: ["database-backups", org.id, dbId] });
     } catch (e) { setBackupError(errorMessage(e)); } finally { setBackupBusy(false); }
   }
@@ -93,11 +97,13 @@ export default function DatabasePage() {
   }
 
   async function restoreFromAnotherNode() {
-    if (!crossBackupId) return;
+    if (!crossBackupId || !crossConsumersStopped || !crossSourceFenced) return;
     setBackupBusy(true); setBackupError(null);
     try {
-      await unwrap(api.POST("/api/v1/organizations/{orgId}/databases/{dbId}/restore-from-backup", { params: { path }, body: { sourceBackupId: crossBackupId, confirm: true } }));
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/databases/{dbId}/restore-from-backup", { params: { path }, body: { sourceBackupId: crossBackupId, confirm: true, targetConsumersStopped: true, sourceFenced: true } }));
       setConfirmCrossRestore(false);
+      setCrossConsumersStopped(false);
+      setCrossSourceFenced(false);
       await qc.invalidateQueries({ queryKey: ["database-backups", org.id, dbId] });
     } catch (e) { setBackupError(errorMessage(e)); } finally { setBackupBusy(false); }
   }
@@ -173,11 +179,14 @@ export default function DatabasePage() {
       </section>}
 
       {d && <ConnectionModal open={reveal} onOpenChange={setReveal} orgId={org.id} dbId={dbId} />}
-      <Modal open={!!restoreId} onOpenChange={(open) => !open && setRestoreId(null)} title="Restore this database?" description="This replaces the current contents with the selected backup. Confirm that applications are stopped or in maintenance before continuing." footer={<><Button variant="ghost" onClick={() => setRestoreId(null)}>Cancel</Button><Button variant="danger" loading={backupBusy} onClick={() => void restoreBackup()}>Restore database</Button></>}>
+      <Modal open={!!restoreId} onOpenChange={(open) => { if (!open) { setRestoreId(null); setRestoreConsumersStopped(false); } }} title="Restore this database?" description="This replaces the current contents with the selected backup. Confirm that applications are stopped or in maintenance before continuing." footer={<><Button variant="ghost" onClick={() => { setRestoreId(null); setRestoreConsumersStopped(false); }}>Cancel</Button><Button variant="danger" loading={backupBusy} disabled={!restoreConsumersStopped} onClick={() => void restoreBackup()}>Restore database</Button></>}>
         <p className="text-xs text-muted">Backup <code className="font-mono">{restoreId}</code> will be checksum-verified before applying.</p>
+        <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={restoreConsumersStopped} onChange={(e) => setRestoreConsumersStopped(e.target.checked)} /><span>I have stopped or placed every application using this database in maintenance.</span></label>
       </Modal>
-      <Modal open={confirmCrossRestore} onOpenChange={setConfirmCrossRestore} title="Recover onto this node?" description="This overwrites the selected target database with a compatible off-node backup. The source database remains unchanged; update applications to use this target's connection after recovery." footer={<><Button variant="ghost" onClick={() => setConfirmCrossRestore(false)}>Cancel</Button><Button variant="danger" loading={backupBusy} onClick={() => void restoreFromAnotherNode()}>Recover database</Button></>}>
-        <p className="text-xs text-muted">The backup is checksum-verified and the target's existing contents will be replaced.</p>
+      <Modal open={confirmCrossRestore} onOpenChange={(open) => { setConfirmCrossRestore(open); if (!open) { setCrossConsumersStopped(false); setCrossSourceFenced(false); } }} title="Recover onto this node?" description="This replaces the target from a compatible off-node backup. Stop target consumers and fence the source before switching traffic to the recovered copy." footer={<><Button variant="ghost" onClick={() => { setConfirmCrossRestore(false); setCrossConsumersStopped(false); setCrossSourceFenced(false); }}>Cancel</Button><Button variant="danger" loading={backupBusy} disabled={!crossConsumersStopped || !crossSourceFenced} onClick={() => void restoreFromAnotherNode()}>Recover database</Button></>}>
+        <p className="text-xs text-muted">The backup is checksum-verified and the target's existing contents will be replaced. After recovery, update applications to use this target's connection.</p>
+        <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={crossConsumersStopped} onChange={(e) => setCrossConsumersStopped(e.target.checked)} /><span>I have stopped or placed every application using the target database in maintenance.</span></label>
+        <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={crossSourceFenced} onChange={(e) => setCrossSourceFenced(e.target.checked)} /><span>The source is stopped or its host has been externally fenced, and I will redirect traffic only after recovery is ready.</span></label>
       </Modal>
       {d && <DeleteModal open={confirmDel} onOpenChange={setConfirmDel} orgId={org.id} dbId={dbId} slug={d.slug} onDone={() => { qc.invalidateQueries({ queryKey: ["databases", org.id] }); router.replace("/databases"); }} />}
     </>

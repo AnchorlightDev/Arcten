@@ -91,7 +91,7 @@ export interface SharedDbServerParams {
 }
 export interface SharedDbInstanceParams { serverId: string; databaseId: string; engine: DbEngine; dbName: string; username: string; password: string }
 export interface DatabaseBackupParams { databaseId: string; serverId?: string; engine: DbEngine; dbName: string; username: string; password: string; keyPrefix?: string; backupId: string; remote: { key: string; uploadUrl?: string } }
-export type DatabaseRestoreParams = Omit<DatabaseBackupParams, "remote"> & { sha256: string; remote: { key: string; downloadUrl?: string } };
+export type DatabaseRestoreParams = Omit<DatabaseBackupParams, "remote"> & { sourceKeyPrefix?: string; sha256: string; remote: { key: string; downloadUrl?: string } };
 export interface DatabaseBackupDeleteParams { remote: { key: string; deleteUrl?: string } }
 
 export interface DbStatus {
@@ -252,7 +252,25 @@ export class Databases {
       if (p.engine === "redis") await restoreRedisBackup(container.id, p, file);
       else {
         const restore = databaseRestoreArgs(container.id, p);
-        await gzipFileToCommand(file, "docker", restore.args, restore.env, 3_600_000);
+        if (p.engine === "mysql" || p.engine === "mariadb") {
+          // MySQL-family DDL cannot be wrapped in one transaction. Save the
+          // current logical database so a failed import can be rolled back.
+          const safetyFile = path.join(dir, "target-before-restore.sql.gz");
+          const dump = databaseDumpArgs(container.id, p);
+          await commandToGzipFile("docker", dump.args, dump.env, safetyFile, 3_600_000);
+          try {
+            await gzipFileToCommand(file, "docker", restore.args, restore.env, 3_600_000);
+          } catch (restoreError) {
+            try {
+              await gzipFileToCommand(safetyFile, "docker", restore.args, restore.env, 3_600_000);
+            } catch (rollbackError) {
+              throw new Error(`Database restore failed and the pre-restore snapshot could not be fully reapplied: ${(rollbackError as Error).message}`);
+            }
+            throw restoreError;
+          }
+        } else {
+          await gzipFileToCommand(file, "docker", restore.args, restore.env, 3_600_000);
+        }
       }
       return { databaseId: p.databaseId, restored: true, sha256: p.sha256 };
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -413,16 +431,38 @@ async function createRedisBackup(containerId: string, p: DatabaseTargetParams, f
 
 async function restoreRedisBackup(containerId: string, p: DatabaseTargetParams, file: string) {
   const prefix = p.keyPrefix ?? "";
+  const sourcePrefix = "sourceKeyPrefix" in p && typeof p.sourceKeyPrefix === "string" ? p.sourceKeyPrefix : prefix;
+  if (p.serverId && !prefix.endsWith(":")) throw new Error("Invalid target Redis key prefix.");
+  if (sourcePrefix && !sourcePrefix.endsWith(":")) throw new Error("Invalid source Redis key prefix.");
+  // Snapshot the target namespace first so an interrupted or malformed import
+  // cannot leave the customer's existing keys deleted or partially replaced.
+  const safetyDir = mkdtempSync(path.join(tmpdir(), "lodestar-redis-before-restore-"));
+  const safetyFile = path.join(safetyDir, "target.jsonl.gz");
+  try {
+    await createRedisBackup(containerId, { ...p, keyPrefix: prefix }, safetyFile);
+    try {
+      await applyRedisBackup(containerId, p, file, sourcePrefix, prefix);
+    } catch (restoreError) {
+      try { await applyRedisBackup(containerId, p, safetyFile, prefix, prefix); }
+      catch (rollbackError) {
+        throw new Error(`Redis restore failed and the target snapshot could not be fully restored: ${(rollbackError as Error).message}`);
+      }
+      throw restoreError;
+    }
+  } finally { rmSync(safetyDir, { recursive: true, force: true }); }
+}
+
+async function applyRedisBackup(containerId: string, p: DatabaseTargetParams, file: string, sourcePrefix: string, targetPrefix: string) {
   const env = { ...(process.env as Record<string, string>), REDISCLI_AUTH: p.password };
-  await validateRedisBackupFile(file, prefix);
-  const existingRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--json", "--user", p.username, "--scan", "--pattern", `${prefix}*`], () => {}, { capture: true, timeoutMs: 3_600_000, env });
+  await validateRedisBackupFile(file, sourcePrefix);
+  const existingRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--json", "--user", p.username, "--scan", "--pattern", `${targetPrefix}*`], () => {}, { capture: true, timeoutMs: 3_600_000, env });
   const existing: string[] = [];
   for (const line of existingRaw.split(/\r?\n/).filter(Boolean)) {
     const item = JSON.parse(line) as string | string[];
     existing.push(...(Array.isArray(item) ? item : [item]));
   }
   for (const key of existing) {
-    if (!key.startsWith(prefix)) throw new Error("Redis returned a key outside this database's namespace.");
+    if (!key.startsWith(targetPrefix)) throw new Error("Redis returned a key outside this database's namespace.");
     await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--user", p.username, "DEL", key], () => {}, { timeoutMs: 60_000, env });
   }
   const lines = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
@@ -430,10 +470,11 @@ async function restoreRedisBackup(containerId: string, p: DatabaseTargetParams, 
     const row = JSON.parse(line) as { key: string; ttlMs: number; dump: string };
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(row.key)) throw new Error("Redis backup contains an invalid key encoding.");
     const key = Buffer.from(row.key, "base64").toString();
-    if (!key.startsWith(prefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !/^UkVESVM[A-Za-z0-9+/]*={0,2}$/.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
+    if (!key.startsWith(sourcePrefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !/^UkVESVM[A-Za-z0-9+/]*={0,2}$/.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
+    const targetKey = `${targetPrefix}${key.slice(sourcePrefix.length)}`;
     const ttl = Math.max(0, row.ttlMs);
     const args = ["exec", "-i", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_TTL", "-e", "REDIS_USER", containerId, "sh", "-lc", 'base64 -d | redis-cli --raw --user "$REDIS_USER" -x RESTORE "$REDIS_KEY" "$REDIS_TTL"'];
-    await run("docker", args, () => {}, { input: row.dump, timeoutMs: 60_000, env: { ...env, REDIS_KEY: key, REDIS_TTL: String(ttl), REDIS_USER: p.username } });
+    await run("docker", args, () => {}, { input: row.dump, timeoutMs: 60_000, env: { ...env, REDIS_KEY: targetKey, REDIS_TTL: String(ttl), REDIS_USER: p.username } });
   }
 }
 
@@ -459,7 +500,7 @@ function databaseDumpArgs(containerId: string, p: DatabaseTargetParams) {
 
 function databaseRestoreArgs(containerId: string, p: DatabaseTargetParams) {
   const args: Record<Exclude<DbEngine, "redis">, string[]> = {
-    postgres: ["exec", "-i", "-e", "PGPASSWORD", containerId, "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges", "-U", p.username, "-d", p.dbName],
+    postgres: ["exec", "-i", "-e", "PGPASSWORD", containerId, "pg_restore", "--single-transaction", "--exit-on-error", "--clean", "--if-exists", "--no-owner", "--no-privileges", "-U", p.username, "-d", p.dbName],
     mysql: ["exec", "-i", "-e", "MYSQL_PWD", containerId, "mysql", "-u", p.username, p.dbName],
     mariadb: ["exec", "-i", "-e", "MYSQL_PWD", containerId, "mariadb", "-u", p.username, p.dbName],
   };

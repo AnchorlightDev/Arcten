@@ -1,10 +1,10 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, ErrorBanner, Field, Modal } from "@/components/ui";
+import { Badge, Button, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
 import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useService } from "@/lib/service-context";
@@ -15,6 +15,14 @@ export default function SettingsTab() {
   const router = useRouter();
   const qc = useQueryClient();
   const editable = can("project.update");
+  const failover = useQuery({
+    queryKey: ["service-failover", org.id, s.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/failover", { params: { path: { orgId: org.id, serviceId: s.id } } })),
+    refetchInterval: (query) => query.state.data?.enabled ? 5000 : false,
+  });
+  const [failoverDelay, setFailoverDelay] = useState("2");
+  const [failoverBusy, setFailoverBusy] = useState(false);
+  useEffect(() => { if (failover.data) setFailoverDelay(String(failover.data.delayMinutes)); }, [failover.data?.delayMinutes]);
   const init = () => ({
     name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000),
     healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)),
@@ -60,10 +68,48 @@ export default function SettingsTab() {
     } catch (err) { setError(errorMessage(err)); setBusy(false); }
   }
 
+  async function saveFailover(enabled: boolean) {
+    setFailoverBusy(true); setError(null);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/failover", {
+        params: { path: { orgId: org.id, serviceId: s.id } }, body: { enabled, delayMinutes: Number(failoverDelay) },
+      }));
+      await qc.invalidateQueries({ queryKey: ["service-failover", org.id, s.id] });
+    } catch (err) { setError(errorMessage(err)); } finally { setFailoverBusy(false); }
+  }
+
+  async function retryFailover() {
+    setFailoverBusy(true); setError(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/failover/retry", { params: { path: { orgId: org.id, serviceId: s.id } } }));
+      await qc.invalidateQueries({ queryKey: ["service-failover", org.id, s.id] });
+    } catch (err) { setError(errorMessage(err)); } finally { setFailoverBusy(false); }
+  }
+
   return (
     <div className="max-w-3xl space-y-6">
       {error && <ErrorBanner message={error} />}
       {saved && <div className="rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]">Saved. Build settings apply on the next deploy; runtime settings on the next deploy or redeploy.</div>}
+      {(s.kind === "web_application" || s.kind === "static_site") && <section className="card p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h2 className="text-[13px] font-semibold">Cold failover</h2><p className="mt-1 max-w-2xl text-xs text-muted">When this node is confirmed disconnected, Lodestar can start the last published image on another eligible node and move the shared ingress route after its health check passes.</p></div>
+          {failover.data && <Badge tone={failover.data.enabled ? "ok" : "neutral"}>{failover.data.enabled ? "Enabled" : "Disabled"}</Badge>}
+        </div>
+        {failover.isError && <div className="mt-3"><ErrorBanner message={errorMessage(failover.error)} /></div>}
+        {failover.data && <>
+          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+            <Field label="Confirm node loss for (minutes)" htmlFor="failover-delay" hint="Longer windows reduce false failovers during brief network outages.">
+              <input id="failover-delay" className="input max-w-40" type="number" min={1} max={60} value={failoverDelay} onChange={(e) => setFailoverDelay(e.target.value)} disabled={!editable} />
+            </Field>
+            {editable && <Button variant={failover.data.enabled ? "secondary" : "primary"} loading={failoverBusy} disabled={!failover.data.enabled && !failover.data.eligible} onClick={() => void saveFailover(!failover.data!.enabled)}>{failover.data.enabled ? "Disable failover" : "Enable failover"}</Button>}
+          </div>
+          {!failover.data.eligible && !failover.data.enabled && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted">{failover.data.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+          {failover.data.attempts.length > 0 && <div className="mt-4 space-y-2 border-t border-line pt-3">
+            <h3 className="text-xs font-medium">Recent recovery attempts</h3>
+            {failover.data.attempts.map((attempt) => <div key={attempt.id} className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={attempt.status === "succeeded" ? "ok" : attempt.status === "failed" || attempt.status === "needs_operator" ? "danger" : "neutral"}>{attempt.status.replace("_", " ")}</Badge><span>{attempt.stage}</span><span className="text-subtle">{attempt.sourceNode ?? "Unknown source"} → {attempt.targetNode ?? "No target"} · {timeAgo(attempt.startedAt)}</span>{attempt.error && <span className="basis-full text-danger">{attempt.error}</span>}{(attempt.status === "needs_operator" || attempt.status === "failed") && editable && <Button size="sm" variant="secondary" loading={failoverBusy} onClick={() => void retryFailover()}>Retry after fixing</Button>}</div>)}
+          </div>}
+        </>}
+      </section>}
       <form onSubmit={save} className="card divide-y divide-line">
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>
           <legend className="sr-only">General</legend>

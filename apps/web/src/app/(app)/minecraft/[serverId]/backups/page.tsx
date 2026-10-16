@@ -18,9 +18,11 @@ export default function MinecraftBackups() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
+  const [restoreConsumersStopped, setRestoreConsumersStopped] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [recoveryId, setRecoveryId] = useState("");
   const [confirmRecovery, setConfirmRecovery] = useState(false);
+  const [sourceFenced, setSourceFenced] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [intervalHours, setIntervalHours] = useState<24 | 168>(24);
   const [retentionCount, setRetentionCount] = useState("7");
@@ -71,7 +73,7 @@ export default function MinecraftBackups() {
       {operate && (
         <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-end">
           <div className="flex-1">
-            <Field label="Note (optional)" htmlFor="b-note" hint={s.status === "running" ? "The server keeps running. Autosave is paused and the world flushed while files are copied." : "The server is stopped, so files are copied as they are."}>
+            <Field label="Note (optional)" htmlFor="b-note" hint={s.status !== "running" ? "The server is stopped, so files are copied as they are." : s.edition === "bedrock" ? "The Bedrock server stops cleanly while its files are copied, then starts again." : "The Java server keeps running. Autosave is paused and the world flushed while files are copied."}>
               <input id="b-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="Before updating plugins" />
             </Field>
           </div>
@@ -81,10 +83,11 @@ export default function MinecraftBackups() {
           </Button>
         </section>
       )}
-      {manageBackups && s.edition !== "bedrock" && (
+      {manageBackups && (
         <section className="card p-4">
           <h2 className="text-[13px] font-semibold">Automatic backups</h2>
           <p className="mt-1 text-xs text-muted">Backups are created on this server&apos;s node{items.some((b) => b.offsite) ? " and copied to off-node storage" : ""}. Retention only removes older scheduled backups; manual backups are kept.</p>
+          {s.edition === "bedrock" && <p className="mt-2 text-xs text-warn">A running Bedrock server stops cleanly during each backup and starts again when the archive is ready.</p>}
           <form onSubmit={saveSchedule} className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="flex items-center gap-2 text-[13px] sm:col-span-2">
               <input type="checkbox" checked={scheduleEnabled} onChange={(e) => setScheduleEnabled(e.target.checked)} />
@@ -105,9 +108,9 @@ export default function MinecraftBackups() {
           </form>
         </section>
       )}
-      {manageBackups && s.kind === "server" && !s.network && ["running", "stopped"].includes(s.status) && (
+      {manageBackups && s.kind === "server" && !s.network && s.status === "stopped" && s.desiredState === "stopped" && (
         <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-end">
-          <div className="flex-1"><Field label="Recover from an off-node backup" htmlFor="mc-recovery-source" hint="Prepare a compatible standalone server on this node first. The source remains unchanged.">
+          <div className="flex-1"><Field label="Recover from an off-node backup" htmlFor="mc-recovery-source" hint="Prepare a compatible standalone server on this node and keep it stopped until the source is fenced.">
             <select id="mc-recovery-source" className="input" value={recoveryId} onChange={(e) => setRecoveryId(e.target.value)}>
               <option value="">Choose a compatible backup</option>
               {recoveryList.data?.items.filter((b) => b.serverId !== s.id && b.nodeId !== s.node?.id && b.kind === "server" && !b.networkId && b.edition === s.edition && b.software === s.software && b.version === s.version).map((b) => <option key={b.backupId} value={b.backupId}>{b.serverName} · {b.nodeName ?? "source node"} · {new Date(b.createdAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}</option>)}
@@ -165,16 +168,18 @@ export default function MinecraftBackups() {
       </div>
       <p className="text-2xs text-subtle">Backups always keep a local archive on {s.node?.name ?? "the node"}{items.some((b) => b.offsite) ? "; backups marked Node + off-node also have an S3-compatible copy that can be restored if the local archive is missing." : ". Configure an S3-compatible target in Settings → Backup storage to protect against losing the node."}</p>
 
-      <Modal open={!!restoreId} onOpenChange={(o) => !o && setRestoreId(null)} title="Restore this backup?"
+      <Modal open={!!restoreId} onOpenChange={(o) => { if (!o) { setRestoreId(null); setRestoreConsumersStopped(false); } }} title="Restore this backup?"
         description={`Stops the server, replaces all of its files with the backup from ${target ? new Date(target.createdAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" }) : ""}, then starts it again if it was running. Anything since then is lost.`}
-        footer={<><Button variant="ghost" onClick={() => setRestoreId(null)}>Cancel</Button>
-          <Button variant="danger" loading={busy === "restore"} onClick={async () => { if (await act("restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/backups/{backupId}/restore", { params: { path: { ...params.path, backupId: restoreId! } }, body: { confirm: true } })))) setRestoreId(null); }}>Restore</Button></>}>
+        footer={<><Button variant="ghost" onClick={() => { setRestoreId(null); setRestoreConsumersStopped(false); }}>Cancel</Button>
+          <Button variant="danger" loading={busy === "restore"} disabled={!restoreConsumersStopped} onClick={async () => { if (await act("restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/backups/{backupId}/restore", { params: { path: { ...params.path, backupId: restoreId! } }, body: { confirm: true, targetConsumersStopped: true } })))) { setRestoreId(null); setRestoreConsumersStopped(false); } }}>Restore</Button></>}>
         <p className="text-[13px] text-muted">Tip: take a fresh backup first if you might want today&apos;s world back.</p>
+        <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={restoreConsumersStopped} onChange={(e) => setRestoreConsumersStopped(e.target.checked)} /><span>I have stopped applications and players from using this server during recovery.</span></label>
       </Modal>
-      <Modal open={confirmRecovery} onOpenChange={setConfirmRecovery} title="Recover this world onto this node?"
-        description={`This replaces all files on ${s.name} with the verified off-node backup from ${recoverySource?.serverName ?? "the selected server"}. The source server remains unchanged. Switch player traffic after you confirm the recovered world is healthy.`}
-        footer={<><Button variant="ghost" onClick={() => setConfirmRecovery(false)}>Cancel</Button><Button variant="danger" loading={busy === "cross-restore"} onClick={async () => { if (await act("cross-restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/restore-from-backup", { params, body: { sourceBackupId: recoveryId, confirm: true } })))) setConfirmRecovery(false); }}>Recover world</Button></>}>
-        <p className="text-[13px] text-muted">The target is stopped while the archive is verified and restored. Its game address may differ from the original server.</p>
+      <Modal open={confirmRecovery} onOpenChange={(open) => { setConfirmRecovery(open); if (!open) setSourceFenced(false); }} title="Recover this world onto this node?"
+        description={`This replaces all files on ${s.name} with the verified off-node backup from ${recoverySource?.serverName ?? "the selected server"}. The recovered target remains stopped. Fence or stop the source and switch player traffic before you start the target.`}
+        footer={<><Button variant="ghost" onClick={() => { setConfirmRecovery(false); setSourceFenced(false); }}>Cancel</Button><Button variant="danger" loading={busy === "cross-restore"} disabled={!sourceFenced} onClick={async () => { if (await act("cross-restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/restore-from-backup", { params, body: { sourceBackupId: recoveryId, confirm: true, sourceFenced: true } })))) { setConfirmRecovery(false); setSourceFenced(false); } }}>Recover world</Button></>}>
+        <p className="text-[13px] text-muted">The target must already be stopped and will remain stopped after restore. Its game address may differ from the original server.</p>
+        <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={sourceFenced} onChange={(e) => setSourceFenced(e.target.checked)} /><span>I have stopped the source or confirmed its node is fenced, and redirected player traffic away from it.</span></label>
       </Modal>
       <Modal open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)} title="Delete this backup?" description="The archive is removed from the node and, if present, off-node storage. This can't be undone."
         footer={<><Button variant="ghost" onClick={() => setDeleteId(null)}>Cancel</Button>

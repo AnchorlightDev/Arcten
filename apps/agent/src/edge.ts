@@ -18,6 +18,7 @@ export interface EdgeConfig {
   httpsPort: number;
   acmeEmail: string | null; // null = HTTPS via Let's Encrypt disabled
   acmeStaging: boolean;
+  trustedIngressIp?: string | null;
 }
 
 export interface RouteDomain {
@@ -106,6 +107,7 @@ export function edgeArgs(edge: EdgeConfig): string[] {
     "--global.sendAnonymousUsage=false",
     "--global.checkNewVersion=false",
   ];
+  if (edge.trustedIngressIp) args.push(`--entryPoints.web.forwardedHeaders.trustedIPs=${edge.trustedIngressIp}`);
   if (edge.acmeEmail) {
     args.push(
       "--certificatesResolvers.le.acme.email=" + edge.acmeEmail,

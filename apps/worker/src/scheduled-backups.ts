@@ -14,15 +14,23 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
         SELECT p.server_id, p.interval_hours, s.node_id, n.connection_state = 'connected' AS node_connected, s.observed_state, s.name
         FROM minecraft_backup_schedules p JOIN minecraft_servers s ON s.id = p.server_id
         LEFT JOIN nodes n ON n.id = s.node_id
-        WHERE p.enabled AND p.next_run_at <= now() AND s.deleted_at IS NULL AND s.edition = 'java'
+        WHERE p.enabled AND p.next_run_at <= now() AND s.deleted_at IS NULL
         ORDER BY p.next_run_at LIMIT 20 FOR UPDATE OF p SKIP LOCKED`;
       for (const item of due) {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${item.server_id}`}))`;
+        const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${item.server_id} AND deleted_at IS NULL`;
+        if (!active) continue;
         if (!item.node_id || !item.node_connected || !["running", "stopped"].includes(item.observed_state)) {
           await tx`UPDATE minecraft_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE server_id = ${item.server_id}`;
           continue;
         }
         const [busy] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${item.server_id} AND status IN ('pending', 'running') LIMIT 1`;
         if (busy) {
+          await tx`UPDATE minecraft_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE server_id = ${item.server_id}`;
+          continue;
+        }
+        const [restoring] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${item.server_id} AND status = 'pending' LIMIT 1`;
+        if (restoring) {
           await tx`UPDATE minecraft_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE server_id = ${item.server_id}`;
           continue;
         }
@@ -54,6 +62,9 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
     for (const backup of excess) {
       const operationId = randomUUID();
       const claimed = await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${backup.server_id}`}))`;
+        const [restoring] = await tx`SELECT 1 FROM minecraft_restores WHERE backup_id = ${backup.id} AND status = 'pending' LIMIT 1`;
+        if (restoring) return false;
         const row = await tx`UPDATE minecraft_backups SET status = 'deleting', cleanup_operation_id = ${operationId}
                              WHERE id = ${backup.id} AND status = 'succeeded' AND cleanup_attempted_at IS NULL RETURNING id`;
         if (!row.length) return false;

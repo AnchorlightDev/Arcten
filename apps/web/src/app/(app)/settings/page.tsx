@@ -94,11 +94,8 @@ const PERM_LABEL: Record<string, string> = {
 };
 
 const LATER = [
-  ["Authentication", "MFA (TOTP), recovery codes and Microsoft Entra ID via OIDC", "Milestone 7"],
-  ["More integrations", "Cloudflare DNS, Sentry", "Milestone 5"],
-  ["Storage", "Local and S3-compatible backup targets", "Milestone 5"],
-  ["Notifications", "Email and Discord channels (webhooks available in Settings → Notifications)", "Milestone 5"],
-
+  ["Authentication", "MFA (TOTP), recovery codes and Microsoft Entra ID via OIDC", "Planned"],
+  ["More integrations", "Cloudflare DNS, Sentry", "Planned"],
 ] as const;
 
 export default function OrgSettings() {

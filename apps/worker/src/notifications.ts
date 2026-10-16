@@ -1,7 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { connect as connectTcp, type Socket } from "node:net";
 import { request } from "node:https";
-import { connect as connectTls } from "node:tls";
+import { connect as connectTls, type TLSSocket } from "node:tls";
 import { createDecipheriv, createHmac } from "node:crypto";
 import type postgres from "postgres";
 
@@ -32,7 +33,11 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
   if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443") throw new Error("Webhook destination is not an allowed HTTPS endpoint.");
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   if (isIP(hostname) !== 0) throw new Error("Webhook URL must use a public DNS hostname.");
-  const addresses = await lookup(hostname, { all: true, verbatim: true });
+  let lookupTimer: ReturnType<typeof setTimeout> | undefined;
+  const addresses = await Promise.race([
+    lookup(hostname, { all: true, verbatim: true }),
+    new Promise<never>((_, reject) => { lookupTimer = setTimeout(() => reject(new Error("Webhook DNS lookup timed out.")), 5_000); }),
+  ]).finally(() => { if (lookupTimer) clearTimeout(lookupTimer); });
   if (!addresses.length || addresses.some((x) => !publicAddress(x.address))) throw new Error("Webhook hostname resolves to a private or reserved address.");
   const payloadData = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const content = { id: eventId, type: event, occurredAt: new Date().toISOString(), data: payload };
@@ -78,9 +83,13 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
   const from = process.env.LODESTAR_SMTP_FROM;
   const port = Number(process.env.LODESTAR_SMTP_PORT ?? "465");
   if (!host || !user || !password || !from || !/^[^<>\s@]+@[^<>\s@]+$/.test(from) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Email delivery requires LODESTAR_SMTP_HOST, PORT, USER, PASSWORD, and a valid LODESTAR_SMTP_FROM address on the worker.");
-  const socket = connectTls({ host, port, servername: host, timeout: 10_000 });
+  let socket: Socket | TLSSocket = port === 465
+    ? connectTls({ host, port, servername: host, timeout: 10_000 })
+    : connectTcp({ host, port, timeout: 10_000 });
+  let isTls = port === 465;
+  const deadline = setTimeout(() => socket.destroy(new Error("SMTP delivery exceeded its 20 second deadline.")), 20_000);
   socket.setEncoding("utf8");
-  const iterator = socket[Symbol.asyncIterator]();
+  let iterator = socket[Symbol.asyncIterator]();
   let buffered = "";
   const response = async () => {
     let lines: string[] = [];
@@ -106,10 +115,21 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     return reply;
   };
   try {
-    await new Promise<void>((resolve, reject) => { socket.once("secureConnect", resolve); socket.once("error", reject); });
+    if (isTls) await new Promise<void>((resolve, reject) => { socket.once("secureConnect", resolve); socket.once("error", reject); });
+    else await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
     const greeting = await response();
     if (!greeting.startsWith("220")) throw new Error(`SMTP greeting failed: ${greeting.slice(0, 300)}`);
     await command("EHLO lodestar", [250]);
+    if (!isTls) {
+      await command("STARTTLS", [220]);
+      const secured = connectTls({ socket: socket as Socket, servername: host, timeout: 10_000 });
+      socket = secured;
+      socket.setEncoding("utf8");
+      iterator = socket[Symbol.asyncIterator]();
+      await new Promise<void>((resolve, reject) => { socket.once("secureConnect", resolve); socket.once("error", reject); });
+      isTls = true;
+      await command("EHLO lodestar", [250]);
+    }
     await command("AUTH LOGIN", [334]);
     await command(Buffer.from(user).toString("base64"), [334]);
     await command(Buffer.from(password).toString("base64"), [235]);
@@ -124,7 +144,7 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     const accepted = await response();
     if (!accepted.startsWith("250")) throw new Error(`SMTP message rejected: ${accepted.slice(0, 300)}`);
     await command("QUIT", [221]);
-  } finally { socket.destroy(); }
+  } finally { clearTimeout(deadline); socket.destroy(); }
 }
 
 export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
@@ -148,6 +168,11 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
       WITH claimed AS (
         SELECT d.id FROM alert_deliveries d JOIN alert_webhooks w ON w.id = d.webhook_id
         WHERE d.status = 'pending' AND d.next_attempt_at <= now() AND w.enabled
+          AND NOT EXISTS (
+            SELECT 1 FROM alert_deliveries earlier
+            WHERE earlier.webhook_id = d.webhook_id AND earlier.status = 'pending' AND earlier.next_attempt_at <= now()
+              AND (earlier.next_attempt_at, earlier.created_at, earlier.id) < (d.next_attempt_at, d.created_at, d.id)
+          )
         ORDER BY d.next_attempt_at, d.created_at FOR UPDATE OF d SKIP LOCKED LIMIT 25
       )
       UPDATE alert_deliveries d SET attempts = attempts + 1, next_attempt_at = now() + interval '2 minutes'
@@ -157,22 +182,32 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
     `);
     let delivered = 0;
     let retried = 0;
-    for (const d of due) {
-      try {
-        const url = openSecret(masterKey, d.url_cipher, d.key_version, `alert-webhook:${d.webhook_id}`);
-        const signingSecret = openSecret(masterKey, d.signing_cipher, d.key_version, `alert-webhook-signature:${d.webhook_id}`);
-        if (d.channel_type === "email") await sendEmail(url, d.event_id, d.event, d.payload);
-        else await postWebhook(url, signingSecret, d.event_id, d.event, d.payload, d.channel_type);
-        await sql`UPDATE alert_deliveries SET status = 'delivered', delivered_at = now(), last_error = NULL WHERE id = ${d.id}`;
-        delivered++;
-      } catch (err) {
-        const message = (err as Error).message.slice(0, 500);
-        await sql`UPDATE alert_deliveries SET status = CASE WHEN attempts >= 10 THEN 'failed' ELSE 'pending' END,
-                  next_attempt_at = now() + least(interval '6 hours', interval '15 seconds' * power(2, least(attempts, 10))),
-                  last_error = ${message} WHERE id = ${d.id}`;
-        retried++;
-      }
+    const byChannel = new Map<string, typeof due>();
+    for (const delivery of due) {
+      const channel = byChannel.get(delivery.webhook_id) ?? [];
+      channel.push(delivery);
+      byChannel.set(delivery.webhook_id, channel);
     }
+    await Promise.all([...byChannel.values()].map(async (channel) => {
+      // Keep each destination sequential (Discord rate limits and mail server
+      // connection limits), but don't let a slow channel hold every other one.
+      for (const d of channel) {
+        try {
+          const url = openSecret(masterKey, d.url_cipher, d.key_version, `alert-webhook:${d.webhook_id}`);
+          const signingSecret = openSecret(masterKey, d.signing_cipher, d.key_version, `alert-webhook-signature:${d.webhook_id}`);
+          if (d.channel_type === "email") await sendEmail(url, d.event_id, d.event, d.payload);
+          else await postWebhook(url, signingSecret, d.event_id, d.event, d.payload, d.channel_type);
+          await sql`UPDATE alert_deliveries SET status = 'delivered', delivered_at = now(), last_error = NULL WHERE id = ${d.id}`;
+          delivered++;
+        } catch (err) {
+          const message = (err as Error).message.slice(0, 500);
+          await sql`UPDATE alert_deliveries SET status = CASE WHEN attempts >= 10 THEN 'failed' ELSE 'pending' END,
+                    next_attempt_at = now() + least(interval '6 hours', interval '15 seconds' * power(2, least(attempts, 10))),
+                    last_error = ${message} WHERE id = ${d.id}`;
+          retried++;
+        }
+      }
+    }));
     return { enqueued: enqueued.count, delivered, retried };
   };
 }

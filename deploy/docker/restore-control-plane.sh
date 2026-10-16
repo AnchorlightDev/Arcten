@@ -4,30 +4,88 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/compose.yml"
 ENV_FILE="${LODESTAR_ENV_FILE:-$SCRIPT_DIR/.env}"
+MODE="restore"
 BACKUP="${1:-}"
+ENV_OUTPUT=""
+if [[ "${1:-}" == "--extract-env" ]]; then
+  MODE="extract-env"
+  BACKUP="${2:-}"
+  ENV_OUTPUT="${3:-}"
+fi
 
 if [[ -z "$BACKUP" || ! -f "$BACKUP" ]]; then
-  echo "Usage: LODESTAR_ENV_FILE=/path/to/.env $0 /path/to/lodestar-control-plane-*.tar.gz.age" >&2
+  echo "Usage: $0 /path/to/lodestar-control-plane-*.tar.gz.age" >&2
+  echo "       $0 --extract-env /path/to/lodestar-control-plane-*.tar.gz.age /new/host/deploy/docker/.env" >&2
   exit 2
 fi
-if [[ ! -f "$ENV_FILE" ]]; then echo "Environment file not found: $ENV_FILE" >&2; exit 1; fi
-command -v docker >/dev/null || { echo "docker is required." >&2; exit 1; }
 command -v age >/dev/null || { echo "age is required for authenticated decryption (https://age-encryption.org)." >&2; exit 1; }
 command -v tar >/dev/null || { echo "tar is required." >&2; exit 1; }
 
-compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 TEMP_DIR="$(mktemp -d)"
 chmod 700 "$TEMP_DIR"
+restart_services_on_exit=0
 cleanup() {
+  if [[ "${restart_services_on_exit:-0}" == "1" ]] && declare -p compose >/dev/null 2>&1; then
+    "${compose[@]}" start api worker || true
+  fi
   rm -rf "$TEMP_DIR"
 }
 trap cleanup EXIT
 
 age -d -o "$TEMP_DIR/control-plane.tar.gz" "$BACKUP"
 archive_contents="$(tar -tzf "$TEMP_DIR/control-plane.tar.gz")"
+if grep -Ev '^(format-version|lodestar.dump|master.key|compose.env)$' <<< "$archive_contents" >/dev/null; then
+  echo "The backup archive contains unexpected paths; refusing to extract it." >&2
+  exit 1
+fi
+while IFS= read -r entry; do
+  if [[ "${entry:0:1}" != "-" ]]; then
+    echo "The backup archive contains a non-regular file; refusing to extract it." >&2
+    exit 1
+  fi
+done < <(tar -tvzf "$TEMP_DIR/control-plane.tar.gz")
+[[ "$(grep -cx lodestar.dump <<< "$archive_contents")" == "1" ]]
+[[ "$(grep -cx master.key <<< "$archive_contents")" == "1" ]]
 grep -Fxq lodestar.dump <<< "$archive_contents"
 grep -Fxq master.key <<< "$archive_contents"
 tar -xzf "$TEMP_DIR/control-plane.tar.gz" -C "$TEMP_DIR"
+for member in lodestar.dump master.key; do
+  [[ -f "$TEMP_DIR/$member" && ! -L "$TEMP_DIR/$member" ]] || { echo "The backup member $member is not a regular file." >&2; exit 1; }
+done
+if grep -Fxq compose.env <<< "$archive_contents"; then
+  [[ -f "$TEMP_DIR/compose.env" && ! -L "$TEMP_DIR/compose.env" ]] || { echo "The backup environment is not a regular file." >&2; exit 1; }
+  env_key_count="$(grep -c '^LODESTAR_MASTER_KEY=' "$TEMP_DIR/compose.env" || true)"
+  env_master_key="$(sed -n 's/^LODESTAR_MASTER_KEY=//p' "$TEMP_DIR/compose.env" | tail -n 1)"
+  archive_master_key="$(tr -d '\r\n' < "$TEMP_DIR/master.key")"
+  if [[ "$env_key_count" != "1" || "$env_master_key" != "$archive_master_key" ]]; then
+    echo "The archived Compose environment does not contain the matching master key." >&2
+    exit 1
+  fi
+fi
+
+if [[ "$MODE" == "extract-env" ]]; then
+  if ! grep -Fxq compose.env <<< "$archive_contents"; then
+    echo "This older backup doesn't contain the Compose environment. Recover it from your configuration backup." >&2
+    exit 1
+  fi
+  if [[ -z "$ENV_OUTPUT" ]]; then echo "Specify an output path for the recovered Compose environment." >&2; exit 2; fi
+  if [[ -e "$ENV_OUTPUT" ]]; then echo "Refusing to overwrite existing file: $ENV_OUTPUT" >&2; exit 1; fi
+  mkdir -p "$(dirname -- "$ENV_OUTPUT")"
+  install -m 600 "$TEMP_DIR/compose.env" "$ENV_OUTPUT"
+  echo "Recovered encrypted-backup environment to $ENV_OUTPUT (mode 600). Review it before starting Docker Compose."
+  exit 0
+fi
+
+if [[ ! -f "$ENV_FILE" ]]; then echo "Environment file not found: $ENV_FILE (use --extract-env on a new host first)." >&2; exit 1; fi
+command -v docker >/dev/null || { echo "docker is required." >&2; exit 1; }
+compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
+start_services() {
+  if "${compose[@]}" start api worker; then
+    restart_services_on_exit=0
+    return 0
+  fi
+  return 1
+}
 
 if ! cmp -s "$TEMP_DIR/master.key" <("${compose[@]}" exec -T api printenv LODESTAR_MASTER_KEY); then
   echo "The backup master key does not match this installation. Restore the matching key and configuration before continuing." >&2
@@ -39,6 +97,76 @@ read -r -p "Type RESTORE to continue: " confirmation
 if [[ "$confirmation" != "RESTORE" ]]; then echo "Restore cancelled."; exit 1; fi
 
 "${compose[@]}" stop api worker
-"${compose[@]}" exec -T postgres pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error -U lodestar -d lodestar < "$TEMP_DIR/lodestar.dump"
+restart_services_on_exit=1
+restore_suffix="$(date -u +%Y%m%d%H%M%S)_$$"
+staging_db="lodestar_restore_${restore_suffix}"
+previous_db="lodestar_previous_${restore_suffix}"
+failed_db="lodestar_failed_${restore_suffix}"
+psql_database() {
+  "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U lodestar -d postgres -c "$1"
+}
+drop_database() {
+  "${compose[@]}" exec -T postgres dropdb --if-exists --force -U lodestar "$1"
+}
+
+# Restore into a fresh database first. Newer tables or migrations in the live
+# database cannot leak into the recovered schema, and the live database remains
+# untouched until the archive is fully restored.
+if ! "${compose[@]}" exec -T postgres createdb -U lodestar -O lodestar "$staging_db"; then
+  start_services || true
+  echo "Could not create the staging database; the live database was not changed." >&2
+  exit 1
+fi
+if ! "${compose[@]}" exec -T postgres pg_restore --single-transaction --no-owner --no-privileges --exit-on-error -U lodestar -d "$staging_db" < "$TEMP_DIR/lodestar.dump"; then
+  drop_database "$staging_db" || true
+  start_services || true
+  echo "The archive could not be restored into staging; the live database was not changed." >&2
+  exit 1
+fi
+
+restart_services_on_exit=0
+if ! psql_database "ALTER DATABASE lodestar RENAME TO $previous_db"; then
+  drop_database "$staging_db" || true
+  start_services || true
+  echo "Could not prepare the database swap; the live database was not changed." >&2
+  exit 1
+fi
+if ! psql_database "ALTER DATABASE $staging_db RENAME TO lodestar"; then
+  if psql_database "ALTER DATABASE $previous_db RENAME TO lodestar"; then
+    drop_database "$staging_db" || true
+    start_services || true
+    echo "The database swap failed; the previous live database was restored." >&2
+  else
+    echo "The database swap and automatic rollback both failed. API and worker remain stopped; preserve databases $previous_db and $staging_db for recovery." >&2
+  fi
+  exit 1
+fi
+
+restart_services_on_exit=1
 "${compose[@]}" start api worker
-echo "Control-plane database restored. Verify sign-in, node connectivity, and configured integrations."
+healthy=0
+for _ in $(seq 1 60); do
+  if "${compose[@]}" exec -T api wget -qO- http://127.0.0.1:8080/api/v1/health 2>/dev/null | grep -Fq '"status":"ok"'; then
+    healthy=1
+    break
+  fi
+  sleep 2
+done
+if (( healthy )); then
+  if drop_database "$previous_db"; then
+    echo "Control-plane database restored and API health check passed. Verify sign-in, node connectivity, and configured integrations."
+  else
+    echo "Control-plane database restored and API health check passed. The previous database remains as $previous_db; remove it after verifying the installation."
+  fi
+  exit 0
+fi
+
+echo "The restored database did not pass the API health check; reverting to the previous database." >&2
+"${compose[@]}" stop api worker || true
+if psql_database "ALTER DATABASE lodestar RENAME TO $failed_db" && psql_database "ALTER DATABASE $previous_db RENAME TO lodestar"; then
+  start_services
+  echo "Previous database restored. The failed restore remains available as $failed_db for inspection." >&2
+else
+  echo "Automatic rollback failed. API and worker remain stopped; preserve databases $previous_db, lodestar, and $failed_db for recovery." >&2
+fi
+exit 1

@@ -54,6 +54,8 @@ const NodeSummary = z.object({
   connectionState: z.enum(["never_connected", "connected", "disconnected"]),
   maintenance: z.boolean(),
   draining: z.boolean(),
+  ingressFenced: z.boolean(),
+  ingressFencedSourceIp: z.string().nullable(),
   labels: z.array(z.string()),
   roles: z.array(Role),
   publicIp: z.string().nullable(),
@@ -96,7 +98,7 @@ const Operation = z.object({
 
 type NodeRow = {
   id: string; name: string; labels: string[]; roles: NodeRole[]; public_ip: string | null; connection_state: "never_connected" | "connected" | "disconnected";
-  maintenance: boolean; draining: boolean; agent_version: string | null; facts: z.infer<typeof Facts> | null; last_metrics: z.infer<typeof Metrics> | null;
+  maintenance: boolean; draining: boolean; ingress_fenced: boolean; ingress_fenced_source_ip: string | null; agent_version: string | null; facts: z.infer<typeof Facts> | null; last_metrics: z.infer<typeof Metrics> | null;
   observed_containers: z.infer<typeof ContainerSchema>[] | null; last_heartbeat_at: Date | null; connected_at: Date | null;
   disconnected_at: Date | null; created_at: Date; resource_version: string; system_reserved_cpu_millis: number;
   system_reserved_memory_bytes: string; cpu_overcommit_ratio: string; memory_overcommit_ratio: string;
@@ -148,7 +150,7 @@ function toSummary(r: NodeRow): z.infer<typeof NodeSummary> {
   const c = r.observed_containers ?? [];
   // Containers/metrics are only meaningful while connected; when offline we show the last known values with timestamps.
   return {
-    id: r.id, name: r.name, status: status(r), connectionState: r.connection_state, maintenance: r.maintenance, draining: r.draining,
+    id: r.id, name: r.name, status: status(r), connectionState: r.connection_state, maintenance: r.maintenance, draining: r.draining, ingressFenced: r.ingress_fenced, ingressFencedSourceIp: r.ingress_fenced_source_ip,
     labels: r.labels, roles: r.roles, publicIp: r.public_ip, agentVersion: r.agent_version, facts: r.facts, metrics: r.last_metrics,
     containers: { total: c.length, running: c.filter((x) => x.state === "running").length, managed: c.filter((x) => x.managed).length },
     reserved: { cpuMillis: Number(r.reserved_cpu), memoryBytes: Number(r.reserved_mem), diskBytes: Number(r.reserved_disk) },
@@ -164,7 +166,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
   const bus = () => app.agent.bus;
 
   const selectNodes = (where: ReturnType<typeof sql>) => sql<NodeRow[]>`
-    SELECT n.*, host(n.public_ip) AS public_ip,
+    SELECT n.*, host(n.public_ip) AS public_ip, host(n.ingress_fenced_source_ip) AS ingress_fenced_source_ip,
       coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
       coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
       coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
@@ -349,6 +351,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
           publicIp: PublicIp.optional(),
           maintenance: z.boolean().optional(),
           draining: z.boolean().optional(),
+          ingressFenced: z.boolean().optional(),
           systemReservedCpuMillis: z.number().int().min(0).max(64_000).optional(),
           systemReservedMemoryBytes: z.number().int().min(0).optional(),
           cpuOvercommit: z.number().min(1).max(8).optional(),
@@ -363,30 +366,40 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       requirePlatform(requireAuth(req));
       const before = await loadNode(req.params.nodeId);
       const b = req.body;
+      if (b.ingressFenced === true && !config.ingressSourceIp) throw new ApiError(409, "ingress_source_ip_missing", "Set LODESTAR_INGRESS_SOURCE_IP before attesting this node's firewall.");
       // Draining implies maintenance (no new placements); leaving maintenance stops draining.
       const maintenance = b.draining === true ? true : b.maintenance;
       const draining = b.maintenance === false ? false : b.draining;
-      const res = await sql`
-        UPDATE nodes SET
-          labels = coalesce(${b.labels ?? null}, labels),
-          roles = coalesce(${b.roles ?? null}, roles),
-          public_ip = ${b.publicIp !== undefined ? sql`${b.publicIp}` : sql`public_ip`},
-          maintenance = coalesce(${maintenance ?? null}, maintenance),
-          draining = coalesce(${draining ?? null}, draining),
-          system_reserved_cpu_millis = coalesce(${b.systemReservedCpuMillis ?? null}, system_reserved_cpu_millis),
-          system_reserved_memory_bytes = coalesce(${b.systemReservedMemoryBytes ?? null}, system_reserved_memory_bytes),
-          cpu_overcommit_ratio = coalesce(${b.cpuOvercommit ?? null}, cpu_overcommit_ratio),
-          memory_overcommit_ratio = coalesce(${b.memoryOvercommit ?? null}, memory_overcommit_ratio),
-          update_channel = coalesce(${b.updateChannel ?? null}, update_channel),
-          update_hold = coalesce(${b.updateHold ?? null}, update_hold),
-          resource_version = resource_version + 1, updated_at = now()
-        WHERE id = ${req.params.nodeId} AND removed_at IS NULL AND resource_version = ${b.resourceVersion}
-        RETURNING id`;
-      if (!res.length) throw new ApiError(409, "conflict", "This node was changed by someone else. Reload and try again.");
       const { resourceVersion: _rv, ...changes } = b;
       const action = b.draining ? "node.drain" : maintenance === true && !before.maintenance ? "node.maintenance.enter"
         : maintenance === false && before.maintenance ? "node.maintenance.exit" : "node.update";
-      await audit(sql, req, { action, targetType: "node", targetId: req.params.nodeId, outcome: "success", metadata: { name: before.name, ...changes } });
+      await sql.begin(async (tx) => {
+        const [locked] = await tx`SELECT id FROM nodes WHERE id = ${req.params.nodeId} AND removed_at IS NULL AND resource_version = ${b.resourceVersion} FOR UPDATE`;
+        if (!locked) throw new ApiError(409, "conflict", "This node was changed by someone else. Reload and try again.");
+        if (b.ingressFenced === false) {
+          const [activeFailover] = await tx`SELECT 1 FROM service_failovers
+            WHERE status IN ('queued', 'deploying') AND (source_node_id = ${req.params.nodeId} OR target_node_id = ${req.params.nodeId}) LIMIT 1`;
+          if (activeFailover) throw new ApiError(409, "node_fence_in_use", "This node is participating in an active service recovery. Keep ingress fenced until recovery finishes.");
+        }
+        await tx`
+          UPDATE nodes SET
+            labels = coalesce(${b.labels ?? null}, labels),
+            roles = coalesce(${b.roles ?? null}, roles),
+            public_ip = ${b.publicIp !== undefined ? tx`${b.publicIp}` : tx`public_ip`},
+            maintenance = coalesce(${maintenance ?? null}, maintenance),
+            draining = coalesce(${draining ?? null}, draining),
+            ingress_fenced = coalesce(${b.ingressFenced ?? null}, ingress_fenced),
+            ingress_fenced_source_ip = ${b.ingressFenced === undefined ? tx`ingress_fenced_source_ip` : b.ingressFenced ? tx`${config.ingressSourceIp}::inet` : tx`NULL`},
+            system_reserved_cpu_millis = coalesce(${b.systemReservedCpuMillis ?? null}, system_reserved_cpu_millis),
+            system_reserved_memory_bytes = coalesce(${b.systemReservedMemoryBytes ?? null}, system_reserved_memory_bytes),
+            cpu_overcommit_ratio = coalesce(${b.cpuOvercommit ?? null}, cpu_overcommit_ratio),
+            memory_overcommit_ratio = coalesce(${b.memoryOvercommit ?? null}, memory_overcommit_ratio),
+            update_channel = coalesce(${b.updateChannel ?? null}, update_channel),
+            update_hold = coalesce(${b.updateHold ?? null}, update_hold),
+            resource_version = resource_version + 1, updated_at = now()
+          WHERE id = ${req.params.nodeId} AND removed_at IS NULL AND resource_version = ${b.resourceVersion}`;
+        await audit(tx, req, { action, targetType: "node", targetId: req.params.nodeId, outcome: "success", metadata: { name: before.name, ...changes } });
+      });
       return toSummary(await loadNode(req.params.nodeId));
     },
   );

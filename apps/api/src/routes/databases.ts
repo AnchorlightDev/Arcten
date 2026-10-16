@@ -228,9 +228,12 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       const adminPassword = randomBytes(32).toString("base64url");
       const sealedAdmin = sealValue(mk, adminPassword, `db-server-password:${proposedServerId}`);
       let nodeName = pools[0]?.node_name ?? placement?.chosen?.nodeName ?? "";
+      let opId = "";
       try {
         await sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtext(${`${nodeId}:${b.engine}`}))`;
+          // A node-wide lock protects both one-pool-per-engine creation and
+          // host-port allocation across different engines.
+          await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-server:${nodeId}`}))`;
           const [pool] = await tx<{ id: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string }[]>`
             SELECT id, version, image, port, cpu_millis, memory_bytes, admin_username FROM database_servers
             WHERE node_id = ${nodeId} AND engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL FOR UPDATE`;
@@ -251,6 +254,15 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
                      password_cipher, password_key_version, port, cpu_millis, memory_bytes, server_id, observed_state, created_by)
                    VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, ${b.engine}, ${version}, ${image}, ${dbName}, ${username},
                      ${sealed.cipher}, ${sealed.version}, ${serverPort}, ${serverCpu}, ${serverMemory}, ${serverId}, 'provisioning', ${auth.userId})`;
+          opId = newId();
+          const params = {
+            databaseId: id, serverId, engine: b.engine, dbName, username,
+            serverSlug: `db-${b.engine}`, version, image: serverImage, adminUsername, hostPort: serverPort, cpuMillis: serverCpu, memoryBytes: serverMemory,
+            $inject: { dbSecret: { databaseId: id }, dbServerSecret: { serverId } },
+          };
+          await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+                   VALUES (${opId}, ${nodeId}, 'db.shared.provision', ${tx.json(params as never)}, ${auth.userId}, now() + interval '900 seconds')`;
+          await tx`UPDATE managed_databases SET pending_operation_id = ${opId}, pending_action = 'provision' WHERE id = ${id}`;
           nodeName ||= (await tx<{ name: string }[]>`SELECT name FROM nodes WHERE id = ${nodeId}`).at(0)?.name ?? "";
           await audit(tx, req, { organizationId: req.params.orgId, action: "database.create", targetType: "managed_database", targetId: id, outcome: "success", metadata: { name: b.name, engine: b.engine, version, node: nodeName, port: serverPort, serverMode: "shared", serverId } });
         });
@@ -259,13 +271,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         if (e.code === "23505") throw e.constraint_name?.startsWith("port_allocations") ? new ApiError(409, "port_taken", `Port ${port} is already used.`) : new ApiError(409, "slug_taken", `A database called "${slug}" already exists in this project.`);
         throw err;
       }
-
-      const opId = await queueOp(nodeId, "db.shared.provision", {
-        databaseId: id, serverId, engine: b.engine, dbName, username,
-        serverSlug: `db-${b.engine}`, version, image: serverImage, adminUsername, hostPort: serverPort, cpuMillis: serverCpu, memoryBytes: serverMemory,
-        $inject: { dbSecret: { databaseId: id }, dbServerSecret: { serverId } },
-      }, auth.userId, 900);
-      await sql`UPDATE managed_databases SET pending_operation_id = ${opId}, pending_action = 'provision' WHERE id = ${id}`;
+      await bus().publish(nodeId, { type: "dispatch" });
       return reply.code(201).send(toOut(await load(req.params.orgId, id)));
     },
   );
@@ -280,10 +286,23 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!r.node_id) throw new ApiError(409, "not_placed", "This database isn't on a node.");
       const a = req.params.action;
       if (r.server_mode === "shared") throw new ApiError(409, "shared_server_control", "This database shares its engine server with other app databases. Stop or restart controls are disabled to avoid interrupting them.");
-      const opId = await queueOp(r.node_id, `db.${a}`, { databaseId: r.id }, auth.userId, 120);
-      await sql`UPDATE managed_databases SET desired_state = ${a === "stop" ? "stopped" : "running"},
-                observed_state = ${a === "stop" ? "stopping" : "starting"}, pending_operation_id = ${opId}, pending_action = ${a}, last_error = NULL, updated_at = now() WHERE id = ${r.id}`;
-      await audit(sql, req, { organizationId: req.params.orgId, action: `database.${a}`, targetType: "managed_database", targetId: r.id, outcome: "success" });
+      const opId = newId();
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+        const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+        if (!active) throw notFound("Database");
+        if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish.`);
+        const [backup] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status IN ('running', 'deleting') LIMIT 1`;
+        if (backup) throw new ApiError(409, "backup_in_progress", "Wait for the active backup operation to finish before changing database state.");
+        const [restore] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
+        if (restore) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before changing database state.");
+        await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+          VALUES (${opId}, ${r.node_id}, ${`db.${a}`}, ${tx.json({ databaseId: r.id })}, ${auth.userId}, now() + interval '130 seconds')`;
+        await tx`UPDATE managed_databases SET desired_state = ${a === "stop" ? "stopped" : "running"},
+          observed_state = ${a === "stop" ? "stopping" : "starting"}, pending_operation_id = ${opId}, pending_action = ${a}, last_error = NULL, updated_at = now() WHERE id = ${r.id}`;
+        await audit(tx, req, { organizationId: req.params.orgId, action: `database.${a}`, targetType: "managed_database", targetId: r.id, outcome: "success" });
+      });
+      await bus().publish(r.node_id, { type: "dispatch" });
       return reply.code(202).send({ operationId: opId });
     },
   );
@@ -357,11 +376,17 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const r = await load(req.params.orgId, req.params.dbId);
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The database node must be connected to create a backup.");
     if (!(await getBackupStorage(sql, mk))) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
-    const [busy] = await sql`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status = 'running' LIMIT 1`;
-    if (busy) throw new ApiError(409, "backup_in_progress", "A backup is already running for this database.");
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+      const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!active) throw notFound("Database");
+      if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before creating a backup.`);
+      const [busyBackup] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status IN ('running', 'deleting') LIMIT 1`;
+      if (busyBackup) throw new ApiError(409, "backup_in_progress", "A backup operation is already running for this database.");
+      const [busyRestore] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
+      if (busyRestore) throw new ApiError(409, "restore_in_progress", "Wait for the active database restore to finish before creating a backup.");
       await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
         VALUES (${opId}, ${r.node_id!}, 'db.backup', ${tx.json({ databaseId: r.id, ...(r.server_mode === "shared" ? { serverId: r.server_id } : {}), engine: r.engine, dbName: r.db_name, username: r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username, ...(r.engine === "redis" ? { keyPrefix: r.server_mode === "shared" ? `${r.db_name}:` : "" } : {}), backupId: id, $inject: { dbSecret: { databaseId: r.id }, backupStorage: { databaseId: r.id, backupId: id, action: "upload" } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
       await tx`INSERT INTO database_backups (id, database_id, operation_id, requested_by, status) VALUES (${id}, ${r.id}, ${opId}, ${auth.userId}, 'running')`;
@@ -372,53 +397,85 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   app.post("/organizations/:orgId/databases/:dbId/backups/:backupId/restore", {
-    schema: { tags: ["Database backups"], summary: "Restore a database from an off-node logical backup", params: DbParams.extend({ backupId: Id }), body: z.object({ confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+    schema: { tags: ["Database backups"], summary: "Restore a database from an off-node logical backup", params: DbParams.extend({ backupId: Id }), body: z.object({ confirm: z.literal(true), targetConsumersStopped: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.dbId);
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The target database node must be connected before restore.");
-    const [b] = await sql<{ id: string; status: string; sha256: string | null; storage_key: string | null }[]>`SELECT id, status, sha256, storage_key FROM database_backups WHERE id = ${req.params.backupId} AND database_id = ${r.id}`;
-    if (!b || b.status === "deleted") throw notFound("Database backup");
-    if (b.status !== "succeeded" || !b.sha256 || !b.storage_key) throw new ApiError(409, "backup_not_ready", "Only completed off-node backups can be restored.");
-    const [busy] = await sql`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
-    if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this database.");
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+      const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!active) throw notFound("Database");
+      if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before restoring a backup.`);
+      const [b] = await tx<{ id: string; status: string; sha256: string | null; storage_key: string | null }[]>`
+        SELECT id, status, sha256, storage_key FROM database_backups WHERE id = ${req.params.backupId} AND database_id = ${r.id} FOR UPDATE`;
+      if (!b || b.status === "deleted") throw notFound("Database backup");
+      if (b.status !== "succeeded" || !b.sha256 || !b.storage_key) throw new ApiError(409, "backup_not_ready", "Only completed off-node backups can be restored.");
+      const [busyBackup] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status IN ('running', 'deleting') LIMIT 1`;
+      if (busyBackup) throw new ApiError(409, "backup_in_progress", "Wait for the active database backup to finish before restoring.");
+      const [busyRestore] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
+      if (busyRestore) throw new ApiError(409, "restore_in_progress", "A restore is already running for this database.");
       await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
         VALUES (${opId}, ${r.node_id!}, 'db.restore', ${tx.json({ databaseId: r.id, ...(r.server_mode === "shared" ? { serverId: r.server_id } : {}), engine: r.engine, dbName: r.db_name, username: r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username, ...(r.engine === "redis" ? { keyPrefix: r.server_mode === "shared" ? `${r.db_name}:` : "" } : {}), backupId: b.id, sha256: b.sha256, $inject: { dbSecret: { databaseId: r.id }, backupStorage: { databaseId: r.id, backupId: b.id, action: "download", storageKey: b.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
       await tx`INSERT INTO database_restores (id, database_id, backup_id, operation_id) VALUES (${id}, ${r.id}, ${b.id}, ${opId})`;
-      await audit(tx, req, { organizationId: req.params.orgId, action: "database.backup.restore", targetType: "managed_database", targetId: r.id, outcome: "success", metadata: { backupId: b.id, restoreId: id } });
+      await audit(tx, req, { organizationId: req.params.orgId, action: "database.backup.restore", targetType: "managed_database", targetId: r.id, outcome: "success", metadata: { backupId: b.id, restoreId: id, targetConsumersStopped: req.body.targetConsumersStopped } });
     });
     await bus().publish(r.node_id, { type: "dispatch" });
     return reply.code(202).send({ restoreId: id });
   });
 
   app.post("/organizations/:orgId/databases/:dbId/restore-from-backup", {
-    schema: { tags: ["Database backups"], summary: "Recover a database backup onto a different node", params: DbParams, body: z.object({ sourceBackupId: Id, confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+    schema: { tags: ["Database backups"], summary: "Recover a database backup onto a different node", params: DbParams, body: z.object({ sourceBackupId: Id, confirm: z.literal(true), targetConsumersStopped: z.literal(true), sourceFenced: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const target = await load(req.params.orgId, req.params.dbId);
-    if (!target.node_id || !target.node_connected || target.observed_state !== "running") throw new ApiError(409, "target_unavailable", "The recovery database must be running on a connected node.");
-    const [source] = await sql<{ id: string; database_id: string; engine: Engine; version: string; node_id: string | null; sha256: string | null; storage_key: string | null; status: string }[]>`
-      SELECT b.id, b.database_id, d.engine, d.version, d.node_id, b.sha256, b.storage_key, b.status
-      FROM database_backups b JOIN managed_databases d ON d.id = b.database_id
+    if (!target.node_id || !target.node_connected || target.observed_state !== "running" || target.pending_action) throw new ApiError(409, "target_unavailable", "The recovery database must be running and idle on a connected node.");
+    const [source] = await sql<{ id: string; database_id: string; engine: Engine; version: string; db_name: string; server_mode: "shared" | "dedicated" | null; node_id: string | null; node_connected: boolean | null; desired_state: string; observed_state: string; pending_action: string | null; sha256: string | null; storage_key: string | null; status: string }[]>`
+      SELECT b.id, b.database_id, d.engine, d.version, d.db_name, ds.mode AS server_mode, d.node_id,
+             n.connection_state = 'connected' AS node_connected, d.desired_state, d.observed_state, d.pending_action,
+             b.sha256, b.storage_key, b.status
+      FROM database_backups b JOIN managed_databases d ON d.id = b.database_id LEFT JOIN database_servers ds ON ds.id = d.server_id
+      LEFT JOIN nodes n ON n.id = d.node_id
       WHERE b.id = ${req.body.sourceBackupId} AND d.organization_id = ${req.params.orgId} AND d.deleted_at IS NULL`;
     if (!source || source.status === "deleted") throw notFound("Source backup");
     if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
+    if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
+      throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Lodestar reports it stopped before recovering. If its node is unreachable, fence the source host outside Lodestar first.");
+    }
     if (source.database_id === target.id || source.node_id === target.node_id) throw new ApiError(409, "same_node_recovery", "Choose a backup from a database on a different node.");
     if (source.engine !== target.engine || source.version !== target.version) throw new ApiError(409, "recovery_engine_mismatch", "Create the recovery database with the same engine and version as the source backup.");
-    const [busy] = await sql`SELECT 1 FROM database_restores WHERE database_id = ${target.id} AND status = 'pending' LIMIT 1`;
-    if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this database.");
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
+      for (const databaseId of [...new Set([target.id, source.database_id])].sort()) {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${databaseId}`}))`;
+      }
+      const [activeTarget] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${target.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!activeTarget) throw notFound("Database");
+      if (activeTarget.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the target's ${activeTarget.pending_action} operation to finish before recovery.`);
+      const [liveSourceDatabase] = await tx<{ node_connected: boolean | null; desired_state: string; observed_state: string; pending_action: string | null }[]>`
+        SELECT n.connection_state = 'connected' AS node_connected, d.desired_state, d.observed_state, d.pending_action
+        FROM managed_databases d LEFT JOIN nodes n ON n.id = d.node_id WHERE d.id = ${source.database_id} AND d.deleted_at IS NULL FOR UPDATE OF d`;
+      if (!liveSourceDatabase) throw new ApiError(409, "source_unavailable", "The source database was removed while recovery was being prepared.");
+      if (liveSourceDatabase.pending_action) throw new ApiError(409, "source_operation_in_progress", "Wait for the source database operation to finish before recovery.");
+      if (liveSourceDatabase.node_connected && (liveSourceDatabase.desired_state !== "stopped" || liveSourceDatabase.observed_state !== "stopped")) {
+        throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Lodestar reports it stopped before recovering. If its node is unreachable, fence the source host outside Lodestar first.");
+      }
+      const [liveSource] = await tx<{ id: string; database_id: string; sha256: string | null; storage_key: string | null; status: string }[]>`
+        SELECT id, database_id, sha256, storage_key, status FROM database_backups WHERE id = ${source.id} FOR UPDATE`;
+      if (!liveSource || liveSource.status !== "succeeded" || !liveSource.sha256 || !liveSource.storage_key) throw new ApiError(409, "backup_not_ready", "The source backup is being changed; choose a completed off-node backup.");
+      const [busyBackup] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${target.id} AND status IN ('running', 'deleting') LIMIT 1`;
+      if (busyBackup) throw new ApiError(409, "backup_in_progress", "Wait for the target database backup operation to finish before recovering onto it.");
+      const [busyRestore] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${target.id} AND status = 'pending' LIMIT 1`;
+      if (busyRestore) throw new ApiError(409, "restore_in_progress", "A restore is already running for this database.");
       await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
-        VALUES (${opId}, ${target.node_id!}, 'db.restore', ${tx.json({ databaseId: target.id, ...(target.server_mode === "shared" ? { serverId: target.server_id } : {}), engine: target.engine, dbName: target.db_name, username: target.engine === "redis" && target.server_mode !== "shared" ? "default" : target.username, ...(target.engine === "redis" ? { keyPrefix: target.server_mode === "shared" ? `${target.db_name}:` : "" } : {}), backupId: source.id, sha256: source.sha256, $inject: { dbSecret: { databaseId: target.id }, backupStorage: { databaseId: source.database_id, backupId: source.id, action: "download", storageKey: source.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+        VALUES (${opId}, ${target.node_id!}, 'db.restore', ${tx.json({ databaseId: target.id, ...(target.server_mode === "shared" ? { serverId: target.server_id } : {}), engine: target.engine, dbName: target.db_name, username: target.engine === "redis" && target.server_mode !== "shared" ? "default" : target.username, ...(target.engine === "redis" ? { keyPrefix: target.server_mode === "shared" ? `${target.db_name}:` : "", sourceKeyPrefix: source.server_mode === "shared" ? `${source.db_name}:` : "" } : {}), backupId: liveSource.id, sha256: liveSource.sha256, $inject: { dbSecret: { databaseId: target.id }, backupStorage: { databaseId: liveSource.database_id, backupId: liveSource.id, action: "download", storageKey: liveSource.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
       await tx`INSERT INTO database_restores (id, database_id, backup_id, operation_id) VALUES (${id}, ${target.id}, ${source.id}, ${opId})`;
-      await audit(tx, req, { organizationId: req.params.orgId, action: "database.backup.restore.cross_node", targetType: "managed_database", targetId: target.id, outcome: "success", metadata: { sourceDatabaseId: source.database_id, sourceBackupId: source.id, targetNodeId: target.node_id } });
+      await audit(tx, req, { organizationId: req.params.orgId, action: "database.backup.restore.cross_node", targetType: "managed_database", targetId: target.id, outcome: "success", metadata: { sourceDatabaseId: source.database_id, sourceBackupId: source.id, targetNodeId: target.node_id, targetConsumersStopped: req.body.targetConsumersStopped, sourceFenced: req.body.sourceFenced } });
     });
     await bus().publish(target.node_id, { type: "dispatch" });
     return reply.code(202).send({ restoreId: id });
@@ -430,16 +487,29 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.dbId);
-    const [b] = await sql<{ id: string; status: string; storage_key: string | null }[]>`SELECT id, status, storage_key FROM database_backups WHERE id = ${req.params.backupId} AND database_id = ${r.id}`;
-    if (!b || b.status === "deleted") throw notFound("Database backup");
-    if (b.status === "running" || b.status === "deleting") throw new ApiError(409, "backup_in_progress", "Wait for the backup operation to finish.");
-    const [restore] = await sql`SELECT 1 FROM database_restores WHERE backup_id = ${b.id} AND status = 'pending' LIMIT 1`;
-    if (restore) throw new ApiError(409, "restore_in_progress", "This backup is currently being restored.");
-    if (b.storage_key) {
-      await runOp(r, "db.backup.delete", { backupId: b.id, $inject: { backupStorage: { databaseId: r.id, backupId: b.id, action: "delete", storageKey: b.storage_key } } }, auth.userId, 30);
-    }
-    await sql`UPDATE database_backups SET status = 'deleted', storage_key = NULL, deleted_at = now(), finished_at = coalesce(finished_at, now()) WHERE id = ${b.id}`;
-    await audit(sql, req, { organizationId: req.params.orgId, action: "database.backup.delete", targetType: "database_backup", targetId: b.id, outcome: "success" });
+    let opId: string | null = null;
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+      const [b] = await tx<{ id: string; status: string; storage_key: string | null }[]>`
+        SELECT id, status, storage_key FROM database_backups WHERE id = ${req.params.backupId} AND database_id = ${r.id} FOR UPDATE`;
+      if (!b || b.status === "deleted") throw notFound("Database backup");
+      if (b.status === "running" || b.status === "deleting") throw new ApiError(409, "backup_in_progress", "Wait for the backup operation to finish.");
+      const [restore] = await tx`SELECT 1 FROM database_restores WHERE backup_id = ${b.id} AND status = 'pending' LIMIT 1`;
+      if (restore) throw new ApiError(409, "restore_in_progress", "This backup is currently being restored.");
+      if (b.storage_key) {
+        if (!r.node_id) throw new ApiError(409, "not_placed", "The database node must be available to remove its off-node backup.");
+        opId = newId();
+        await tx`UPDATE database_backups SET status = 'deleting', cleanup_operation_id = ${opId} WHERE id = ${b.id}`;
+        await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+          VALUES (${opId}, ${r.node_id}, 'db.backup.delete', ${tx.json({ databaseId: r.id, backupId: b.id,
+            $inject: { backupStorage: { databaseId: r.id, backupId: b.id, action: "delete", storageKey: b.storage_key } },
+          } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      } else {
+        await tx`UPDATE database_backups SET status = 'deleted', deleted_at = now(), finished_at = coalesce(finished_at, now()) WHERE id = ${b.id}`;
+      }
+      await audit(tx, req, { organizationId: req.params.orgId, action: "database.backup.delete", targetType: "database_backup", targetId: b.id, outcome: "success", metadata: { queued: !!opId } });
+    });
+    if (opId && r.node_id) await bus().publish(r.node_id, { type: "dispatch" });
     return noContent(reply);
   });
 
@@ -451,15 +521,31 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       demand(await orgSubject(sql, auth, req.params.orgId), "database.delete");
       const r = await load(req.params.orgId, req.params.dbId);
       if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
-      const [restore] = await sql`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
-      if (restore) throw new ApiError(409, "restore_in_progress", "Wait for the active database restore to finish before deleting this database.");
-      const [storedBackups] = await sql`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status <> 'deleted' LIMIT 1`;
-      if (storedBackups) throw new ApiError(409, "database_backups_exist", "Delete this database's off-node backups before deleting the database.");
+      // Reserve deletion before touching the engine so backup, restore, and
+      // lifecycle requests cannot race the destructive logical-database drop.
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+        const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+        if (!active) throw notFound("Database");
+        if (active.pending_action && active.pending_action !== "delete") throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before deleting this database.`);
+        const [restore] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
+        if (restore) throw new ApiError(409, "restore_in_progress", "Wait for the active database restore to finish before deleting this database.");
+        const [storedBackups] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status <> 'deleted' LIMIT 1`;
+        if (storedBackups) throw new ApiError(409, "database_backups_exist", "Delete this database's off-node backups before deleting the database.");
+        if (!active.pending_action) await tx`UPDATE managed_databases SET pending_action = 'delete', updated_at = now() WHERE id = ${r.id}`;
+      });
+      // A failed or timed-out drop retains the reservation. The drop operation
+      // is idempotent, so retrying this request safely completes the deletion.
       if (r.server_mode === "shared" && r.node_id && r.server_id) {
         await runOp(r, "db.shared.drop", { serverId: r.server_id, engine: r.engine, dbName: r.db_name, username: r.username }, auth.userId, 60);
       }
       await sql.begin(async (tx) => {
-        await tx`UPDATE managed_databases SET deleted_at = now(), desired_state = 'stopped', updated_at = now() WHERE id = ${r.id}`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+        const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+        if (!active) throw notFound("Database");
+        if (active.pending_action !== "delete") throw new ApiError(409, "operation_in_progress", "The database deletion reservation changed; retry the request after reloading.");
+        await tx`UPDATE managed_databases SET deleted_at = now(), desired_state = 'stopped', pending_action = NULL, updated_at = now() WHERE id = ${r.id}`;
+        await tx`UPDATE database_backup_schedules SET enabled = false, next_run_at = NULL, updated_at = now() WHERE database_id = ${r.id}`;
         await tx`DELETE FROM resource_reservations WHERE owner_type = 'database' AND owner_id = ${r.id}`;
         await tx`DELETE FROM port_allocations WHERE owner_type = 'database' AND owner_id = ${r.id}`;
         await audit(tx, req, { organizationId: req.params.orgId, action: "database.delete", targetType: "managed_database", targetId: r.id, outcome: "success", metadata: { name: r.name } });

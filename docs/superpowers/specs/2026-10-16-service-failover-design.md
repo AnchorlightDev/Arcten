@@ -1,99 +1,33 @@
-# Service failover design
+# Stateless service cold failover
 
-**Status:** design in progress  
-**Scope:** cold failover for stateless web services across Lodestar nodes
+**Status:** implemented; operational validation is still required
+**Scope:** opt-in cold failover for stateless web applications and static sites
 
-## Goal
+## Behavior
 
-When a node hosting an eligible web service is unavailable, Lodestar can start the last known service revision on another healthy node and restore traffic with a clear record of the recovery attempt.
+When an eligible service's node has remained disconnected for its configured confirmation window, the worker can place the last healthy revision on another node. This is cold recovery: detection, image pull, startup, health checks, and route reconciliation all add outage time. Lodestar does not automatically fail back when the original node returns.
 
-The first release is cold failover. It accepts an outage while Lodestar confirms node loss, starts the replacement, and changes routing. It does not promise zero downtime.
+The control plane uses one Traefik ingress for the panel and service domains. It reads service placement from PostgreSQL and writes its dynamic route file atomically. A service keeps its existing route while the recovery deployment starts; successful deployment updates the authoritative service node, after which ingress reconciliation points traffic at the new node.
 
-## Current architecture and constraints
+## Eligibility and safety gates
 
-- A service has one authoritative `services.node_id` and one resource reservation.
-- Nodes send heartbeats. A missing heartbeat marks a node disconnected after 45 seconds, but does not prove that the node or its workloads have stopped.
-- Each node runs its own Traefik edge proxy and writes routes to a node-local file.
-- Without a shared registry, a built image is stored only in the Docker runtime on the node that built it. Optional OCI registry support now stores a `repository@sha256:…` image reference so another node can pull it.
-- A service deployment targets `services.node_id`. Current revision deploys reuse that node-local image.
-- Service container storage is ephemeral today. Database, Minecraft, proxy, and background-worker workloads have separate state or duplicate-execution risks and are out of scope for the first release.
+- The service is a `web_application` or `static_site`, is desired running, and has a previously deployed immutable OCI image digest.
+- Every public domain is verified and resolves to exactly the configured shared ingress IPv4 address, with no AAAA records.
+- The source and recovery nodes are attested as allowing web traffic only from the configured ingress source IPv4. The attestation is an operator assertion; Lodestar cannot inspect or enforce a provider firewall.
+- The recovery node is connected, not in maintenance or draining, has the web/general role, has a public IP, and has sufficient reserved CPU and memory.
+- The source is still disconnected after the delay, and there is no active deployment or service operation. The worker rechecks these conditions and the source firewall attestation in a transaction while locking the node, before reserving capacity.
 
-These constraints mean that changing `services.node_id` alone would not restore a service: the replacement node may not have its image, and requests may still route to the original node.
+Services with local-only images, internal-only routing, non-web workloads, or unverified/direct DNS are excluded. Database, Minecraft, proxy, and background-worker state is not moved by this mechanism.
 
-## First release scope
+## Durable recovery and audit records
 
-Eligible workloads:
+`service_failovers` records each recovery stage and operator-readable error. A partial unique index prevents concurrent attempts for one service. Capacity is reserved in the same transaction as the failover record and deployment. A successful health-checked deployment moves the service reservation to the new node; failure removes the temporary reservation and leaves the route on the prior placement. Policy changes, blocked attempts, starts, successes, failures, and operator retries are written to `audit_events`.
 
-- `web_application`
-- `static_site`
+The Service Settings page exposes eligibility reasons, the delay, recent attempts, and an operator retry action after a failure has been addressed. Failover is disabled by default.
 
-Failover is opt-in per service and disabled by default. It is only offered when the service has a previously successful revision and a supported source that can be rebuilt on the destination node.
+## Remaining limits
 
-Excluded from the first release:
-
-- Managed databases, Minecraft servers, proxies, and background workers.
-- Active-active replicas and zero-downtime guarantees.
-- Recovery from loss of the Lodestar control plane or its database.
-- Automatically failing back when the original node returns.
-- Services whose deployment depends on node-local files or manually loaded images.
-
-## Required implementation stages
-
-### 1. Shared image availability — foundation implemented
-
-Provide an image artifact that any eligible node can pull by immutable digest. Prefer an operator-configured OCI registry. Build jobs push the image after a successful build; deploy jobs pull it before starting a container. Registry credentials must be encrypted and injected only for the required operation. Do not copy image bytes through the control plane.
-
-Acceptance:
-
-- A revision built on node A can be pulled and run on node B using its immutable digest.
-- Failed pushes leave the current service revision running and mark the deployment failed.
-- Logs and API responses do not disclose registry credentials.
-
-The first foundation reads `LODESTAR_IMAGE_REGISTRY`, optional `LODESTAR_IMAGE_REGISTRY_NAMESPACE`, and optional paired username/password variables in the API environment. Builds push unique tags and record the resulting immutable repository digest. Deploys pull that digest using a temporary Docker credential directory. The API injects credentials only during agent dispatch. Existing local-only revisions remain deployable on their original node.
-
-### 2. Shared ingress and routing
-
-Move public hostname routing to a shared ingress layer, or implement an equivalent centrally managed routing target that can point to healthy node endpoints. Per-node Traefik instances may remain for local routing, but they cannot be the authority for a hostname during cross-node failover.
-
-Acceptance:
-
-- A hostname has one authoritative route that can be atomically switched between node endpoints.
-- The old route is retained until the replacement passes its health check.
-- HTTPS certificates and redirects keep working across a target change.
-
-### 3. Failover state machine and fencing
-
-Add durable failover policy and attempt records. Treat `disconnected` as an uncertain state, not proof of node death. Require a configurable confirmation window and expose the uncertainty to operators. Before any automatic start, prevent the old node from receiving workload commands and ensure the public ingress no longer routes to it. Use idempotent operations and a per-service lease so multiple workers cannot start competing attempts.
-
-If Lodestar cannot establish a safe fencing condition, stop the automatic attempt and request operator action. Do not automatically fail back when a node reconnects.
-
-Acceptance:
-
-- Repeated worker ticks cannot create duplicate failover attempts.
-- A stale or reconnected source node cannot overwrite current service state or route ownership.
-- An unavailable destination leaves the service in an explicit recovery-failed state and preserves an operator-readable reason.
-- Every policy change and failover attempt is audited.
-
-### 4. Placement and recovery deployment
-
-Use the existing resource-aware scheduler with service CPU and memory reservations, required labels, and the source node excluded. Reserve capacity transactionally before queueing a recovery deployment. Pull the exact image digest, restore the current runtime environment, and verify health before switching ingress.
-
-Acceptance:
-
-- No eligible capacity means no state mutation and a visible explanation.
-- The new node gets the service reservation only after the old reservation is safely released or marked unavailable.
-- A failed image pull or health check leaves the public route unchanged.
-- The successful attempt updates the service's authoritative node and records the failover deployment separately from user deployments.
-
-## User experience
-
-Service settings should show an opt-in failover control only for eligible stateless services, a short description of expected recovery time and cost, and the selected placement constraints. The service page should show the source node, destination node, detection time, current recovery stage, and any operator action needed.
-
-## Risks to resolve before implementation
-
-1. Which OCI registry modes Lodestar should support first: operator-provided registry only, or a bundled registry as well.
-2. Where shared ingress runs and how node endpoints are reachable from it.
-3. What fencing mechanism is available for self-hosted nodes that may be partitioned from the control plane but still serve traffic.
-4. How to define eligible build sources and required secrets for rebuilding on a different node.
-5. Whether the first implementation should stop after registry and ingress foundations or include the complete opt-in cold-failover state machine.
-
+- The control-plane host, PostgreSQL database, and shared ingress are still a single failure domain. Workload failover cannot restore these components.
+- Firewall attestation is not remote verification. Operators must apply and maintain the firewall rule; Lodestar binds the attestation to the configured ingress source IP and invalidates it when that IP changes.
+- Route changes happen on the worker's reconciliation interval, and this release has no automatic failback or active-active routing.
+- Deployment health checks and recovery behavior still need validation against real multi-node infrastructure and provider firewalls before production use.

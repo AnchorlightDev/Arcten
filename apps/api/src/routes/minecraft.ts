@@ -252,6 +252,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subj, req.params.action === "apply" ? "service.deploy" : "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
     if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
+    const [restorePending] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
+    if (restorePending) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before changing server state.");
     const a = req.params.action;
     if (a === "apply" || (a !== "stop" && a !== "kill" && (!r.applied_at || (r.config_changed_at && r.config_changed_at > r.applied_at)))) {
       // Settings changed (or never applied): starting means recreating from the current settings.
@@ -278,6 +280,11 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
     await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!active) throw notFound("Server");
+      const [restorePending] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
+      if (restorePending) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before deleting this server.");
       await tx`UPDATE minecraft_servers SET deleted_at = now(), desired_state = 'stopped', updated_at = now() WHERE id = ${r.id}`;
       await tx`DELETE FROM resource_reservations WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
       await tx`DELETE FROM port_allocations WHERE owner_id = ${r.id} AND owner_type IN ('minecraft_server', 'mc_extra')`;
@@ -474,7 +481,6 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const r = await load(req.params.orgId, req.params.serverId);
-    if (req.body.enabled && r.edition === "bedrock") throw new ApiError(409, "backup_schedule_unsupported", "Automatic world backups are not supported for Bedrock servers yet.");
     const [schedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null }[]>`
       INSERT INTO minecraft_backup_schedules (server_id, enabled, interval_hours, retention_count, next_run_at, updated_by)
       VALUES (${r.id}, ${req.body.enabled}, ${req.body.intervalHours}, ${req.body.retentionCount},
@@ -493,20 +499,32 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
-    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
-    const [busy] = await sql`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running')`;
-    if (busy) throw new ApiError(409, "backup_in_progress", "A backup is already running for this server.");
+    if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The server node must be connected to create a backup.");
     const id = newId();
-    const opId = await queueOp(r.node_id, "mc.backup", { serverId: r.id, backupId: id, $inject: { backupStorage: { serverId: r.id, backupId: id, action: "upload", optional: true } } }, auth.userId, 3600);
-    await sql`INSERT INTO minecraft_backups (id, server_id, note, operation_id, requested_by, status) VALUES (${id}, ${r.id}, ${req.body.note ?? null}, ${opId}, ${auth.userId}, 'running')`;
-    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.create", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: id } });
+    const opId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!active) throw notFound("Server");
+      const [busy] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running', 'deleting') LIMIT 1`;
+      if (busy) throw new ApiError(409, "backup_in_progress", "A backup operation is already running for this server.");
+      const [restore] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
+      if (restore) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before creating a backup.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${opId}, ${r.node_id!}, 'mc.backup', ${tx.json({ serverId: r.id, backupId: id,
+          $inject: { backupStorage: { serverId: r.id, backupId: id, action: "upload", optional: true } },
+        } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      await tx`INSERT INTO minecraft_backups (id, server_id, note, operation_id, requested_by, status) VALUES (${id}, ${r.id}, ${req.body.note ?? null}, ${opId}, ${auth.userId}, 'running')`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.backup.create", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: id } });
+    });
+    await app.agent.bus.publish(r.node_id, { type: "dispatch" });
     const [b] = (await selectBackups(r.id)).filter((x) => x.id === id);
     return reply.code(202).send(toBackup(b!));
   });
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/backups/:backupId/restore", {
     schema: { tags: ["Minecraft backups"], summary: "Restore a backup: stops the server, replaces its files, starts it again if it was running", params: SrvParams.extend({ backupId: Id }),
-      body: z.object({ confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 404: ErrorBody, 409: ErrorBody } },
+      body: z.object({ confirm: z.literal(true), targetConsumersStopped: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
@@ -514,47 +532,99 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const [b] = await sql<{ id: string; sha256: string | null; status: string; storage_key: string | null }[]>`SELECT id, sha256, status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
     if (!b || b.status === "deleted") throw notFound("Backup");
     if (b.status !== "succeeded" || !b.sha256) throw new ApiError(409, "backup_not_ready", "Only completed backups can be restored.");
-    const [busy] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending'`;
-    if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
     const id = newId();
-    const opId = await queueOp(r.node_id!, "mc.restore", { serverId: r.id, backupId: b.id, sha256: b.sha256, ...(b.storage_key ? { $inject: { backupStorage: { serverId: r.id, backupId: b.id, action: "download", storageKey: b.storage_key } } } : {}) }, auth.userId, 3600);
-    await sql`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${r.id}, ${b.id}, ${opId}, ${auth.userId})`;
-    if (r.observed_state === "running" || r.observed_state === "starting") await sql`UPDATE minecraft_servers SET observed_state = 'stopping' WHERE id = ${r.id}`;
-    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: b.id } });
+    const opId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      const [liveTarget] = await tx<{ node_id: string | null; node_connected: boolean | null; desired_state: string; observed_state: string; pending_action: string | null; deleted_at: Date | null }[]>`
+        SELECT m.node_id, n.connection_state = 'connected' AS node_connected, m.desired_state, m.observed_state, m.pending_action, m.deleted_at
+        FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id WHERE m.id = ${r.id} FOR UPDATE OF m`;
+      if (!liveTarget || liveTarget.deleted_at || liveTarget.node_id !== r.node_id || !liveTarget.node_connected) throw new ApiError(409, "node_offline", "The server node must be connected to restore a backup.");
+      if (liveTarget.pending_action) throw new ApiError(409, "operation_in_progress", "Wait for the active server operation to finish before restoring.");
+      const [busyBackup] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running', 'deleting') LIMIT 1`;
+      if (busyBackup) throw new ApiError(409, "backup_in_progress", "Wait for the active backup operation to finish before restoring.");
+      const [liveBackup] = await tx<{ status: string; sha256: string | null; storage_key: string | null }[]>`
+        SELECT status, sha256, storage_key FROM minecraft_backups WHERE id = ${b.id} AND server_id = ${r.id} FOR UPDATE`;
+      if (!liveBackup || liveBackup.status !== "succeeded" || !liveBackup.sha256) throw new ApiError(409, "backup_not_ready", "The selected backup is no longer available.");
+      const [busy] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
+      if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${opId}, ${r.node_id!}, 'mc.restore', ${tx.json({ serverId: r.id, backupId: b.id, sha256: liveBackup.sha256,
+          ...(liveBackup.storage_key ? { $inject: { backupStorage: { serverId: r.id, backupId: b.id, action: "download", storageKey: liveBackup.storage_key } } } : {}),
+        } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      await tx`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${r.id}, ${b.id}, ${opId}, ${auth.userId})`;
+      await tx`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'restore',
+        observed_state = CASE WHEN observed_state IN ('running', 'starting') THEN 'stopping' ELSE observed_state END, updated_at = now()
+        WHERE id = ${r.id}`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: b.id, targetConsumersStopped: req.body.targetConsumersStopped } });
+    });
+    await app.agent.bus.publish(r.node_id!, { type: "dispatch" });
     return reply.code(202).send({ restoreId: id });
   });
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/restore-from-backup", {
-    schema: { tags: ["Minecraft backups"], summary: "Recover an off-node backup onto a prepared server on another node", params: SrvParams,
-      body: z.object({ sourceBackupId: Id, confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+    schema: { tags: ["Minecraft backups"], summary: "Recover an off-node backup onto a stopped prepared server on another node", params: SrvParams,
+      body: z.object({ sourceBackupId: Id, confirm: z.literal(true), sourceFenced: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
     const target = await load(req.params.orgId, req.params.serverId);
-    if (!target.node_id || !target.node_connected || !["running", "stopped"].includes(target.observed_state) || target.pending_action) {
-      throw new ApiError(409, "target_unavailable", "Prepare a running or stopped recovery server on a connected node first.");
+    if (!target.node_id || !target.node_connected || target.observed_state !== "stopped" || target.desired_state !== "stopped" || target.pending_action) {
+      throw new ApiError(409, "target_unavailable", "Prepare the recovery server on a connected node and leave it stopped. The recovered copy must stay offline until the source is fenced.");
     }
     if (target.kind !== "server" || target.network_id) throw new ApiError(409, "unsupported_recovery_target", "Cross-node recovery currently supports standalone Minecraft servers, not proxies or network members.");
-    const [source] = await sql<{ id: string; server_id: string; sha256: string | null; status: string; storage_key: string | null; node_id: string | null; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; network_id: string | null }[]>`
-      SELECT b.id, b.server_id, b.sha256, b.status, b.storage_key, m.node_id, m.edition, m.kind, m.software, m.mc_version AS version, m.network_id
-      FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id
+    const [source] = await sql<{ id: string; server_id: string; sha256: string | null; status: string; storage_key: string | null; node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; network_id: string | null }[]>`
+      SELECT b.id, b.server_id, b.sha256, b.status, b.storage_key, m.node_id, n.connection_state = 'connected' AS node_connected,
+             m.observed_state, m.desired_state, m.pending_action, m.edition, m.kind, m.software, m.mc_version AS version, m.network_id
+      FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
       WHERE b.id = ${req.body.sourceBackupId} AND m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL`;
     if (!source || source.status === "deleted") throw notFound("Source backup");
     if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
+    if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
+      throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Lodestar reports it stopped before recovery. If its node is unreachable, fence the source host outside Lodestar first.");
+    }
     if (source.node_id === target.node_id || source.server_id === target.id) throw new ApiError(409, "same_node_recovery", "Choose a backup from a server on a different node.");
     if (source.kind !== "server" || source.network_id || source.edition !== target.edition || source.software !== target.software || source.version !== target.mc_version) {
       throw new ApiError(409, "recovery_server_mismatch", "The recovery target must be a standalone server with matching edition, software, and version.");
     }
-    const [busy] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${target.id} AND status = 'pending' LIMIT 1`;
-    if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
     const id = newId();
-    const opId = await queueOp(target.node_id, "mc.restore", {
-      serverId: target.id, backupId: source.id, sha256: source.sha256,
-      $inject: { backupStorage: { serverId: source.server_id, backupId: source.id, action: "download", storageKey: source.storage_key } },
-    }, auth.userId, 3600);
-    await sql`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${target.id}, ${source.id}, ${opId}, ${auth.userId})`;
-    if (target.observed_state === "running") await sql`UPDATE minecraft_servers SET observed_state = 'stopping' WHERE id = ${target.id}`;
-    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore.cross_node", targetType: "minecraft_server", targetId: target.id, outcome: "success", metadata: { sourceServerId: source.server_id, sourceBackupId: source.id, targetNodeId: target.node_id } });
+    const opId = newId();
+    await sql.begin(async (tx) => {
+      for (const serverId of [...new Set([target.id, source.server_id])].sort()) {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${serverId}`}))`;
+      }
+      const [liveTarget] = await tx<{ node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; deleted_at: Date | null }[]>`
+        SELECT m.node_id, n.connection_state = 'connected' AS node_connected, m.observed_state, m.desired_state, m.pending_action, m.deleted_at
+        FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id WHERE m.id = ${target.id} FOR UPDATE OF m`;
+      if (!liveTarget || liveTarget.deleted_at || liveTarget.node_id !== target.node_id || !liveTarget.node_connected || liveTarget.observed_state !== "stopped" || liveTarget.desired_state !== "stopped" || liveTarget.pending_action) {
+        throw new ApiError(409, "target_unavailable", "The recovery server changed state. Keep it stopped on a connected node before retrying.");
+      }
+      const [busyTargetBackup] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${target.id} AND status IN ('pending', 'running', 'deleting') LIMIT 1`;
+      if (busyTargetBackup) throw new ApiError(409, "backup_in_progress", "Wait for the target's backup operation to finish before recovering onto it.");
+      const [liveSource] = await tx<{ node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; deleted_at: Date | null }[]>`
+        SELECT m.node_id, n.connection_state = 'connected' AS node_connected, m.observed_state, m.desired_state, m.pending_action, m.deleted_at
+        FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id WHERE m.id = ${source.server_id} FOR UPDATE OF m`;
+      if (!liveSource || liveSource.deleted_at) throw new ApiError(409, "source_unavailable", "The source server was removed while recovery was being prepared.");
+      if (liveSource.node_connected && (liveSource.desired_state !== "stopped" || liveSource.observed_state !== "stopped" || liveSource.pending_action)) {
+        throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Lodestar reports it stopped before recovery. If its node is unreachable, fence the source host outside Lodestar first.");
+      }
+      const [liveBackup] = await tx<{ status: string; sha256: string | null; storage_key: string | null }[]>`
+        SELECT status, sha256, storage_key FROM minecraft_backups WHERE id = ${source.id} AND server_id = ${source.server_id} FOR UPDATE`;
+      if (!liveBackup || liveBackup.status !== "succeeded" || !liveBackup.sha256 || !liveBackup.storage_key) {
+        throw new ApiError(409, "backup_not_ready", "The source backup is being changed; choose a completed off-node backup.");
+      }
+      const [busy] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${target.id} AND status = 'pending' LIMIT 1`;
+      if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${opId}, ${target.node_id}, 'mc.restore', ${tx.json({
+          serverId: target.id, backupId: source.id, sha256: liveBackup.sha256,
+          $inject: { backupStorage: { serverId: source.server_id, backupId: source.id, action: "download", storageKey: liveBackup.storage_key } },
+        } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      await tx`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${target.id}, ${source.id}, ${opId}, ${auth.userId})`;
+      await tx`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'restore', updated_at = now() WHERE id = ${target.id}`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore.cross_node", targetType: "minecraft_server", targetId: target.id, outcome: "success", metadata: { sourceServerId: source.server_id, sourceBackupId: source.id, targetNodeId: target.node_id, sourceFenced: req.body.sourceFenced } });
+    });
+    await app.agent.bus.publish(target.node_id, { type: "dispatch" });
     return reply.code(202).send({ restoreId: id });
   });
 
@@ -564,12 +634,24 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
-    const [b] = await sql<{ status: string; storage_key: string | null }[]>`SELECT status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
-    if (!b || b.status === "deleted") throw notFound("Backup");
-    if (b.status === "running" || b.status === "pending" || b.status === "deleting") throw new ApiError(409, "backup_in_progress", "Wait for this backup operation to finish.");
-    await runOp(r, "mc.backup.delete", { backupId: req.params.backupId, ...(b.storage_key ? { $inject: { backupStorage: { serverId: r.id, backupId: req.params.backupId, action: "delete", storageKey: b.storage_key } } } : {}) }, auth.userId);
-    await sql`UPDATE minecraft_backups SET status = 'deleted' WHERE id = ${req.params.backupId}`;
-    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: req.params.backupId } });
+    if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The server node must be connected to remove its backup.");
+    const operationId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      const [b] = await tx<{ id: string; status: string; storage_key: string | null }[]>`
+        SELECT id, status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id} FOR UPDATE`;
+      if (!b || b.status === "deleted") throw notFound("Backup");
+      if (["running", "pending", "deleting"].includes(b.status)) throw new ApiError(409, "backup_in_progress", "Wait for this backup operation to finish.");
+      const [restore] = await tx`SELECT 1 FROM minecraft_restores WHERE backup_id = ${b.id} AND status = 'pending' LIMIT 1`;
+      if (restore) throw new ApiError(409, "restore_in_progress", "This backup is currently being restored.");
+      await tx`UPDATE minecraft_backups SET status = 'deleting', cleanup_operation_id = ${operationId} WHERE id = ${b.id}`;
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${r.node_id}, 'mc.backup.delete', ${tx.json({ serverId: r.id, backupId: b.id,
+          ...(b.storage_key ? { $inject: { backupStorage: { serverId: r.id, backupId: b.id, action: "delete", storageKey: b.storage_key } } } : {}),
+        } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.backup.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: b.id } });
+    });
+    await app.agent.bus.publish(r.node_id, { type: "dispatch" });
     return noContent(reply);
   });
 

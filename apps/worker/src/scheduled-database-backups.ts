@@ -19,8 +19,15 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
         FROM database_backup_schedules s JOIN managed_databases d ON d.id = s.database_id
         LEFT JOIN nodes n ON n.id = d.node_id LEFT JOIN database_servers ds ON ds.id = d.server_id
         WHERE s.enabled AND s.next_run_at <= now() AND d.deleted_at IS NULL
-        ORDER BY s.next_run_at LIMIT 25 FOR UPDATE OF s SKIP LOCKED`;
+        ORDER BY s.next_run_at LIMIT 25`;
       for (const db of due) {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${db.database_id}`}))`;
+        const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${db.database_id} AND deleted_at IS NULL FOR UPDATE`;
+        if (!active) continue;
+        if (active.pending_action) {
+          await tx`UPDATE database_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE database_id = ${db.database_id}`;
+          continue;
+        }
         if (!db.node_id || !db.connected || db.observed_state !== "running") {
           await tx`UPDATE database_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE database_id = ${db.database_id}`;
           continue;
@@ -32,6 +39,11 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
         }
         const [busy] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${db.database_id} AND status IN ('running', 'deleting') LIMIT 1`;
         if (busy) {
+          await tx`UPDATE database_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE database_id = ${db.database_id}`;
+          continue;
+        }
+        const [restoring] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${db.database_id} AND status = 'pending' LIMIT 1`;
+        if (restoring) {
           await tx`UPDATE database_backup_schedules SET next_run_at = now() + interval '15 minutes' WHERE database_id = ${db.database_id}`;
           continue;
         }
@@ -61,6 +73,9 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
       ) old WHERE position > retention_count AND storage_key IS NOT NULL LIMIT 25`) {
       const operationId = randomUUID();
       const claimed = await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${db.database_id}`}))`;
+        const [restoring] = await tx`SELECT 1 FROM database_restores WHERE backup_id = ${db.id} AND status = 'pending' LIMIT 1`;
+        if (restoring) return false;
         const row = await tx`UPDATE database_backups SET status = 'deleting', cleanup_operation_id = ${operationId}
           WHERE id = ${db.id} AND status = 'succeeded' RETURNING id`;
         if (!row.length) return false;

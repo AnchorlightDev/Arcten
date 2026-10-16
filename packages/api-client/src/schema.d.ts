@@ -2815,6 +2815,8 @@ export interface paths {
                                 connectionState: "never_connected" | "connected" | "disconnected";
                                 maintenance: boolean;
                                 draining: boolean;
+                                ingressFenced: boolean;
+                                ingressFencedSourceIp: string | null;
                                 labels: string[];
                                 roles: ("general" | "web" | "minecraft" | "proxy" | "database" | "build")[];
                                 publicIp: string | null;
@@ -2945,6 +2947,8 @@ export interface paths {
                             connectionState: "never_connected" | "connected" | "disconnected";
                             maintenance: boolean;
                             draining: boolean;
+                            ingressFenced: boolean;
+                            ingressFencedSourceIp: string | null;
                             labels: string[];
                             roles: ("general" | "web" | "minecraft" | "proxy" | "database" | "build")[];
                             publicIp: string | null;
@@ -3189,6 +3193,7 @@ export interface paths {
                         publicIp?: ((string | unknown | unknown) | null) | unknown | unknown;
                         maintenance?: boolean;
                         draining?: boolean;
+                        ingressFenced?: boolean;
                         systemReservedCpuMillis?: number;
                         systemReservedMemoryBytes?: number;
                         cpuOvercommit?: number;
@@ -3216,6 +3221,8 @@ export interface paths {
                             connectionState: "never_connected" | "connected" | "disconnected";
                             maintenance: boolean;
                             draining: boolean;
+                            ingressFenced: boolean;
+                            ingressFencedSourceIp: string | null;
                             labels: string[];
                             roles: ("general" | "web" | "minecraft" | "proxy" | "database" | "build")[];
                             publicIp: string | null;
@@ -3883,6 +3890,280 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/failover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get stateless service failover policy and recent recovery attempts */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                            delayMinutes: number;
+                            eligible: boolean;
+                            reasons: string[];
+                            attempts: {
+                                /** Format: uuid */
+                                id: string;
+                                sourceNode: string | null;
+                                targetNode: string | null;
+                                /** @enum {string} */
+                                status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator";
+                                stage: string;
+                                error: string | null;
+                                startedAt: string;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Configure cold failover for a stateless web service */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        delayMinutes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                            delayMinutes: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/failover/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a blocked cold failover after resolving its reported issue */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            queued: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/services": {
         parameters: {
             query?: never;
@@ -4185,6 +4466,22 @@ export interface paths {
                 };
                 /** @description Default Response */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8028,6 +8325,8 @@ export interface paths {
                     "application/json": {
                         /** @enum {boolean} */
                         confirm: true;
+                        /** @enum {boolean} */
+                        targetConsumersStopped: true;
                     };
                 };
             };
@@ -8093,7 +8392,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Recover an off-node backup onto a prepared server on another node */
+        /** Recover an off-node backup onto a stopped prepared server on another node */
         post: {
             parameters: {
                 query?: never;
@@ -8111,6 +8410,8 @@ export interface paths {
                         sourceBackupId: string;
                         /** @enum {boolean} */
                         confirm: true;
+                        /** @enum {boolean} */
+                        sourceFenced: true;
                     };
                 };
             };
@@ -14834,6 +15135,8 @@ export interface paths {
                     "application/json": {
                         /** @enum {boolean} */
                         confirm: true;
+                        /** @enum {boolean} */
+                        targetConsumersStopped: true;
                     };
                 };
             };
@@ -14933,6 +15236,10 @@ export interface paths {
                         sourceBackupId: string;
                         /** @enum {boolean} */
                         confirm: true;
+                        /** @enum {boolean} */
+                        targetConsumersStopped: true;
+                        /** @enum {boolean} */
+                        sourceFenced: true;
                     };
                 };
             };

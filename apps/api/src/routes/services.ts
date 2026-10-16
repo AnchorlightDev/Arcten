@@ -128,7 +128,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   async function edgeSettings() {
     const [row] = await sql<{ value: { image: string; httpPort: number; httpsPort: number; acmeEmail: string | null; acmeStaging: boolean } }[]>`
       SELECT value FROM platform_settings WHERE key = 'edge'`;
-    return row!.value;
+    return { ...row!.value, acmeEmail: config.sharedIngressIp ? null : row!.value.acmeEmail, trustedIngressIp: config.ingressSourceIp };
   }
 
   /** Queues an agent operation and signals the gateway. Never put secret values in params. */
@@ -154,19 +154,101 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     }, userId, 60);
   }
 
+  async function assertServiceNotRecovering(serviceId: string) {
+    const [active] = await sql`SELECT 1 FROM service_failovers WHERE service_id = ${serviceId} AND status IN ('queued', 'deploying') LIMIT 1`;
+    if (active) throw new ApiError(409, "service_failover_active", "A cold failover is in progress. Wait for it to finish before changing or operating this service.");
+  }
+
   async function createDeployment(serviceId: string, trigger: string, userId: string | null, opts: { fromRevisionId?: string; commitSha?: string; commitMessage?: string; commitAuthor?: string } = {}) {
+    await assertServiceNotRecovering(serviceId);
     const id = newId();
-    const [d] = await sql<{ number: number }[]>`
-      INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, commit_sha, commit_message, commit_author, requested_by, stage)
-      VALUES (${id}, ${serviceId}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${serviceId}), ${trigger},
-              ${opts.fromRevisionId ?? null}, ${opts.commitSha ?? null}, ${opts.commitMessage ?? null}, ${opts.commitAuthor ?? null}, ${userId}, 'Queued')
-      RETURNING number`;
+    let d: { number: number } | undefined;
+    try {
+      [d] = await sql<{ number: number }[]>`
+        INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, commit_sha, commit_message, commit_author, requested_by, stage)
+        VALUES (${id}, ${serviceId}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${serviceId}), ${trigger},
+                ${opts.fromRevisionId ?? null}, ${opts.commitSha ?? null}, ${opts.commitMessage ?? null}, ${opts.commitAuthor ?? null}, ${userId}, 'Queued')
+        RETURNING number`;
+    } catch (error) {
+      if ((error as { code?: string }).code === "23514") throw new ApiError(409, "service_failover_active", "A cold failover started while this deployment was being queued.");
+      throw error;
+    }
     // Newer queued deployments supersede older queued ones (only the latest intent runs).
     await sql`UPDATE deployments SET status = 'superseded', finished_at = now(), stage = 'Superseded by a newer deployment'
               WHERE service_id = ${serviceId} AND status = 'queued' AND id <> ${id}`;
     await app.deps.redis?.publish("lodestar:deployments", id).catch(() => {});
     return { id, number: d!.number };
   }
+
+  app.get("/organizations/:orgId/services/:serviceId/failover", {
+    schema: { tags: ["Services"], summary: "Get stateless service failover policy and recent recovery attempts", params: SvcParams,
+      response: { 200: z.object({ enabled: z.boolean(), delayMinutes: z.number(), eligible: z.boolean(), reasons: z.array(z.string()), attempts: z.array(z.object({ id: Id, sourceNode: z.string().nullable(), targetNode: z.string().nullable(), status: z.enum(["queued", "deploying", "succeeded", "failed", "needs_operator"]), stage: z.string(), error: z.string().nullable(), startedAt: z.string(), finishedAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    const [details] = await sql<{ failover_enabled: boolean; failover_delay_minutes: number; kind: string; internal_only: boolean; placement_node_id: string | null; image_ref: string | null; node_fenced: boolean | null; attested_ingress_ip: string | null; domain_count: number; verified_domain_count: number; active_deployment: boolean }[]>`
+      SELECT s.failover_enabled, s.failover_delay_minutes, s.kind, s.internal_only, s.placement_node_id, r.image_ref, n.ingress_fenced AS node_fenced, host(n.ingress_fenced_source_ip) AS attested_ingress_ip,
+        (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id) AS domain_count,
+        (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id AND d.dns_status = 'verified') AS verified_domain_count,
+        EXISTS (SELECT 1 FROM deployments d WHERE d.service_id = s.id AND d.status IN ('queued', 'building', 'deploying')) AS active_deployment
+      FROM services s LEFT JOIN service_revisions r ON r.id = s.current_revision_id LEFT JOIN nodes n ON n.id = s.node_id
+      WHERE s.id = ${s.id}`;
+    const reasons: string[] = [];
+    if (!config.sharedIngressIp || !config.ingressSourceIp) reasons.push("Configure the shared ingress public IP and source IP on the control plane.");
+    if (!details || !["web_application", "static_site"].includes(details.kind)) reasons.push("Only web applications and static sites can fail over.");
+    if (details?.internal_only || !details?.domain_count) reasons.push("Add at least one public domain to this service.");
+    else if (details.verified_domain_count < details.domain_count) reasons.push("Point every domain at the shared ingress and verify its DNS.");
+    else if (!(await domainsResolveToIngress(s.id))) reasons.push("Every domain must resolve only to the configured shared ingress IPv4 address.");
+    if (!details?.node_fenced || details.attested_ingress_ip !== config.ingressSourceIp) reasons.push("Attest that the source node firewall allows web traffic only from the current shared ingress source IP.");
+    if (!details?.image_ref?.includes("@sha256:")) reasons.push("Deploy this service with the shared OCI registry enabled so its image is available on another node.");
+    if (details?.placement_node_id) reasons.push("Clear this service's node placement pin before enabling cross-node failover.");
+    if (details?.active_deployment) reasons.push("Wait for the current deployment to finish.");
+    const attempts = await sql<{ id: string; source_node: string | null; target_node: string | null; status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator"; stage: string; error: string | null; started_at: Date; finished_at: Date | null }[]>`
+      SELECT f.id, sn.name AS source_node, tn.name AS target_node, f.status, f.stage, f.error, f.started_at, f.finished_at
+      FROM service_failovers f LEFT JOIN nodes sn ON sn.id = f.source_node_id LEFT JOIN nodes tn ON tn.id = f.target_node_id
+      WHERE f.service_id = ${s.id} ORDER BY f.started_at DESC LIMIT 5`;
+    return { enabled: details?.failover_enabled ?? false, delayMinutes: details?.failover_delay_minutes ?? 2, eligible: reasons.length === 0, reasons,
+      attempts: attempts.map((a) => ({ id: a.id, sourceNode: a.source_node, targetNode: a.target_node, status: a.status, stage: a.stage, error: a.error, startedAt: isoReq(a.started_at), finishedAt: iso(a.finished_at) })) };
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/failover", {
+    schema: { tags: ["Services"], summary: "Configure cold failover for a stateless web service", params: SvcParams,
+      body: z.object({ enabled: z.boolean(), delayMinutes: z.number().int().min(1).max(60) }), response: { 200: z.object({ enabled: z.boolean(), delayMinutes: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    if (req.body.enabled) {
+      if (!config.sharedIngressIp || !config.ingressSourceIp) throw new ApiError(409, "ingress_not_configured", "Configure both shared ingress IPs before enabling failover.");
+      if (!["web_application", "static_site"].includes(s.kind)) throw new ApiError(409, "unsupported_service", "Only stateless web applications and static sites are eligible.");
+      const [check] = await sql<{ fenced: boolean | null; ingress_source_ip: string | null; image_ref: string | null; domain_count: number; verified_domain_count: number; internal_only: boolean; placement_node_id: string | null }[]>`
+        SELECT n.ingress_fenced AS fenced, host(n.ingress_fenced_source_ip) AS ingress_source_ip, r.image_ref, s.internal_only, s.placement_node_id, (SELECT count(*)::int FROM domains WHERE service_id = s.id) AS domain_count,
+          (SELECT count(*)::int FROM domains WHERE service_id = s.id AND dns_status = 'verified') AS verified_domain_count
+        FROM services s LEFT JOIN nodes n ON n.id = s.node_id LEFT JOIN service_revisions r ON r.id = s.current_revision_id WHERE s.id = ${s.id}`;
+      if (!check?.fenced || check.ingress_source_ip !== config.ingressSourceIp || check.internal_only || check.placement_node_id || !check.domain_count || check.verified_domain_count < check.domain_count || !check.image_ref?.includes("@sha256:") || !(await domainsResolveToIngress(s.id))) {
+        throw new ApiError(409, "service_not_failover_ready", "Failover requires an unpinned service, a fenced source node, verified shared-ingress domains, a deployed revision, and an immutable image in the shared OCI registry.");
+      }
+    }
+    await sql`UPDATE services SET failover_enabled = ${req.body.enabled}, failover_delay_minutes = ${req.body.delayMinutes}, updated_at = now() WHERE id = ${s.id}`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.failover.policy.update", targetType: "service", targetId: s.id, outcome: "success", metadata: req.body });
+    return req.body;
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/failover/retry", {
+    schema: { tags: ["Services"], summary: "Retry a blocked cold failover after resolving its reported issue", params: SvcParams,
+      response: { 202: z.object({ queued: z.boolean() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "project.update");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    if (!s.node_id || !config.sharedIngressIp || !config.ingressSourceIp) throw new ApiError(409, "failover_not_ready", "The service or shared ingress is not ready for recovery.");
+    const changed = await sql`UPDATE service_failovers SET status = 'failed', stage = 'Operator requested retry', error = NULL, retry_requested = true, finished_at = now()
+      WHERE id = (SELECT id FROM service_failovers WHERE service_id = ${s.id} AND source_node_id = ${s.node_id} AND status IN ('needs_operator', 'failed') AND NOT retry_requested ORDER BY started_at DESC LIMIT 1)
+        AND status IN ('needs_operator', 'failed') AND NOT retry_requested RETURNING id`;
+    if (!changed.length) throw new ApiError(409, "no_blocked_failover", "There isn't a blocked recovery attempt to retry. The worker will handle active recovery attempts automatically.");
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.failover.retry", targetType: "service", targetId: s.id, outcome: "success" });
+    return reply.code(202).send({ queued: true });
+  });
 
   // ── Listing ─────────────────────────────────────────────────────────────────
 
@@ -333,6 +415,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await assertServiceNotRecovering(s.id);
       const b = req.body;
       // Resource changes must still fit on the service's node.
       if ((b.cpuMillis ?? s.cpu_millis) !== s.cpu_millis || (b.memoryBytes ?? Number(s.memory_bytes)) !== Number(s.memory_bytes)) {
@@ -372,7 +455,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["Services"], summary: "Delete a service: stops and removes its containers and routes, releases its capacity",
         params: SvcParams, body: z.object({ confirmSlug: z.string() }),
-        response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
+        response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
     async (req, reply) => {
@@ -382,6 +465,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const s = await load(req.params.orgId, req.params.serviceId);
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
       await sql.begin(async (tx) => {
+        const [locked] = await tx`SELECT id FROM services WHERE id = ${s.id} AND deleted_at IS NULL FOR UPDATE`;
+        if (!locked) throw notFound("Service");
+        const [recovering] = await tx`SELECT 1 FROM service_failovers WHERE service_id = ${s.id} AND status IN ('queued', 'deploying') LIMIT 1`;
+        if (recovering) throw new ApiError(409, "service_failover_active", "Wait for the cold failover to finish before deleting this service.");
         await tx`UPDATE deployments SET status = 'cancelled', finished_at = now(), stage = 'Service deleted' WHERE service_id = ${s.id} AND status IN ('queued','building','deploying')`;
         await tx`DELETE FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ${s.id}`;
         await tx`DELETE FROM domains WHERE service_id = ${s.id}`;
@@ -573,6 +660,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "service.operate");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await assertServiceNotRecovering(s.id);
       if (!s.node_id || !s.current_revision_id) throw new ApiError(409, "not_deployed", "Deploy this service before starting or stopping it.");
       const action = req.body.action;
       await sql`UPDATE services SET desired_state = ${action === "stop" ? "stopped" : "running"}, observed_state = ${action === "stop" ? "stopping" : "starting"},
@@ -601,6 +689,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "service.operate");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await assertServiceNotRecovering(s.id);
       if (!s.node_id) throw new ApiError(409, "not_deployed", "This service hasn't been deployed.");
       if (!s.node_connected) throw new ApiError(409, "node_offline", "The node is offline, so live logs aren't available right now.");
       const opId = await queueOp(s.node_id, "service.logs", { serviceId: s.id, tail: req.query.tail }, auth.userId, 30);
@@ -675,6 +764,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await assertServiceNotRecovering(s.id);
       const { set, remove } = req.body;
       for (const e of set) {
         if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Lodestar.`);
@@ -723,9 +813,22 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     dnsCheckedAt: iso(d.dns_checked_at), expectedIp: ip, createdAt: isoReq(d.created_at),
   });
   async function nodeIp(s: SvcRow) {
+    if (config.sharedIngressIp) return config.sharedIngressIp;
     if (!s.node_id) return null;
     const [n] = await sql<{ ip: string | null }[]>`SELECT host(public_ip) AS ip FROM nodes WHERE id = ${s.node_id}`;
     return n?.ip ?? null;
+  }
+
+  async function domainsResolveToIngress(serviceId: string) {
+    if (!config.sharedIngressIp) return false;
+    const hosts = await sql<{ hostname: string }[]>`SELECT hostname FROM domains WHERE service_id = ${serviceId}`;
+    if (!hosts.length) return false;
+    for (const { hostname } of hosts) {
+      const a = await dns.resolve4(hostname).catch(() => [] as string[]);
+      const aaaa = await dns.resolve6(hostname).catch(() => [] as string[]);
+      if (a.length !== 1 || a[0] !== config.sharedIngressIp || aaaa.length) return false;
+    }
+    return true;
   }
 
   app.get(
@@ -755,6 +858,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await assertServiceNotRecovering(s.id);
       const id = newId();
       try {
         await sql`INSERT INTO domains (id, service_id, hostname, https, redirect_to) VALUES (${id}, ${s.id}, ${req.body.hostname}, ${req.body.https}, ${req.body.redirectTo})`;
@@ -777,6 +881,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      await assertServiceNotRecovering(s.id);
       const r = await sql`DELETE FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id} RETURNING hostname`;
       if (!r.length) throw notFound("Domain");
       await pushRoutes(s, auth.userId);

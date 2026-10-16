@@ -63,7 +63,7 @@ Email security issues to the Anchorlight maintainers privately. Don't open publi
 - **Console commands** need `service.operate` (Operator or above), are single-line only, and every command is audited.
 - **File manager** is confined to the server's folder: no `..`, no absolute paths, symlinks refused, the verified jar folder hidden and protected. File contents pass through the operations table only transiently and are scrubbed once the request completes. Large payloads are kept out of the agent's replay journal.
 - **JVM arguments** are restricted to `-X…`/`-D…` flags (no `-jar`/classpath overrides; heap is derived from the memory limit).
-- **Backups** are stored next to the server on the node in this milestone, so they don't survive losing the node. Off-node targets come in M5.
+- **Minecraft and database backups** can be copied to an administrator-configured S3-compatible target over TLS and verified by SHA-256 before restore. Cross-node recovery keeps the target stopped or requires an explicit database-consumer maintenance acknowledgement. The storage provider's at-rest encryption and access controls must be configured by the operator. Control-plane archives use age encryption before off-host upload; keep the age private key and Lodestar master key recoverable separately.
 
 ## Agent auto-updates
 

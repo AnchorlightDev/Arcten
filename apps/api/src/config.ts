@@ -33,6 +33,8 @@ const schema = z.object({
   LODESTAR_AGENT_GATEWAY_ADDRESS: z.string().default("localhost:8443"),
   /** Extra DNS names / IPs for the gateway certificate, comma-separated. */
   LODESTAR_AGENT_GATEWAY_NAMES: z.string().default(""),
+  LODESTAR_SHARED_INGRESS_IP: z.union([z.string().ip({ version: "v4" }), z.literal("")]).default(""),
+  LODESTAR_INGRESS_SOURCE_IP: z.union([z.string().ip({ version: "v4" }), z.literal("")]).default(""),
   LODESTAR_NODE_CERT_TTL_MS: durationMs(30 * 24 * 60 * 60 * 1000),
   LODESTAR_ENROLL_TTL_MS: durationMs(60 * 60 * 1000),
   LODESTAR_HEARTBEAT_INTERVAL_S: z.coerce.number().int().min(2).max(120).default(10),
@@ -77,6 +79,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     dataDir: e.LODESTAR_DATA_DIR,
     gatewayPort: e.LODESTAR_AGENT_GATEWAY_PORT,
     gatewayAddress: e.LODESTAR_AGENT_GATEWAY_ADDRESS,
+    sharedIngressIp: e.LODESTAR_SHARED_INGRESS_IP.trim() || null,
+    ingressSourceIp: e.LODESTAR_INGRESS_SOURCE_IP.trim() || null,
     gatewayNames: [
       e.LODESTAR_AGENT_GATEWAY_ADDRESS.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""),
       "localhost",

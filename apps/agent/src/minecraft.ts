@@ -764,16 +764,28 @@ export class Minecraft {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const c = await this.container(serverId);
     // Proxies have no world to save: copy their files as they are.
-    const isProxy = c ? (await this.runtime.inspect(c.id))?.labels["lodestar.minecraft.kind"] === "proxy" : false;
+    const inspect = c ? await this.runtime.inspect(c.id) : null;
+    const isProxy = inspect?.labels["lodestar.minecraft.kind"] === "proxy";
+    const isBedrock = inspect?.labels["lodestar.minecraft.edition"] === "bedrock";
     const live = c?.state === "running" && !isProxy;
+    let stoppedForBackup = false;
     try {
       if (live) {
-        // Flush the world to disk and pause autosave so files don't change while we copy them.
-        log("Pausing autosave and saving the world", "system");
-        await this.runtime.writeStdin(c!.id, "save-off\n");
-        const saved = this.waitForLine(serverId, SAVED, 60_000);
-        await this.runtime.writeStdin(c!.id, "save-all flush\n");
-        if (!(await saved)) throw new Error("The server didn't confirm the save within 60 s; backup not taken.");
+        if (isBedrock) {
+          // Bedrock has no equivalent to Java's save-off/save-all flush sequence.
+          // Stop it cleanly to get a consistent world snapshot, then restore its
+          // prior running state after the archive has been made.
+          log("Stopping the Bedrock server cleanly for a consistent backup", "system");
+          stoppedForBackup = true;
+          await this.gracefulStop(serverId, c!.id, log);
+        } else {
+          // Flush the Java world to disk and pause autosave while files are copied.
+          log("Pausing autosave and saving the world", "system");
+          await this.runtime.writeStdin(c!.id, "save-off\n");
+          const saved = this.waitForLine(serverId, SAVED, 60_000);
+          await this.runtime.writeStdin(c!.id, "save-all flush\n");
+          if (!(await saved)) throw new Error("The server didn't confirm the save within 60 s; backup not taken.");
+        }
       }
       log("Archiving server files", "system");
       await run("tar", ["-czf", `${file}.part`, "--exclude=./.lodestar", "--exclude=./session.lock", "-C", data, "."], (t) => log(t, "stdout"), { timeoutMs: 1_800_000 });
@@ -782,7 +794,15 @@ export class Minecraft {
       rmSync(`${file}.part`, { force: true });
       throw e;
     } finally {
-      if (live) await this.runtime.writeStdin(c!.id, "save-on\n").catch(() => log("Couldn't re-enable autosave; run save-on in the console", "stderr"));
+      if (stoppedForBackup) {
+        const afterBackup = await this.container(serverId);
+        if (afterBackup && ["running", "restarting"].includes(afterBackup.state)) {
+          await this.runtime.setRestartPolicy(afterBackup.id, "unless-stopped");
+        } else {
+          await this.start(serverId, log);
+        }
+      }
+      else if (live) await this.runtime.writeStdin(c!.id, "save-on\n").catch(() => log("Couldn't re-enable autosave; run save-on in the console", "stderr"));
     }
     const sha256 = await hashFile(file, "sha256");
     const size = statSync(file).size;
@@ -810,12 +830,14 @@ export class Minecraft {
     }
     log("Verifying backup checksum", "system");
     if ((await hashFile(file, "sha256")) !== sha256) throw new Error("Backup checksum doesn't match; refusing to restore a damaged archive.");
+    const data = this.dataDir(serverId);
+    const old = `${data}.before-restore`;
+    if (existsSync(old)) {
+      throw new Error(`A previous restore recovery directory already exists at ${old}; preserve it and resolve that interrupted restore before retrying.`);
+    }
     const c = await this.container(serverId);
     const wasRunning = c?.state === "running";
     if (wasRunning) await this.gracefulStop(serverId, c!.id, log);
-    const data = this.dataDir(serverId);
-    const old = `${data}.before-restore`;
-    rmSync(old, { recursive: true, force: true });
     renameSync(data, old);
     try {
       mkdirSync(data, { recursive: true, mode: 0o750 });

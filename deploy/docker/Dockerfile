@@ -47,6 +47,7 @@ CMD ["node", "dist/main.js"]
 
 FROM node:22-alpine AS worker
 RUN apk add --no-cache tini && addgroup -S lodestar && adduser -S -G lodestar lodestar
+RUN mkdir -p /var/lib/lodestar/ingress && chown -R lodestar:lodestar /var/lib/lodestar
 WORKDIR /app
 COPY --from=build --chown=lodestar:lodestar /out/worker ./
 COPY --from=build --chown=lodestar:lodestar /repo/apps/worker/dist ./dist

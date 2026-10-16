@@ -79,13 +79,15 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id
         WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
-      if (!svc.node_ip) throw new ApiError(409, "no_node_ip", "This service's node has no public IP to point at.");
+      const ingressIp = process.env.LODESTAR_SHARED_INGRESS_IP?.trim();
+      const targetIp = ingressIp || svc.node_ip;
+      if (!targetIp) throw new ApiError(409, "no_node_ip", "Configure the shared ingress IP or set a public IP on this service's node.");
       const domains = svc.domains ?? [];
       if (!domains.length) throw new ApiError(400, "no_domains", "Add a domain to the service first.");
       const cf = await client();
       const results: { hostname: string; outcome: "created" | "updated" | "unchanged" }[] = [];
-      for (const h of domains) results.push({ hostname: h, outcome: await pointHost(cf, h, "A", svc.node_ip) });
-      await audit(sql, req, { organizationId: req.params.orgId, action: "dns.service.point", targetType: "service", targetId: svc.id, outcome: "success", metadata: { domains, ip: svc.node_ip } });
+      for (const h of domains) results.push({ hostname: h, outcome: await pointHost(cf, h, "A", targetIp) });
+      await audit(sql, req, { organizationId: req.params.orgId, action: "dns.service.point", targetType: "service", targetId: svc.id, outcome: "success", metadata: { domains, ip: targetIp, sharedIngress: !!ingressIp } });
       return { results };
     },
   );

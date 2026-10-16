@@ -79,7 +79,7 @@ export default function DomainsTab() {
           </div>
         ))}
       </div>
-      <p className="mt-3 text-2xs text-subtle">HTTPS certificates are issued by Let's Encrypt once a platform administrator sets an ACME email in Settings → Integrations and the domain's DNS points at the node.</p>
+      <p className="mt-3 text-2xs text-subtle">Public traffic enters through the shared Lodestar ingress. Point each domain at its IP, then verify DNS here. HTTPS certificates are issued there using the control-plane ACME email.</p>
     </div>
   );
 }

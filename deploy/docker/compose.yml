@@ -2,7 +2,7 @@
 # 1. cp deploy/docker/.env.example deploy/docker/.env and fill in every value.
 # 2. docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env up -d --build
 # 3. docker compose -f deploy/docker/compose.yml logs api | grep lsb_   (one-time setup token)
-# Put a TLS-terminating reverse proxy in front of `web` (port 3000). Only `web` is published.
+# The shared Traefik ingress publishes ports 80/443. `web` stays bound to loopback for direct local access.
 name: lodestar
 services:
   postgres:
@@ -36,6 +36,8 @@ services:
       LODESTAR_COOKIE_SECURE: ${LODESTAR_COOKIE_SECURE:-true}
       LODESTAR_MASTER_KEY: ${LODESTAR_MASTER_KEY:?set LODESTAR_MASTER_KEY}
       LODESTAR_AGENT_GATEWAY_ADDRESS: ${LODESTAR_AGENT_GATEWAY_ADDRESS:?set LODESTAR_AGENT_GATEWAY_ADDRESS}
+      LODESTAR_SHARED_INGRESS_IP: ${LODESTAR_SHARED_INGRESS_IP:?set LODESTAR_SHARED_INGRESS_IP}
+      LODESTAR_INGRESS_SOURCE_IP: ${LODESTAR_INGRESS_SOURCE_IP:?set LODESTAR_INGRESS_SOURCE_IP}
       LODESTAR_IMAGE_REGISTRY: ${LODESTAR_IMAGE_REGISTRY:-}
       LODESTAR_IMAGE_REGISTRY_NAMESPACE: ${LODESTAR_IMAGE_REGISTRY_NAMESPACE:-lodestar}
       LODESTAR_IMAGE_REGISTRY_USERNAME: ${LODESTAR_IMAGE_REGISTRY_USERNAME:-}
@@ -53,11 +55,17 @@ services:
       LODESTAR_DATABASE_URL: postgres://lodestar:${POSTGRES_PASSWORD}@postgres:5432/lodestar
       LODESTAR_REDIS_URL: redis://redis:6379/0
       LODESTAR_MASTER_KEY: ${LODESTAR_MASTER_KEY:?set LODESTAR_MASTER_KEY}
-        LODESTAR_SMTP_HOST: ${LODESTAR_SMTP_HOST:-}
-        LODESTAR_SMTP_PORT: ${LODESTAR_SMTP_PORT:-465}
-        LODESTAR_SMTP_USER: ${LODESTAR_SMTP_USER:-}
-        LODESTAR_SMTP_PASSWORD: ${LODESTAR_SMTP_PASSWORD:-}
-        LODESTAR_SMTP_FROM: ${LODESTAR_SMTP_FROM:-}
+      LODESTAR_SHARED_INGRESS_IP: ${LODESTAR_SHARED_INGRESS_IP:?set LODESTAR_SHARED_INGRESS_IP}
+      LODESTAR_INGRESS_SOURCE_IP: ${LODESTAR_INGRESS_SOURCE_IP:?set LODESTAR_INGRESS_SOURCE_IP}
+      LODESTAR_PUBLIC_URL: ${LODESTAR_PUBLIC_URL:?set LODESTAR_PUBLIC_URL}
+      LODESTAR_INGRESS_CONFIG_DIR: /var/lib/lodestar/ingress
+      LODESTAR_INGRESS_ACME_EMAIL: ${LODESTAR_INGRESS_ACME_EMAIL:?set LODESTAR_INGRESS_ACME_EMAIL}
+      LODESTAR_SMTP_HOST: ${LODESTAR_SMTP_HOST:-}
+      LODESTAR_SMTP_PORT: ${LODESTAR_SMTP_PORT:-465}
+      LODESTAR_SMTP_USER: ${LODESTAR_SMTP_USER:-}
+      LODESTAR_SMTP_PASSWORD: ${LODESTAR_SMTP_PASSWORD:-}
+      LODESTAR_SMTP_FROM: ${LODESTAR_SMTP_FROM:-}
+    volumes: [ingressdata:/var/lib/lodestar/ingress]
     networks: [internal]
 
   web:
@@ -68,8 +76,35 @@ services:
     ports: ["${LODESTAR_WEB_BIND:-127.0.0.1:3000}:3000"]
     networks: [internal]
 
+  ingress:
+    image: traefik:v3.3
+    restart: unless-stopped
+    depends_on: { web: { condition: service_started }, worker: { condition: service_started } }
+    command:
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entryPoints.web.address=:80
+      - --entryPoints.websecure.address=:443
+      - --certificatesResolvers.le.acme.email=${LODESTAR_INGRESS_ACME_EMAIL:?set LODESTAR_INGRESS_ACME_EMAIL}
+      - --certificatesResolvers.le.acme.storage=/var/lib/traefik/acme.json
+      - --certificatesResolvers.le.acme.httpChallenge.entryPoint=web
+      - --ping=true
+      - --log.level=INFO
+      - --accesslog=false
+      - --global.sendAnonymousUsage=false
+      - --global.checkNewVersion=false
+    ports:
+      - "${LODESTAR_INGRESS_HTTP_BIND:-0.0.0.0:80}:80"
+      - "${LODESTAR_INGRESS_HTTPS_BIND:-0.0.0.0:443}:443"
+    volumes:
+      - ingressdata:/etc/traefik/dynamic:ro
+      - ingressacme:/var/lib/traefik
+    networks: [internal]
+
 networks:
   internal: {}
 volumes:
   pgdata:
   redisdata:
+  ingressdata:
+  ingressacme:

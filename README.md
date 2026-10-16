@@ -2,7 +2,7 @@
 
 **by Anchorlight** — a self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Lodestar includes identity and access controls, mutual-TLS nodes, Git-based web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Automatic cross-node service/database failover and WireGuard networking remain incomplete.
+> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Lodestar includes identity and access controls, mutual-TLS nodes, Git-based web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. Database replication failover and WireGuard networking remain incomplete.
 
 ## What works today
 
@@ -25,7 +25,9 @@
 | Linux installer + systemd unit | ✅ |
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
 | Build engine (§10.2): Node.js & static-site builders (auto-detect, no Dockerfile needed) | ✅ |
-| Optional OCI registry for immutable service images across nodes | ✅ (routing failover still planned) |
+| Optional OCI registry for immutable service images across nodes | ✅ |
+| Shared control-plane ingress routes panel and service domains to nodes | ✅ |
+| Stateless web cold failover with capacity reservation and ingress fencing | ✅ (opt-in; requires operator firewall setup and stable ingress host) |
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
 | GitHub App: private repos, push-to-deploy | ✅ (needs a real GitHub App to try; see M2 report) |
 | Minecraft servers (Paper/Purpur/Vanilla/custom jar), console, files, backups, metrics | ✅ (Paper download path untested here; see M3 report) |
@@ -33,10 +35,10 @@
 | Scheduled Minecraft backups with on-node retention | ✅ |
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
-| Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (cross-node replication/recovery remains planned) |
+| Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (automatic replication/failover remains planned) |
 | Monitoring & alerts (M5): health overview + auto-resolving alerts (node offline, workload failures) | ✅ |
 | Alert notifications: signed webhooks, Discord and email (encrypted destinations, durable retries) | ✅ (platform-wide; email requires worker SMTP settings) |
-| Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ |
+| Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ (cross-node restore targets stay stopped for operator-fenced cutover) |
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
 | Encrypted control-plane database + master-key backup/restore scripts | ✅ (daily systemd timer and rclone off-host upload available) |
 | Per-node port bind address (`LODESTAR_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |

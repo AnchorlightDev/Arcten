@@ -221,7 +221,7 @@ function Integrations() {
             <Network className="mt-0.5 h-4 w-4 text-subtle" />
             <div>
               <h2 className="text-[13px] font-semibold">Edge proxy & HTTPS</h2>
-              <p className="mt-0.5 text-xs text-muted">Each node runs one Traefik container that routes your domains. Changes apply on each node's next deploy or route change.</p>
+              <p className="mt-0.5 text-xs text-muted">The control-plane shared ingress terminates public HTTPS and routes domains to the current service node. Node proxies route internal service traffic.</p>
             </div>
           </div>
           <form onSubmit={saveEdge} className="space-y-3 p-4">

@@ -255,19 +255,27 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
           const services = await sql<{ id: string; organization_id: string; name: string }[]>`
             SELECT s.id, s.organization_id, s.name FROM services s JOIN github_installations i ON i.id = s.github_installation_id
             WHERE s.repo_full_name = ${repo} AND s.branch = ${branch} AND s.auto_deploy AND s.deleted_at IS NULL
-              AND i.id = ${body.installation?.id ?? 0} AND i.suspended_at IS NULL`;
+              AND i.id = ${body.installation?.id ?? 0} AND i.suspended_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM service_failovers f WHERE f.service_id = s.id AND f.status IN ('queued', 'deploying'))`;
+          let queued = 0;
           for (const s of services) {
             const id = newId();
-            await sql`INSERT INTO deployments (id, service_id, number, trigger, commit_sha, commit_message, commit_author, stage)
-                      VALUES (${id}, ${s.id}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${s.id}), 'push',
-                              ${head.id}, ${String(head.message ?? "").split("\n")[0]!.slice(0, 300)}, ${head.author?.name ?? null}, 'Queued')`;
+            try {
+              await sql`INSERT INTO deployments (id, service_id, number, trigger, commit_sha, commit_message, commit_author, stage)
+                        VALUES (${id}, ${s.id}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${s.id}), 'push',
+                                ${head.id}, ${String(head.message ?? "").split("\n")[0]!.slice(0, 300)}, ${head.author?.name ?? null}, 'Queued')`;
+            } catch (error) {
+              if ((error as { code?: string }).code === "23514") continue;
+              throw error;
+            }
             await sql`UPDATE deployments SET status = 'superseded', finished_at = now(), stage = 'Superseded by a newer push'
                       WHERE service_id = ${s.id} AND status = 'queued' AND id <> ${id}`;
             await audit(sql, req, { organizationId: s.organization_id, action: "deployment.push", targetType: "service", targetId: s.id, outcome: "success", actorLabel: `github:${head.author?.username ?? "push"}`, metadata: { name: s.name, commit: head.id, branch } });
+            queued++;
           }
-          await app.deps.redis?.publish("lodestar:deployments", "push").catch(() => {});
-          outcome = services.length ? "deployments_queued" : "no_matching_services";
-          detail = `${repo}@${branch} → ${services.length} service(s)`;
+          if (queued) await app.deps.redis?.publish("lodestar:deployments", "push").catch(() => {});
+          outcome = queued ? "deployments_queued" : services.length ? "failover_in_progress" : "no_matching_services";
+          detail = `${repo}@${branch} → ${queued} service(s)`;
         }
       } else if (event === "ping") {
         outcome = "pong";

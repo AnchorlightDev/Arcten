@@ -17,6 +17,8 @@ import { scheduledMinecraftBackups } from "./scheduled-backups.js";
 import { alertNotificationDelivery, notificationMasterKey } from "./notifications.js";
 import { databaseReconciler } from "./databases.js";
 import { scheduledDatabaseBackups } from "./scheduled-database-backups.js";
+import { sharedIngressReconciler } from "./shared-ingress.js";
+import { serviceFailoverWorker } from "./service-failover.js";
 
 const DATABASE_URL = process.env.LODESTAR_DATABASE_URL;
 if (!DATABASE_URL) {
@@ -188,12 +190,20 @@ async function main() {
   const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
   const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const ingressTick = sharedIngressReconciler(sql, log);
+  const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => log("scheduled backup tick failed", { error: err.message }));
   runBackups();
   timers.push(setInterval(runBackups, 60_000));
   const runDatabaseBackups = () => void databaseBackupTick().catch((err) => log("scheduled database backup tick failed", { error: err.message }));
   runDatabaseBackups();
   timers.push(setInterval(runDatabaseBackups, 60_000));
+  const runIngress = () => void ingressTick().catch((err) => log("shared ingress reconciliation failed", { error: err.message }));
+  runIngress();
+  timers.push(setInterval(runIngress, 5_000));
+  const failoverJob: Job = { name: "stateless-service-cold-failover", everyMs: 30_000, timeoutMs: 25_000, run: failoverTick };
+  void runJob(failoverJob);
+  timers.push(setInterval(() => !stopping && void runJob(failoverJob), failoverJob.everyMs));
   const both = async () => { await deployTick(); await mcTick(); await dbTick(); await rolloutTick(); };
   const sub = redis.duplicate({ lazyConnect: false, enableOfflineQueue: true, maxRetriesPerRequest: null });
   sub.on("error", () => {});
