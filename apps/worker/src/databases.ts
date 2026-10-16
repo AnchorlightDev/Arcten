@@ -39,15 +39,17 @@ export function databaseReconciler(sql: postgres.Sql, log: Log) {
       if (!success) log("database restore failed", { restore: row.id, error });
     }
 
-    const done = await sql<{ id: string; action: string; status: string; error: string | null; desired_state: string }[]>`
-      SELECT d.id, d.pending_action AS action, o.status, o.error, d.desired_state
+    const done = await sql<{ id: string; action: string; status: string; error: string | null; desired_state: string; shared_redis_acl_version: string | null }[]>`
+      SELECT d.id, d.pending_action AS action, o.status, o.error, d.desired_state, o.params->>'sharedRedisAclVersion' AS shared_redis_acl_version
       FROM managed_databases d JOIN operations o ON o.id = d.pending_operation_id
       WHERE d.pending_action IS NOT NULL AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
     for (const row of done) {
       const success = row.status === "succeeded";
       const state = success ? row.desired_state === "stopped" ? "stopped" : "running" : "failed";
       const error = success ? null : row.status === "timed_out" ? "The node didn't report back in time; check it before retrying." : row.error ?? "The database operation failed.";
-      await sql`UPDATE managed_databases SET pending_operation_id = NULL, pending_action = NULL, observed_state = ${state}, last_error = ${error}, observed_at = now(), updated_at = now()
+      await sql`UPDATE managed_databases SET pending_operation_id = NULL, pending_action = NULL, observed_state = ${state}, last_error = ${error},
+                shared_redis_acl_version = CASE WHEN ${success && row.shared_redis_acl_version === "1"} THEN 1 ELSE shared_redis_acl_version END,
+                observed_at = now(), updated_at = now()
                 WHERE id = ${row.id} AND pending_action = ${row.action}`;
       if (!success) log("database operation failed", { database: row.id, action: row.action, error });
     }

@@ -17,6 +17,7 @@ import { scheduledMinecraftBackups } from "./scheduled-backups.js";
 import { alertNotificationDelivery, notificationMasterKey } from "./notifications.js";
 import { databaseReconciler } from "./databases.js";
 import { scheduledDatabaseBackups } from "./scheduled-database-backups.js";
+import { sharedRedisAclReconciler } from "./shared-redis-acls.js";
 import { sharedIngressReconciler } from "./shared-ingress.js";
 import { serviceFailoverWorker } from "./service-failover.js";
 
@@ -176,7 +177,7 @@ async function runDeployments(tick: () => Promise<void>) {
 async function main() {
   await sql`SELECT 1`;
   await redis.connect().catch((e) => log("redis connect failed; will retry", { error: e.message }));
-  log("worker started", { jobs: JOBS.map((j) => j.name) });
+  log("worker started", { jobs: [...JOBS.map((j) => j.name), "reconcile-shared-redis-acls"] });
 
   // Deployments: woken by Redis signals, with a 1 s poll as the source of truth.
   const tick = deploymentOrchestrator(
@@ -190,6 +191,8 @@ async function main() {
   const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
   const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const ingressTick = sharedIngressReconciler(sql, log);
   const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => log("scheduled backup tick failed", { error: err.message }));
@@ -198,6 +201,8 @@ async function main() {
   const runDatabaseBackups = () => void databaseBackupTick().catch((err) => log("scheduled database backup tick failed", { error: err.message }));
   runDatabaseBackups();
   timers.push(setInterval(runDatabaseBackups, 60_000));
+  void runJob(redisAclJob);
+  timers.push(setInterval(() => !stopping && void runJob(redisAclJob), redisAclJob.everyMs));
   const runIngress = () => void ingressTick().catch((err) => log("shared ingress reconciliation failed", { error: err.message }));
   runIngress();
   timers.push(setInterval(runIngress, 5_000));

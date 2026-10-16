@@ -258,6 +258,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
           const params = {
             databaseId: id, serverId, engine: b.engine, dbName, username,
             serverSlug: `db-${b.engine}`, version, image: serverImage, adminUsername, hostPort: serverPort, cpuMillis: serverCpu, memoryBytes: serverMemory,
+            ...(b.engine === "redis" ? { sharedRedisAclVersion: 1 } : {}),
             $inject: { dbSecret: { databaseId: id }, dbServerSecret: { serverId } },
           };
           await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
@@ -537,7 +538,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       // A failed or timed-out drop retains the reservation. The drop operation
       // is idempotent, so retrying this request safely completes the deletion.
       if (r.server_mode === "shared" && r.node_id && r.server_id) {
-        await runOp(r, "db.shared.drop", { serverId: r.server_id, engine: r.engine, dbName: r.db_name, username: r.username }, auth.userId, 60);
+        const timeoutSeconds = r.engine === "redis" ? 300 : 60;
+        await runOp(r, "db.shared.drop", { serverId: r.server_id, engine: r.engine, dbName: r.db_name, username: r.username }, auth.userId, timeoutSeconds);
       }
       await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;

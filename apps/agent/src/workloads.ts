@@ -408,8 +408,8 @@ export function run(
         }
       };
     };
-    child.stdout.on("data", onData("stdout"));
-    child.stderr.on("data", onData("stderr"));
+    child.stdout!.on("data", onData("stdout"));
+    child.stderr!.on("data", onData("stderr"));
     const t = o.timeoutMs ? setTimeout(() => child.kill("SIGKILL"), o.timeoutMs) : undefined;
     const abort = () => child.kill("SIGKILL");
     o.signal?.addEventListener("abort", abort, { once: true });

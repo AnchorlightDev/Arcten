@@ -86,7 +86,7 @@ export default function NotificationSettings() {
               <Button size="sm" variant="secondary" onClick={() => void setEnabled(channel.id, !channel.enabled)}>{channel.enabled ? "Pause" : "Enable"}</Button>
               <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} aria-label={`Delete ${channel.name}`} onClick={() => void remove(channel.id)}>Delete</Button>
             </div>
-          )) : !channels.isLoading && <p className="text-[13px] text-muted">No alert webhooks configured.</p>}
+          )) : !channels.isLoading && <p className="text-[13px] text-muted">No alert notification channels configured.</p>}
         </div>
       </section>
 

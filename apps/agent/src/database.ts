@@ -196,7 +196,17 @@ export class Databases {
     validateSharedInstance(p);
     const c = await this.sharedContainer(p.serverId);
     if (!c) return { databaseId: p.databaseId, dropped: true };
-    try { await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) }); }
+    try {
+      if (p.engine === "redis") {
+        // Revoke the per-app user first so no connected client can keep writing
+        // keys while its namespace is being removed. The operation is
+        // idempotent: a retry after partial cleanup scans and removes the rest.
+        await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) });
+        await deleteSharedRedisNamespace(c.id, p.dbName);
+      } else {
+        await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) });
+      }
+    }
     catch (error) { throw new Error(`Could not drop the logical database: ${(error as Error).message.replaceAll(p.password, "[redacted]")}`); }
     log(`Dropped logical ${p.engine} database ${p.dbName}`, "system");
     return { databaseId: p.databaseId, dropped: true };
@@ -386,13 +396,34 @@ function sharedCreateSql(p: SharedDbInstanceParams): string {
   if (p.engine === "mysql" || p.engine === "mariadb") {
     return `CREATE DATABASE IF NOT EXISTS ${mysqlIdent(p.dbName)};\nCREATE USER IF NOT EXISTS '${p.username}'@'%' IDENTIFIED BY ${sqlLiteral(p.password)};\nALTER USER '${p.username}'@'%' IDENTIFIED BY ${sqlLiteral(p.password)};\nGRANT ALL PRIVILEGES ON ${mysqlIdent(p.dbName)}.* TO '${p.username}'@'%';\nFLUSH PRIVILEGES;\n`;
   }
-  return `ACL SETUSER ${p.username} reset on >${p.password} ~${p.dbName}:* &${p.dbName}:* +@read +@write +@connection +@transaction +@scripting +ping\n`;
+  // Redis 7 ACL command categories include server-wide operations such as
+  // FLUSHDB/FLUSHALL and commands that can interrupt other tenants. Keep the
+  // app-facing data, scripting, transaction, and pub/sub categories, but deny
+  // operations whose scope is the shared server rather than this key prefix.
+  return `ACL SETUSER ${p.username} reset on >${p.password} ~${p.dbName}:* &${p.dbName}:* +@read +@write +@connection +@transaction +@scripting +@pubsub +ping -flushdb -flushall -swapdb -migrate -script|flush -script|kill -script|debug -function -client|kill -client|unblock -client|pause -client|unpause -pubsub|channels -pubsub|numsub -pubsub|numpat -pubsub|shardchannels -pubsub|shardnumsub\n`;
 }
 
 function sharedDropSql(p: SharedDbInstanceParams): string {
   if (p.engine === "postgres") return `DROP DATABASE IF EXISTS ${pgIdent(p.dbName)} WITH (FORCE);\nDROP ROLE IF EXISTS ${pgIdent(p.username)};\n`;
   if (p.engine === "mysql" || p.engine === "mariadb") return `DROP DATABASE IF EXISTS ${mysqlIdent(p.dbName)};\nDROP USER IF EXISTS '${p.username}'@'%';\n`;
   return `ACL DELUSER ${p.username}\n`;
+}
+
+async function deleteSharedRedisNamespace(containerId: string, dbName: string) {
+  const script = "local page=redis.call('SCAN',ARGV[1],'MATCH',ARGV[2],'COUNT',500); for _,key in ipairs(page[2]) do redis.call('UNLINK',key) end; return {page[1],#page[2]}";
+  const pattern = `${dbName}:*`;
+  let cursor = "0";
+  let scans = 0;
+  do {
+    if (scans++ >= 1_000_000) throw new Error("Redis namespace cleanup exceeded its scan limit.");
+    const output = await run("docker", [
+      "exec", "-i", containerId, "sh", "-lc", 'redis-cli --raw --no-auth-warning -a "$REDIS_PASSWORD" "$@"', "--",
+      "EVAL", script, "0", cursor, pattern,
+    ], () => {}, { capture: true, timeoutMs: 60_000 });
+    const [next, removed] = output.trim().split(/\r?\n/);
+    if (!next || !/^\d+$/.test(next) || !removed || !/^\d+$/.test(removed)) throw new Error("Redis namespace cleanup returned an invalid scan result.");
+    cursor = next;
+  } while (cursor !== "0");
 }
 
 function validateBackup(p: Pick<DatabaseBackupParams, "databaseId" | "serverId" | "backupId" | "dbName" | "username" | "password">) {
