@@ -59,7 +59,7 @@ apps/api          Fastify control-plane API (TypeScript)
 apps/worker       Background jobs
 apps/web          Next.js panel
 apps/agent        Arcten Agent (bundles to one file; dials out over mTLS)
-apps/cli          `arcten` CLI (legacy `lodestar` alias retained)
+apps/cli          `arcten` CLI
 packages/contracts    Generated OpenAPI 3.1 contract
 packages/api-client   Generated typed client used by web and CLI
 database/migrations   SQL migrations (applied automatically by the API)

@@ -308,7 +308,7 @@ function Keys({ keys }: { keys: { keyId: string; label: string; addedAt: string 
         <h2 className="text-[13px] font-semibold">Trusted signing keys</h2>
         <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setOpen(true)}>Add key</Button>
       </div>
-      {keys.length === 0 ? <p className="px-4 py-4 text-xs text-muted">None yet. Create one with <code className="font-mono">lodestar release keygen</code> and add its public half here.</p> : (
+      {keys.length === 0 ? <p className="px-4 py-4 text-xs text-muted">None yet. Create one with <code className="font-mono">arcten release keygen</code> and add its public half here.</p> : (
         <ul className="divide-y divide-line">
           {keys.map((k) => (
             <li key={k.keyId} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">

@@ -9,10 +9,17 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: { default: "Arcten", template: "%s · Arcten" },
   description: "Arcten — self-hosted application, game server and infrastructure hosting.",
-  icons: { icon: "/favicon.svg" },
+  icons: { icon: "/favicon.svg", apple: "/apple-touch-icon.png" },
+  openGraph: {
+    type: "website",
+    title: "Arcten",
+    description: "Self-hosted application, game server and infrastructure hosting.",
+    images: [{ url: "/arcten-open-graph.png", width: 1200, height: 630, alt: "Arcten by Anchorlight" }],
+  },
+  twitter: { card: "summary_large_image", images: ["/arcten-open-graph.png"] },
 };
 
-export const viewport: Viewport = { themeColor: "#090d15", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#09172C", width: "device-width", initialScale: 1 };
 
 // Applies the saved theme before paint to avoid a flash. Dark is the default.
 const themeScript = `try{var t=localStorage.getItem("lodestar-theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}`;

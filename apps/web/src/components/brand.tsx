@@ -1,15 +1,10 @@
 import { cx } from "./ui";
 
 /**
- * Arcten mark: a compact angular A monogram used across the panel.
+ * Arcten compass emblem used across the panel.
  */
 export function ArctenMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" className={cx("h-6 w-6", className)} aria-hidden>
-      <rect width="32" height="32" rx="7" className="fill-raised stroke-line-strong" strokeWidth="1" />
-      <path d="M8 24 16 8l8 16M11 18h10" fill="none" className="stroke-accent" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+  return <img src="/arcten-symbol.svg" className={cx("h-6 w-6", className)} alt="" aria-hidden="true" />;
 }
 
 /**
@@ -31,12 +26,9 @@ export function BrandSpinner({ className }: { className?: string }) {
 
 export function Wordmark({ withBy = false }: { withBy?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5">
-      <ArctenMark />
-      <div className="leading-none">
-        <div className="text-[15px] font-semibold tracking-tight">Arcten</div>
-        {withBy && <div className="mt-1 text-2xs text-subtle">Infrastructure control plane</div>}
-      </div>
-    </div>
+    <span className={cx("brand-lockup inline-block", withBy ? "w-[188px]" : "w-[158px]")}>
+      <img src="/arcten-horizontal-white.svg" className="brand-lockup-dark h-auto w-full" alt="Arcten by Anchorlight" />
+      <img src="/arcten-horizontal-color.svg" className="brand-lockup-light h-auto w-full" alt="" aria-hidden="true" />
+    </span>
   );
 }

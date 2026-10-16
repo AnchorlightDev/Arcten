@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lodestar control plane — one-shot installer.
+# Arcten control plane — one-shot installer.
 #   sudo bash install.sh
 # Runs in the background (survives SSH drops), logs to /var/log/lodestar-install.log,
 # and shows progress. Re-run any time; it keeps your existing .env/keys.
@@ -87,7 +87,7 @@ $C ps
 
 echo
 echo "=============================================================="
-echo " Lodestar is up."
+echo " Arcten is up."
 echo " Open:  https://$DOMAIN/setup"
 echo " Token: ${T:-<not found — run: cd $DIR && sudo $C logs api | grep lsb_>}"
 echo " Nodes connect to $GATEWAY_HOST:8443 (forward TCP 8443; DNS-only record)."

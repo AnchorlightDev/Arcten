@@ -1,7 +1,7 @@
 {
   "name": "Arcten",
   "short_name": "Arcten",
-  "description": "Infrastructure hosting by Anchorlight",
+  "description": "Arcten infrastructure control plane by Anchorlight",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09172C",

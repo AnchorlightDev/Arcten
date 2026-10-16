@@ -1,6 +1,6 @@
-# Running a Lodestar agent on Windows (via WSL2)
+# Running an Arcten node agent on Windows (via WSL2)
 
-The Lodestar agent is **Linux-only** — it drives Docker Engine on Linux, uses
+The Arcten node agent is **Linux-only** — it drives Docker Engine on Linux, uses
 Linux file permissions, and installs as a systemd service. On a Windows machine
 it runs inside a **WSL2 Linux distro** using **Docker Desktop's Linux engine**.
 
@@ -15,11 +15,11 @@ Open **PowerShell as Administrator** on the Windows machine and run:
 # 1. Set up Docker Desktop + WSL2 (may require a reboot — if so, re-run after).
 .\install-agent.ps1
 
-# 2. In Lodestar: Nodes -> Add a node -> generate a token. Then enrol:
+# 2. In Arcten: Nodes -> Add a node -> generate a token. Then enrol:
 .\install-agent.ps1 -PanelUrl "http://172.16.18.10:3000" -EnrollToken "lse_..."
 ```
 
-Leave the **Public IP** field blank in the Add-a-node dialog — Lodestar detects it
+Leave the **Public IP** field blank in the Add-a-node dialog — Arcten detects it
 automatically from where the agent connects.
 
 ## What the script does
@@ -27,7 +27,7 @@ automatically from where the agent connects.
 1. Installs **WSL2** and an Ubuntu distro (default `Ubuntu-24.04`).
 2. Installs **Docker Desktop** via `winget` (if not already present).
 3. Enables **systemd** inside the distro (needed for the agent service).
-4. With `-PanelUrl`/`-EnrollToken`: installs **Node.js 22** and the Lodestar agent
+4. With `-PanelUrl`/`-EnrollToken`: installs **Node.js 22** and the Arcten agent
    inside WSL, then enrols the node over mutual TLS.
 
 ## Manual steps the script can't do for you
@@ -53,4 +53,4 @@ automatically from where the agent connects.
 wsl -d Ubuntu-24.04 -u root bash -c "systemctl disable --now lodestar-agent; rm -rf /opt/lodestar-agent /etc/systemd/system/lodestar-agent.service /var/lib/lodestar-agent"
 ```
 
-Then revoke the node in Lodestar (Nodes → the node → Remove).
+Then revoke the node in Arcten (Nodes → the node → Remove).

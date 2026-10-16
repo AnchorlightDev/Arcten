@@ -24,11 +24,11 @@ export default {
         danger: v("danger"),
       },
       fontFamily: {
-        sans: ["var(--font-geist-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
+        sans: ["Plus Jakarta Sans", "Inter", "var(--font-geist-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["var(--font-geist-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
       fontSize: { "2xs": ["0.6875rem", "1rem"] },
-      borderRadius: { DEFAULT: "6px", md: "8px", lg: "10px" },
+      borderRadius: { DEFAULT: "6px", md: "10px", lg: "16px", xl: "16px", "2xl": "16px" },
       keyframes: {
         in: { from: { opacity: "0", transform: "translateY(4px) scale(.98)" }, to: { opacity: "1", transform: "none" } },
         fade: { from: { opacity: "0" }, to: { opacity: "1" } },

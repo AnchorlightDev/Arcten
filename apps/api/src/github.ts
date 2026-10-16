@@ -86,7 +86,7 @@ async function gh<T>(path: string, init: RequestInit & { token: string }): Promi
     headers: {
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
-      "user-agent": "lodestar-by-anchorlight",
+      "user-agent": "arcten-by-anchorlight",
       authorization: `Bearer ${init.token}`,
       ...(init.body ? { "content-type": "application/json" } : {}),
     },

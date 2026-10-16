@@ -6,38 +6,38 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: 9 13 21;
-  --surface: 14 20 31;
-  --raised: 21 29 43;
-  --line: 30 40 57;
-  --line-strong: 44 57 79;
-  --fg: 228 233 242;
-  --muted: 146 158 179;
-  --subtle: 124 136 158;
-  --accent: 84 145 255;
-  --accent-solid: 37 99 235;
+  --bg: 9 23 44;
+  --surface: 16 38 74;
+  --raised: 21 48 91;
+  --line: 32 57 91;
+  --line-strong: 50 76 111;
+  --fg: 232 241 255;
+  --muted: 171 190 218;
+  --subtle: 143 163 193;
+  --accent: 56 217 255;
+  --accent-solid: 13 110 253;
   --accent-fg: 255 255 255;
-  --ok: 61 199 135;
-  --warn: 230 178 60;
-  --danger: 238 92 92;
+  --ok: 22 163 74;
+  --warn: 245 158 11;
+  --danger: 220 38 38;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: 245 247 250;
+  --bg: 246 249 255;
   --surface: 255 255 255;
-  --raised: 240 243 247;
-  --line: 225 230 238;
-  --line-strong: 205 212 224;
-  --fg: 14 22 37;
-  --muted: 84 96 117;
-  --subtle: 100 112 132;
-  --accent: 29 78 216;
-  --accent-solid: 29 78 216;
+  --raised: 232 241 255;
+  --line: 211 224 242;
+  --line-strong: 184 203 229;
+  --fg: 11 31 68;
+  --muted: 71 85 105;
+  --subtle: 71 85 105;
+  --accent: 13 110 253;
+  --accent-solid: 13 110 253;
   --accent-fg: 255 255 255;
-  --ok: 15 122 70;
-  --warn: 150 95 0;
-  --danger: 190 38 38;
+  --ok: 22 163 74;
+  --warn: 180 83 9;
+  --danger: 220 38 38;
 }
 
 html,
@@ -45,6 +45,11 @@ body {
   background: rgb(var(--bg));
   color: rgb(var(--fg));
 }
+
+[data-theme="dark"] .brand-lockup-dark { display: block; }
+[data-theme="dark"] .brand-lockup-light { display: none; }
+[data-theme="light"] .brand-lockup-dark { display: none; }
+[data-theme="light"] .brand-lockup-light { display: block; }
 
 body {
   font-feature-settings: "cv11", "ss01";
