@@ -110,7 +110,8 @@ const JOBS: Job[] = [
       const b = await sql`DELETE FROM bootstrap_tokens WHERE consumed_at IS NOT NULL OR expires_at < now()`;
       const i = await sql`DELETE FROM invitations WHERE (accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at < now())
                           AND created_at < now() - interval '30 days'`;
-      return { bootstrapTokens: b.count, invitations: i.count };
+      const t = await sql`DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
+      return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count };
     },
   },
   {

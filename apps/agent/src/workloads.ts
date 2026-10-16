@@ -43,6 +43,7 @@ export interface BuildParams {
 export interface DeployParams {
   serviceId: string;
   slug: string;
+  kind?: "web_application" | "static_site" | "background_worker";
   deploymentId: string;
   revision: number;
   image: string;                // local image ref or registry/repository@sha256:…
@@ -163,6 +164,8 @@ export class Workloads {
 
   async deploy(p: DeployParams, log: Log) {
     if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
+    const isWorker = p.kind === "background_worker";
+    if (isWorker && p.domains.length) throw new Error("Background workers cannot be assigned public domains.");
     if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Lodestar image or an immutable registry digest.");
     await this.edge.ensure(p.edge, (t) => log(t, "system"));
     const deploySecrets = [p.registry?.password].filter((x): x is string => !!x);
@@ -199,6 +202,7 @@ export class Workloads {
         env: { PORT: String(p.port), ...p.env },
         labels: {
           "lodestar.service": p.serviceId,
+          "lodestar.kind": p.kind ?? "web_application",
           "lodestar.revision": String(p.revision),
           "lodestar.deployment": p.deploymentId,
           "lodestar.port": String(p.port),
@@ -211,7 +215,8 @@ export class Workloads {
 
     try {
       await this.runtime.start(id);
-      await this.waitHealthy(id, p, log);
+      if (isWorker) await this.waitWorkerReady(id, p.healthTimeoutSeconds, log);
+      else await this.waitHealthy(id, p, log);
     } catch (err) {
       const tail = await this.runtime.logs(id, 30).catch(() => []);
       for (const l of tail) log(l.text, l.stream);
@@ -222,24 +227,26 @@ export class Workloads {
       throw e;
     }
 
-    // Switch traffic, then verify through the edge before retiring the old revision.
-    const priorTarget = this.edge.currentTarget(p.serviceId);
-    this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: name, port: p.port }, domains: p.domains, healthPath: p.healthPath }, p.edge);
-    if (p.domains.length) {
-      const ok = await this.verifyEdge(p.domains[0]!.hostname, p.healthPath, p.edge.httpPort, name, log);
-      if (!ok) {
-        log("The edge proxy couldn't reach the new revision. Restoring the previous route.", "system");
-        if (priorTarget) {
-          const u = new URL(priorTarget);
-          this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: u.hostname, port: Number(u.port) }, domains: p.domains, healthPath: p.healthPath }, p.edge);
-        } else this.edge.removeRoutes(p.serviceId);
-        await this.runtime.remove(id).catch(() => {});
-        const e = new Error("Edge routing check failed") as Error & { previousKept?: boolean };
-        e.previousKept = previousRunning.length > 0;
-        throw e;
+    if (!isWorker) {
+      // Switch traffic, then verify through the edge before retiring the old revision.
+      const priorTarget = this.edge.currentTarget(p.serviceId);
+      this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: name, port: p.port }, domains: p.domains, healthPath: p.healthPath }, p.edge);
+      if (p.domains.length) {
+        const ok = await this.verifyEdge(p.domains[0]!.hostname, p.healthPath, p.edge.httpPort, name, log);
+        if (!ok) {
+          log("The edge proxy couldn't reach the new revision. Restoring the previous route.", "system");
+          if (priorTarget) {
+            const u = new URL(priorTarget);
+            this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: u.hostname, port: Number(u.port) }, domains: p.domains, healthPath: p.healthPath }, p.edge);
+          } else this.edge.removeRoutes(p.serviceId);
+          await this.runtime.remove(id).catch(() => {});
+          const e = new Error("Edge routing check failed") as Error & { previousKept?: boolean };
+          e.previousKept = previousRunning.length > 0;
+          throw e;
+        }
+      } else {
+        log("No domains configured: the service is reachable only on the internal network.", "system");
       }
-    } else {
-      log("No domains configured: the service is reachable only on the internal network.", "system");
     }
 
     for (const c of previous) {
@@ -247,7 +254,7 @@ export class Workloads {
       await this.runtime.stop(c.id, 15).catch(() => {});
       await this.runtime.remove(c.id).catch(() => {});
     }
-    log(`Revision ${p.revision} is live`, "system");
+    log(isWorker ? `Worker revision ${p.revision} is running` : `Revision ${p.revision} is live`, "system");
     return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name) };
   }
 
@@ -291,6 +298,20 @@ export class Workloads {
       await sleep(1000);
     }
     throw new Error(`Health check didn't pass within ${p.healthTimeoutSeconds}s (${lastErr || "no response"}). Check the port and health path.`);
+  }
+
+  private async waitWorkerReady(id: string, timeoutSeconds: number, log: Log) {
+    const stableForMs = Math.min(5_000, Math.max(1_000, timeoutSeconds * 1000));
+    const deadline = Date.now() + stableForMs;
+    while (Date.now() < deadline) {
+      const c = await this.runtime.inspect(id);
+      if (!c) throw new Error("The worker container disappeared during startup");
+      if (!c.state.running || c.state.status !== "running" || c.state.restartCount > 0) {
+        throw new Error(`The worker exited during startup (status ${c.state.status}, exit code ${c.state.exitCode}).`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, deadline - Date.now())));
+    }
+    log("Worker process remained running through its startup check", "system");
   }
 
   /**

@@ -17,11 +17,11 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["Authentication"], summary: "Authenticate a CLI client and issue a one-time API token", security: [],
         body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(), name: z.string().trim().min(1).max(80).default("Lodestar CLI") }),
-        response: { 201: z.object({ id: Id, token: z.string(), expiresAt: z.string() }), 401: ErrorBody, 403: ErrorBody, 423: ErrorBody, 429: ErrorBody },
+        response: { 201: z.object({ id: Id, token: z.string(), expiresAt: z.string() }), 401: ErrorBody, 403: ErrorBody, 409: ErrorBody, 423: ErrorBody, 429: ErrorBody },
       },
     },
     async (req, reply) => {
-      await rateLimit(redis, req, "cli-login", config.loginRateLimit);
+      await rateLimit(redis, req, "login", config.loginRateLimit);
       const { email, password, totp, name } = req.body;
       const [user] = await sql<{ id: string; password_hash: string; locked: boolean; disabled: boolean }[]>`
         SELECT id, password_hash, coalesce(locked_until > now(), false) AS locked, disabled_at IS NOT NULL AS disabled
@@ -42,7 +42,10 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         throw await fail(user.disabled ? "disabled" : "bad_password");
       }
       if (await hasConfirmedMfa(sql, user.id)) {
-        if (!totp) throw new ApiError(403, "mfa_required", "Enter your authenticator code to sign in to the CLI.");
+        if (!totp) {
+          await audit(sql, req, { action: "auth.cli_token", targetType: "user", targetId: user.id, outcome: "denied", actorLabel: email, metadata: { reason: "mfa_required" } });
+          throw new ApiError(403, "mfa_required", "Enter your authenticator code to sign in to the CLI.");
+        }
         if (!(await verifySecondFactor(sql, mk, user.id, totp))) {
           await sql`UPDATE users SET failed_login_count = failed_login_count + 1 WHERE id = ${user.id}`;
           throw await fail("bad_totp");
@@ -159,8 +162,13 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["Authentication"], summary: "Sign out of the current session", response: { 204: z.null() } } },
     async (req, reply) => {
       if (req.auth) {
-        await sql`UPDATE sessions SET revoked_at = now() WHERE id = ${req.auth.sessionId}`;
-        await audit(sql, req, { action: "auth.logout", targetType: "session", targetId: req.auth.sessionId, outcome: "success" });
+        if (req.auth.apiTokenId) {
+          await sql`UPDATE api_tokens SET revoked_at = now() WHERE id = ${req.auth.apiTokenId} AND revoked_at IS NULL`;
+          await audit(sql, req, { action: "auth.logout", targetType: "api_token", targetId: req.auth.apiTokenId, outcome: "success" });
+        } else {
+          await sql`UPDATE sessions SET revoked_at = now() WHERE id = ${req.auth.sessionId}`;
+          await audit(sql, req, { action: "auth.logout", targetType: "session", targetId: req.auth.sessionId, outcome: "success" });
+        }
       }
       clearSessionCookie(reply, config);
       return reply.code(204).send(null);

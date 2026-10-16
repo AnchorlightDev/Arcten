@@ -13,6 +13,20 @@ const Alert = z.object({
   firstSeenAt: z.string(), lastSeenAt: z.string(), acknowledgedAt: z.string().nullable(),
 });
 
+function promLabel(value: string) {
+  return value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, "\\\"");
+}
+
+function promSample(name: string, labels: Record<string, string>, value: number | string) {
+  const pairs = Object.entries(labels).map(([key, raw]) => `${key}="${promLabel(raw)}"`).join(",");
+  const numeric = Number(value);
+  return `${name}{${pairs}} ${Number.isFinite(numeric) ? numeric : 0}`;
+}
+
+function promFamily(name: string, help: string, type: "gauge" | "counter", samples: string[]) {
+  return [`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, ...samples].join("\n");
+}
+
 export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
 
@@ -59,6 +73,68 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         services: svc!, minecraft: mc!, databases: db!,
         nodes: nodes!, alerts: al!,
       };
+    },
+  );
+
+  app.get(
+    "/organizations/:orgId/monitoring/metrics",
+    {
+      schema: {
+        tags: ["Monitoring"], summary: "Prometheus text exposition for workloads in this organisation",
+        params: OrgParams,
+        response: { 200: z.string(), 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
+      const org = req.params.orgId;
+      const [workloads, game, databases, nodes, alerts] = await Promise.all([
+        sql<{ kind: string; state: string; count: number }[]>`
+          SELECT kind, observed_state AS state, count(*)::int AS count FROM services
+          WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY kind, observed_state`,
+        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null }[]>`
+          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory
+          FROM minecraft_servers s LEFT JOIN LATERAL (
+            SELECT players_online, cpu_percent, memory_used_bytes FROM minecraft_metrics WHERE server_id = s.id ORDER BY sampled_at DESC LIMIT 1
+          ) m ON true WHERE s.organization_id = ${org} AND s.deleted_at IS NULL`,
+        sql<{ engine: string; state: string; count: number }[]>`
+          SELECT engine, observed_state AS state, count(*)::int AS count FROM managed_databases
+          WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY engine, observed_state`,
+        sql<{ id: string; state: string; cpu: number | null; memory: string | null; disk: string | null; rx: string | null; tx: string | null; load: number | null }[]>`
+          WITH used_nodes AS (
+            SELECT node_id FROM services WHERE organization_id = ${org} AND deleted_at IS NULL AND node_id IS NOT NULL
+            UNION SELECT node_id FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL AND node_id IS NOT NULL
+            UNION SELECT node_id FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL AND node_id IS NOT NULL
+          ), latest AS (
+            SELECT DISTINCT ON (m.node_id) m.node_id, m.cpu_percent, m.memory_used_bytes, m.disk_free_bytes, m.net_rx_bytes, m.net_tx_bytes, m.load1
+            FROM node_metrics m JOIN used_nodes u ON u.node_id = m.node_id ORDER BY m.node_id, m.sampled_at DESC
+          )
+          SELECT n.id, n.connection_state AS state, l.cpu_percent AS cpu, l.memory_used_bytes AS memory, l.disk_free_bytes AS disk,
+                 l.net_rx_bytes AS rx, l.net_tx_bytes AS tx, l.load1 AS load
+          FROM nodes n JOIN used_nodes u ON u.node_id = n.id LEFT JOIN latest l ON l.node_id = n.id WHERE n.removed_at IS NULL`,
+        sql<{ severity: string; status: string; count: number }[]>`
+          SELECT severity, status, count(*)::int AS count FROM alerts
+          WHERE (organization_id = ${org} OR organization_id IS NULL) GROUP BY severity, status`,
+      ]);
+
+      const out = [
+        promFamily("lodestar_workloads", "Lodestar workloads grouped by type and observed state.", "gauge", workloads.map((r) => promSample("lodestar_workloads", { kind: r.kind, state: r.state }, r.count))),
+        promFamily("lodestar_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databases.map((r) => promSample("lodestar_databases", { engine: r.engine, state: r.state }, r.count))),
+        promFamily("lodestar_minecraft_servers_up", "Whether a Minecraft server is reported running.", "gauge", game.map((r) => promSample("lodestar_minecraft_servers_up", { server_id: r.id, edition: r.edition }, r.state === "running" ? 1 : 0))),
+        promFamily("lodestar_minecraft_players_online", "Players reported online on a Minecraft server.", "gauge", game.filter((r) => r.players != null).map((r) => promSample("lodestar_minecraft_players_online", { server_id: r.id, edition: r.edition }, r.players!))),
+        promFamily("lodestar_minecraft_cpu_percent", "CPU percentage reported for a Minecraft server.", "gauge", game.filter((r) => r.cpu != null).map((r) => promSample("lodestar_minecraft_cpu_percent", { server_id: r.id }, r.cpu!))),
+        promFamily("lodestar_minecraft_memory_used_bytes", "Memory used by a Minecraft server.", "gauge", game.filter((r) => r.memory != null).map((r) => promSample("lodestar_minecraft_memory_used_bytes", { server_id: r.id }, r.memory!))),
+        promFamily("lodestar_node_cpu_percent", "Most recently sampled node CPU utilization percentage.", "gauge", nodes.filter((r) => r.cpu != null).map((r) => promSample("lodestar_node_cpu_percent", { node_id: r.id }, r.cpu!))),
+        promFamily("lodestar_node_memory_used_bytes", "Most recently sampled node memory usage.", "gauge", nodes.filter((r) => r.memory != null).map((r) => promSample("lodestar_node_memory_used_bytes", { node_id: r.id }, r.memory!))),
+        promFamily("lodestar_node_disk_free_bytes", "Most recently sampled free disk space on a node.", "gauge", nodes.filter((r) => r.disk != null).map((r) => promSample("lodestar_node_disk_free_bytes", { node_id: r.id }, r.disk!))),
+        promFamily("lodestar_node_network_receive_bytes_total", "Node network bytes received since the host counters started.", "counter", nodes.filter((r) => r.rx != null).map((r) => promSample("lodestar_node_network_receive_bytes_total", { node_id: r.id }, r.rx!))),
+        promFamily("lodestar_node_network_transmit_bytes_total", "Node network bytes transmitted since the host counters started.", "counter", nodes.filter((r) => r.tx != null).map((r) => promSample("lodestar_node_network_transmit_bytes_total", { node_id: r.id }, r.tx!))),
+        promFamily("lodestar_node_load1", "Most recently sampled one-minute node load average.", "gauge", nodes.filter((r) => r.load != null).map((r) => promSample("lodestar_node_load1", { node_id: r.id }, r.load!))),
+        promFamily("lodestar_node_up", "Whether a node hosting an organisation workload is connected.", "gauge", nodes.map((r) => promSample("lodestar_node_up", { node_id: r.id }, r.state === "connected" ? 1 : 0))),
+        promFamily("lodestar_alerts", "Lodestar alerts grouped by severity and status.", "gauge", alerts.map((r) => promSample("lodestar_alerts", { severity: r.severity, status: r.status }, r.count))),
+      ];
+      return reply.type("text/plain; version=0.0.4; charset=utf-8").send(`${out.join("\n")}\n`);
     },
   );
 

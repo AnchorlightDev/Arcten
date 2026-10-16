@@ -20,7 +20,7 @@ interface DepRow {
   commit_sha: string | null; from_revision_id: string | null; revision_id: string | null;
   build_operation_id: string | null; deploy_operation_id: string | null;
   // service
-  slug: string; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
+  slug: string; kind: "web_application" | "static_site" | "background_worker"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
   builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
@@ -30,7 +30,7 @@ const BUILD_TIMEOUT_S = 20 * 60;
 
 export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
-    SELECT d.*, s.slug, coalesce(d.node_id, s.node_id) AS target_node_id, s.source_type, s.image_ref, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
+    SELECT d.*, s.slug, s.kind, coalesce(d.node_id, s.node_id) AS target_node_id, s.source_type, s.image_ref, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
            s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
            s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
     FROM deployments d JOIN services s ON s.id = d.service_id`;
@@ -54,7 +54,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
     const [edge] = await sql<{ value: unknown }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const opId = await op(d.target_node_id!, "service.deploy", {
-      serviceId: d.service_id, slug: d.slug, deploymentId: d.id, revision: rev!.number, image: rev!.image_ref,
+      serviceId: d.service_id, slug: d.slug, kind: d.kind, deploymentId: d.id, revision: rev!.number, image: rev!.image_ref,
       port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),

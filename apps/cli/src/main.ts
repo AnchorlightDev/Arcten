@@ -3,7 +3,7 @@
  * `lodestar` CLI. Tokens are issued after password + optional MFA verification,
  * stored hashed by the API, and kept in the user's local Lodestar config.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -25,12 +25,18 @@ function readConfig(): CliConfig {
 }
 function writeConfig(value: CliConfig) {
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(configDir, 0o700);
   const temp = `${configFile}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   renameSync(temp, configFile);
 }
 function baseUrl() {
   return (flag("url") ?? process.env.LODESTAR_URL ?? readConfig().url ?? "http://localhost:3000").replace(/\/$/, "");
+}
+function assertSecureUrl(url: string) {
+  const parsed = new URL(url);
+  const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
+  if (parsed.protocol !== "https:" && !loopback) throw new Error("Use HTTPS for remote Lodestar URLs so passwords and API tokens are not sent in clear text.");
 }
 function bearerToken() { return process.env.LODESTAR_TOKEN ?? readConfig().token; }
 
@@ -46,6 +52,7 @@ async function readJson<T>(res: Response): Promise<T> {
 async function api<T>(resource: string, init: RequestInit = {}): Promise<T> {
   const token = bearerToken();
   if (!token) throw new Error("Not logged in. Run `lodestar login` first.");
+  assertSecureUrl(baseUrl());
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token}`);
   headers.set("accept", "application/json");
@@ -88,6 +95,7 @@ async function promptSecret(label: string) {
 
 async function login() {
   const url = baseUrl();
+  assertSecureUrl(url);
   const email = flag("email") ?? process.env.LODESTAR_EMAIL ?? await promptLine("Email: ");
   const password = process.env.LODESTAR_PASSWORD ?? await promptSecret("Password: ");
   const name = flag("name") ?? "Lodestar CLI";
@@ -146,14 +154,29 @@ async function projects() {
 }
 
 async function services() {
-  if (argv[1] !== "list") throw new Error("Usage: lodestar services list [--org <slug|id>] [--project <id>]");
+  const subcommand = argv[1];
+  if (subcommand === "deploy" || subcommand === "restart") {
+    const serviceId = argv[2];
+    if (!serviceId) throw new Error(`Usage: lodestar services ${subcommand} <service-id> [--org <slug|id>]`);
+    const org = await selectedOrganization();
+    const path = `/organizations/${org.id}/services/${encodeURIComponent(serviceId)}`;
+    if (subcommand === "deploy") {
+      const result = await api<{ id: string; number: number; status: string }>(`${path}/deployments`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      console.log(`Deployment ${result.number} queued (${result.id}, ${result.status}).`);
+    } else {
+      const result = await api<{ operationId: string }>(`${path}/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "restart" }) });
+      console.log(`Restart queued (${result.operationId}).`);
+    }
+    return 0;
+  }
+  if (subcommand !== "list") throw new Error("Usage: lodestar services <list|deploy|restart> …");
   const org = await selectedOrganization();
   const query = new URLSearchParams();
   if (flag("project")) query.set("projectId", flag("project")!);
   const suffix = query.size ? `?${query}` : "";
-  const result = await api<{ items: { name: string; slug: string; status: string; kind: string; node: { name: string } | null }[] }>(`/organizations/${org.id}/services${suffix}`);
+  const result = await api<{ items: { id: string; name: string; slug: string; status: string; kind: string; node: { name: string } | null }[] }>(`/organizations/${org.id}/services${suffix}`);
   console.log(`Services · ${org.name}`);
-  for (const s of result.items) console.log(`${s.name}\t${s.kind}\t${s.status}\t${s.node?.name ?? "unplaced"}\t${s.slug}`);
+  for (const s of result.items) console.log(`${s.name}\t${s.kind}\t${s.status}\t${s.node?.name ?? "unplaced"}\t${s.slug}\t${s.id}`);
   if (!result.items.length) console.log("No services.");
   return 0;
 }
@@ -227,7 +250,7 @@ const commands: Record<string, () => Promise<number>> = {
 
 const cmd = argv[0] ?? "help";
 if (!commands[cmd]) {
-  console.log(`Usage: lodestar <command>\n\nCommands:\n  login                 Sign in and create a 90-day API token\n  logout                Revoke the saved API token\n  status                Check control plane health\n  projects list         List projects\n  services list         List services\n  nodes list            List nodes (platform role required)\n  version               Print CLI version\n  release keygen        Create a release signing key\n  release pack          Sign an agent build for auto-update\n\nSet LODESTAR_URL to point at your panel (default ${baseUrl()}). Set LODESTAR_TOKEN to use a token without saving it locally.`);
+  console.log(`Usage: lodestar <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services restart <id>    Restart a service\n  nodes list               List nodes (platform role required)\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet LODESTAR_URL to point at your panel (default ${baseUrl()}). Set LODESTAR_TOKEN to use a token without saving it locally.`);
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
 try { process.exit(await commands[cmd]!()); }

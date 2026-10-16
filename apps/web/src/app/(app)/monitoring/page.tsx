@@ -84,7 +84,7 @@ export default function MonitoringPage() {
             </div>}
       </section>
 
-      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Alert notifications support email, Discord, and signed webhooks. Tick rate (TPS) and Prometheus export remain planned.</p>
+      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. The API also exposes an organisation-scoped Prometheus scrape endpoint. Alert notifications support email, Discord, and signed webhooks; Minecraft tick rate (TPS/MSPT) remains planned.</p>
     </>
   );
 }

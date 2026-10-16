@@ -297,6 +297,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           name: z.string().trim().min(2).max(60),
           slug: ServiceSlug.optional(),
           source: Source,
+          kind: z.enum(["web_application", "background_worker"]).optional(),
           dockerfilePath: RelPath.default("Dockerfile"),
           buildContext: z.string().trim().max(200).default("."),
           builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]).default("auto"),
@@ -336,6 +337,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!inst) throw new ApiError(400, "github_not_connected", "That GitHub installation isn't connected to this organisation.");
       }
       if (b.source.type === "image" && b.builder !== "dockerfile") throw new ApiError(400, "image_builder_conflict", "Prebuilt images don't use a source builder. Select the Dockerfile option.");
+      if (b.kind === "background_worker" && b.builder === "static") throw new ApiError(400, "worker_builder_conflict", "Background workers require a long-running application image; static-site builds are not supported.");
+      if (b.kind === "background_worker" && b.domains.length) throw new ApiError(400, "worker_domains_unsupported", "Background workers do not accept public domains.");
 
       // Placement: explicit node, or the scheduler picks (web role preferred).
       const nodes = (await sql`
@@ -345,7 +348,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
           (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
         FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
-      const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: [], preferredRoles: ["web", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, nodes);
+      const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: [], preferredRoles: b.kind === "background_worker" ? ["general", "build", "web"] : ["web", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, nodes);
       if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
 
       const id = newId();
@@ -355,6 +358,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
                      github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
                      health_path, health_timeout_s, created_by)
                    VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
+                     ${b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application"},
                      ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : b.source.type === "github" ? `https://github.com/${b.source.repoFullName}.git` : null},
                      ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "image" ? b.source.imageRef : null}, ${b.source.type === "github" ? b.source.installationId : null},
                      ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},

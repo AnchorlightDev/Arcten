@@ -115,9 +115,12 @@ export async function buildApp(deps: Deps) {
         description: "Lodestar by Anchorlight — control plane API. All routes are versioned under /api/v1.",
       },
       components: {
-        securitySchemes: { session: { type: "apiKey", in: "cookie", name: SESSION_COOKIE } },
+        securitySchemes: {
+          session: { type: "apiKey", in: "cookie", name: SESSION_COOKIE },
+          apiToken: { type: "http", scheme: "bearer", bearerFormat: "Lodestar API token" },
+        },
       },
-      security: [{ session: [] }],
+      security: [{ session: [] }, { apiToken: [] }],
     },
     transform: jsonSchemaTransform,
   });
@@ -133,15 +136,16 @@ export async function buildApp(deps: Deps) {
       if (origin && origin !== config.publicUrl) {
         throw new ApiError(403, "bad_origin", "Cross-origin request rejected.");
       }
-      const hasBearer = typeof req.headers.authorization === "string" && /^Bearer\s+\S+$/.test(req.headers.authorization);
+      const hasBearer = typeof req.headers.authorization === "string" && /^Bearer\s+\S+$/i.test(req.headers.authorization);
       if (req.headers[CSRF_HEADER] !== "1" && !hasBearer && !req.routeOptions.config?.csrfExempt) {
         throw new ApiError(403, "csrf", `Missing ${CSRF_HEADER} header.`);
       }
     }
 
     const authorization = req.headers.authorization;
-    if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
-      const raw = authorization.slice(7).trim();
+    const bearer = typeof authorization === "string" ? /^Bearer\s+(\S+)$/i.exec(authorization) : null;
+    if (bearer) {
+      const raw = bearer[1]!;
       const tokenMatch = /^lsat_[A-Za-z0-9_-]{40,60}$/.test(raw);
       if (!tokenMatch) return;
       const rows = await sql<

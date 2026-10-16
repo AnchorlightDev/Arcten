@@ -6,6 +6,7 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 
 - **Passwords:** Argon2id (64 MiB, t=3, p=2). Minimum length 12. Timing is equalised for unknown accounts.
 - **Sessions:** 256-bit random tokens. Only their SHA-256 is stored. `HttpOnly`, `SameSite=Lax`, `Secure` in production. Sessions can be revoked individually, and sign-out revokes the session server-side.
+- **CLI API tokens:** 256-bit bearer tokens are issued only after password and configured MFA verification, expire after 90 days, and are stored server-side as SHA-256 hashes. They inherit the user's current permissions and revocation takes effect on the next request. A user can have at most 20 active tokens. The CLI writes its local credential with owner-only permissions where supported; use `LODESTAR_TOKEN` with an external secret store for managed environments.
 - **Brute force:** Redis per-IP limit plus per-account lockout (423).
 - **CSRF:** mutations require the `x-lodestar-csrf: 1` header and, when an `Origin` is present, an exact match with `LODESTAR_PUBLIC_URL`.
 - **Tenant isolation:** every tenant query is scoped by organisation **and** membership. Non-members get 404. Tests cover cross-tenant probes and UI bypass.
@@ -35,7 +36,7 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 | No OIDC / Entra ID | M7 |
 | No password reset flow (an admin can re-invite) | M3 |
 | Invitation emails aren't sent; an admin copies the link | M5 |
-| No API tokens for the CLI (`api_tokens` table exists) | M3 |
+| Fine-grained API token scopes and browser token management UI | M3 |
 | No Content-Security-Policy on the panel yet | M3 |
 | No CRL/OCSP: revocation is enforced by the gateway's database check only (sufficient while the gateway is the only relying party) | M7 |
 | Agent needs Node.js on the host (single-file executable planned) | M7 |
