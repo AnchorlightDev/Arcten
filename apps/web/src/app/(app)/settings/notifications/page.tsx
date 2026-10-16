@@ -75,7 +75,7 @@ export default function NotificationSettings() {
         </div>
         <div className="space-y-3 p-4">
           {error && <ErrorBanner message={error} />}
-          {newSecret && <div className="rounded border border-warn/30 bg-warn/[.07] p-3 text-xs"><div className="font-medium">Copy the signing secret now</div><p className="mt-1 text-muted">It is shown once. Verify each event&apos;s <code className="font-mono">X-Lodestar-Signature</code> as HMAC-SHA256 of the exact request body.</p><code className="mt-2 block break-all select-all font-mono">{newSecret}</code><button type="button" className="mt-2 text-accent hover:underline" onClick={() => setNewSecret(null)}>Dismiss</button></div>}
+          {newSecret && <div className="rounded border border-warn/30 bg-warn/[.07] p-3 text-xs"><div className="font-medium">Copy the signing secret now</div><p className="mt-1 text-muted">It is shown once. Verify each event&apos;s <code className="font-mono">X-Arcten-Signature</code> as HMAC-SHA256 of the exact request body.</p><code className="mt-2 block break-all select-all font-mono">{newSecret}</code><button type="button" className="mt-2 text-accent hover:underline" onClick={() => setNewSecret(null)}>Dismiss</button></div>}
           {channels.isError && <ErrorBanner message={errorMessage(channels.error)} />}
           {channels.data?.items.length ? channels.data.items.map((channel) => (
             <div key={channel.id} className="flex flex-wrap items-center gap-3 rounded border border-line px-3 py-2.5">

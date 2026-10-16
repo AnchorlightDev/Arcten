@@ -37,7 +37,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   const log: Log = o.log ?? ((msg, extra) => console.log(JSON.stringify({ time: new Date().toISOString(), msg, ...extra })));
   const runtime = o.runtime ?? dockerRuntime();
   const identity = o.state.identity();
-  if (!identity || !o.state.credentials()) throw new Error("This node isn't enrolled. Run: lodestar-agent enroll --url <panel> --token <token>");
+  if (!identity || !o.state.credentials()) throw new Error("This node isn't enrolled. Run: arcten-agent enroll --url <panel> --token <token>");
 
   const def = protoLoader.loadSync(o.protoPath, { keepCase: false, longs: Number, enums: String, defaults: true, oneofs: true });
   const pkg = grpc.loadPackageDefinition(def) as unknown as { lodestar: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor } } } };

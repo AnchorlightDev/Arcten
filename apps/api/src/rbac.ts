@@ -1,5 +1,5 @@
 /**
- * Lodestar roles and permissions. All checks run on the server; the UI only
+ * Arcten roles and permissions. All checks run on the server; the UI only
  * uses the permission list to decide which controls to show.
  */
 export const PERMISSIONS = [

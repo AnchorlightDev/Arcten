@@ -103,7 +103,7 @@ export default function NewNetworkPage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/networks" className="hover:text-fg">Minecraft Networks</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title="New network" description="A Velocity proxy and the servers behind it. Lodestar generates the forwarding secret, keeps backends off the internet, and wires everything together." />
+      <PageHeader title="New network" description="A Velocity proxy and the servers behind it. Arcten generates the forwarding secret, keeps backends off the internet, and wires everything together." />
       <ol className="mb-5 flex flex-wrap gap-2" aria-label="Steps">
         {STEPS.map((s, i) => (
           <li key={s}>
@@ -144,14 +144,14 @@ export default function NewNetworkPage() {
               <Field label="Velocity version" htmlFor="p-cver"><input id="p-cver" className="input font-mono text-xs" value={proxyVersion} onChange={(e) => setProxyVersion(e.target.value)} placeholder="3.4.0" /></Field>
             </div>
           ) : (
-            <Field label="Velocity version" htmlFor="p-ver" hint="Velocity publishes rolling builds; Lodestar picks the newest one and checks its checksum.">
+            <Field label="Velocity version" htmlFor="p-ver" hint="Velocity publishes rolling builds; Arcten picks the newest one and checks its checksum.">
               <select id="p-ver" className="input" value={proxyVersion} onChange={(e) => setProxyVersion(e.target.value)} disabled={!velocity.data}>
                 {velocity.data?.versions.map((v) => <option key={v.id} value={v.id}>{v.id}</option>)}
               </select>
             </Field>
           )}
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Message of the day" htmlFor="p-motd"><input id="p-motd" className="input" value={motd} onChange={(e) => setMotd(e.target.value)} placeholder={name || "A Lodestar network"} /></Field>
+            <Field label="Message of the day" htmlFor="p-motd"><input id="p-motd" className="input" value={motd} onChange={(e) => setMotd(e.target.value)} placeholder={name || "An Arcten network"} /></Field>
             <Field label="Max players shown" htmlFor="p-max"><input id="p-max" className="input" inputMode="numeric" value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} /></Field>
             <Field label="Public port" htmlFor="p-port" hint="Blank = next free"><input id="p-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder="Auto" /></Field>
           </div>

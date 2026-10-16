@@ -109,7 +109,7 @@ function EnrollModal({ open, onOpenChange, onDone }: { open: boolean; onOpenChan
 
   return (
     <Modal open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) reset(); }} title="Enable two-factor authentication"
-      description={recovery ? "Save these recovery codes somewhere safe — each works once if you lose your authenticator." : "Add Lodestar to your authenticator app, then enter the 6-digit code."}
+      description={recovery ? "Save these recovery codes somewhere safe — each works once if you lose your authenticator." : "Add Arcten to your authenticator app, then enter the 6-digit code."}
       footer={recovery
         ? <Button variant="primary" onClick={() => { onOpenChange(false); reset(); }}>Done</Button>
         : secret

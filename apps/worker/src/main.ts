@@ -1,5 +1,5 @@
 /**
- * Lodestar background worker.
+ * Arcten background worker.
  *
  * Recurring maintenance jobs (durable records in PostgreSQL, a Redis lease so
  * only one replica runs a given job at a time, bounded timeouts, idempotent
@@ -20,6 +20,7 @@ import { scheduledDatabaseBackups } from "./scheduled-database-backups.js";
 import { sharedRedisAclReconciler } from "./shared-redis-acls.js";
 import { sharedIngressReconciler } from "./shared-ingress.js";
 import { serviceFailoverWorker } from "./service-failover.js";
+import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
 
 const DATABASE_URL = process.env.LODESTAR_DATABASE_URL;
 if (!DATABASE_URL) {
@@ -192,6 +193,7 @@ async function main() {
   const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
   const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const ingressTick = sharedIngressReconciler(sql, log);
@@ -202,6 +204,9 @@ async function main() {
   const runDatabaseBackups = () => void databaseBackupTick().catch((err) => log("scheduled database backup tick failed", { error: err.message }));
   runDatabaseBackups();
   timers.push(setInterval(runDatabaseBackups, 60_000));
+  const runServiceJobs = () => void serviceJobTick().catch((err) => log("scheduled application jobs tick failed", { error: err.message }));
+  runServiceJobs();
+  timers.push(setInterval(runServiceJobs, 15_000));
   void runJob(redisAclJob);
   timers.push(setInterval(() => !stopping && void runJob(redisAclJob), redisAclJob.everyMs));
   const runIngress = () => void ingressTick().catch((err) => log("shared ingress reconciliation failed", { error: err.message }));

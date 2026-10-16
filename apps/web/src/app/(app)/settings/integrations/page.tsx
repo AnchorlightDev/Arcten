@@ -126,7 +126,7 @@ function Integrations() {
           <GitBranch className="mt-0.5 h-4 w-4 text-subtle" />
           <div className="flex-1">
             <h2 className="text-[13px] font-semibold">GitHub</h2>
-            <p className="mt-0.5 text-xs text-muted">Deploy private repositories and auto-deploy on push. Lodestar uses a GitHub App with read-only, per-repository access, never personal tokens.</p>
+            <p className="mt-0.5 text-xs text-muted">Deploy private repositories and auto-deploy on push. Arcten uses a GitHub App with read-only, per-repository access, never personal tokens.</p>
           </div>
           {platform && <Badge tone={gh.data?.configured ? "ok" : "neutral"}>{gh.data?.configured ? `App ${gh.data.slug}` : "Not configured"}</Badge>}
         </div>
@@ -143,7 +143,7 @@ function Integrations() {
         {platform && !gh.data?.configured && (
           <div className="space-y-3 border-t border-line p-4">
             <div className="text-xs font-medium text-muted">Platform setup</div>
-            <p className="text-xs text-muted">Create the GitHub App automatically — Lodestar hands GitHub a ready-made manifest, GitHub creates the app, and the credentials flow straight back. No copying App IDs or private keys.</p>
+            <p className="text-xs text-muted">Create the GitHub App automatically — Arcten hands GitHub a ready-made manifest, GitHub creates the app, and the credentials flow straight back. No copying App IDs or private keys.</p>
             {ghErr && <ErrorBanner message={ghErr} />}
             <div className="flex flex-wrap items-end gap-2">
               <Field label="GitHub organisation (optional)" htmlFor="gh-org" hint="Leave blank to create it under your personal account.">
@@ -184,7 +184,7 @@ function Integrations() {
             <KeyRound className="mt-0.5 h-4 w-4 text-subtle" />
             <div className="flex-1">
               <h2 className="text-[13px] font-semibold">Single sign-on (OIDC)</h2>
-              <p className="mt-0.5 text-xs text-muted">Let people sign in with your identity provider (e.g. Microsoft Entra ID). Only existing Lodestar accounts are let in unless auto-provision is on.</p>
+              <p className="mt-0.5 text-xs text-muted">Let people sign in with your identity provider (e.g. Microsoft Entra ID). Only existing Arcten accounts are let in unless auto-provision is on.</p>
             </div>
             <Badge tone={oidcQ.data?.configured ? "ok" : "neutral"}>{oidcQ.data?.configured ? "Configured" : "Off"}</Badge>
           </div>

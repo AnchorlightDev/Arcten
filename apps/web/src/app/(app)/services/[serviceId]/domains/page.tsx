@@ -79,7 +79,7 @@ export default function DomainsTab() {
           </div>
         ))}
       </div>
-      <p className="mt-3 text-2xs text-subtle">Public traffic enters through the shared Lodestar ingress. Point each domain at its IP, then verify DNS here. HTTPS certificates are issued there using the control-plane ACME email.</p>
+      <p className="mt-3 text-2xs text-subtle">Public traffic enters through the shared Arcten ingress. Point each domain at its IP, then verify DNS here. HTTPS certificates are issued there using the control-plane ACME email.</p>
     </div>
   );
 }

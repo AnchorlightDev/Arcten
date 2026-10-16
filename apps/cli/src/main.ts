@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * `lodestar` CLI. Tokens are issued after password + optional MFA verification,
- * stored hashed by the API, and kept in the user's local Lodestar config.
+ * `arcten` CLI. Tokens are issued after password + optional MFA verification,
+ * stored hashed by the API, and kept in the user's local Arcten config.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36,7 +36,7 @@ function baseUrl() {
 function assertSecureUrl(url: string) {
   const parsed = new URL(url);
   const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
-  if (parsed.protocol !== "https:" && !loopback) throw new Error("Use HTTPS for remote Lodestar URLs so passwords and API tokens are not sent in clear text.");
+  if (parsed.protocol !== "https:" && !loopback) throw new Error("Use HTTPS for remote Arcten URLs so passwords and API tokens are not sent in clear text.");
 }
 function bearerToken() { return process.env.LODESTAR_TOKEN ?? readConfig().token; }
 
@@ -51,7 +51,7 @@ async function readJson<T>(res: Response): Promise<T> {
 
 async function api<T>(resource: string, init: RequestInit = {}): Promise<T> {
   const token = bearerToken();
-  if (!token) throw new Error("Not logged in. Run `lodestar login` first.");
+  if (!token) throw new Error("Not logged in. Run `arcten login` first.");
   assertSecureUrl(baseUrl());
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token}`);
@@ -98,7 +98,7 @@ async function login() {
   assertSecureUrl(url);
   const email = flag("email") ?? process.env.LODESTAR_EMAIL ?? await promptLine("Email: ");
   const password = process.env.LODESTAR_PASSWORD ?? await promptSecret("Password: ");
-  const name = flag("name") ?? "Lodestar CLI";
+  const name = flag("name") ?? "Arcten CLI";
   let totp = process.env.LODESTAR_TOTP;
   let body: { id: string; token: string; expiresAt: string };
   for (;;) {
@@ -144,7 +144,7 @@ async function selectedOrganization() {
 }
 
 async function projects() {
-  if (argv[1] !== "list") throw new Error("Usage: lodestar projects list [--org <slug|id>]");
+  if (argv[1] !== "list") throw new Error("Usage: arcten projects list [--org <slug|id>]");
   const org = await selectedOrganization();
   const result = await api<{ items: { name: string; slug: string; environment: string; id: string }[]; total: number }>(`/organizations/${org.id}/projects?limit=100`);
   console.log(`Projects · ${org.name}`);
@@ -157,7 +157,7 @@ async function services() {
   const subcommand = argv[1];
   if (subcommand === "deploy" || subcommand === "restart") {
     const serviceId = argv[2];
-    if (!serviceId) throw new Error(`Usage: lodestar services ${subcommand} <service-id> [--org <slug|id>]`);
+    if (!serviceId) throw new Error(`Usage: arcten services ${subcommand} <service-id> [--org <slug|id>]`);
     const org = await selectedOrganization();
     const path = `/organizations/${org.id}/services/${encodeURIComponent(serviceId)}`;
     if (subcommand === "deploy") {
@@ -169,7 +169,7 @@ async function services() {
     }
     return 0;
   }
-  if (subcommand !== "list") throw new Error("Usage: lodestar services <list|deploy|restart> …");
+  if (subcommand !== "list") throw new Error("Usage: arcten services <list|deploy|restart> …");
   const org = await selectedOrganization();
   const query = new URLSearchParams();
   if (flag("project")) query.set("projectId", flag("project")!);
@@ -181,8 +181,52 @@ async function services() {
   return 0;
 }
 
+async function databases() {
+  if (argv[1] !== "list") throw new Error("Usage: arcten databases list [--org <slug|id>]");
+  const org = await selectedOrganization();
+  const result = await api<{ items: { id: string; name: string; engineName: string; version: string; status: string; node: { name: string } | null; address: string | null }[] }>("/organizations/" + org.id + "/databases");
+  console.log("Databases · " + org.name);
+  for (const item of result.items) console.log([item.name, item.engineName, item.version, item.status, item.node?.name ?? "unplaced", item.address ?? "", item.id].join("\t"));
+  if (!result.items.length) console.log("No databases.");
+  return 0;
+}
+
+async function minecraft() {
+  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft list [--org <slug|id>]");
+  const org = await selectedOrganization();
+  const result = await api<{ items: { id: string; name: string; kind: string; edition: string; softwareName: string; version: string; status: string; node: { name: string } | null; address: string | null; playersOnline: number | null; playersMax: number | null }[] }>("/organizations/" + org.id + "/minecraft/servers");
+  console.log("Minecraft servers · " + org.name);
+  for (const item of result.items) console.log([item.name, item.kind, item.edition, item.softwareName, item.version, item.status, item.node?.name ?? "unplaced", item.address ?? "", item.playersOnline == null ? "" : item.playersOnline + "/" + (item.playersMax ?? "?"), item.id].join("\t"));
+  if (!result.items.length) console.log("No Minecraft servers.");
+  return 0;
+}
+
+async function networks() {
+  if (argv[1] !== "list") throw new Error("Usage: arcten networks list [--org <slug|id>]");
+  const org = await selectedOrganization();
+  const result = await api<{ items: { id: string; name: string; node: { name: string }; address: string | null; playersOnline: number | null; backends: { name: string }[] }[] }>("/organizations/" + org.id + "/minecraft/networks");
+  console.log("Minecraft networks · " + org.name);
+  for (const item of result.items) console.log([item.name, item.node.name, item.address ?? "", item.playersOnline ?? "", item.backends.map((server) => server.name).join(","), item.id].join("\t"));
+  if (!result.items.length) console.log("No Minecraft networks.");
+  return 0;
+}
+
+async function backups() {
+  if (argv[1] !== "list") throw new Error("Usage: arcten backups list [--org <slug|id>]");
+  const org = await selectedOrganization();
+  const [minecraft, databases] = await Promise.all([
+    api<{ items: { backupId: string; serverName: string; edition: string; sizeBytes: number | null; createdAt: string }[] }>("/organizations/" + org.id + "/minecraft-backups"),
+    api<{ items: { backupId: string; databaseName: string; engine: string; sizeBytes: number | null; createdAt: string }[] }>("/organizations/" + org.id + "/database-backups"),
+  ]);
+  console.log("Off-node backups · " + org.name);
+  for (const item of minecraft.items) console.log(["minecraft", item.serverName, item.edition, item.sizeBytes ?? "", item.createdAt, item.backupId].join("\t"));
+  for (const item of databases.items) console.log(["database", item.databaseName, item.engine, item.sizeBytes ?? "", item.createdAt, item.backupId].join("\t"));
+  if (!minecraft.items.length && !databases.items.length) console.log("No off-node backups.");
+  return 0;
+}
+
 async function nodes() {
-  if (argv[1] !== "list") throw new Error("Usage: lodestar nodes list");
+  if (argv[1] !== "list") throw new Error("Usage: arcten nodes list");
   const result = await api<{ items: { name: string; status: string; publicIp: string | null; roles: string[]; agentVersion: string | null }[] }>("/nodes");
   console.log("Nodes");
   for (const n of result.items) console.log(`${n.name}\t${n.status}\t${n.roles.join(",")}\t${n.publicIp ?? "no public IP"}\t${n.agentVersion ?? "agent pending"}`);
@@ -195,6 +239,10 @@ const commands: Record<string, () => Promise<number>> = {
   logout,
   projects,
   services,
+  databases,
+  minecraft,
+  networks,
+  backups,
   nodes,
   async release() {
     const sub = argv[1];
@@ -215,7 +263,7 @@ const commands: Record<string, () => Promise<number>> = {
       const keyFile = flag("key"), version = flag("version");
       const channel = (flag("channel") ?? "stable") as Channel;
       const dist = flag("dist") ?? "apps/agent/dist";
-      if (!keyFile || !version) { console.error("Usage: lodestar release pack --key <private.pem> --version <x.y.z> [--channel stable|beta] [--dist dir] [--notes text] [--out file]"); return 1; }
+      if (!keyFile || !version) { console.error("Usage: arcten release pack --key <private.pem> --version <x.y.z> [--channel stable|beta] [--dist dir] [--notes text] [--out file]"); return 1; }
       if (channel !== "stable" && channel !== "beta") { console.error("--channel must be stable or beta"); return 1; }
       const files: Record<string, Buffer> = {};
       for (const f of RELEASE_FILES) {
@@ -231,10 +279,10 @@ const commands: Record<string, () => Promise<number>> = {
       console.log(`Signed ${version} (${channel}) with key ${pkg.keyId} → ${out}`);
       return 0;
     }
-    console.error("Usage: lodestar release <keygen|pack> …");
+    console.error("Usage: arcten release <keygen|pack> …");
     return 1;
   },
-  async version() { console.log(`lodestar ${VERSION}`); return 0; },
+  async version() { console.log(`arcten ${VERSION}`); return 0; },
   async status() {
     const url = baseUrl();
     try {
@@ -250,8 +298,8 @@ const commands: Record<string, () => Promise<number>> = {
 
 const cmd = argv[0] ?? "help";
 if (!commands[cmd]) {
-  console.log(`Usage: lodestar <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services restart <id>    Restart a service\n  nodes list               List nodes (platform role required)\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet LODESTAR_URL to point at your panel (default ${baseUrl()}). Set LODESTAR_TOKEN to use a token without saving it locally.`);
+  console.log(`Usage: arcten <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services restart <id>    Restart a service\n  databases list           List managed databases\n  minecraft list           List Minecraft servers\n  networks list            List Minecraft networks\n  backups list             List off-node backups\n  nodes list               List nodes (platform role required)\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet LODESTAR_URL to point at your panel (default ${baseUrl()}). Set LODESTAR_TOKEN to use a token without saving it locally.`);
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
 try { process.exit(await commands[cmd]!()); }
-catch (err) { console.error(`lodestar ${cmd}: ${(err as Error).message}`); process.exit(1); }
+catch (err) { console.error(`arcten ${cmd}: ${(err as Error).message}`); process.exit(1); }

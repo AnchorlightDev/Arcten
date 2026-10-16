@@ -1,5 +1,5 @@
 /**
- * Lodestar granular access control (spec §6).
+ * Arcten granular access control (spec §6).
  *
  * This sits alongside the coarse organisation roles in `rbac.ts`. The coarse
  * model still gates org-wide actions; this model adds fine-grained, resource-

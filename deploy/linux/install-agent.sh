@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lodestar Agent installer for Linux (systemd).
+# Arcten Agent installer for Linux (systemd).
 #
 #   curl -fsSL https://<panel>/api/v1/agent/install.sh | sudo LODESTAR_URL=https://<panel> LODESTAR_ENROLL_TOKEN=lse_… bash
 #
@@ -19,7 +19,7 @@
 #   LODESTAR_STATE          State directory (default /var/lib/lodestar-agent)
 #
 # Uninstall:  sudo systemctl disable --now lodestar-agent && sudo rm -rf /opt/lodestar-agent /etc/systemd/system/lodestar-agent.service
-#             (then remove /var/lib/lodestar-agent and revoke the node in Lodestar)
+#             (then remove /var/lib/lodestar-agent and revoke the node in Arcten)
 set -euo pipefail
 
 URL="${LODESTAR_URL:-}"
@@ -33,9 +33,9 @@ warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Run as root (sudo)."
-[ -n "$URL" ] || die "Set LODESTAR_URL to your Lodestar panel URL."
+[ -n "$URL" ] || die "Set LODESTAR_URL to your Arcten panel URL."
 URL="${URL%/}"
-[ "$(uname -s)" = "Linux" ] || die "The Lodestar Agent currently supports Linux hosts only."
+[ "$(uname -s)" = "Linux" ] || die "The Arcten Agent currently supports Linux hosts only."
 
 # 1. Prerequisites
 command -v node >/dev/null 2>&1 || die "Node.js 22 or newer is required (https://nodejs.org/en/download)."
@@ -72,13 +72,14 @@ cat > /usr/local/bin/lodestar-agent <<EOF
 exec "$NODE_BIN" "$PREFIX/lodestar-agent.mjs" "\$@" --state-dir "$STATE"
 EOF
 chmod 0755 /usr/local/bin/lodestar-agent
+ln -sfn /usr/local/bin/lodestar-agent /usr/local/bin/arcten-agent
 
 # 4. Enroll
 install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$STATE"
 if [ -f "$STATE/node.json" ] && [ -z "$TOKEN" ]; then
   say "Already enrolled; keeping the existing identity"
 else
-  [ -n "$TOKEN" ] || die "Set LODESTAR_ENROLL_TOKEN (generate one in Lodestar → Nodes → Add node)."
+  [ -n "$TOKEN" ] || die "Set LODESTAR_ENROLL_TOKEN (generate one in Arcten → Nodes → Add node)."
   say "Enrolling this node"
   GW_ARGS=()
   [ -n "${LODESTAR_GATEWAY:-}" ] && GW_ARGS=(--gateway "$LODESTAR_GATEWAY")
@@ -88,13 +89,13 @@ fi
 
 # 5. Service
 if [ "${LODESTAR_NO_SYSTEMD:-0}" = "1" ]; then
-  say "Skipping systemd (LODESTAR_NO_SYSTEMD=1). Start manually with: lodestar-agent run"
+  say "Skipping systemd (LODESTAR_NO_SYSTEMD=1). Start manually with: arcten-agent run"
   exit 0
 fi
-command -v systemctl >/dev/null 2>&1 || die "systemd not found. Re-run with LODESTAR_NO_SYSTEMD=1 and supervise 'lodestar-agent run' yourself."
+command -v systemctl >/dev/null 2>&1 || die "systemd not found. Re-run with LODESTAR_NO_SYSTEMD=1 and supervise 'arcten-agent run' yourself."
 cat > /etc/systemd/system/lodestar-agent.service <<EOF
 [Unit]
-Description=Lodestar Agent
+Description=Arcten Agent
 Documentation=$URL
 After=network-online.target docker.service
 Wants=network-online.target
@@ -129,4 +130,4 @@ systemctl daemon-reload
 systemctl enable --now lodestar-agent
 sleep 2
 systemctl --no-pager --lines=5 status lodestar-agent || true
-say "Done. This node should appear as online in Lodestar within a few seconds."
+say "Done. This node should appear as online in Arcten within a few seconds."

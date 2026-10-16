@@ -33,7 +33,7 @@ const SAVED = /Saved the game|Saved the world/;
 const MAX_FILE_READ = 2 * 1024 * 1024;
 const MAX_FILE_WRITE = 48 * 1024 * 1024;
 const PROPERTY_KEY = /^[a-z0-9][a-z0-9.-]{0,63}$/;
-/** Keys Lodestar owns: the container port is fixed; the host port is mapped by the runtime. */
+/** Keys Arcten owns: the container port is fixed; the host port is mapped by the runtime. */
 const MANAGED_PROPERTIES: Record<string, string> = { "server-port": String(CONTAINER_PORT), "query.port": String(CONTAINER_PORT), "enable-rcon": "false" };
 
 export interface ProvisionParams {
@@ -140,7 +140,7 @@ export class Minecraft {
       log("Wrote velocity.toml and forwarding.secret (modern forwarding)", "system");
     } else {
       // EULA: only written because a person accepted it in the panel (recorded with time and user).
-      writeFileSync(path.join(data, "eula.txt"), `# Accepted in Lodestar at ${p.eulaAcceptedAt} (https://aka.ms/MinecraftEULA)\neula=true\n`);
+      writeFileSync(path.join(data, "eula.txt"), `# Accepted in Arcten at ${p.eulaAcceptedAt} (https://aka.ms/MinecraftEULA)\neula=true\n`);
       // Behind Velocity, the proxy authenticates players; the backend must not.
       this.writeProperties(data, backend ? { ...p.properties, "online-mode": "false" } : p.properties);
       if (backend) {
@@ -384,7 +384,7 @@ export class Minecraft {
     const v = readVelocityServers(toml);
     add({ id: "proxy.forwarding", target: "proxy", label: "Modern forwarding enabled on the proxy", status: v.mode === "modern" ? "ok" : "fail", detail: v.mode ? `player-info-forwarding-mode = ${v.mode}` : "velocity.toml is missing.", fix: v.mode === "modern" ? undefined : "Apply the network to regenerate velocity.toml." });
     const fs = read(path.join(proxyData, "forwarding.secret"));
-    add({ id: "proxy.secret", target: "proxy", label: "Proxy has the network's forwarding secret", status: fs && sha(fs) === p.secretSha256 ? "ok" : "fail", detail: !fs ? "forwarding.secret is missing." : sha(fs) === p.secretSha256 ? "Matches." : "Doesn't match the secret Lodestar holds.", fix: fs && sha(fs) === p.secretSha256 ? undefined : "Apply the network so every member gets the same secret." });
+    add({ id: "proxy.secret", target: "proxy", label: "Proxy has the network's forwarding secret", status: fs && sha(fs) === p.secretSha256 ? "ok" : "fail", detail: !fs ? "forwarding.secret is missing." : sha(fs) === p.secretSha256 ? "Matches." : "Doesn't match the secret Arcten holds.", fix: fs && sha(fs) === p.secretSha256 ? undefined : "Apply the network so every member gets the same secret." });
 
     for (const b of p.backends) {
       const t = `backend:${b.name}`;
@@ -678,7 +678,7 @@ export class Minecraft {
     if (clean.length > 500) throw new Error("Path too long.");
     const parts = clean === "" ? [] : clean.split("/");
     if (parts.some((p) => p === ".." || p === "." || p === "" || /[\x00-\x1f]/.test(p))) throw new Error("Invalid path.");
-    if (parts[0] === ".lodestar") throw new Error("That folder is managed by Lodestar.");
+    if (parts[0] === ".lodestar") throw new Error("That folder is managed by Arcten.");
     if (!parts.length && !opts.allowRoot) throw new Error("Choose a file or folder.");
     let cur = root;
     for (const p of parts) {

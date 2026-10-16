@@ -91,7 +91,7 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
       const state = signState(stateKey(), { orgId: "platform", userId: auth.userId });
-      const manifest = JSON.stringify(githubManifest(config.publicUrl, req.body.name ?? "Lodestar"));
+      const manifest = JSON.stringify(githubManifest(config.publicUrl, req.body.name ?? "Arcten"));
       const base = req.body.organization ? `https://github.com/organizations/${req.body.organization}/settings/apps/new` : "https://github.com/settings/apps/new";
       return { manifest, postUrl: `${base}?state=${encodeURIComponent(state)}` };
     },
@@ -155,7 +155,7 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const auth = requireAuth(req);
       const st = verifyState(stateKey(), req.query.state);
-      if (!st || st.userId !== auth.userId) throw new ApiError(400, "bad_state", "This GitHub link expired or wasn't started by you. Start again from Lodestar.");
+      if (!st || st.userId !== auth.userId) throw new ApiError(400, "bad_state", "This GitHub link expired or wasn't started by you. Start again from Arcten.");
       const subj = await orgSubject(sql, auth, st.orgId);
       demand(subj, "org.members.manage");
       const cfg = await getAppConfig(sql, mk);

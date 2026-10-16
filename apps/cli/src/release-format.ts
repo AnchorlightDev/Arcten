@@ -1,5 +1,5 @@
 /**
- * Lodestar agent release format (canonical copy: apps/agent/src/release-format.ts).
+ * Arcten agent release format (canonical copy: apps/agent/src/release-format.ts).
  * apps/api and apps/cli carry byte-identical copies; a test enforces that.
  *
  * A release package is one JSON file:
@@ -104,7 +104,7 @@ export function createPackage(o: { privateKeyPem: string; version: string; chann
  * human-readable reason. Nothing in an unverified package is trusted, including its keyId.
  */
 export function verifyPackage(pkg: ReleasePackage, trustedKeys: string[]): { manifest: ReleaseManifest; files: Record<string, Buffer>; keyId: string } {
-  if (!pkg || pkg.format !== RELEASE_FORMAT) throw new Error("Not a Lodestar release package.");
+  if (!pkg || pkg.format !== RELEASE_FORMAT) throw new Error("Not an Arcten release package.");
   if (typeof pkg.manifest !== "string" || typeof pkg.signature !== "string") throw new Error("The package is missing its manifest or signature.");
   const sig = Buffer.from(pkg.signature, "base64");
   const signer = trustedKeys.find((k) => {
@@ -122,7 +122,7 @@ export function verifyPackage(pkg: ReleasePackage, trustedKeys: string[]): { man
     throw new Error("The signed manifest isn't valid JSON.");
   }
   if (manifest.schema !== 1 || manifest.product !== "lodestar-agent" || !isVersion(manifest.version) || !CHANNELS.includes(manifest.channel)) {
-    throw new Error("The manifest isn't a Lodestar agent release.");
+    throw new Error("The manifest isn't an Arcten agent release.");
   }
   const files: Record<string, Buffer> = {};
   const listed = new Set(manifest.files.map((f) => f.name));

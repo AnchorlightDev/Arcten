@@ -184,7 +184,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
         await sql.begin(async (tx) => {
           await tx`UPDATE services SET current_revision_id = ${d.revision_id}, node_id = ${d.target_node_id}, observed_state = 'running', observed_at = now(), desired_state = 'running', updated_at = now()
                    WHERE id = ${d.service_id}`;
-          await tx`UPDATE deployments SET status = 'succeeded', stage = 'Live', finished_at = now() WHERE id = ${d.id}`;
+          await tx`UPDATE deployments SET status = 'succeeded', stage = ${d.kind === "background_worker" ? "Worker running" : "Live"}, finished_at = now() WHERE id = ${d.id}`;
         });
         log("deployment succeeded", { deployment: d.id });
       } else {

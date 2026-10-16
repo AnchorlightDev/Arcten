@@ -127,7 +127,7 @@ export default function MinecraftFiles() {
         <textarea className="block h-[60vh] w-full resize-none bg-[rgb(6_9_15)] p-3 font-mono text-[12px] leading-[1.6] text-[rgb(205_213_226)] focus:outline-none" spellCheck={false}
           value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} aria-label={`Contents of ${editing.path}`}
           onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }} />
-        <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. Lodestar won&apos;t overwrite a file that changed since you opened it.</p>
+        <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. Arcten won&apos;t overwrite a file that changed since you opened it.</p>
       </div>
     );
   }
@@ -190,7 +190,7 @@ export default function MinecraftFiles() {
             </table>
           )}
       </div>
-      <p className="mt-2 text-2xs text-subtle">Files live on {s.node?.name ?? "the node"}. Lodestar manages the server jar separately; it isn&apos;t shown here.</p>
+      <p className="mt-2 text-2xs text-subtle">Files live on {s.node?.name ?? "the node"}. Arcten manages the server jar separately; it isn&apos;t shown here.</p>
 
       <Modal open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}
         title={dialog?.kind === "mkdir" ? "New folder" : dialog?.kind === "rename" ? "Rename" : `Delete ${dialog?.kind === "delete" ? dialog.path : ""}?`}

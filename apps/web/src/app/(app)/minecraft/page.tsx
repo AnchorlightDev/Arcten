@@ -28,7 +28,7 @@ export default function MinecraftServersPage() {
           <div className="space-y-px">{[0, 1, 2].map((i) => <div key={i} className="px-4 py-4"><Skeleton className="h-5" /></div>)}</div>
         ) : list.data.items.length === 0 ? (
           <EmptyState icon={<Pickaxe className="h-5 w-5" />} title="No Minecraft servers yet"
-            body="Create a Paper server and Lodestar downloads and verifies the jar, picks the right Java, and starts it on a node." action={create} />
+            body="Create a Paper server and Arcten downloads and verifies the jar, picks the right Java, and starts it on a node." action={create} />
         ) : (
           <table className="w-full min-w-[760px] text-[13px]">
             <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">

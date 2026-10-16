@@ -214,7 +214,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       return reply.code(201).send({
         id, token: raw, expiresAt: isoReq(row!.expires_at),
         installCommand: `curl -fsSL ${url}/api/v1/agent/install.sh | sudo LODESTAR_URL=${url} LODESTAR_ENROLL_TOKEN=${raw} bash`,
-        manualCommand: `lodestar-agent enroll --url ${url} --token ${raw}`,
+        manualCommand: `arcten-agent enroll --url ${url} --token ${raw}`,
       });
     },
   );
@@ -274,7 +274,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
           UPDATE node_enrollment_tokens SET used_at = now()
           WHERE token_hash = ${hashToken(token)} AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
           RETURNING id, node_name, labels, roles, host(public_ip) AS public_ip, created_by`;
-        if (!t) throw new ApiError(403, "invalid_enrollment_token", "This enrollment token is invalid, expired or already used. Generate a new one in Lodestar.");
+        if (!t) throw new ApiError(403, "invalid_enrollment_token", "This enrollment token is invalid, expired or already used. Generate a new one in Arcten.");
         const nameTaken = await tx`SELECT 1 FROM nodes WHERE name = ${t.node_name} AND removed_at IS NULL`;
         if (nameTaken.length) throw new ApiError(409, "name_taken", `A node named ${t.node_name} already exists.`);
         let issued;
@@ -478,7 +478,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!target) throw new ApiError(404, "container_not_found", "That container isn't in the node's last reported state.");
         if (!target.managed) {
           await audit(sql, req, { action: `node.operation.${b.kind}`, targetType: "node", targetId: node.id, outcome: "denied", metadata: { container: target.name, reason: "unmanaged" } });
-          throw new ApiError(403, "unmanaged_container", "Lodestar only operates containers it manages (label lodestar.managed=true).");
+          throw new ApiError(403, "unmanaged_container", "Arcten only operates containers it manages (label lodestar.managed=true).");
         }
       }
       if (b.idempotencyKey) {
@@ -571,7 +571,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
         await tx`UPDATE operations SET status = 'cancelled', finished_at = now() WHERE node_id = ${node.id} AND status IN ('queued','dispatched')`;
         await tx`UPDATE nodes SET removed_at = now(), updated_at = now() WHERE id = ${node.id}`;
       });
-      await bus().publish(node.id, { type: "disconnect", reason: "This node was removed from Lodestar.", reenroll: true });
+      await bus().publish(node.id, { type: "disconnect", reason: "This node was removed from Arcten.", reenroll: true });
       await audit(sql, req, { action: "node.remove", targetType: "node", targetId: node.id, outcome: "success", metadata: { name: node.name } });
       return noContent(reply);
     },

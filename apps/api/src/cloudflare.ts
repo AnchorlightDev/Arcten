@@ -2,7 +2,7 @@
  * Cloudflare DNS integration (spec §18.2). Optional: configure an API token, then
  * point a service's domains (A) or a Minecraft server (A + SRV) at its node.
  *
- * Lodestar only ever upserts the exact record it manages (matched by name+type)
+ * Arcten only ever upserts the exact record it manages (matched by name+type)
  * — it never deletes or touches unrelated records.
  */
 import { ApiError } from "./http.js";
@@ -64,7 +64,7 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
-/** Whether an existing record already matches every property Lodestar manages. */
+/** Whether an existing record already matches every property Arcten manages. */
 export function recordMatches(
   existing: DnsRecord | undefined,
   desired: { content?: string; data?: unknown; ttl: number; proxied: boolean },

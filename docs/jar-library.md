@@ -1,6 +1,6 @@
 # Jar library
 
-Lodestar gets server software in one of three ways:
+Arcten gets server software in one of three ways:
 
 | Source | When to use it |
 | --- | --- |

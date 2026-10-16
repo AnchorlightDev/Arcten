@@ -32,6 +32,7 @@ export default function NewServicePage() {
 
   const [projectId, setProjectId] = useState("");
   const [name, setName] = useState("");
+  const [workloadType, setWorkloadType] = useState<"web_application" | "background_worker">("web_application");
   const [sourceType, setSourceType] = useState<"github" | "git" | "image">("git");
   const [installationId, setInstallationId] = useState<number | null>(null);
   const [repoFullName, setRepoFullName] = useState("");
@@ -75,6 +76,7 @@ export default function NewServicePage() {
         params: { path: { orgId: org.id, projectId } },
         body: {
           name,
+          kind: workloadType,
           source: sourceType === "github" ? { type: "github", installationId: installationId!, repoFullName, branch } : sourceType === "image" ? { type: "image", imageRef: imageRef.trim() } : { type: "git", repoUrl, branch },
           builder: sourceType === "image" ? "dockerfile" : builder,
           ...(sourceType !== "image" && builder === "dockerfile" ? { dockerfilePath } : {}),
@@ -85,7 +87,7 @@ export default function NewServicePage() {
           healthPath,
           cpuMillis: Math.round(Number(cpu) * 1000),
           memoryBytes: Math.round(Number(mem) * 1024 * 1024),
-          domains: domain.trim() ? [domain.trim().toLowerCase()] : [],
+          domains: workloadType === "web_application" && domain.trim() ? [domain.trim().toLowerCase()] : [],
           env: env.filter((x) => x.key),
         } as never,
       }));
@@ -106,11 +108,22 @@ export default function NewServicePage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/services" className="hover:text-fg">Services</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title="New web service" description="Lodestar builds your repository's Dockerfile on a node, starts it, checks it's healthy and routes your domain to it." />
+      <PageHeader title={workloadType === "background_worker" ? "New background worker" : "New web service"} description={workloadType === "background_worker" ? "Build and run a long-lived process with no public HTTP route." : "Arcten builds your source, checks the app is healthy, then routes your domain to it."} />
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
       <form onSubmit={submit} className="card px-5" noValidate>
         <Section n={1} title="Basics">
+          <fieldset>
+            <legend className="label">Workload type</legend>
+            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Workload type">
+              {([["web_application", "Web application", "HTTP health checks and optional public domains."], ["background_worker", "Background worker", "Long-running process without public routing."]] as const).map(([value, label, hint]) => (
+                <button key={value} type="button" role="radio" aria-checked={workloadType === value} onClick={() => { setWorkloadType(value); if (value === "background_worker") { setDomain(""); if (builder === "static") setBuilder("auto"); } }}
+                  className={cx("rounded border px-3 py-2.5 text-left", workloadType === value ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
+                  <div className="text-[13px] font-medium">{label}</div><div className="mt-0.5 text-xs text-muted">{hint}</div>
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Name" htmlFor="s-name" error={fe("name")}>
               <input id="s-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Marketing site" autoFocus />
@@ -124,7 +137,7 @@ export default function NewServicePage() {
           </div>
         </Section>
 
-        <Section n={2} title="Source" desc="Lodestar fetches the exact commit and builds it with BuildKit on the target node.">
+        <Section n={2} title="Source" desc={workloadType === "background_worker" ? "Arcten builds the selected source on the target node; keep the process running to keep the worker healthy." : "Arcten fetches the exact commit and builds it with BuildKit on the target node."}>
           <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Source type">
             {([["github", "GitHub", GitBranch], ["git", "Public Git URL", GitBranch], ["image", "Prebuilt OCI image", Package]] as const).map(([v, l, Icon]) => (
               <button type="button" key={v} role="radio" aria-checked={sourceType === v} onClick={() => { setSourceType(v); if (v === "image") setBuilder("dockerfile"); }}
@@ -178,7 +191,7 @@ export default function NewServicePage() {
                 ["java", "Java", "Builds Maven or Gradle projects into a JRE image."],
                 ["static", "Static site", "Builds then serves the output folder (React, Vite, Next export, plain HTML)."],
                 ["dockerfile", "Dockerfile", "Build from a Dockerfile in the repo."],
-              ] as const).map(([v, t, d]) => (
+              ] as const).filter(([v]) => workloadType !== "background_worker" || v !== "static").map(([v, t, d]) => (
                 <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => { setBuilder(v); if (v !== "auto") setNodeVersion(({ node: "22", python: "3.12", php: "8.3", go: "1.24", java: "21", static: "22", dockerfile: "22" } as const)[v]); if (v === "php") setPort("80"); }}
                   className={cx("rounded border px-3 py-2.5 text-left", builder === v ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
                   <div className="text-[13px] font-medium">{t}</div>
@@ -194,7 +207,7 @@ export default function NewServicePage() {
             <Field label="Dockerfile path" htmlFor="s-df" error={fe("dockerfilePath")}><input id="s-df" className="input font-mono text-xs" value={dockerfilePath} onChange={(e) => setDockerfile(e.target.value)} /></Field>
           ) : builder === "auto" ? (
             <div className="rounded border border-line bg-bg/50 p-3">
-              <p className="text-xs text-muted">Lodestar selects a builder from the repository manifests. Add a start command when your project needs one; Python apps always require it.</p>
+              <p className="text-xs text-muted">Arcten selects a builder from the repository manifests. Add a start command when your project needs one; Python apps always require it.</p>
               <div className="mt-3 grid gap-4 sm:grid-cols-2">
                 <Field label="Build command" htmlFor="s-bc" hint="Optional override. Defaults depend on the detected runtime."><input id="s-bc" className="input font-mono text-xs" value={buildCommand} onChange={(e) => setBuildCommand(e.target.value)} placeholder="(auto)" /></Field>
                 <Field label="Start command" htmlFor="s-sc" hint="Optional override; required for Python apps."><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder="(auto when supported)" /></Field>
@@ -216,20 +229,22 @@ export default function NewServicePage() {
           )}
         </Section>
 
-        <Section n={3} title="Runtime" desc="The new revision only receives traffic after its health check passes.">
+        <Section n={3} title="Runtime" desc={workloadType === "background_worker" ? "The new worker replaces the old one only after its process stays running through startup." : "The new revision only receives traffic after its health check passes."}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Port the app listens on" htmlFor="s-port" error={fe("port")} hint="Also provided to the app as PORT."><input id="s-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
-            <Field label="Health check path" htmlFor="s-health" error={fe("healthPath")} hint="Must return 2xx or 3xx."><input id="s-health" className="input font-mono text-xs" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></Field>
+            {workloadType === "web_application" && <>
+              <Field label="Port the app listens on" htmlFor="s-port" error={fe("port")} hint="Also provided to the app as PORT."><input id="s-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
+              <Field label="Health check path" htmlFor="s-health" error={fe("healthPath")} hint="Must return 2xx or 3xx."><input id="s-health" className="input font-mono text-xs" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></Field>
+            </>}
             <Field label="CPU (vCPU)" htmlFor="s-cpu"><input id="s-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
             <Field label="Memory (MiB)" htmlFor="s-mem" hint="Hard limit; reserved on the node."><input id="s-mem" className="input" inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
           </div>
         </Section>
 
-        <Section n={4} title="Domain" desc="Optional. Point the domain's A record at the node's public IP. You can add more later.">
+        {workloadType === "web_application" && <Section n={4} title="Domain" desc="Optional. Point the domain's A record at the node's public IP. You can add more later.">
           <Field label="Domain" htmlFor="s-domain" error={fe("domains")}><input id="s-domain" className="input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="app.example.com" /></Field>
-        </Section>
+        </Section>}
 
-        <Section n={5} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">
+        <Section n={workloadType === "web_application" ? 5 : 4} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">
           {env.map((row, i) => (
             <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
               <input className="input font-mono text-xs" placeholder="KEY" aria-label="Variable name" value={row.key} onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") } : r)))} />

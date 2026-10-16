@@ -3,8 +3,8 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Lodestar by Anchorlight",
-    short_name: "Lodestar",
+    name: "Arcten",
+    short_name: "Arcten",
     description: "Manage your applications, game servers, nodes and databases.",
     start_url: "/",
     scope: "/",

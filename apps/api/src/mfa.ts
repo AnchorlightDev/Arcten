@@ -1,5 +1,5 @@
 /**
- * TOTP (RFC 6238) and recovery codes, implemented on node:crypto so Lodestar
+ * TOTP (RFC 6238) and recovery codes, implemented on node:crypto so Arcten
  * takes no extra dependency. Secrets are 20 random bytes, SHA-1 HMAC, 6 digits,
  * 30-second step — the de-facto standard every authenticator app speaks.
  */
@@ -76,7 +76,7 @@ export function verifyTotp(secretBase32: string, token: string, window = 1, now 
   return false;
 }
 
-export function otpauthUri(secretBase32: string, label: string, issuer = "Lodestar"): string {
+export function otpauthUri(secretBase32: string, label: string, issuer = "Arcten"): string {
   const l = encodeURIComponent(`${issuer}:${label}`);
   const params = new URLSearchParams({ secret: secretBase32, issuer, algorithm: "SHA1", digits: "6", period: "30" });
   return `otpauth://totp/${l}?${params.toString()}`;

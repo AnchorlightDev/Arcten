@@ -12,7 +12,7 @@ import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 const MiB = 1024 * 1024;
 const PropKey = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "server.properties keys are lowercase, e.g. max-players");
 const LOCKED_PROPS = new Set(["server-port", "query.port", "enable-rcon", "rcon.password", "rcon.port"]);
-const Properties = z.record(PropKey, z.string().max(1000)).refine((p) => Object.keys(p).every((k) => !LOCKED_PROPS.has(k)), "server-port, query.port and RCON settings are managed by Lodestar.");
+const Properties = z.record(PropKey, z.string().max(1000)).refine((p) => Object.keys(p).every((k) => !LOCKED_PROPS.has(k)), "server-port, query.port and RCON settings are managed by Arcten.");
 const JvmArgs = z.string().max(1000).refine((s) => s.trim() === "" || s.trim().split(/\s+/).every((a) => /^-(X|D)[\w.:+=\-/%,]+$/.test(a) && !/^-(Xmx|Xms)/.test(a)), "Only -X… and -D… flags; memory is set from the memory limit.");
 const RelPath = z.string().max(500);
 
@@ -42,7 +42,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Catalogue ───────────────────────────────────────────────────────────────
 
   app.get("/organizations/:orgId/minecraft/software", {
-    schema: { tags: ["Minecraft"], summary: "Server software Lodestar can install", params: OrgParams,
+    schema: { tags: ["Minecraft"], summary: "Server software Arcten can install", params: OrgParams,
       response: { 200: z.object({ items: z.array(z.object({ id: z.enum(SOFTWARE), name: z.string(), description: z.string() })), javaVersions: z.array(z.number()) }) } },
   }, async (req) => {
     demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
@@ -588,7 +588,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       const [removed] = await sql`SELECT 1 FROM operations WHERE node_id = ${source.node_id} AND kind = 'mc.remove' AND status = 'succeeded' AND params->>'serverId' = ${source.server_id} AND params->>'deleteData' = 'true' LIMIT 1`;
       if (!removed) throw new ApiError(409, "source_removal_unconfirmed", "The deleted source still needs a confirmed node removal before its backup can be recovered.");
     } else if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
-      throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Lodestar reports it stopped before recovery. If its node is unreachable, fence the source host outside Lodestar first.");
+      throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Arcten reports it stopped before recovery. If its node is unreachable, fence the source host outside Arcten first.");
     }
     if (source.node_id === target.node_id || source.server_id === target.id) throw new ApiError(409, "same_node_recovery", "Choose a backup from a server on a different node.");
     if (source.kind !== "server" || source.network_id || source.edition !== target.edition || source.software !== target.software || source.version !== target.mc_version) {
@@ -616,7 +616,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         const [removed] = await tx`SELECT 1 FROM operations WHERE node_id = ${liveSource.node_id} AND kind = 'mc.remove' AND status = 'succeeded' AND params->>'serverId' = ${source.server_id} AND params->>'deleteData' = 'true' LIMIT 1`;
         if (!removed) throw new ApiError(409, "source_removal_unconfirmed", "The deleted source still needs a confirmed node removal before its backup can be recovered.");
       } else if (liveSource.node_connected && (liveSource.desired_state !== "stopped" || liveSource.observed_state !== "stopped" || liveSource.pending_action)) {
-        throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Lodestar reports it stopped before recovery. If its node is unreachable, fence the source host outside Lodestar first.");
+        throw new ApiError(409, "source_not_fenced", "Stop the source server and wait until Arcten reports it stopped before recovery. If its node is unreachable, fence the source host outside Arcten first.");
       }
       const [liveBackup] = await tx<{ status: string; sha256: string | null; storage_key: string | null }[]>`
         SELECT status, sha256, storage_key FROM minecraft_backups WHERE id = ${source.id} AND server_id = ${source.server_id} FOR UPDATE`;

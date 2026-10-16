@@ -1,5 +1,5 @@
 /**
- * Lodestar internal PKI for agent mutual TLS.
+ * Arcten internal PKI for agent mutual TLS.
  *
  * - One CA per installation. Its private key is stored encrypted (secrets.ts).
  * - Node certificates: CN=node:<id>, URI SAN lodestar://node/<id>, clientAuth only,
@@ -49,7 +49,7 @@ export async function loadOrCreateCA(sql: Sql, mk: MasterKey): Promise<CA> {
     cert.serialNumber = serial();
     cert.validity.notBefore = new Date(Date.now() - 60_000);
     cert.validity.notAfter = new Date(Date.now() + 10 * 365 * 24 * 3600_000);
-    const attrs = [{ name: "commonName", value: "Lodestar Internal CA" }, { name: "organizationName", value: "Anchorlight" }];
+    const attrs = [{ name: "commonName", value: "Arcten Internal CA" }, { name: "organizationName", value: "Arcten" }];
     cert.setSubject(attrs);
     cert.setIssuer(attrs);
     cert.setExtensions([
@@ -95,7 +95,7 @@ export function signNodeCsr(ca: CA, csrPem: string, nodeId: string, ttlMs: numbe
   cert.serialNumber = serial();
   cert.validity.notBefore = new Date(Date.now() - 60_000);
   cert.validity.notAfter = new Date(Date.now() + ttlMs);
-  cert.setSubject([{ name: "commonName", value: `node:${nodeId}` }, { name: "organizationName", value: "Lodestar Nodes" }]);
+  cert.setSubject([{ name: "commonName", value: `node:${nodeId}` }, { name: "organizationName", value: "Arcten Nodes" }]);
   cert.setIssuer(ca.cert.subject.attributes);
   cert.setExtensions([
     { name: "basicConstraints", cA: false, critical: true },

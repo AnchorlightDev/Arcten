@@ -64,7 +64,7 @@ export default function NodesPage() {
           <EmptyState
             icon={<Server className="h-5 w-5" />}
             title="No nodes yet"
-            body="Install the Lodestar Agent on a Linux machine with Docker to start hosting workloads on it."
+            body="Install the Arcten Agent on a Linux machine with Docker to start hosting workloads on it."
             action={<Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add your first node</Button>}
           />
         </div>

@@ -132,7 +132,7 @@ function CreateModal({ orgId, serverId, open, onOpenChange, onDone }: { orgId: s
 
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={created ? "Credential created" : "New SFTP credential"}
-      description={created ? "Copy the password now — it's shown once and Lodestar only stores its hash." : "Generates a username and password confined to this server's files."}
+      description={created ? "Copy the password now — it's shown once and Arcten only stores its hash." : "Generates a username and password confined to this server's files."}
       footer={created
         ? <Button variant="primary" onClick={() => onOpenChange(false)}>Done</Button>
         : <><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="sftp-new" loading={busy}>Create</Button></>}>

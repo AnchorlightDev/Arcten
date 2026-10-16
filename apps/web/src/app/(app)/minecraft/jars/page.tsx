@@ -45,7 +45,7 @@ export default function JarLibraryPage() {
       {jars.isError && <div className="mb-3"><ErrorBanner message={errorMessage(jars.error)} onRetry={() => jars.refetch()} /></div>}
       <div className="card overflow-x-auto">
         {!jars.data ? <div className="p-4"><Skeleton className="h-24" /></div> : jars.data.items.length === 0 ? (
-          <EmptyState icon={<FileArchive className="h-5 w-5" />} title="No jars uploaded" body="Most servers don't need this: Lodestar downloads Paper, Purpur, Vanilla and Velocity for you. Upload a jar when you run your own build." />
+          <EmptyState icon={<FileArchive className="h-5 w-5" />} title="No jars uploaded" body="Most servers don't need this: Arcten downloads Paper, Purpur, Vanilla and Velocity for you. Upload a jar when you run your own build." />
         ) : (
           <table className="w-full min-w-[720px] text-[13px]">
             <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">

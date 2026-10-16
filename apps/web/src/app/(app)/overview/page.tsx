@@ -173,7 +173,7 @@ export default function OverviewPage() {
         ) : !can("org.audit.read") ? (
           <p className="px-5 py-7 text-sm text-muted">Your role doesn&apos;t include access to the activity log.</p>
         ) : d.recentActivity.length === 0 ? (
-          <div className="px-5 py-8 text-center"><p className="text-sm font-medium">Nothing here yet</p><p className="mt-1 text-xs text-muted">Activity will appear as your team works in Lodestar.</p></div>
+          <div className="px-5 py-8 text-center"><p className="text-sm font-medium">Nothing here yet</p><p className="mt-1 text-xs text-muted">Activity will appear as your team works in Arcten.</p></div>
         ) : <ActivityList items={d.recentActivity} />}
       </section>
     </div>

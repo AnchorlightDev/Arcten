@@ -1,7 +1,7 @@
 /**
  * Config files for Velocity networks.
  *
- * Proxy:    velocity.toml is fully owned by Lodestar (regenerated on every apply/reload), plus forwarding.secret.
+ * Proxy:    velocity.toml is fully owned by Arcten (regenerated on every apply/reload), plus forwarding.secret.
  * Backends: config/paper-global.yml is merged: only proxies.velocity.* is set; everything else is preserved.
  *           server.properties gets online-mode=false (Velocity authenticates players instead).
  */
@@ -29,8 +29,8 @@ export function velocityToml(o: VelocityOptions): string {
   const names = new Set(o.backends.map((b) => b.name));
   const tryList = o.try.filter((t) => names.has(t));
   const lines = [
-    "# Managed by Lodestar. Edits here are replaced the next time the network is applied or reloaded.",
-    "# Change settings in the Lodestar panel (Minecraft Networks).",
+    "# Managed by Arcten. Edits here are replaced the next time the network is applied or reloaded.",
+    "# Change settings in the Arcten panel (Minecraft Networks).",
     'config-version = "2.7"',
     `bind = "0.0.0.0:${PROXY_PORT}"`,
     `motd = ${q(o.motd)}`,

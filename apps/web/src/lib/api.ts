@@ -49,6 +49,6 @@ export type Environment = keyof typeof ENV_LABEL;
 
 export function errorMessage(err: unknown): string {
   if (err instanceof LodestarApiError) return err.message;
-  if (err instanceof TypeError) return "Can't reach the Lodestar API. Check that the control plane is running.";
+  if (err instanceof TypeError) return "Can't reach the Arcten API. Check that the control plane is running.";
   return "Something went wrong.";
 }

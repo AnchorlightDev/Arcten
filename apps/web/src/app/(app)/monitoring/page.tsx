@@ -64,7 +64,7 @@ export default function MonitoringPage() {
           </div>
         </div>
         {!alerts.data ? <div className="card p-4"><Skeleton className="h-10" /></div>
-          : alerts.data.items.length === 0 ? <EmptyState icon={<CheckCircle2 className="h-5 w-5 text-ok" />} title={alertStatus === "active" ? "All clear" : "No alerts found"} body={alertStatus === "active" ? "No open alerts. Lodestar raises an alert when a node goes offline or a workload fails, and clears it on recovery." : "There are no alerts in this view yet."} />
+          : alerts.data.items.length === 0 ? <EmptyState icon={<CheckCircle2 className="h-5 w-5 text-ok" />} title={alertStatus === "active" ? "All clear" : "No alerts found"} body={alertStatus === "active" ? "No open alerts. Arcten raises an alert when a node goes offline or a workload fails, and clears it on recovery." : "There are no alerts in this view yet."} />
           : <div className="card divide-y divide-line">
               {alerts.data.items.map((a) => (
                 <div key={a.id} className="flex flex-wrap items-center gap-3 px-4 py-3">

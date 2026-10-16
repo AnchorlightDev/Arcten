@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { LodestarMark } from "@/components/brand";
+import { ArctenMark } from "@/components/brand";
 import { ErrorBanner } from "@/components/ui";
 import { errorMessage, useMe, useSetupStatus } from "@/lib/api";
 
@@ -25,7 +25,7 @@ export default function Index() {
           <ErrorBanner message={errorMessage(setup.error)} onRetry={() => setup.refetch()} />
         </div>
       ) : (
-        <LodestarMark className="h-8 w-8 animate-pulse" />
+        <ArctenMark className="h-8 w-8 animate-pulse" />
       )}
     </div>
   );

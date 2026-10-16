@@ -57,7 +57,7 @@ export default function NewDatabasePage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/databases" className="hover:text-fg">Databases</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title="New database" description="Lodestar creates a separate database and credentials on the node’s shared engine server. The first database of an engine on a node provisions that server." />
+      <PageHeader title="New database" description="Arcten creates a separate database and credentials on the node’s shared engine server. The first database of an engine on a node provisions that server." />
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
       <form onSubmit={submit} className="card space-y-5 p-5" noValidate>

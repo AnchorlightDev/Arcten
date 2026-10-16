@@ -92,7 +92,7 @@ export default function SettingsTab() {
       {saved && <div className="rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]">Saved. Build settings apply on the next deploy; runtime settings on the next deploy or redeploy.</div>}
       {(s.kind === "web_application" || s.kind === "static_site") && <section className="card p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h2 className="text-[13px] font-semibold">Cold failover</h2><p className="mt-1 max-w-2xl text-xs text-muted">When this node is confirmed disconnected, Lodestar can start the last published image on another eligible node and move the shared ingress route after its health check passes.</p></div>
+          <div><h2 className="text-[13px] font-semibold">Cold failover</h2><p className="mt-1 max-w-2xl text-xs text-muted">When this node is confirmed disconnected, Arcten can start the last published image on another eligible node and move the shared ingress route after its health check passes.</p></div>
           {failover.data && <Badge tone={failover.data.enabled ? "ok" : "neutral"}>{failover.data.enabled ? "Enabled" : "Disabled"}</Badge>}
         </div>
         {failover.isError && <div className="mt-3"><ErrorBanner message={errorMessage(failover.error)} /></div>}

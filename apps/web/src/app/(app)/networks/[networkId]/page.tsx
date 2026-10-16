@@ -170,7 +170,7 @@ export default function NetworkPage() {
 
       <AddBackend open={adding} onOpenChange={setAdding} networkId={n.id} nodeId={n.node.id} onDone={() => { setAdding(false); void reload(); setOrder(null); }} />
 
-      <Modal open={confirm === "rotate"} onOpenChange={(o) => !o && setConfirm(null)} title="Rotate the forwarding secret?" description="Lodestar generates a new secret and restarts every server in the network (backends first, then the proxy) so they all use it. Players are disconnected briefly."
+      <Modal open={confirm === "rotate"} onOpenChange={(o) => !o && setConfirm(null)} title="Rotate the forwarding secret?" description="Arcten generates a new secret and restarts every server in the network (backends first, then the proxy) so they all use it. Players are disconnected briefly."
         footer={<><Button variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button><Button variant="danger" loading={busy === "rotate"} onClick={async () => { if (await act("rotate", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/networks/{networkId}/rotate-secret", { params, body: { confirm: true } })))) setConfirm(null); }}>Rotate and restart</Button></>}>
         <p className="text-[13px] text-muted">Rotate if you think the secret leaked, for example if a backend&apos;s files were shared.</p>
       </Modal>

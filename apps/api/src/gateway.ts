@@ -37,7 +37,7 @@ type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
   cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number;
 };
-type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string };
+type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string };
 type ControlMessage =
   | { welcome: { nodeId: string; heartbeatIntervalSeconds: number; releasePublicKeys: string[] } }
   | { operation: { id: string; kind: string; paramsJson: string; deadlineUnixMs: number } }
@@ -182,7 +182,7 @@ export class AgentGateway {
       // Observed service state, derived from what's actually running on this node.
       const byService = new Map<string, { running: boolean; revision: number }>();
       for (const c of containers) {
-        if (!c.managed || !c.serviceId) continue;
+        if (!c.managed || !c.serviceId || c.kind === "scheduled_job") continue;
         const rev = Number(c.revision || 0);
         const prev = byService.get(c.serviceId);
         if (!prev || rev > prev.revision || (rev === prev.revision && c.state === "running")) byService.set(c.serviceId, { running: c.state === "running", revision: rev });

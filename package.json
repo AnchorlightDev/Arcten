@@ -1,8 +1,8 @@
 {
-  "name": "lodestar",
+  "name": "arcten",
   "private": true,
   "version": "0.1.0",
-  "description": "Lodestar by Anchorlight — self-hosted application, game server and infrastructure hosting platform",
+  "description": "Arcten — self-hosted application, game server and infrastructure hosting platform",
   "packageManager": "pnpm@10.18.0",
   "engines": { "node": ">=22" },
   "scripts": {

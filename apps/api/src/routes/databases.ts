@@ -116,7 +116,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Catalogue ─────────────────────────────────────────────────────────────────
   app.get(
     "/organizations/:orgId/databases/engines",
-    { schema: { tags: ["Databases"], summary: "Database engines Lodestar can run", params: OrgParams, response: { 200: z.object({ engines: z.array(z.object({ id: z.enum(ENGINES), name: z.string(), versions: z.array(z.string()) })) }), 404: ErrorBody } } },
+    { schema: { tags: ["Databases"], summary: "Database engines Arcten can run", params: OrgParams, response: { 200: z.object({ engines: z.array(z.object({ id: z.enum(ENGINES), name: z.string(), versions: z.array(z.string()) })) }), 404: ErrorBody } } },
     async (req) => {
       demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
       return { engines: ENGINES.map((e) => ({ id: e, name: ENGINE_INFO[e].name, versions: ENGINE_INFO[e].versions })) };
@@ -445,7 +445,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!source || source.status === "deleted") throw notFound("Source backup");
     if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
     if (source.node_connected && (source.desired_state !== "stopped" || source.observed_state !== "stopped" || source.pending_action)) {
-      throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Lodestar reports it stopped before recovering. If its node is unreachable, fence the source host outside Lodestar first.");
+      throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Arcten reports it stopped before recovering. If its node is unreachable, fence the source host outside Arcten first.");
     }
     if (source.database_id === target.id || source.node_id === target.node_id) throw new ApiError(409, "same_node_recovery", "Choose a backup from a database on a different node.");
     if (source.engine !== target.engine || source.version !== target.version) throw new ApiError(409, "recovery_engine_mismatch", "Create the recovery database with the same engine and version as the source backup.");
@@ -464,7 +464,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!liveSourceDatabase) throw new ApiError(409, "source_unavailable", "The source database was removed while recovery was being prepared.");
       if (liveSourceDatabase.pending_action) throw new ApiError(409, "source_operation_in_progress", "Wait for the source database operation to finish before recovery.");
       if (liveSourceDatabase.node_connected && (liveSourceDatabase.desired_state !== "stopped" || liveSourceDatabase.observed_state !== "stopped")) {
-        throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Lodestar reports it stopped before recovering. If its node is unreachable, fence the source host outside Lodestar first.");
+        throw new ApiError(409, "source_not_fenced", "Stop the source database and wait until Arcten reports it stopped before recovering. If its node is unreachable, fence the source host outside Arcten first.");
       }
       const [liveSource] = await tx<{ id: string; database_id: string; sha256: string | null; storage_key: string | null; status: string }[]>`
         SELECT id, database_id, sha256, storage_key, status FROM database_backups WHERE id = ${source.id} FOR UPDATE`;

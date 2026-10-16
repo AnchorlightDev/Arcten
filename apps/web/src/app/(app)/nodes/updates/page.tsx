@@ -40,7 +40,7 @@ export default function AgentUpdatesPage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/nodes" className="hover:text-fg">Nodes</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">Agent updates</span>
       </nav>
-      <PageHeader title="Agent updates" description="Publish a signed agent release and Lodestar rolls it out: one canary node first, then in batches. Each node must reconnect on the new version before the next batch starts. A node that can't puts its previous version back on its own." />
+      <PageHeader title="Agent updates" description="Publish a signed agent release and Arcten rolls it out: one canary node first, then in batches. Each node must reconnect on the new version before the next batch starts. A node that can't puts its previous version back on its own." />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
@@ -158,7 +158,7 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
     try {
       const data = JSON.parse(await f.text());
       const m = JSON.parse(data.manifest ?? "{}");
-      if (data.format !== "lodestar-release/1" || !m.version) throw new Error("That file isn't a Lodestar release package (make one with: lodestar release pack).");
+      if (data.format !== "lodestar-release/1" || !m.version) throw new Error("That file isn't an Arcten release package (make one with: arcten release pack).");
       setPkg({ name: f.name, data, version: m.version, channel: m.channel });
     } catch (e) {
       setError(e instanceof SyntaxError ? "That file isn't valid JSON." : (e as Error).message);
@@ -184,7 +184,7 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
     <section className="card">
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-[13px] font-semibold">Publish a release</h2>
-        <p className="mt-0.5 text-xs text-muted">Import a public GitHub Release or upload a package made with <code className="font-mono">lodestar release pack</code>. Signatures are checked here and again on every node.</p>
+        <p className="mt-0.5 text-xs text-muted">Import a public GitHub Release or upload a package made with <code className="font-mono">arcten release pack</code>. Signatures are checked here and again on every node.</p>
       </div>
       <form onSubmit={publish} className="space-y-3 p-4">
         {!keysTrusted && <div className="rounded border border-warn/30 bg-warn/[.07] px-3 py-2 text-xs">Add your release signing key first (right). Without it nothing can be published.</div>}
@@ -327,7 +327,7 @@ function Keys({ keys }: { keys: { keyId: string; label: string; addedAt: string 
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" type="submit" form="key-form" disabled={!pem.trim() || !label.trim()}>Add key</Button></>}>
         <form id="key-form" onSubmit={add} className="space-y-3">
           {error && <ErrorBanner message={error} />}
-          <Field label="Label" htmlFor="k-label"><input id="k-label" className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Anchorlight release key 2026" /></Field>
+          <Field label="Label" htmlFor="k-label"><input id="k-label" className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Arcten release key 2026" /></Field>
           <Field label="Public key (PEM)" htmlFor="k-pem"><textarea id="k-pem" rows={4} className="input h-auto py-2 font-mono text-[11px]" value={pem} onChange={(e) => setPem(e.target.value)} placeholder="-----BEGIN PUBLIC KEY-----" /></Field>
         </form>
       </Modal>

@@ -1,8 +1,8 @@
-# Lodestar
+# Arcten
 
-**by Anchorlight** — a self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
+A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Lodestar includes identity and access controls, mutual-TLS nodes, Git and digest-pinned OCI web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. Database replication failover and WireGuard networking remain incomplete.
+> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Arcten includes identity and access controls, mutual-TLS nodes, Git and digest-pinned OCI web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Stateless web cold failover is opt-in and requires shared ingress, immutable registry images, verified DNS and node firewall attestations. Database replication failover and WireGuard networking remain incomplete.
 
 ## What works today
 
@@ -19,12 +19,13 @@
 | Web panel (dark/light, desktop/mobile, WCAG AA checked) | ✅ |
 | PWA install and offline state | ✅ (network-only; no dashboard data or actions cached) |
 | Maintenance worker (session/token cleanup, lockout expiry) | ✅ |
-| `lodestar` CLI: login/logout, status, projects/services/nodes list, service deploy/restart, version | ✅ (other management operations remain in the panel) |
+| `arcten` CLI: login/logout, status, projects/services/databases/Minecraft/networks/backups/nodes list, service deploy/restart, version | ✅ (write operations remain in the panel) |
 | Node agent: enrollment, mTLS, heartbeats, metrics, cert rotation and revocation | ✅ |
 | Container lifecycle operations (managed containers only), operation history | ✅ |
 | Resource-aware scheduler with explanations; maintenance and drain | ✅ |
 | Linux installer + systemd unit | ✅ |
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
+| Background workers and scheduled application commands (IANA timezone cron, isolated one-shot runs, resource reservation, run history) | ✅ (attached to application services; standalone scheduled-job workload and persistent mounts remain incomplete) |
 | Build engine (§10.2): auto-detected Node.js, Python, PHP, Go, Java, static-site and custom Dockerfile providers | ✅ (new language presets need real-project deployment verification) |
 | Optional OCI registry and digest-pinned prebuilt images | ✅ (per-service registry credentials remain incomplete) |
 | Shared control-plane ingress routes panel and service domains to nodes | ✅ |
@@ -57,8 +58,8 @@
 apps/api          Fastify control-plane API (TypeScript)
 apps/worker       Background jobs
 apps/web          Next.js panel
-apps/agent        Lodestar Agent (bundles to one file; dials out over mTLS)
-apps/cli          `lodestar` CLI
+apps/agent        Arcten Agent (bundles to one file; dials out over mTLS)
+apps/cli          `arcten` CLI (legacy `lodestar` alias retained)
 packages/contracts    Generated OpenAPI 3.1 contract
 packages/api-client   Generated typed client used by web and CLI
 database/migrations   SQL migrations (applied automatically by the API)

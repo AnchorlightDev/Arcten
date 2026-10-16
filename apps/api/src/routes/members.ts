@@ -55,7 +55,7 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Members"],
-        summary: "Invite someone to the organisation. The link is returned once; Lodestar stores only its hash.",
+        summary: "Invite someone to the organisation. The link is returned once; Arcten stores only its hash.",
         params: OrgParams,
         body: z.object({ email: Email, role: OrgRoleSchema }),
         response: { 201: z.object({ invitation: Invitation, inviteUrl: z.string().url() }), 403: ErrorBody, 409: ErrorBody },

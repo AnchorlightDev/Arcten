@@ -3,7 +3,7 @@
  *
  * Mojang publishes the Bedrock server as a versioned .zip behind a dynamic link
  * with no stable JSON API (and the binary isn't freely redistributable), so
- * Lodestar resolves a download two ways:
+ * Arcten resolves a download two ways:
  *
  *   • operator-supplied URL + SHA-256 (always available, like a custom jar), or
  *   • a curated catalogue of {version → url, sha256} an administrator fills in

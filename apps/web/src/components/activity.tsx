@@ -17,7 +17,7 @@ export type AuditEvent = {
 };
 
 const VERB: Record<string, string> = {
-  "platform.bootstrap": "set up Lodestar",
+  "platform.bootstrap": "set up Arcten",
   "auth.login": "signed in",
   "auth.logout": "signed out",
   "auth.session.revoke": "revoked a session",

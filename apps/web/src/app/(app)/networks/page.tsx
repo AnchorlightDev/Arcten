@@ -21,7 +21,7 @@ export default function NetworksPage() {
       <PageHeader title="Minecraft Networks" description="A Velocity proxy in front of your servers: one address for players, private backends, secure forwarding." actions={create} />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       {!list.data ? <Skeleton className="h-40" /> : list.data.items.length === 0 ? (
-        <div className="card"><EmptyState icon={<Network className="h-5 w-5" />} title="No networks yet" body="Create a network to put a Velocity proxy in front of a lobby and game servers. Lodestar generates the forwarding secret and keeps the backends private." action={create} /></div>
+        <div className="card"><EmptyState icon={<Network className="h-5 w-5" />} title="No networks yet" body="Create a network to put a Velocity proxy in front of a lobby and game servers. Arcten generates the forwarding secret and keeps the backends private." action={create} /></div>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {list.data.items.map((n) => (

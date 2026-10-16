@@ -29,7 +29,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     const e = new URLSearchParams(window.location.search).get("oidc_error");
-    if (e) setError(e === "no_account" ? "No Lodestar account exists for that email. Ask an administrator for an invitation." : `Single sign-on failed: ${e}`);
+    if (e) setError(e === "no_account" ? "No Arcten account exists for that email. Ask an administrator for an invitation." : `Single sign-on failed: ${e}`);
   }, []);
 
   async function submit(e: FormEvent) {
@@ -78,7 +78,7 @@ export default function LoginPage() {
           </Field>
         )}
         <Button type="submit" variant="primary" className="mt-1 h-10 w-full" loading={busy} icon={!busy ? <ArrowRight className="h-4 w-4" /> : undefined}>
-          {mfaRequired ? "Verify and continue" : "Sign in to Lodestar"}
+          {mfaRequired ? "Verify and continue" : "Sign in to Arcten"}
         </Button>
       </form>
       {oidc.data?.enabled && !mfaRequired && (

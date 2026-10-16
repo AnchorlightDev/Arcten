@@ -40,7 +40,7 @@ const bases = () => ({
   mojang: process.env.LODESTAR_MOJANG_MANIFEST ?? "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
 });
 
-const UA = { "user-agent": "Lodestar/0.6 (https://anchorlight.dev; self-hosted control plane)" };
+const UA = { "user-agent": "Arcten/0.6 (https://anchorlight.dev; self-hosted control plane)" };
 const cache = new Map<string, { at: number; value: unknown }>();
 
 async function getJson<T>(url: string): Promise<T> {

@@ -50,7 +50,7 @@ export const setupRoutes: FastifyPluginAsyncZod = async (app) => {
         // Serialise concurrent setup attempts.
         await tx`LOCK TABLE users IN EXCLUSIVE MODE`;
         const [row] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM users`;
-        if ((row?.n ?? 0) > 0) throw new ApiError(409, "already_set_up", "Lodestar has already been set up. Sign in instead.");
+        if ((row?.n ?? 0) > 0) throw new ApiError(409, "already_set_up", "Arcten has already been set up. Sign in instead.");
 
         const consumed = await tx`
           UPDATE bootstrap_tokens SET consumed_at = now()

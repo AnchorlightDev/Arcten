@@ -75,7 +75,7 @@ export default function InvitePage() {
           </Button>
         ) : (
           <div className="space-y-3 text-sm text-muted">
-            <p>You already have a Lodestar account. Sign in as {inv.email} first, then come back to this link.</p>
+            <p>You already have an Arcten account. Sign in as {inv.email} first, then come back to this link.</p>
             <Link href={`/login?next=/invite/${token}`}>
               <Button variant="primary" className="w-full">Sign in to accept</Button>
             </Link>

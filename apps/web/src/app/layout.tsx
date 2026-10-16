@@ -7,8 +7,8 @@ import { PwaRegistration } from "@/components/pwa-registration";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Lodestar", template: "%s · Lodestar" },
-  description: "Lodestar by Anchorlight — self-hosted application, game server and infrastructure hosting.",
+  title: { default: "Arcten", template: "%s · Arcten" },
+  description: "Arcten — self-hosted application, game server and infrastructure hosting.",
   icons: { icon: "/favicon.svg" },
 };
 

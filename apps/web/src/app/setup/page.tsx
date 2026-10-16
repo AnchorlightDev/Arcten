@@ -12,7 +12,7 @@ export default function SetupPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const status = useSetupStatus();
-  const [form, setForm] = useState({ bootstrapToken: "", organizationName: "Anchorlight", displayName: "", email: "", password: "" });
+  const [form, setForm] = useState({ bootstrapToken: "", organizationName: "Arcten", displayName: "", email: "", password: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +44,7 @@ export default function SetupPage() {
 
   return (
     <AuthFrame
-      title="Set up Lodestar"
+      title="Set up Arcten"
       subtitle="Create the Platform Owner account and your first organisation."
       footer="The setup token is printed in the API console on first start and works once."
     >

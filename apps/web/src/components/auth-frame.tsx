@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowUpRight, Boxes, Pickaxe, Server, ShieldCheck } from "lucide-react";
-import { LodestarMark, Wordmark } from "./brand";
+import { ArctenMark, Wordmark } from "./brand";
 
 export function AuthFrame({ title, subtitle, children, footer }: { title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
@@ -24,10 +24,10 @@ export function AuthFrame({ title, subtitle, children, footer }: { title: string
             <div aria-hidden className="absolute -right-5 -top-9 h-36 w-36 rounded-full border border-accent/15" />
             <div className="relative flex items-center justify-between border-b border-line pb-4">
               <div>
-                <p className="text-2xs font-medium uppercase tracking-[.18em] text-subtle">Lodestar workspace</p>
+                <p className="text-2xs font-medium uppercase tracking-[.18em] text-subtle">Arcten workspace</p>
                 <p className="mt-1 text-sm font-semibold">Your infrastructure, organised</p>
               </div>
-              <div className="grid h-9 w-9 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent"><LodestarMark className="h-6 w-6" /></div>
+              <div className="grid h-9 w-9 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent"><ArctenMark className="h-6 w-6" /></div>
             </div>
             <div className="relative mt-4 grid grid-cols-3 gap-2">
               {[
@@ -52,14 +52,14 @@ export function AuthFrame({ title, subtitle, children, footer }: { title: string
           <div className="mb-7 flex justify-center lg:hidden"><Wordmark withBy /></div>
           <div className="rounded-xl border border-line-strong bg-surface/95 p-6 shadow-2xl shadow-black/25 sm:p-8">
             <div className="mb-7">
-              <div className="mb-4 hidden h-10 w-10 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent lg:grid"><LodestarMark className="h-7 w-7" /></div>
+              <div className="mb-4 hidden h-10 w-10 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent lg:grid"><ArctenMark className="h-7 w-7" /></div>
               <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
               {subtitle && <p className="mt-1.5 text-sm leading-6 text-muted">{subtitle}</p>}
             </div>
             {children}
           </div>
           {footer && <div className="mx-auto mt-5 max-w-sm text-center text-xs leading-5 text-subtle">{footer}</div>}
-          <p className="mt-8 text-center text-2xs text-subtle">Lodestar <span className="mx-1">·</span> by Anchorlight</p>
+          <p className="mt-8 text-center text-2xs text-subtle">Arcten</p>
         </section>
       </div>
     </main>

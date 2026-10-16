@@ -27,7 +27,7 @@ function canFit(n: Candidate, cpu: number, memory: number) {
 
 async function auditFailover(sql: Sql, organizationId: string, serviceId: string, action: string, metadata: Record<string, unknown>) {
   await sql`INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-    VALUES (${randomUUID()}, ${organizationId}, 'Lodestar worker', ${action}, 'service', ${serviceId},
+    VALUES (${randomUUID()}, ${organizationId}, 'Arcten worker', ${action}, 'service', ${serviceId},
       ${action.endsWith('.failed') || action.endsWith('.blocked') ? 'failure' : 'success'}, ${sql.json(metadata as never)})`;
 }
 
@@ -145,7 +145,7 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           await tx`UPDATE service_failovers SET deployment_id = ${deploymentId}, status = 'deploying', stage = 'Starting the last healthy revision'
                    WHERE id = ${attemptId}`;
           await tx`INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-            VALUES (${randomUUID()}, ${s.organization_id}, 'Lodestar worker', 'service.failover.started', 'service', ${s.id}, 'success',
+            VALUES (${randomUUID()}, ${s.organization_id}, 'Arcten worker', 'service.failover.started', 'service', ${s.id}, 'success',
               ${tx.json({ attemptId, sourceNodeId: s.node_id, targetNodeId: target.id, revisionId: s.current_revision_id, deploymentId } as never)})`;
         });
         await publish(target.id);
@@ -180,7 +180,7 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           if (changed.length) {
             const [org] = await tx<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${f.service_id}`;
             if (org) await tx`INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-              VALUES (${randomUUID()}, ${org.organization_id}, 'Lodestar worker', 'service.failover.succeeded', 'service', ${f.service_id}, 'success',
+              VALUES (${randomUUID()}, ${org.organization_id}, 'Arcten worker', 'service.failover.succeeded', 'service', ${f.service_id}, 'success',
                 ${tx.json({ attemptId: f.id, targetNodeId: f.target_node_id, deploymentId: f.deployment_id } as never)})`;
           }
         });
@@ -194,7 +194,7 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           if (changed.length) {
             const [org] = await tx<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${f.service_id}`;
             if (org) await tx`INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-              VALUES (${randomUUID()}, ${org.organization_id}, 'Lodestar worker', 'service.failover.failed', 'service', ${f.service_id}, 'failure',
+              VALUES (${randomUUID()}, ${org.organization_id}, 'Arcten worker', 'service.failover.failed', 'service', ${f.service_id}, 'failure',
                 ${tx.json({ attemptId: f.id, targetNodeId: f.target_node_id, deploymentId: f.deployment_id } as never)})`;
           }
         });

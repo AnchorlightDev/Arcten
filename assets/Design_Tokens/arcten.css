@@ -1,0 +1,30 @@
+/* Arcten by Anchorlight | brand and UI color tokens */
+:root {
+  --arcten-midnight: #0B1F44;
+  --arcten-cobalt: #0D6EFD;
+  --arcten-cyan: #38D9FF;
+  --arcten-ice: #E8F1FF;
+  --arcten-slate: #475569;
+  --arcten-deep-space: #09172C;
+  --arcten-surface-dark: #10264A;
+  --arcten-white: #FFFFFF;
+  --arcten-success: #16A34A;
+  --arcten-warning: #F59E0B;
+  --arcten-danger: #DC2626;
+  --arcten-font-ui: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+  --arcten-radius-sm: 6px;
+  --arcten-radius-md: 10px;
+  --arcten-radius-lg: 16px;
+}
+.arcten-theme-dark {
+  --arcten-background: var(--arcten-deep-space);
+  --arcten-surface: var(--arcten-surface-dark);
+  --arcten-text: var(--arcten-white);
+  --arcten-link: var(--arcten-cyan);
+}
+.arcten-theme-light {
+  --arcten-background: #F6F9FF;
+  --arcten-surface: var(--arcten-white);
+  --arcten-text: var(--arcten-midnight);
+  --arcten-link: var(--arcten-cobalt);
+}

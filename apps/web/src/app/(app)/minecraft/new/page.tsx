@@ -125,7 +125,7 @@ export default function NewMinecraftServerPage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/minecraft" className="hover:text-fg">Minecraft Servers</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title="New Minecraft server" description="Lodestar downloads the server jar on the node, verifies its checksum, picks the matching Java, and starts it." />
+      <PageHeader title="New Minecraft server" description="Arcten downloads the server jar on the node, verifies its checksum, picks the matching Java, and starts it." />
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
       <form onSubmit={submit} className="card px-5" noValidate>

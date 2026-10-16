@@ -129,7 +129,7 @@ function InviteModal({ open, onOpenChange, onDone }: { open: boolean; onOpenChan
 
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={link ? "Invitation created" : `Invite to ${org.name}`}
-      description={link ? "Share this one-time link with the invitee. It's shown once — Lodestar only stores a hash of it." : "Create an invitation link, then share it directly with the invitee."}
+      description={link ? "Share this one-time link with the invitee. It's shown once — Arcten only stores a hash of it." : "Create an invitation link, then share it directly with the invitee."}
       footer={link ? <Button variant="primary" onClick={() => onOpenChange(false)}>Done</Button> :
         <><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="invite" loading={busy}>Create invitation</Button></>}>
       {link ? (

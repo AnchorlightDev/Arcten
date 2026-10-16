@@ -10,10 +10,10 @@ import path from "node:path";
 export const BEDROCK_PORT = 19132;
 export const BEDROCK_PORTV6 = 19133;
 
-// Lodestar-managed keys (the listener is fixed inside the container; host
+// Arcten-managed keys (the listener is fixed inside the container; host
 // mapping is done by Docker). Everything else comes from the user.
 const DEFAULTS: Record<string, string> = {
-  "server-name": "Lodestar Bedrock Server",
+  "server-name": "Arcten Bedrock Server",
   gamemode: "survival",
   difficulty: "easy",
   "allow-cheats": "false",
@@ -32,7 +32,7 @@ const DEFAULTS: Record<string, string> = {
 export function bedrockServerProperties(userProps: Record<string, string>, opts: { port?: number; portV6?: number } = {}): string {
   const merged: Record<string, string> = { ...DEFAULTS };
   for (const [k, v] of Object.entries(userProps)) {
-    if (k === "server-port" || k === "server-portv6") continue; // Lodestar-owned
+    if (k === "server-port" || k === "server-portv6") continue; // Arcten-owned
     merged[k] = v;
   }
   merged["server-port"] = String(opts.port ?? BEDROCK_PORT);

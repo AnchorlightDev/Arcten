@@ -3,8 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Lodestar Agent — runs on each hosting node and dials out to the control plane over mutual TLS.",
+  "description": "Arcten Agent — runs on each hosting node and dials out to the control plane over mutual TLS.",
   "bin": {
+    "arcten-agent": "./dist/lodestar-agent.mjs",
     "lodestar-agent": "./dist/lodestar-agent.mjs"
   },
   "scripts": {

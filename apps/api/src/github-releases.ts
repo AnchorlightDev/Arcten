@@ -36,7 +36,7 @@ async function apiJson(url: string): Promise<any> {
   let res: Response;
   try {
     res = await fetch(url, {
-      headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "Lodestar" },
+      headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "Arcten" },
       signal: AbortSignal.timeout(15_000),
       redirect: "error",
     });
@@ -56,7 +56,7 @@ async function downloadAsset(url: string): Promise<Buffer> {
     let res: Response;
     try {
       res = await fetch(current, {
-        headers: { accept: "application/octet-stream", "x-github-api-version": "2022-11-28", "user-agent": "Lodestar" },
+        headers: { accept: "application/octet-stream", "x-github-api-version": "2022-11-28", "user-agent": "Arcten" },
         signal, redirect: "manual",
       });
     } catch {

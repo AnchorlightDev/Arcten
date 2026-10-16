@@ -1,0 +1,92 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "brand": "Arcten by Anchorlight",
+  "color": {
+    "midnight-navy": {
+      "$type": "color",
+      "$value": "#0B1F44"
+    },
+    "cobalt-blue": {
+      "$type": "color",
+      "$value": "#0D6EFD"
+    },
+    "arctic-cyan": {
+      "$type": "color",
+      "$value": "#38D9FF"
+    },
+    "ice-gray": {
+      "$type": "color",
+      "$value": "#E8F1FF"
+    },
+    "slate": {
+      "$type": "color",
+      "$value": "#475569"
+    },
+    "deep-space": {
+      "$type": "color",
+      "$value": "#09172C"
+    },
+    "surface-dark": {
+      "$type": "color",
+      "$value": "#10264A"
+    },
+    "white": {
+      "$type": "color",
+      "$value": "#FFFFFF"
+    },
+    "success": {
+      "$type": "color",
+      "$value": "#16A34A"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#F59E0B"
+    },
+    "danger": {
+      "$type": "color",
+      "$value": "#DC2626"
+    }
+  },
+  "typography": {
+    "heading": {
+      "$type": "fontFamily",
+      "$value": "Plus Jakarta Sans, Inter, sans-serif"
+    },
+    "body": {
+      "$type": "fontFamily",
+      "$value": "Plus Jakarta Sans, Inter, sans-serif"
+    }
+  },
+  "radii": {
+    "sm": {
+      "$type": "dimension",
+      "$value": "6px"
+    },
+    "md": {
+      "$type": "dimension",
+      "$value": "10px"
+    },
+    "lg": {
+      "$type": "dimension",
+      "$value": "16px"
+    }
+  },
+  "status": {
+    "running": {
+      "$type": "color",
+      "$value": "#16A34A"
+    },
+    "deploying": {
+      "$type": "color",
+      "$value": "#0D6EFD"
+    },
+    "maintenance": {
+      "$type": "color",
+      "$value": "#F59E0B"
+    },
+    "incident": {
+      "$type": "color",
+      "$value": "#DC2626"
+    }
+  }
+}

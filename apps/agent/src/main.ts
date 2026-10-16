@@ -1,10 +1,10 @@
 /**
- * lodestar-agent — runs on each hosting node.
+ * arcten-agent — runs on each hosting node.
  *
- *   lodestar-agent enroll --url https://panel --token lse_…   one-time registration
- *   lodestar-agent run                                        connect and serve (systemd)
- *   lodestar-agent status                                     show identity and certificate
- *   lodestar-agent version
+ *   arcten-agent enroll --url https://panel --token lse_…   one-time registration
+ *   arcten-agent run                                        connect and serve (systemd)
+ *   arcten-agent status                                     show identity and certificate
+ *   arcten-agent version
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -31,7 +31,7 @@ const protoPath =
 async function enroll() {
   const url = (flag("url") ?? process.env.LODESTAR_URL ?? "").replace(/\/$/, "");
   const token = flag("token") ?? process.env.LODESTAR_ENROLL_TOKEN;
-  if (!url || !token) throw new Error("Usage: lodestar-agent enroll --url <panel URL> --token <enrollment token>");
+  if (!url || !token) throw new Error("Usage: arcten-agent enroll --url <panel URL> --token <enrollment token>");
   const state = new State(stateDir);
   if (state.enrolled() && !args.includes("--force")) {
     throw new Error(`This node is already enrolled as ${state.identity()!.nodeName}. Use --force to replace its identity.`);
@@ -82,7 +82,7 @@ async function main() {
   switch (cmd) {
     case "version":
     case "--version":
-      console.log(`lodestar-agent ${AGENT_VERSION}`);
+      console.log(`arcten-agent ${AGENT_VERSION}`);
       return;
     case "enroll":
       return enroll();
@@ -104,7 +104,7 @@ async function main() {
       return;
     }
     default:
-      console.log("Usage: lodestar-agent <enroll|run|status|version> [--state-dir DIR]");
+      console.log("Usage: arcten-agent <enroll|run|status|version> [--state-dir DIR]");
       process.exitCode = cmd ? 1 : 0;
   }
 }

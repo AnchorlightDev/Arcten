@@ -58,7 +58,7 @@ export class Updater {
 
   /** Verifies and stages a release, then points `current` at it. The caller restarts the process. */
   stage(pkg: ReleasePackage): { version: string; from: string } {
-    if (!this.supported) throw new Error("This agent isn't running under the Lodestar launcher, so it can't restart itself. Re-run the installer on this node to enable automatic updates.");
+    if (!this.supported) throw new Error("This agent isn't running under the Arcten launcher, so it can't restart itself. Re-run the installer on this node to enable automatic updates.");
     const { manifest, files } = verifyPackage(pkg, this.trustedKeys());
     if (compareVersions(manifest.version, this.currentVersion) <= 0) {
       throw new Error(`Refusing to install ${manifest.version}: this node already runs ${this.currentVersion}.`);

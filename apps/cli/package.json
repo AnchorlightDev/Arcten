@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "bin": {
+    "arcten": "./dist/main.js",
     "lodestar": "./dist/main.js"
   },
   "scripts": {

@@ -4,7 +4,7 @@
  * Authorization-code flow with PKCE. The id_token is verified against the
  * provider's JWKS (RS256), issuer, audience, expiry and nonce. The verifier is
  * pure (JWKS passed in) so it can be unit-tested. A matched (by verified email)
- * Lodestar user is signed in; unknown emails are rejected unless auto-provision
+ * Arcten user is signed in; unknown emails are rejected unless auto-provision
  * is enabled — keeping the invite-only default.
  */
 import { createHash, createPublicKey, createVerify, randomBytes } from "node:crypto";
@@ -46,7 +46,7 @@ interface Discovery {
 }
 const discoCache = new Map<string, { at: number; value: Discovery }>();
 const jwksCache = new Map<string, { at: number; value: Jwk[] }>();
-const UA = { "user-agent": "Lodestar/0.1", accept: "application/json" };
+const UA = { "user-agent": "Arcten/0.1", accept: "application/json" };
 
 export async function discover(issuer: string): Promise<Discovery> {
   const base = issuer.replace(/\/$/, "");

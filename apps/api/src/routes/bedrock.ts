@@ -10,12 +10,12 @@ import { toCapacity } from "./nodes.js";
 import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 
 const MiB = 1024 * 1024;
-// server.properties keys Lodestar owns for Bedrock (the listener is fixed inside the container).
+// server.properties keys Arcten owns for Bedrock (the listener is fixed inside the container).
 const LOCKED = new Set(["server-port", "server-portv6"]);
 const PropKey = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "Bedrock property keys are lowercase, e.g. max-players");
 const Properties = z
   .record(PropKey, z.string().max(1000))
-  .refine((p) => Object.keys(p).every((k) => !LOCKED.has(k)), "server-port and server-portv6 are managed by Lodestar.");
+  .refine((p) => Object.keys(p).every((k) => !LOCKED.has(k)), "server-port and server-portv6 are managed by Arcten.");
 
 export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;

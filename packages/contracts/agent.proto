@@ -102,6 +102,7 @@ message ContainerState {
   double created_unix = 7;
   string service_id = 8; // lodestar.service label, if any
   string revision = 9;   // lodestar.revision label, if any
+  string kind = 10;      // lodestar.kind label, if any
 }
 
 message Welcome {

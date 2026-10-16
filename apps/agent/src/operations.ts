@@ -1,6 +1,6 @@
 /**
  * Executes validated operations from the control plane. Defence in depth: the
- * agent re-validates parameters and refuses to touch containers Lodestar
+ * agent re-validates parameters and refuses to touch containers Arcten
  * doesn't manage, even if the control plane asks.
  *
  * Idempotency: results are journalled by operation ID. A replayed operation
@@ -66,7 +66,10 @@ export class Executor {
   /** Returns null when the operation is already queued or running (a duplicate delivery). */
   async execute(op: OpRequest, log: Log = () => {}): Promise<OpResult | null> {
     const prior = this.journal.get(op.id);
-    if (prior) return prior;
+    if (prior) {
+      if (op.kind === "service.run-job") await this.cleanupScheduledJob(prior.resultJson);
+      return prior;
+    }
     if (this.inFlight.has(op.id)) return null;
     this.inFlight.add(op.id);
     let lane = "agent";
@@ -96,14 +99,26 @@ export class Executor {
         return this.record(fail(op.id, "Malformed operation parameters."));
       }
       const result = await this.run(op.kind, params, log);
-      return this.record({ operationId: op.id, success: true, message: result.message, resultJson: JSON.stringify(result.data ?? null) });
+      const recorded = this.record({ operationId: op.id, success: true, message: result.message, resultJson: JSON.stringify(result.data ?? null) });
+      if (op.kind === "service.run-job") await this.cleanupScheduledJob(recorded.resultJson);
+      return recorded;
     } catch (err) {
-      const e = err as Error & { previousKept?: boolean };
+      const e = err as Error & { previousKept?: boolean; scheduledJobContainerId?: string };
       log(e.message, "stderr");
-      return this.record({ ...fail(op.id, e.message), resultJson: e.previousKept !== undefined ? JSON.stringify({ previousKept: e.previousKept }) : "" });
+      const resultJson = e.scheduledJobContainerId ? JSON.stringify({ containerId: e.scheduledJobContainerId }) : e.previousKept !== undefined ? JSON.stringify({ previousKept: e.previousKept }) : "";
+      const recorded = this.record({ ...fail(op.id, e.message), resultJson });
+      if (op.kind === "service.run-job") await this.cleanupScheduledJob(recorded.resultJson);
+      return recorded;
     } finally {
       this.inFlight.delete(op.id);
     }
+  }
+
+  private async cleanupScheduledJob(resultJson: string) {
+    try {
+      const id = (JSON.parse(resultJson || "null") as { containerId?: unknown } | null)?.containerId;
+      if (typeof id === "string") await this.workloads?.cleanupScheduledJobContainer(id);
+    } catch { /* Cleanup is retried when the operation result is replayed. */ }
   }
 
   private async run(kind: string, p: Record<string, unknown>, log: Log): Promise<{ message: string; data?: unknown }> {
@@ -128,7 +143,12 @@ export class Executor {
       case "service.deploy": {
         sid();
         const r = await w!.deploy(p as never, log);
-        return { message: `Revision ${r.revision} is live`, data: r };
+        return { message: p.kind === "background_worker" ? `Worker revision ${r.revision} is running` : `Revision ${r.revision} is live`, data: r };
+      }
+      case "service.run-job": {
+        sid();
+        const r = await w!.runScheduledJob(p as never, log);
+        return { message: "Scheduled command completed", data: r };
       }
       case "service.start":
       case "service.stop":
@@ -167,7 +187,7 @@ export class Executor {
       case "container.restart": {
         const id = String(p.containerId ?? "");
         if (!CONTAINER_ID.test(id)) throw new Error("Invalid container ID.");
-        if (!(await this.runtime.isManaged(id))) throw new Error("Refused: this container is not managed by Lodestar.");
+        if (!(await this.runtime.isManaged(id))) throw new Error("Refused: this container is not managed by Arcten.");
         const t = Math.max(0, Math.min(300, Number(p.timeoutSeconds ?? 30)));
         if (kind === "container.start") await this.runtime.start(id);
         if (kind === "container.stop") await this.runtime.stop(id, t);

@@ -215,7 +215,7 @@ function ArchiveProject({ open, onOpenChange, project, onArchived }: { open: boo
 
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={`Archive ${project.name}?`}
-      description="The project will be hidden from Lodestar. Its audit history is kept."
+      description="The project will be hidden from Arcten. Its audit history is kept."
       footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="danger" onClick={archive} loading={busy} disabled={confirm !== project.slug}>Archive project</Button></>}>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       <Field label={`Type ${project.slug} to confirm`} htmlFor="confirm">

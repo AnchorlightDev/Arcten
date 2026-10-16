@@ -106,7 +106,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     const deliveryId = newId();
     const eventId = `test:${newId()}`;
     await sql`INSERT INTO alert_deliveries(id, webhook_id, event_id, event, payload)
-      VALUES (${deliveryId}, ${req.params.webhookId}, ${eventId}, 'alert.test', ${sql.json({ message: "Lodestar webhook test event", sentBy: auth.email } as never)})`;
+      VALUES (${deliveryId}, ${req.params.webhookId}, ${eventId}, 'alert.test', ${sql.json({ message: "Arcten webhook test event", sentBy: auth.email } as never)})`;
     await audit(sql, req, { action: "alert.webhook.test", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success" });
     return reply.code(202).send({ deliveryId });
   });

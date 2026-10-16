@@ -4,6 +4,7 @@ import { z } from "zod";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { can } from "../rbac.js";
+import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
@@ -291,7 +292,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Services"],
-        summary: "Create a web application, place it on a node and start its first deployment",
+        summary: "Create a web application or background worker, place it on a node and start its first deployment",
         params: z.object({ orgId: Id, projectId: Id }),
         body: z.object({
           name: z.string().trim().min(2).max(60),
@@ -329,7 +330,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const slug = b.slug ?? slugify(b.name).slice(0, 40).replace(/-$/, "");
       if (!slug) throw new ApiError(400, "validation_failed", "Choose a name with letters or numbers.");
       for (const e of b.env) {
-        if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Lodestar.`);
+        if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Arcten.`);
         if (e.isSecret && e.buildTime) throw new ApiError(400, "secret_build_arg", `${e.key}: build-time variables are visible in image history, so they can't be secrets.`);
       }
       if (b.source.type === "github") {
@@ -357,8 +358,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name, image_ref,
                      github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
                      health_path, health_timeout_s, created_by)
-                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
-                     ${b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application"},
+                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
                      ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : b.source.type === "github" ? `https://github.com/${b.source.repoFullName}.git` : null},
                      ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "image" ? b.source.imageRef : null}, ${b.source.type === "github" ? b.source.installationId : null},
                      ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
@@ -476,6 +476,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         const [recovering] = await tx`SELECT 1 FROM service_failovers WHERE service_id = ${s.id} AND status IN ('queued', 'deploying') LIMIT 1`;
         if (recovering) throw new ApiError(409, "service_failover_active", "Wait for the cold failover to finish before deleting this service.");
         await tx`UPDATE deployments SET status = 'cancelled', finished_at = now(), stage = 'Service deleted' WHERE service_id = ${s.id} AND status IN ('queued','building','deploying')`;
+        await tx`UPDATE service_schedules SET enabled = false, updated_at = now() WHERE service_id = ${s.id}`;
         await tx`DELETE FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ${s.id}`;
         await tx`DELETE FROM domains WHERE service_id = ${s.id}`;
         await tx`UPDATE services SET deleted_at = now(), desired_state = 'stopped', slug = left(slug, 30) || '-del-' || substr(md5(random()::text), 1, 6) WHERE id = ${s.id}`;
@@ -773,7 +774,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await assertServiceNotRecovering(s.id);
       const { set, remove } = req.body;
       for (const e of set) {
-        if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Lodestar.`);
+        if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Arcten.`);
         if (e.isSecret && e.buildTime) throw new ApiError(400, "secret_build_arg", `${e.key}: build-time variables are visible in image history, so they can't be secrets.`);
       }
       await sql.begin(async (tx) => {
@@ -811,8 +812,122 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // ── Scheduled application commands ─────────────────────────────────────────
+
+  const TimeZone = z.string().trim().min(1).max(100).refine(isValidTimeZone, "Choose a valid IANA time zone.");
+  const ScheduleOut = z.object({ id: Id, serviceId: Id, name: z.string(), cron: z.string(), timeZone: z.string(), command: z.string(), enabled: z.boolean(), timeoutSeconds: z.number(), nextRunAt: z.string(), createdAt: z.string() });
+  app.get("/organizations/:orgId/services/:serviceId/scheduled-jobs", {
+    schema: { tags: ["Scheduled jobs"], summary: "List scheduled commands and recent execution history", params: SvcParams,
+      response: { 200: z.object({ items: z.array(ScheduleOut.extend({
+        runs: z.array(z.object({ id: Id, status: z.string(), startedAt: z.string(), finishedAt: z.string().nullable(), error: z.string().nullable(), operationId: Id,
+          logs: z.array(z.object({ at: z.string(), stream: z.string(), line: z.string() })) })),
+      })) }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
+    demand(subj, "project.read");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    const schedules = await sql<{ id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; next_run_at: Date; created_at: Date }[]>`
+      SELECT * FROM service_schedules WHERE service_id = ${s.id} ORDER BY created_at LIMIT 10`;
+    const items = [];
+    for (const j of schedules) {
+      const runs = await sql<{ id: string; status: string; started_at: Date; finished_at: Date | null; error: string | null; operation_id: string }[]>`
+        SELECT id, status, started_at, finished_at, error, operation_id FROM service_schedule_runs WHERE schedule_id = ${j.id} ORDER BY started_at DESC LIMIT 10`;
+      const runItems = [];
+      for (const r of runs) {
+        const lines = await sql<{ at: Date; stream: string; line: string }[]>`SELECT at, stream, left(line, 1500) AS line FROM operation_logs WHERE operation_id = ${r.operation_id} ORDER BY seq DESC LIMIT 50`;
+        runItems.push({ id: r.id, status: r.status, startedAt: isoReq(r.started_at), finishedAt: iso(r.finished_at), error: r.error, operationId: r.operation_id,
+          logs: lines.reverse().map((line) => ({ at: isoReq(line.at), stream: line.stream, line: line.line })) });
+      }
+      items.push({ id: j.id, serviceId: j.service_id, name: j.name, cron: j.cron, timeZone: j.time_zone, command: j.command, enabled: j.enabled,
+        timeoutSeconds: j.timeout_seconds, nextRunAt: isoReq(j.next_run_at), createdAt: isoReq(j.created_at),
+        runs: runItems });
+    }
+    return { items };
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs", {
+    schema: { tags: ["Scheduled jobs"], summary: "Schedule a command against the service's current immutable image using a local time zone", params: SvcParams,
+      body: z.object({ name: z.string().trim().min(2).max(80), cron: z.string().trim().min(9).max(100), timeZone: TimeZone.default("UTC"), command: z.string().trim().min(1).max(1000), timeoutSeconds: z.number().int().min(10).max(3600).default(600), enabled: z.boolean().default(true) }),
+      response: { 201: ScheduleOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subj = await orgSubject(sql, auth, req.params.orgId);
+    demand(subj, "project.update");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    if (!["web_application", "static_site", "background_worker"].includes(s.kind)) throw new ApiError(409, "unsupported_schedule_target", "Scheduled commands can be attached to deployed application services only.");
+    if (!s.current_revision_id || !s.node_id) throw new ApiError(409, "service_not_deployed", "Deploy the service before adding scheduled commands.");
+    let nextRunAt: Date;
+    try { nextRunAt = nextCronRun(req.body.cron, new Date(), req.body.timeZone); }
+    catch (err) { throw new ApiError(400, "invalid_cron", (err as Error).message); }
+    const id = newId();
+    try {
+      await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-service-schedules:${s.id}`}))`;
+        const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedules WHERE service_id = ${s.id}`;
+        if ((count?.count ?? 0) >= 10) throw new ApiError(409, "schedule_limit", "A service can have at most 10 scheduled commands.");
+        await tx`INSERT INTO service_schedules (id, service_id, name, cron, time_zone, command, timeout_seconds, enabled, next_run_at, created_by)
+          VALUES (${id}, ${s.id}, ${req.body.name}, ${req.body.cron}, ${req.body.timeZone}, ${req.body.command}, ${req.body.timeoutSeconds}, ${req.body.enabled}, ${nextRunAt}, ${auth.userId})`;
+      });
+    } catch (err) {
+      if ((err as { code?: string }).code === "23505") throw new ApiError(409, "schedule_name_taken", "A scheduled job with that name already exists for this service.");
+      throw err;
+    }
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.create", targetType: "service", targetId: s.id, outcome: "success", metadata: { name: req.body.name, cron: req.body.cron } });
+    const [j] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${id}`;
+    return reply.code(201).send({ id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) });
+  });
+
+  app.patch("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId", {
+    schema: { tags: ["Scheduled jobs"], summary: "Update a scheduled command", params: SvcParams.extend({ scheduleId: Id }),
+      body: z.object({ name: z.string().trim().min(2).max(80).optional(), cron: z.string().trim().min(9).max(100).optional(), timeZone: TimeZone.optional(), command: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(10).max(3600).optional(), enabled: z.boolean().optional() }),
+      response: { 200: ScheduleOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subj = await orgSubject(sql, auth, req.params.orgId);
+    demand(subj, "project.update");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    const [prior] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id}`;
+    if (!prior) throw notFound("Scheduled job");
+    const b = req.body;
+    let nextRunAt = prior.next_run_at;
+    if (b.cron !== undefined || b.timeZone !== undefined || (b.enabled === true && !prior.enabled)) {
+      try { nextRunAt = nextCronRun(b.cron ?? prior.cron, new Date(), b.timeZone ?? prior.time_zone); }
+      catch (err) { throw new ApiError(400, "invalid_cron", (err as Error).message); }
+    }
+    try {
+      await sql`UPDATE service_schedules SET name = coalesce(${b.name ?? null}, name), cron = coalesce(${b.cron ?? null}, cron), time_zone = coalesce(${b.timeZone ?? null}, time_zone), command = coalesce(${b.command ?? null}, command),
+        timeout_seconds = coalesce(${b.timeoutSeconds ?? null}, timeout_seconds), enabled = coalesce(${b.enabled ?? null}, enabled), next_run_at = ${nextRunAt}, updated_at = now()
+        WHERE id = ${prior.id}`;
+    } catch (err) {
+      if ((err as { code?: string }).code === "23505") throw new ApiError(409, "schedule_name_taken", "A scheduled job with that name already exists for this service.");
+      throw err;
+    }
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.update", targetType: "service", targetId: s.id, outcome: "success", metadata: { scheduleId: prior.id } });
+    const [j] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${prior.id}`;
+    return { id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) };
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId", {
+    schema: { tags: ["Scheduled jobs"], summary: "Delete a scheduled command and its run history", params: SvcParams.extend({ scheduleId: Id }), response: { 204: z.null(), 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subj = await orgSubject(sql, auth, req.params.orgId);
+    demand(subj, "project.update");
+    const s = await load(req.params.orgId, req.params.serviceId);
+    await sql.begin(async (tx) => {
+      const [schedule] = await tx`SELECT id FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id} FOR UPDATE`;
+      if (!schedule) throw notFound("Scheduled job");
+      const [active] = await tx`SELECT 1 FROM service_schedule_runs WHERE schedule_id = ${req.params.scheduleId} AND status IN ('queued','running')`;
+      if (active) throw new ApiError(409, "schedule_running", "Wait for the active scheduled run to finish before deleting this schedule.");
+      await tx`DELETE FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id}`;
+    });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.delete", targetType: "service", targetId: s.id, outcome: "success", metadata: { scheduleId: req.params.scheduleId } });
+    return noContent(reply);
+  });
+
   // ── Domains ─────────────────────────────────────────────────────────────────
 
+  type schedulesRow = { id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; next_run_at: Date; created_at: Date };
   type DomRow = { id: string; hostname: string; https: boolean; redirect_to: string | null; dns_status: "pending" | "verified" | "mismatch"; dns_detail: string | null; dns_checked_at: Date | null; created_at: Date };
   const toDomain = (d: DomRow, ip: string | null): z.infer<typeof DomainOut> => ({
     id: d.id, hostname: d.hostname, https: d.https, redirectTo: d.redirect_to, dnsStatus: d.dns_status, dnsDetail: d.dns_detail,
@@ -864,6 +979,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, auth, req.params.orgId);
       demand(subj, "project.update");
       const s = await load(req.params.orgId, req.params.serviceId);
+      if (s.kind === "background_worker") throw new ApiError(409, "worker_domains_unsupported", "Background workers cannot be assigned public domains.");
       await assertServiceNotRecovering(s.id);
       const id = newId();
       try {

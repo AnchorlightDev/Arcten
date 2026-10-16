@@ -1,11 +1,11 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-  Prepare a Windows machine to run a Lodestar agent, and (optionally) install and
+  Prepare a Windows machine to run a Arcten agent, and (optionally) install and
   enrol it.
 
 .DESCRIPTION
-  The Lodestar agent is Linux-only: it drives Docker Engine on Linux and installs
+  The Arcten agent is Linux-only: it drives Docker Engine on Linux and installs
   as a systemd service. On Windows it therefore runs inside a WSL2 Linux distro
   using Docker Desktop's Linux engine. This script:
 
@@ -19,10 +19,10 @@
   native Linux hosts (see deploy/linux/install-agent.sh).
 
 .PARAMETER PanelUrl
-  Your Lodestar panel URL, reachable from this machine, e.g. http://172.16.18.10:3000
+  Your Arcten panel URL, reachable from this machine, e.g. http://172.16.18.10:3000
 
 .PARAMETER EnrollToken
-  A one-time enrollment token from Lodestar -> Nodes -> Add a node.
+  A one-time enrollment token from Arcten -> Nodes -> Add a node.
 
 .PARAMETER Distro
   WSL distro to use (default: Ubuntu-24.04).
@@ -98,13 +98,13 @@ fi
 curl -fsSL __URL__/api/v1/agent/install.sh | LODESTAR_URL=__URL__ LODESTAR_ENROLL_TOKEN=__TOKEN__ bash
 '@
   $bash = $template.Replace('__URL__', $PanelUrl).Replace('__TOKEN__', $EnrollToken)
-  Info "Installing Node.js 22 and the Lodestar agent inside $Distro ..."
+  Info "Installing Node.js 22 and the Arcten agent inside $Distro ..."
   wsl.exe -d $Distro -u root bash -c $bash
-  Info "Done. The node should appear as connected in Lodestar (Nodes). Its public IP is detected automatically."
+  Info "Done. The node should appear as connected in Arcten (Nodes). Its public IP is detected automatically."
 } else {
   Info "Prerequisites are set up."
   Write-Host ""
-  Write-Host "Next: in Lodestar go to Nodes -> Add a node, generate a token, then run:" -ForegroundColor Green
+  Write-Host "Next: in Arcten go to Nodes -> Add a node, generate a token, then run:" -ForegroundColor Green
   Write-Host "  .\install-agent.ps1 -PanelUrl <your-panel-url> -EnrollToken <token>" -ForegroundColor Green
   Write-Host ""
   Write-Host "The panel URL must be reachable from this machine (a LAN address, not localhost)." -ForegroundColor DarkGray

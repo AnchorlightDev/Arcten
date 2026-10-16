@@ -59,6 +59,19 @@ export interface DeployParams {
   edge: EdgeConfig;
 }
 
+export interface ScheduledJobParams {
+  serviceId: string;
+  scheduleId: string;
+  runId: string;
+  revision: number;
+  image: string;
+  command: string;
+  env: Record<string, string>;
+  cpuMillis: number;
+  memoryBytes: number;
+  timeoutSeconds: number;
+}
+
 export class Workloads {
   private edge: Edge;
 
@@ -166,7 +179,7 @@ export class Workloads {
     if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
     const isWorker = p.kind === "background_worker";
     if (isWorker && p.domains.length) throw new Error("Background workers cannot be assigned public domains.");
-    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Lodestar image or an immutable registry digest.");
+    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Arcten image or an immutable registry digest.");
     await this.edge.ensure(p.edge, (t) => log(t, "system"));
     const deploySecrets = [p.registry?.password].filter((x): x is string => !!x);
     const safeLog: Log = (text, stream) => log(deploySecrets.reduce((value, secret) => value.split(secret).join("***"), text), stream);
@@ -185,7 +198,7 @@ export class Workloads {
     }
 
     const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
-    const previous = (await this.runtime.listByLabel(`lodestar.service=${p.serviceId}`)).filter((c) => c.managed && c.name !== name);
+    const previous = (await this.runtime.listByLabel(`lodestar.service=${p.serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job" && c.name !== name);
     const previousRunning = previous.filter((c) => c.state === "running");
 
     let id: string;
@@ -339,7 +352,7 @@ export class Workloads {
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
   private async current(serviceId: string) {
-    const all = (await this.runtime.listByLabel(`lodestar.service=${serviceId}`)).filter((c) => c.managed);
+    const all = (await this.runtime.listByLabel(`lodestar.service=${serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job");
     return all.sort((a, b) => Number(b.revision ?? 0) - Number(a.revision ?? 0) || b.createdUnix - a.createdUnix)[0] ?? null;
   }
 
@@ -365,6 +378,59 @@ export class Workloads {
     const c = await this.current(serviceId);
     if (!c) return { container: null, lines: [] };
     return { container: c.name, lines: await this.runtime.logs(c.id, tail) };
+  }
+
+  async runScheduledJob(p: ScheduledJobParams, log: Log) {
+    if (![p.serviceId, p.scheduleId, p.runId].every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) throw new Error("Invalid scheduled job identity.");
+    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Scheduled jobs must use an Arcten image or immutable registry digest.");
+    if (!p.command.trim() || p.command.length > 1000 || !p.env || typeof p.env !== "object" || Object.values(p.env).some((value) => typeof value !== "string") || !Number.isInteger(p.timeoutSeconds) || p.timeoutSeconds < 10 || p.timeoutSeconds > 3600 || !Number.isInteger(p.cpuMillis) || p.cpuMillis < 50 || p.cpuMillis > 64000 || !Number.isSafeInteger(p.memoryBytes) || p.memoryBytes < 32 * 1024 * 1024) throw new Error("Invalid scheduled job parameters.");
+    if (!await this.runtime.imageExists(p.image)) throw new Error("The scheduled job image is not present on this node. Redeploy the service before retrying.");
+    const name = `ls-job-${p.serviceId.slice(0, 8)}-${p.scheduleId.slice(0, 6)}-${p.runId.slice(0, 6)}`;
+    const existing = await this.runtime.inspect(name);
+    let id: string;
+    if (existing) {
+      if (existing.labels["lodestar.managed"] !== "true" || existing.labels["lodestar.kind"] !== "scheduled_job" || existing.labels["lodestar.run"] !== p.runId || existing.labels["lodestar.schedule"] !== p.scheduleId || existing.labels["lodestar.service"] !== p.serviceId) throw new Error("Refused to reuse a container that doesn't belong to this scheduled run.");
+      id = existing.id;
+      log(`Resuming scheduled command container ${name}`, "system");
+    } else {
+      id = await this.runtime.create({
+        name, image: p.image, cmd: ["/bin/sh", "-c", p.command], env: p.env,
+        labels: { "lodestar.service": p.serviceId, "lodestar.kind": "scheduled_job", "lodestar.schedule": p.scheduleId, "lodestar.run": p.runId, "lodestar.revision": String(p.revision) },
+        network: EDGE_NETWORK, cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
+        restartPolicy: "no", stopTimeoutSeconds: 10,
+      });
+      log(`Starting scheduled command on service revision ${p.revision}`, "system");
+    }
+    try {
+      const before = await this.runtime.inspect(id);
+      if (!before) throw new Error("Scheduled job container disappeared before it could start.");
+      if (before.state.status === "created") await this.runtime.start(id);
+      const current = await this.runtime.inspect(id);
+      const stopped = current && !current.state.running ? true : await this.runtime.waitStopped(id, p.timeoutSeconds * 1000);
+      if (!stopped) {
+        await this.runtime.stop(id, 10).catch(() => {});
+        const timeoutLines = await this.runtime.logs(id, 50).catch(() => []);
+        const redactTimeout = (text: string) => Object.values(p.env).filter(Boolean).reduce((out, secret) => out.split(secret).join("***"), text);
+        for (const line of timeoutLines) log(redactTimeout(line.text), line.stream);
+        throw Object.assign(new Error(`Scheduled command exceeded its ${p.timeoutSeconds}s time limit.`), { scheduledJobContainerId: id });
+      }
+      const lines = await this.runtime.logs(id, 200).catch(() => []);
+      const redact = (text: string) => Object.values(p.env).filter(Boolean).reduce((out, secret) => out.split(secret).join("***"), text);
+      for (const line of lines) log(redact(line.text), line.stream);
+      const state = await this.runtime.inspect(id);
+      if (!state) throw Object.assign(new Error("Scheduled job container disappeared before completion."), { scheduledJobContainerId: id });
+      if (state.state.exitCode !== 0) throw Object.assign(new Error(`Scheduled command exited with status ${state.state.exitCode}.`), { scheduledJobContainerId: id });
+      return { containerId: id, containerName: name, exitCode: 0, revision: p.revision };
+    } catch (error) {
+      if (!(error as { scheduledJobContainerId?: string }).scheduledJobContainerId) Object.assign(error as object, { scheduledJobContainerId: id });
+      throw error;
+    }
+  }
+
+  async cleanupScheduledJobContainer(id: string) {
+    if (!/^[a-f0-9]{12,64}$/.test(id)) return;
+    const c = await this.runtime.inspect(id);
+    if (c?.labels["lodestar.managed"] === "true" && c.labels["lodestar.kind"] === "scheduled_job") await this.runtime.remove(id);
   }
 
   async remove(serviceId: string, log: Log) {

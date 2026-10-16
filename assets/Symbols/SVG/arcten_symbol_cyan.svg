@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-label="Arcten by Anchorlight"><defs>
+  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1F44"/><stop offset="0.55" stop-color="#0D6EFD"/><stop offset="1" stop-color="#38D9FF"/></linearGradient>
+  <linearGradient id="northL" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#07152F"/><stop offset="1" stop-color="#085DBB"/></linearGradient>
+  <linearGradient id="northR" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#086ACD"/><stop offset="1" stop-color="#0C3D88"/></linearGradient>
+  <linearGradient id="eastTop" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B2451"/><stop offset="1" stop-color="#0D6EFD"/></linearGradient>
+  <linearGradient id="eastBottom" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0C6ADA"/><stop offset="1" stop-color="#071830"/></linearGradient>
+  <linearGradient id="westTop" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#0A2A65"/><stop offset="1" stop-color="#0D6EFD"/></linearGradient>
+  <linearGradient id="westBottom" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B2757"/><stop offset="1" stop-color="#0A4DA8"/></linearGradient>
+  <linearGradient id="southL" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#166CF7"/><stop offset="1" stop-color="#092047"/></linearGradient>
+  <linearGradient id="southR" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#061832"/><stop offset="1" stop-color="#155AB2"/></linearGradient>
+  <linearGradient id="coreV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1CBFFF" stop-opacity="0"/><stop offset="0.67" stop-color="#38D9FF"/><stop offset="1" stop-color="#D7FAFF"/></linearGradient>
+  <linearGradient id="coreH" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#13A6FA" stop-opacity="0"/><stop offset="0.5" stop-color="#7FE7FF"/><stop offset="1" stop-color="#1BC4FD" stop-opacity="0"/></linearGradient>
+  <radialGradient id="glow"><stop offset="0" stop-color="#BFF9FF" stop-opacity=".9"/><stop offset=".45" stop-color="#38D9FF" stop-opacity=".45"/><stop offset="1" stop-color="#38D9FF" stop-opacity="0"/></radialGradient>
+  <linearGradient id="panelGrad" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0B1F44"/><stop offset="1" stop-color="#122E5B"/></linearGradient>
+</defs>
+<path d="M 135.455 32.352 A 89 89 0 0 1 207.648 104.545" fill="none" stroke="#38D9FF" stroke-width="7"/>
+<path d="M 207.648 135.455 A 89 89 0 0 1 135.455 207.648" fill="none" stroke="#38D9FF" stroke-width="7"/>
+<path d="M 104.545 207.648 A 89 89 0 0 1 32.352 135.455" fill="none" stroke="#38D9FF" stroke-width="7"/>
+<path d="M 32.352 104.545 A 89 89 0 0 1 104.545 32.352" fill="none" stroke="#38D9FF" stroke-width="7"/>
+<path d="M 66 64 L 108 88 L 90 108 Z" transform="rotate(0 120 120)" fill="#38D9FF"/>
+<path d="M 66 64 L 108 88 L 90 108 Z" transform="rotate(90 120 120)" fill="#38D9FF"/>
+<path d="M 66 64 L 108 88 L 90 108 Z" transform="rotate(180 120 120)" fill="#38D9FF"/>
+<path d="M 66 64 L 108 88 L 90 108 Z" transform="rotate(270 120 120)" fill="#38D9FF"/>
+<path d="M 120 10 L 138 103 L 230 120 L 138 137 L 120 230 L 102 137 L 10 120 L 102 103 Z" fill="#38D9FF"/>
+</svg>

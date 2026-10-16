@@ -136,7 +136,7 @@ export default function NodePage() {
       )}
       {n?.draining && (
         <div className="mb-4 rounded-md border border-line bg-bg/50 px-3 py-2.5 text-[13px] text-muted">
-          Draining: no new workloads will be placed here. There are no Lodestar services yet (Milestone 2), so there's nothing to move off.
+          Draining: no new workloads will be placed here. There are no Arcten services yet (Milestone 2), so there's nothing to move off.
         </div>
       )}
 
@@ -195,7 +195,7 @@ export default function NodePage() {
       <section className="mt-6" aria-labelledby="containers">
         <div className="mb-2 flex items-baseline justify-between">
           <h2 id="containers" className="text-[13px] font-semibold">Containers</h2>
-          <span className="text-xs text-subtle">Lodestar only operates containers labelled <code className="font-mono">lodestar.managed=true</code></span>
+          <span className="text-xs text-subtle">Arcten only operates containers labelled <code className="font-mono">lodestar.managed=true</code></span>
         </div>
         <div className="card overflow-x-auto">
           {!n ? <div className="p-4"><Skeleton className="h-16" /></div> : n.containerList.length === 0 ? (
@@ -303,7 +303,7 @@ export default function NodePage() {
               <div><h2 className="text-[13px] font-semibold">Shared ingress fence</h2><p className="mt-1 max-w-xl text-xs text-muted">{n.ingressFenced ? `This node is attested for ingress source ${n.ingressFencedSourceIp ?? "unknown"}.` : "Failover stays disabled until this node's firewall blocks direct web traffic."}</p></div>
               <Button size="sm" variant={n.ingressFenced ? "secondary" : "primary"} onClick={() => void patch({ ingressFenced: !n.ingressFenced })}>{n.ingressFenced ? "Clear attestation" : "Attest firewall rule"}</Button>
             </div>
-            <p className="mt-2 text-2xs text-subtle">Before attesting, restrict inbound TCP 80 and 443 on this node to the configured Lodestar ingress source IP{n.ingressFencedSourceIp ? ` (${n.ingressFencedSourceIp})` : ""}. Keep agent gateway traffic unaffected. This is your firewall assertion; Lodestar cannot verify provider rules. The attestation is invalidated if that IP changes.</p>
+            <p className="mt-2 text-2xs text-subtle">Before attesting, restrict inbound TCP 80 and 443 on this node to the configured Arcten ingress source IP{n.ingressFencedSourceIp ? ` (${n.ingressFencedSourceIp})` : ""}. Keep agent gateway traffic unaffected. This is your firewall assertion; Arcten cannot verify provider rules. The attestation is invalidated if that IP changes.</p>
           </section>}
           <section aria-labelledby="certs">
             <h2 id="certs" className="mb-2 text-[13px] font-semibold">Certificates</h2>
@@ -322,7 +322,7 @@ export default function NodePage() {
                 </div>
               ))}
             </div>
-            <p className="mt-2 text-2xs text-subtle">Mutual TLS identities from Lodestar's internal CA. Agents rotate automatically at two-thirds of a certificate's lifetime.</p>
+            <p className="mt-2 text-2xs text-subtle">Mutual TLS identities from Arcten's internal CA. Agents rotate automatically at two-thirds of a certificate's lifetime.</p>
           </section>
         </aside>
       </div>
@@ -421,7 +421,7 @@ function RemoveModal({ open, onOpenChange, nodeId, name, onDone }: { open: boole
   const [error, setError] = useState<string | null>(null);
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={`Remove ${name}?`}
-      description="Revokes its credentials, cancels queued operations and removes it from Lodestar. Refused while workloads are placed on it. Containers already on the machine are left running."
+      description="Revokes its credentials, cancels queued operations and removes it from Arcten. Refused while workloads are placed on it. Containers already on the machine are left running."
       footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="danger" loading={busy} disabled={confirm !== name}
         onClick={async () => {
           setBusy(true); setError(null);

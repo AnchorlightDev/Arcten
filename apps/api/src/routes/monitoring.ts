@@ -119,7 +119,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       ]);
 
       const out = [
-        promFamily("lodestar_workloads", "Lodestar workloads grouped by type and observed state.", "gauge", workloads.map((r) => promSample("lodestar_workloads", { kind: r.kind, state: r.state }, r.count))),
+        promFamily("lodestar_workloads", "Arcten workloads grouped by type and observed state.", "gauge", workloads.map((r) => promSample("lodestar_workloads", { kind: r.kind, state: r.state }, r.count))),
         promFamily("lodestar_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databases.map((r) => promSample("lodestar_databases", { engine: r.engine, state: r.state }, r.count))),
         promFamily("lodestar_minecraft_servers_up", "Whether a Minecraft server is reported running.", "gauge", game.map((r) => promSample("lodestar_minecraft_servers_up", { server_id: r.id, edition: r.edition }, r.state === "running" ? 1 : 0))),
         promFamily("lodestar_minecraft_players_online", "Players reported online on a Minecraft server.", "gauge", game.filter((r) => r.players != null).map((r) => promSample("lodestar_minecraft_players_online", { server_id: r.id, edition: r.edition }, r.players!))),
@@ -132,7 +132,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("lodestar_node_network_transmit_bytes_total", "Node network bytes transmitted since the host counters started.", "counter", nodes.filter((r) => r.tx != null).map((r) => promSample("lodestar_node_network_transmit_bytes_total", { node_id: r.id }, r.tx!))),
         promFamily("lodestar_node_load1", "Most recently sampled one-minute node load average.", "gauge", nodes.filter((r) => r.load != null).map((r) => promSample("lodestar_node_load1", { node_id: r.id }, r.load!))),
         promFamily("lodestar_node_up", "Whether a node hosting an organisation workload is connected.", "gauge", nodes.map((r) => promSample("lodestar_node_up", { node_id: r.id }, r.state === "connected" ? 1 : 0))),
-        promFamily("lodestar_alerts", "Lodestar alerts grouped by severity and status.", "gauge", alerts.map((r) => promSample("lodestar_alerts", { severity: r.severity, status: r.status }, r.count))),
+        promFamily("lodestar_alerts", "Arcten alerts grouped by severity and status.", "gauge", alerts.map((r) => promSample("lodestar_alerts", { severity: r.severity, status: r.status }, r.count))),
       ];
       return reply.type("text/plain; version=0.0.4; charset=utf-8").send(`${out.join("\n")}\n`);
     },

@@ -180,7 +180,7 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
         <NavLinks onNavigate={onNavigate} />
       </div>
       <div className="border-t border-line px-4 py-3 text-2xs text-subtle">
-        Lodestar 0.1.0 · <span className="text-muted">by Anchorlight</span>
+        Arcten 0.1.0
       </div>
     </>
   );

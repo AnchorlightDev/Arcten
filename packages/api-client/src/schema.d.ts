@@ -194,7 +194,7 @@ export interface paths {
                         email: string;
                         password: string;
                         totp?: string;
-                        /** @default Lodestar CLI */
+                        /** @default Arcten CLI */
                         name?: string;
                     };
                 };
@@ -2245,7 +2245,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Invite someone to the organisation. The link is returned once; Lodestar stores only its hash. */
+        /** Invite someone to the organisation. The link is returned once; Arcten stores only its hash. */
         post: {
             parameters: {
                 query?: never;
@@ -4900,7 +4900,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a web application, place it on a node and start its first deployment */
+        /** Create a web application or background worker, place it on a node and start its first deployment */
         post: {
             parameters: {
                 query?: never;
@@ -4933,6 +4933,8 @@ export interface paths {
                             type: "image";
                             imageRef: string;
                         };
+                        /** @enum {string} */
+                        kind?: "web_application" | "background_worker";
                         /** @default Dockerfile */
                         dockerfilePath?: string;
                         /** @default . */
@@ -6021,6 +6023,389 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/scheduled-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List scheduled commands and recent execution history */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                serviceId: string;
+                                name: string;
+                                cron: string;
+                                timeZone: string;
+                                command: string;
+                                enabled: boolean;
+                                timeoutSeconds: number;
+                                nextRunAt: string;
+                                createdAt: string;
+                                runs: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    status: string;
+                                    startedAt: string;
+                                    finishedAt: string | null;
+                                    error: string | null;
+                                    /** Format: uuid */
+                                    operationId: string;
+                                    logs: {
+                                        at: string;
+                                        stream: string;
+                                        line: string;
+                                    }[];
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Schedule a command against the service's current immutable image using a local time zone */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        cron: string;
+                        /** @default UTC */
+                        timeZone?: string;
+                        command: string;
+                        /** @default 600 */
+                        timeoutSeconds?: number;
+                        /** @default true */
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            serviceId: string;
+                            name: string;
+                            cron: string;
+                            timeZone: string;
+                            command: string;
+                            enabled: boolean;
+                            timeoutSeconds: number;
+                            nextRunAt: string;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/scheduled-jobs/{scheduleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a scheduled command and its run history */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                    scheduleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Update a scheduled command */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                    scheduleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        cron?: string;
+                        timeZone?: string;
+                        command?: string;
+                        timeoutSeconds?: number;
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            serviceId: string;
+                            name: string;
+                            cron: string;
+                            timeZone: string;
+                            command: string;
+                            enabled: boolean;
+                            timeoutSeconds: number;
+                            nextRunAt: string;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/services/{serviceId}/domains": {
         parameters: {
             query?: never;
@@ -6868,7 +7253,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Server software Lodestar can install */
+        /** Server software Arcten can install */
         get: {
             parameters: {
                 query?: never;
@@ -10663,7 +11048,7 @@ export interface paths {
                             /** @default 1000 */
                             cpuMillis?: number;
                             port?: number;
-                            /** @default A Lodestar network */
+                            /** @default An Arcten network */
                             motd?: string;
                             /** @default 500 */
                             maxPlayers?: number;
@@ -14398,7 +14783,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Database engines Lodestar can run */
+        /** Database engines Arcten can run */
         get: {
             parameters: {
                 query?: never;

@@ -1,5 +1,5 @@
 /**
- * GitHub App integration. Lodestar authenticates as a GitHub App (not personal
+ * GitHub App integration. Arcten authenticates as a GitHub App (not personal
  * tokens): an RS256 JWT identifies the App, which exchanges it for short-lived,
  * repository-scoped installation tokens. Tokens are minted at the moment a
  * build is dispatched and never stored.
@@ -29,10 +29,10 @@ export async function saveAppConfig(sql: Sql, mk: MasterKey, cfg: GitHubAppConfi
 /**
  * The GitHub App manifest (https://docs.github.com/apps/creating-github-apps/registering-a-github-app-from-a-manifest).
  * The admin POSTs this to GitHub, clicks "Create", and GitHub redirects back with
- * a code Lodestar exchanges for the app's id, slug, webhook secret and private key —
+ * a code Arcten exchanges for the app's id, slug, webhook secret and private key —
  * so nothing is pasted by hand.
  */
-export function githubManifest(publicUrl: string, name = "Lodestar") {
+export function githubManifest(publicUrl: string, name = "Arcten") {
   const base = publicUrl.replace(/\/$/, "");
   const redirect = `${base}/settings/integrations/github/app-callback`;
   return {
@@ -52,7 +52,7 @@ export function githubManifest(publicUrl: string, name = "Lodestar") {
 export async function exchangeManifest(code: string): Promise<GitHubAppConfig> {
   const res = await fetch(`${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`, {
     method: "POST",
-    headers: { accept: "application/vnd.github+json", "user-agent": "Lodestar", "x-github-api-version": "2022-11-28" },
+    headers: { accept: "application/vnd.github+json", "user-agent": "Arcten", "x-github-api-version": "2022-11-28" },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`GitHub couldn't finish creating the app (HTTP ${res.status}). The one-time code may have expired; try again.`);

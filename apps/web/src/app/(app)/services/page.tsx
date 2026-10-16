@@ -23,7 +23,7 @@ export default function ServicesPage() {
     <>
       <PageHeader
         title="Services"
-        description="Everything Lodestar runs for you, across projects and nodes."
+        description="Everything Arcten runs for you, across projects and nodes."
         actions={can("project.update") && <Link href="/services/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New service</Button></Link>}
       />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}

@@ -25,7 +25,7 @@ Upload the `.lodestar-release.json` under Nodes → Agent updates → *Publish*.
 
 ### Publish from GitHub Releases
 
-For public repositories, Lodestar can import the signed package directly from a GitHub Release. Private releases can still use the upload flow above.
+For public repositories, Arcten can import the signed package directly from a GitHub Release. Private releases can still use the upload flow above.
 
 1. Create a protected GitHub Actions environment named `agent-release`. Restrict its deployment branches to `main` and add any required reviewers for your release policy.
 2. Add the signing private key as an environment secret named `LODESTAR_AGENT_RELEASE_PRIVATE_KEY`. For example, with the GitHub CLI:
@@ -34,7 +34,7 @@ For public repositories, Lodestar can import the signed package directly from a 
    ```
    Keep the public key trusted under Nodes → Agent updates → *Trusted signing keys*.
 3. When changing agent code or `packages/contracts/agent.proto`, bump `AGENT_VERSION` in `apps/agent/src/agent.ts` to a new SemVer version. The release job builds only after CI succeeds on `main`, signs the package, and creates `lodestar-agent-<version>` with the package asset and source commit SHA in its notes. Reusing a published version fails; bump the version before merging another release.
-4. In Nodes → Agent updates, paste the public release URL in the GitHub Release field and choose *Preview release*. Review the verified version, channel, signing key, asset, and notes, then choose *Import and publish*. Lodestar verifies the package again as it imports it and applies the configured auto-rollout policy (or the checkbox override).
+4. In Nodes → Agent updates, paste the public release URL in the GitHub Release field and choose *Preview release*. Review the verified version, channel, signing key, asset, and notes, then choose *Import and publish*. Arcten verifies the package again as it imports it and applies the configured auto-rollout policy (or the checkbox override).
 
 The workflow only runs for pushes to `main` that change agent code or its protocol. It does not import or roll out a release by itself. Private GitHub Releases are not fetched; download their package and use the existing upload control instead.
 

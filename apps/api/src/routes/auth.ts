@@ -16,7 +16,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Authentication"], summary: "Authenticate a CLI client and issue a one-time API token", security: [],
-        body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(), name: z.string().trim().min(1).max(80).default("Lodestar CLI") }),
+        body: z.object({ email: Email, password: z.string().min(1).max(256), totp: z.string().min(6).max(20).optional(), name: z.string().trim().min(1).max(80).default("Arcten CLI") }),
         response: { 201: z.object({ id: Id, token: z.string(), expiresAt: z.string() }), 401: ErrorBody, 403: ErrorBody, 409: ErrorBody, 423: ErrorBody, 429: ErrorBody },
       },
     },

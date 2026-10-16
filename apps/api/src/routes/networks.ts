@@ -1,7 +1,7 @@
 /**
  * Minecraft networks: one Velocity proxy + backend servers on a private Docker network on one node
  * (cross-node networks arrive with WireGuard networking in M6). The proxy owns the public port;
- * backends have none. Velocity modern forwarding with a Lodestar-generated secret.
+ * backends have none. Velocity modern forwarding with an Arcten-generated secret.
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -43,7 +43,7 @@ const Proxy = z.object({
   memoryBytes: Memory.default(1024 * MiB),
   cpuMillis: Cpu.default(1000),
   port: z.number().int().min(1024).max(65535).optional(),
-  motd: z.string().max(200).default("A Lodestar network"),
+  motd: z.string().max(200).default("An Arcten network"),
   maxPlayers: z.number().int().min(1).max(100_000).default(500),
 });
 
@@ -394,7 +394,7 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
       dockerNetwork: dockerNetworkName(n.id), publicPort: proxy.port, secretSha256,
       backends: members.filter((m): m is Row & { backend_name: string } => m.kind === "server" && !!m.backend_name).map((m) => ({ serverId: m.id, name: m.backend_name, host: `${containerName(m.slug, m.id)}:25565` })),
     }, auth.userId, { timeoutS: 45 });
-    // Lodestar-side checks the node can't see.
+    // Arcten-side checks the node can't see.
     const pending = members.filter((m) => !m.applied_at || (m.config_changed_at && m.config_changed_at > m.applied_at));
     if (pending.length) r.checks.unshift({ id: "lodestar.pending", target: "network", label: "Configuration applied", status: "warn", detail: `${pending.map((m) => m.name).join(", ")} ha${pending.length === 1 ? "s" : "ve"} changes that aren't applied yet.`, fix: "Apply the network." });
     if (!n.try_order.length) r.checks.unshift({ id: "lodestar.try", target: "network", label: "Players have somewhere to go", status: "fail", detail: "The try list is empty, so the proxy has no server to send players to.", fix: "Add a backend to the try order." });

@@ -19,7 +19,7 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 ## Nodes and agents (Milestone 1)
 
 - **Outbound only.** Agents dial the gateway; nodes expose no management port.
-- **Mutual TLS** with Lodestar's internal CA. The CA private key is stored AES-256-GCM encrypted under `LODESTAR_MASTER_KEY`, which is not kept in the database.
+- **Mutual TLS** with Arcten's internal CA. The CA private key is stored AES-256-GCM encrypted under `LODESTAR_MASTER_KEY`, which is not kept in the database.
 - **Enrollment:** one-time tokens (hashed, 1 h expiry, revocable). The node generates its key locally and sends only a CSR. The control plane ignores the CSR subject and binds identity to a server-chosen node ID.
 - **Certificates:** 30-day lifetime, automatic rotation at 2/3. Every connection checks the serial against the database, so revoked, expired or removed-node certificates are refused, and revocation disconnects a live stream immediately.
 - **Foreign certificates** (not signed by our CA) fail the TLS handshake. This is covered by a test.
@@ -45,7 +45,7 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 
 ## Reporting
 
-Email security issues to the Anchorlight maintainers privately. Don't open public issues for them.
+Email security issues to the Arcten maintainers privately. Don't open public issues for them.
 
 ## Web hosting (Milestone 2)
 
@@ -64,7 +64,7 @@ Email security issues to the Anchorlight maintainers privately. Don't open publi
 - **Console commands** need `service.operate` (Operator or above), are single-line only, and every command is audited.
 - **File manager** is confined to the server's folder: no `..`, no absolute paths, symlinks refused, the verified jar folder hidden and protected. File contents pass through the operations table only transiently and are scrubbed once the request completes. Large payloads are kept out of the agent's replay journal.
 - **JVM arguments** are restricted to `-X…`/`-D…` flags (no `-jar`/classpath overrides; heap is derived from the memory limit).
-- **Minecraft and database backups** can be copied to an administrator-configured S3-compatible target over TLS and verified by SHA-256 before restore. Cross-node recovery keeps the target stopped or requires an explicit database-consumer maintenance acknowledgement. The storage provider's at-rest encryption and access controls must be configured by the operator. Control-plane archives use age encryption before off-host upload; keep the age private key and Lodestar master key recoverable separately.
+- **Minecraft and database backups** can be copied to an administrator-configured S3-compatible target over TLS and verified by SHA-256 before restore. Cross-node recovery keeps the target stopped or requires an explicit database-consumer maintenance acknowledgement. The storage provider's at-rest encryption and access controls must be configured by the operator. Control-plane archives use age encryption before off-host upload; keep the age private key and Arcten master key recoverable separately.
 
 ## Agent auto-updates
 

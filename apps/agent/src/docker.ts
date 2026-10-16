@@ -15,6 +15,7 @@ export interface ContainerSummary {
   createdUnix: number;
   serviceId?: string;
   revision?: string;
+  kind?: string;
 }
 
 export interface ContainerInspect {
@@ -130,6 +131,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     createdUnix: c.Created,
     serviceId: c.Labels?.["lodestar.service"],
     revision: c.Labels?.["lodestar.revision"],
+    kind: c.Labels?.["lodestar.kind"],
   });
 
   /** Raw buffer request (for multiplexed log streams). */

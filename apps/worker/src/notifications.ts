@@ -83,18 +83,18 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
   const payloadData = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const content = { id: eventId, type: event, occurredAt: new Date().toISOString(), data: payload };
   const discord = {
-    content: `**${event}** · ${String(payloadData.message ?? payloadData.targetLabel ?? "Lodestar alert").slice(0, 1500)}`,
+    content: `**${event}** · ${String(payloadData.message ?? payloadData.targetLabel ?? "Arcten alert").slice(0, 1500)}`,
     allowed_mentions: { parse: [] },
     embeds: [{
       title: event,
-      description: String(payloadData.message ?? "Lodestar alert event").slice(0, 4000),
+      description: String(payloadData.message ?? "Arcten alert event").slice(0, 4000),
       color: payloadData.status === "resolved" ? 0x2ecc71 : payloadData.severity === "critical" ? 0xe74c3c : 0xf39c12,
       fields: [
         ...(payloadData.severity ? [{ name: "Severity", value: String(payloadData.severity), inline: true }] : []),
         ...(payloadData.status ? [{ name: "Status", value: String(payloadData.status), inline: true }] : []),
         ...(payloadData.targetLabel ? [{ name: "Target", value: String(payloadData.targetLabel).slice(0, 1000), inline: true }] : []),
       ],
-      footer: { text: `Lodestar event ${eventId}` },
+      footer: { text: `Arcten event ${eventId}` },
       timestamp: new Date().toISOString(),
     }],
   };
@@ -105,7 +105,7 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
     const req = request({
       protocol: "https:", hostname: address.address, family: address.family, servername: hostname, port: 443,
       path: `${url.pathname}${url.search}`, method: "POST", timeout: 10_000,
-      headers: { host: url.host, "content-type": "application/json", "content-length": body.length, "user-agent": "Lodestar-Alerts/1", "x-lodestar-event-id": eventId, "x-lodestar-signature": `sha256=${signature}` },
+      headers: { host: url.host, "content-type": "application/json", "content-length": body.length, "user-agent": "Arcten-Alerts/1", "x-lodestar-event-id": eventId, "x-lodestar-signature": `sha256=${signature}` },
     }, (res) => {
       res.resume();
       if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) resolve();
@@ -178,7 +178,7 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     await command(`RCPT TO:<${to}>`, [250, 251]);
     await command("DATA", [354]);
     const data = payload && typeof payload === "object" ? payload as Record<string, unknown> : { payload };
-    const subject = `Lodestar: ${event}`.replace(/[\r\n]/g, " ");
+    const subject = `Arcten: ${event}`.replace(/[\r\n]/g, " ");
     const body = JSON.stringify({ id: eventId, type: event, occurredAt: new Date().toISOString(), data }, null, 2)
       .replace(/^\./gm, "..");
     socket.write(`From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${eventId.replace(/[^a-zA-Z0-9.-]/g, "-")}@lodestar>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);

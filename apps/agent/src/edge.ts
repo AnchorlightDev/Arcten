@@ -1,5 +1,5 @@
 /**
- * Lodestar edge proxy: one Traefik container per node ("lodestar-edge") using
+ * Arcten edge proxy: one Traefik container per node ("lodestar-edge") using
  * the file provider. Each service gets one dynamic config file; switching a
  * route to a new revision is an atomic rewrite of that file.
  *

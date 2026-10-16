@@ -119,8 +119,8 @@ export default function MinecraftSettings() {
           </div>
 
           <div>
-            <div className="mb-1.5 text-xs font-medium text-muted">server.properties managed by Lodestar</div>
-            <p className="mb-2 text-xs text-subtle">These keys are written on every start. Other keys in the file are left alone; edit them in Files. The port and RCON are always managed by Lodestar.</p>
+            <div className="mb-1.5 text-xs font-medium text-muted">server.properties managed by Arcten</div>
+            <p className="mb-2 text-xs text-subtle">These keys are written on every start. Other keys in the file are left alone; edit them in Files. The port and RCON are always managed by Arcten.</p>
             <div className="space-y-2">
               {props.map(([k, v], i) => (
                 <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2">
@@ -131,7 +131,7 @@ export default function MinecraftSettings() {
                   <button type="button" aria-label={`Remove ${k}`} onClick={() => setProps(props.filter((_, j) => j !== i))} className="grid h-9 w-9 place-items-center rounded text-subtle hover:bg-raised hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               ))}
-              {props.some(([k]) => LOCKED.has(k.trim())) && <p className="text-xs text-danger">server-port, query.port and RCON settings are managed by Lodestar.</p>}
+              {props.some(([k]) => LOCKED.has(k.trim())) && <p className="text-xs text-danger">server-port, query.port and RCON settings are managed by Arcten.</p>}
               {fe("properties") && <p className="text-xs text-danger">{fe("properties")}</p>}
               <Button type="button" size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setProps([...props, ["", ""]])}>Add property</Button>
             </div>

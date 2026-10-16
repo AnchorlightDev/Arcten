@@ -76,7 +76,7 @@ export function UploadJarModal({ open, onOpenChange, kind, onUploaded }: { open:
   }
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={kind === "proxy" ? "Upload a proxy jar" : "Upload a server jar"}
-      description="Stored in this organisation's jar library. Nodes download it from Lodestar and check its SHA-256 before running it."
+      description="Stored in this organisation's jar library. Nodes download it from Arcten and check its SHA-256 before running it."
       footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" loading={progress !== null} disabled={!file || !name.trim() || !version.trim()} onClick={submit}>Upload</Button></>}>
       <div className="space-y-3">
         {error && <ErrorBanner message={error} />}

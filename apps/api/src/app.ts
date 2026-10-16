@@ -110,14 +110,14 @@ export async function buildApp(deps: Deps) {
     openapi: {
       openapi: "3.1.0",
       info: {
-        title: "Lodestar API",
+        title: "Arcten API",
         version: VERSION,
-        description: "Lodestar by Anchorlight — control plane API. All routes are versioned under /api/v1.",
+        description: "Arcten control plane API. All routes are versioned under /api/v1.",
       },
       components: {
         securitySchemes: {
           session: { type: "apiKey", in: "cookie", name: SESSION_COOKIE },
-          apiToken: { type: "http", scheme: "bearer", bearerFormat: "Lodestar API token" },
+          apiToken: { type: "http", scheme: "bearer", bearerFormat: "Arcten API token" },
         },
       },
       security: [{ session: [] }, { apiToken: [] }],

@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Lodestar design tokens. Dark is the default; light is opt-in. */
+/* Arcten design tokens. Dark is the default; light is opt-in. */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;

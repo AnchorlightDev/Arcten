@@ -19,6 +19,7 @@ async function fetchService(orgId: string, serviceId: string) {
 const TABS = [
   ["", "Overview"],
   ["/deployments", "Deployments"],
+  ["/scheduled-jobs", "Scheduled jobs"],
   ["/logs", "Logs"],
   ["/environment", "Environment"],
   ["/domains", "Domains"],
@@ -122,7 +123,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
       {actionError && <div className="mb-4"><ErrorBanner message={actionError} /></div>}
 
       <div className="mb-6 flex gap-5 overflow-x-auto border-b border-line" role="tablist">
-        {TABS.map(([suffix, label]) => {
+        {TABS.filter(([suffix]) => suffix !== "/scheduled-jobs" || ["web_application", "static_site", "background_worker"].includes(s?.kind ?? "")).map(([suffix, label]) => {
           const href = base + suffix;
           const active = suffix === "" ? pathname === base : pathname.startsWith(href);
           return (

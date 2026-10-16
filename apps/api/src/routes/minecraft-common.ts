@@ -178,7 +178,7 @@ export function mcHelpers(app: FastifyInstance) {
     const proxy = members.find((m) => m.kind === "proxy");
     const backends = members.filter((m) => m.kind === "server" && m.backend_name).map((m) => ({ name: m.backend_name!, address: `${containerName(m.slug, m.id)}:25565` }));
     return {
-      motd: proxy?.properties.motd ?? "A Lodestar network",
+      motd: proxy?.properties.motd ?? "An Arcten network",
       maxPlayers: Number(proxy?.properties["max-players"] ?? 500) || 500,
       backends,
       try: (n?.try_order ?? []).filter((t) => backends.some((b) => b.name === t)),
