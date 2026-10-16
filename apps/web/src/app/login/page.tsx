@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthFrame } from "@/components/auth-frame";
@@ -18,11 +18,17 @@ export default function LoginPage() {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const oidc = useQuery({ queryKey: ["oidc"], queryFn: () => unwrap(api.GET("/api/v1/auth/oidc")), staleTime: 60_000 });
 
   useEffect(() => {
     if (setup.data?.setupRequired) router.replace("/setup");
     else if (me.data) router.replace("/overview");
   }, [me.data, setup.data, router]);
+
+  useEffect(() => {
+    const e = new URLSearchParams(window.location.search).get("oidc_error");
+    if (e) setError(e === "no_account" ? "No Lodestar account exists for that email. Ask an administrator for an invitation." : `Single sign-on failed: ${e}`);
+  }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -66,6 +72,14 @@ export default function LoginPage() {
           {mfaRequired ? "Verify" : "Sign in"}
         </Button>
       </form>
+      {oidc.data?.enabled && !mfaRequired && (
+        <>
+          <div className="my-4 flex items-center gap-3 text-2xs text-subtle"><span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" /></div>
+          <a href={`/api/v1/auth/oidc/start?next=${encodeURIComponent(new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("next") ?? "/overview")}`} className="block">
+            <Button type="button" variant="ghost" className="w-full">{oidc.data.label}</Button>
+          </a>
+        </>
+      )}
     </AuthFrame>
   );
 }

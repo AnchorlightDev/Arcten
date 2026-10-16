@@ -40,7 +40,7 @@
 | MFA (TOTP + recovery codes) | ✅ |
 | Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft servers) |
 | Additional ports (§17): TCP/UDP allocations, conflict prevention, quotas, auto/manual | ✅ (Minecraft servers) |
-| OIDC/Entra ID, further hardening | ⏳ Milestone 7 |
+| OIDC / Microsoft Entra ID single sign-on (PKCE, JWKS-verified) | ✅ |
 
 ## Repository layout
 

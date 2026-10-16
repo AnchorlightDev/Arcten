@@ -31,6 +31,7 @@ import { networkRoutes } from "./routes/networks.js";
 import { jarRoutes } from "./routes/jars.js";
 import { accessRoutes } from "./routes/access.js";
 import { mfaRoutes } from "./routes/mfa.js";
+import { oidcRoutes } from "./routes/oidc.js";
 import { sftpRoutes } from "./routes/sftp.js";
 import { mcPortRoutes } from "./routes/mc-ports.js";
 import { bedrockRoutes } from "./routes/bedrock.js";
@@ -194,6 +195,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(setupRoutes);
       await v1.register(authRoutes);
       await v1.register(mfaRoutes);
+      await v1.register(oidcRoutes);
       await v1.register(orgRoutes);
       await v1.register(projectRoutes);
       await v1.register(memberRoutes);

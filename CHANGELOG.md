@@ -3,6 +3,27 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — OIDC / Entra ID sign-in (spec §7)
+
+### Added
+- **Single sign-on via OpenID Connect**, including Microsoft Entra ID:
+  authorization-code flow with **PKCE**, id_token verified against the provider's
+  **JWKS** (RS256), issuer, audience, expiry and nonce. A matched (verified-email)
+  Lodestar user is signed in; unknown emails are rejected unless **auto-provision**
+  is enabled — preserving invite-only by default.
+- API (`oidc.ts` + `routes/oidc.js`): discovery + JWKS with caching, a pure
+  `verifyIdToken`, `/auth/oidc` (login-page availability), `/auth/oidc/start`
+  (PKCE + sealed flow cookie → provider), `/auth/oidc/callback` (verify → sign in →
+  redirect), and platform-admin `GET`/`PUT /settings/oidc` (validated against
+  discovery; secrets encrypted at rest). Every SSO sign-in is audited.
+- Panel: a **Sign in with …** button on the login page (with error surfacing), and
+  a **Single sign-on (OIDC)** card in Settings → Integrations (issuer, client id,
+  secret, label, auto-provision, and the redirect URI to paste into the IdP).
+- Tests: 6 unit (id_token verification: valid, array aud, wrong nonce/aud/issuer/
+  expiry, tampered signature, unverified email, preferred_username fallback; PKCE)
+  and 4 integration (disabled status, platform-only config, start-when-unconfigured,
+  callback bad-state redirect).
+
 ## 0.1.0 — Monitoring & alerts (Milestone 5)
 
 ### Added

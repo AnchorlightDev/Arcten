@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Coffee, ExternalLink, GitBranch, Network } from "lucide-react";
+import { CheckCircle2, Coffee, ExternalLink, GitBranch, KeyRound, Network } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field } from "@/components/ui";
@@ -18,6 +18,20 @@ function Integrations() {
   const gh = useQuery({ queryKey: ["gh-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/github")), enabled: platform });
   const installs = useQuery({ queryKey: ["gh-installs", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations", { params: { path: { orgId: org.id } } })) });
   const edge = useQuery({ queryKey: ["edge-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/edge")), enabled: platform });
+  const oidcQ = useQuery({ queryKey: ["oidc-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/oidc")), enabled: platform });
+  const [oidc, setOidc] = useState({ issuer: "", clientId: "", clientSecret: "", label: "Single sign-on", autoProvision: false });
+  const [oidcErr, setOidcErr] = useState<string | null>(null);
+  const [oidcBusy, setOidcBusy] = useState(false);
+  const [oidcSaved, setOidcSaved] = useState(false);
+  useEffect(() => { if (oidcQ.data?.configured) setOidc((s) => ({ ...s, issuer: oidcQ.data.issuer ?? "", clientId: oidcQ.data.clientId ?? "", label: oidcQ.data.label ?? "Single sign-on", autoProvision: oidcQ.data.autoProvision })); }, [oidcQ.data]);
+  async function saveOidc(ev: FormEvent) {
+    ev.preventDefault(); setOidcBusy(true); setOidcErr(null); setOidcSaved(false);
+    try {
+      await unwrap(api.PUT("/api/v1/settings/oidc", { body: { issuer: oidc.issuer.trim(), clientId: oidc.clientId.trim(), clientSecret: oidc.clientSecret, label: oidc.label.trim(), autoProvision: oidc.autoProvision } }));
+      setOidc((s) => ({ ...s, clientSecret: "" })); setOidcSaved(true);
+      qc.invalidateQueries({ queryKey: ["oidc-settings"] });
+    } catch (err) { setOidcErr(errorMessage(err)); } finally { setOidcBusy(false); }
+  }
 
   const [app, setApp] = useState({ appId: "", slug: "", privateKeyPem: "", webhookSecret: "" });
   const [ghErr, setGhErr] = useState<string | null>(null);
@@ -153,6 +167,32 @@ function Integrations() {
           </details>
         )}
       </section>
+
+      {platform && (
+        <section className="card">
+          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+            <KeyRound className="mt-0.5 h-4 w-4 text-subtle" />
+            <div className="flex-1">
+              <h2 className="text-[13px] font-semibold">Single sign-on (OIDC)</h2>
+              <p className="mt-0.5 text-xs text-muted">Let people sign in with your identity provider (e.g. Microsoft Entra ID). Only existing Lodestar accounts are let in unless auto-provision is on.</p>
+            </div>
+            <Badge tone={oidcQ.data?.configured ? "ok" : "neutral"}>{oidcQ.data?.configured ? "Configured" : "Off"}</Badge>
+          </div>
+          <form onSubmit={saveOidc} className="space-y-3 p-4">
+            {oidcErr && <ErrorBanner message={oidcErr} />}
+            {oidcSaved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Saved.</div>}
+            <p className="text-xs text-muted">Redirect URI (add this to your app): <code className="font-mono text-fg">{oidcQ.data?.redirectUri}</code></p>
+            <Field label="Issuer URL" htmlFor="o-iss" hint="e.g. https://login.microsoftonline.com/<tenant>/v2.0"><input id="o-iss" className="input font-mono text-xs" value={oidc.issuer} onChange={(ev) => setOidc({ ...oidc, issuer: ev.target.value })} /></Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Client ID" htmlFor="o-cid"><input id="o-cid" className="input font-mono text-xs" value={oidc.clientId} onChange={(ev) => setOidc({ ...oidc, clientId: ev.target.value })} /></Field>
+              <Field label="Button label" htmlFor="o-lbl"><input id="o-lbl" className="input" value={oidc.label} onChange={(ev) => setOidc({ ...oidc, label: ev.target.value })} /></Field>
+            </div>
+            <Field label="Client secret" htmlFor="o-sec" hint={oidcQ.data?.configured ? "Leave as-is isn't possible — re-enter to change." : undefined}><input id="o-sec" type="password" className="input" value={oidc.clientSecret} onChange={(ev) => setOidc({ ...oidc, clientSecret: ev.target.value })} placeholder={oidcQ.data?.configured ? "•••••• (stored)" : ""} /></Field>
+            <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={oidc.autoProvision} onChange={(ev) => setOidc({ ...oidc, autoProvision: ev.target.checked })} /> Auto-provision new users on first sign-in (off keeps invite-only)</label>
+            <div className="flex justify-end"><Button variant="primary" type="submit" loading={oidcBusy}>Save SSO</Button></div>
+          </form>
+        </section>
+      )}
 
       {platform && (
         <section className="card">
