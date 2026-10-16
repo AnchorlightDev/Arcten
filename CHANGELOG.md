@@ -27,6 +27,11 @@
   their borders, buttons give press feedback, with a staggered-list utility — all
   under `prefers-reduced-motion`.
 
+- **Windows agent setup** (`deploy/windows/install-agent.ps1` + README): a
+  PowerShell script that sets up Docker Desktop + WSL2 and installs/enrols the
+  (Linux) agent inside WSL — the supported way to run an agent on a Windows host
+  for dev/testing. Native Windows hosting remains unsupported.
+
 ### Tests
 - 6 API/unit: Ungrouped project (idempotent, hidden from the list), GitHub
   manifest (builder, platform-only, bad-state exchange), and public-IP detection
