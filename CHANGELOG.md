@@ -3,6 +3,23 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Workspace branding; roomier layout
+
+### Added
+- **Per-workspace branding** (migration `0016`): each organisation can set a
+  display name, an **accent colour** and a **logo** (an https URL or a small
+  uploaded image). The accent recolours the whole panel for the active workspace
+  and the logo replaces the initial in the switcher. `PATCH /organizations/:orgId`
+  (org-admin, audited); `brandColor`/`logoUrl` are returned by the org endpoint and
+  `/auth/me`. Settings → Organisation is now an editable **Workspace & branding**
+  card with a colour picker, logo upload/clear and live preview.
+- Tests: 2 API (set/clear accent + logo surfaced on `/auth/me`, hex/URL validation,
+  and `org.members.manage` enforcement).
+
+### Changed
+- Roomier layout: wider content column (`max-w-7xl`) and larger page gutters, so
+  pages feel less cramped on big screens. Sidebar footer now shows the pinned 0.1.0.
+
 ## 0.1.0 — Port bind address; WireGuard deferred
 
 ### Added

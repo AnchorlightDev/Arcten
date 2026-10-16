@@ -26,6 +26,8 @@ export const Organization = z.object({
   name: z.string(),
   role: OrgRole.nullable(),
   permissions: z.array(Permission),
+  brandColor: z.string().nullable(),
+  logoUrl: z.string().nullable(),
   createdAt: Timestamp,
 });
 

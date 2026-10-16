@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { audit } from "../audit.js";
 import { demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
 import { permissionsOf } from "../rbac.js";
 import { AuditEvent, Environment, Id, Organization, Page, PageQuery, isoReq } from "../schemas.js";
@@ -22,9 +23,44 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const auth = requireAuth(req);
       const s = await orgSubject(sql, auth, req.params.orgId);
-      const [o] = await sql<{ id: string; slug: string; name: string; created_at: Date }[]>`
-        SELECT id, slug, name, created_at FROM organizations WHERE id = ${req.params.orgId}`;
-      return { id: o!.id, slug: o!.slug, name: o!.name, role: s.orgRole, permissions: permissionsOf(s), createdAt: isoReq(o!.created_at) };
+      const [o] = await sql<{ id: string; slug: string; name: string; brand_color: string | null; logo_url: string | null; created_at: Date }[]>`
+        SELECT id, slug, name, brand_color, logo_url, created_at FROM organizations WHERE id = ${req.params.orgId}`;
+      return { id: o!.id, slug: o!.slug, name: o!.name, role: s.orgRole, permissions: permissionsOf(s), brandColor: o!.brand_color, logoUrl: o!.logo_url, createdAt: isoReq(o!.created_at) };
+    },
+  );
+
+  app.patch(
+    "/organizations/:orgId",
+    {
+      schema: {
+        tags: ["Organisations"],
+        summary: "Update organisation name and branding",
+        params: OrgParams,
+        body: z.object({
+          name: z.string().trim().min(1).max(80).optional(),
+          brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "A hex colour like #5491ff").nullable().optional(),
+          // An https:// image URL or a small data: URI (for an uploaded logo).
+          logoUrl: z.string().max(256 * 1024).refine((u) => u === "" || /^https:\/\//.test(u) || /^data:image\//.test(u), "Use an https:// image URL").nullable().optional(),
+        }),
+        response: { 200: Organization, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await orgSubject(sql, auth, req.params.orgId);
+      demand(s, "org.members.manage");
+      const b = req.body;
+      const logo = b.logoUrl === "" ? null : b.logoUrl;
+      const [o] = await sql<{ id: string; slug: string; name: string; brand_color: string | null; logo_url: string | null; created_at: Date }[]>`
+        UPDATE organizations SET
+          name = ${b.name ?? sql`name`},
+          brand_color = ${b.brandColor !== undefined ? b.brandColor : sql`brand_color`},
+          logo_url = ${logo !== undefined ? logo : sql`logo_url`},
+          updated_at = now()
+        WHERE id = ${req.params.orgId}
+        RETURNING id, slug, name, brand_color, logo_url, created_at`;
+      await audit(sql, req, { organizationId: req.params.orgId, action: "organization.update", targetType: "organization", targetId: req.params.orgId, outcome: "success", metadata: { name: b.name, brandColor: b.brandColor, logo: logo ? "set" : logo === null ? "cleared" : undefined } });
+      return { id: o!.id, slug: o!.slug, name: o!.name, role: s.orgRole, permissions: permissionsOf(s), brandColor: o!.brand_color, logoUrl: o!.logo_url, createdAt: isoReq(o!.created_at) };
     },
   );
 

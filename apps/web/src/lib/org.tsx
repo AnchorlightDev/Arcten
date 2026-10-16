@@ -19,8 +19,24 @@ export function OrgProvider({ user, orgs, children }: { user: MeUser; orgs: Org[
     }
   }, []);
 
+  const active = orgs.find((o) => o.id === orgId) ?? orgs[0];
+
+  // Apply the active workspace's accent colour to the whole UI.
+  useEffect(() => {
+    const root = document.documentElement;
+    const rgb = active?.brandColor ? hexToRgb(active.brandColor) : null;
+    if (rgb) {
+      root.style.setProperty("--accent", rgb);
+      root.style.setProperty("--accent-solid", rgb);
+    } else {
+      root.style.removeProperty("--accent");
+      root.style.removeProperty("--accent-solid");
+    }
+    return () => { root.style.removeProperty("--accent"); root.style.removeProperty("--accent-solid"); };
+  }, [active?.brandColor]);
+
   const value = useMemo<Ctx | null>(() => {
-    const org = orgs.find((o) => o.id === orgId) ?? orgs[0];
+    const org = active;
     if (!org) return null;
     return {
       user,
@@ -51,4 +67,12 @@ export function useOrg(): Ctx {
 
 export function useOptionalOrg(): Ctx | null {
   return useContext(OrgContext);
+}
+
+/** "#5491ff" → "84 145 255" for the CSS token (R G B triplet). */
+function hexToRgb(hex: string): string | null {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1]!, 16);
+  return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
 }

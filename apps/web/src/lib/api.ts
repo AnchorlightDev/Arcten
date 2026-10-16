@@ -13,6 +13,8 @@ export type Org = {
   name: string;
   role: "org_admin" | "operator" | "developer" | "viewer" | null;
   permissions: string[];
+  brandColor: string | null;
+  logoUrl: string | null;
   createdAt: string;
 };
 

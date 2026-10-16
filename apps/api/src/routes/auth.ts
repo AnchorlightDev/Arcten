@@ -95,8 +95,8 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const auth = requireAuth(req);
-      const orgs = await sql<{ id: string; slug: string; name: string; role: OrgRole | null; created_at: Date }[]>`
-        SELECT o.id, o.slug, o.name, m.role, o.created_at
+      const orgs = await sql<{ id: string; slug: string; name: string; role: OrgRole | null; brand_color: string | null; logo_url: string | null; created_at: Date }[]>`
+        SELECT o.id, o.slug, o.name, m.role, o.brand_color, o.logo_url, o.created_at
         FROM organizations o
         LEFT JOIN organization_memberships m ON m.organization_id = o.id AND m.user_id = ${auth.userId}
         WHERE m.user_id IS NOT NULL OR ${auth.platformRole !== "none"}
@@ -109,6 +109,8 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
           name: o.name,
           role: o.role,
           permissions: permissionsOf({ platformRole: auth.platformRole, orgRole: o.role }),
+          brandColor: o.brand_color,
+          logoUrl: o.logo_url,
           createdAt: isoReq(o.created_at),
         })),
       };

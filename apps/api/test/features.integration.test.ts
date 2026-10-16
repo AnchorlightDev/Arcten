@@ -49,6 +49,29 @@ describe("Ungrouped project", () => {
 
 });
 
+describe("workspace branding", () => {
+  it("sets an accent colour and logo, surfaced on /auth/me, and validates input", async () => {
+    const ok = await owner.patch(`${base()}`, { name: "Anchorlight", brandColor: "#aabbcc", logoUrl: "https://cdn.test/logo.png" });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ brandColor: "#aabbcc", logoUrl: "https://cdn.test/logo.png" });
+
+    const me = await owner.get("/api/v1/auth/me");
+    expect(me.body.organizations[0]).toMatchObject({ brandColor: "#aabbcc", logoUrl: "https://cdn.test/logo.png" });
+
+    expect((await owner.patch(`${base()}`, { brandColor: "red" })).status).toBe(400);
+    expect((await owner.patch(`${base()}`, { logoUrl: "http://insecure/logo.png" })).status).toBe(400);
+
+    // Clearing works.
+    const cleared = await owner.patch(`${base()}`, { brandColor: null, logoUrl: "" });
+    expect(cleared.body).toMatchObject({ brandColor: null, logoUrl: null });
+  });
+
+  it("requires org.members.manage", async () => {
+    const m = await addMember("brandviewer@anchorlight.dev");
+    expect((await m.patch(`${base()}`, { name: "Hijack" })).status).toBe(403);
+  });
+});
+
 describe("GitHub App automatic setup", () => {
   it("returns a manifest and the GitHub create URL for platform admins", async () => {
     const r = await owner.post("/api/v1/settings/github/manifest", { name: "Lodestar" });

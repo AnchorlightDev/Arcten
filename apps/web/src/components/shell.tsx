@@ -89,7 +89,9 @@ function OrgSwitcher() {
   return (
     <Menu.Root>
       <Menu.Trigger className="flex w-full items-center gap-2.5 rounded-md border border-line bg-bg/50 px-2.5 py-2 text-left transition-colors hover:border-line-strong">
-        <span className="grid h-6 w-6 shrink-0 place-items-center rounded bg-accent/15 text-2xs font-semibold text-accent">{org.name.slice(0, 1)}</span>
+        {org.logoUrl
+          ? <img src={org.logoUrl} alt="" className="h-6 w-6 shrink-0 rounded object-cover" />
+          : <span className="grid h-6 w-6 shrink-0 place-items-center rounded bg-accent/15 text-2xs font-semibold text-accent">{org.name.slice(0, 1)}</span>}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{org.name}</span>
           <span className="block truncate text-2xs text-subtle">{org.role ? ROLE_LABEL[org.role] : "Platform access"}</span>
@@ -178,7 +180,7 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
         <NavLinks onNavigate={onNavigate} />
       </div>
       <div className="border-t border-line px-4 py-3 text-2xs text-subtle">
-        Lodestar 0.6.0 · <span className="text-muted">by Anchorlight</span>
+        Lodestar 0.1.0 · <span className="text-muted">by Anchorlight</span>
       </div>
     </>
   );
@@ -226,7 +228,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <UserMenu />
           </div>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-7 sm:px-8 sm:py-9">
           <div key={contentPath} className="anim-in">{children}</div>
         </main>
       </div>
