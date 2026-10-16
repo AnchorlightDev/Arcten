@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { fmtBytes, fmtCpu } from "@/components/charts";
+import { fmtBytes, fmtCpu, TimeChart } from "@/components/charts";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
 import { Skeleton, timeAgo } from "@/components/ui";
 import { api, unwrap } from "@/lib/api";
@@ -17,6 +17,12 @@ export default function ServiceOverview() {
     queryKey: ["deployments", s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId: s.id }, query: { limit: 5 } } })),
     refetchInterval: s.status === "deploying" ? 2000 : 10_000,
+  });
+  const usage = useQuery({
+    queryKey: ["service-metrics", s.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/metrics", { params: { path: { orgId: org.id, serviceId: s.id }, query: { minutes: 60 } } })),
+    enabled: s.kind !== "scheduled_job",
+    refetchInterval: 15_000,
   });
   const r = s.currentRevision;
 
@@ -41,6 +47,23 @@ export default function ServiceOverview() {
             </dl>
           ) : <p className="mt-2 text-sm text-muted">Nothing is running yet. The first deployment is in progress or failed. See Deployments.</p>}
         </section>
+
+        {s.kind !== "scheduled_job" && <section className="space-y-3" aria-label="Resource usage">
+          <div>
+            <h2 className="text-[13px] font-semibold">Resource usage</h2>
+            <p className="mt-1 text-xs text-muted">Live usage against this service’s configured CPU and memory limits.</p>
+          </div>
+          {usage.data?.points.length ? <div className="grid gap-3 sm:grid-cols-2">
+            <TimeChart title="CPU limit used" points={usage.data.points.map((point) => ({
+              t: point.at, v: s.cpuMillis > 0 ? point.cpuPercent / (s.cpuMillis / 10) * 100 : null,
+            }))} format={(value) => `${value.toFixed(0)}%`} max={100} />
+            <TimeChart title="Memory limit used" points={usage.data.points.map((point) => ({
+              t: point.at, v: s.memoryBytes > 0 ? point.memoryUsedBytes / s.memoryBytes * 100 : null,
+            }))} format={(value) => `${value.toFixed(0)}%`} max={100} />
+          </div> : <div className="card px-4 py-8 text-center text-[13px] text-muted">
+            {s.status === "running" ? "Collecting resource samples. Live measurements appear here as the agent reports them." : "No resource samples in this window."}
+          </div>}
+        </section>}
 
         <section className="card">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">

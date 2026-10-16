@@ -115,6 +115,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   }
   const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard);
   const sample = metricsSampler(o.diskPath);
+  let serviceMetricCursor = 0;
   let backoff = 1000;
 
   while (!o.signal?.aborted) {
@@ -141,15 +142,35 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
       const sendHeartbeat = async () => {
         void wireguard.refreshWorkloadRouting().catch((error) => log("WireGuard workload-route refresh failed", { error: (error as Error).message }));
-        let containers: unknown[] = [];
+        let containers: Awaited<ReturnType<typeof runtime.list>> = [];
         let runtimeAvailable = true;
         try {
           containers = await runtime.list();
         } catch {
           runtimeAvailable = false;
         }
+        const currentServices = new Map<string, (typeof containers)[number]>();
+        if (runtimeAvailable) for (const container of containers) {
+          if (!container.managed || !container.serviceId || container.kind === "scheduled_job" || container.state !== "running") continue;
+          const revision = Number(container.revision ?? 0);
+          const previous = currentServices.get(container.serviceId);
+          if (!previous || revision > Number(previous.revision ?? 0)) currentServices.set(container.serviceId, container);
+        }
+        const serviceContainers = [...currentServices.values()];
+        const metricBatch = serviceContainers.length > 24
+          ? Array.from({ length: 24 }, (_, index) => serviceContainers[(serviceMetricCursor + index) % serviceContainers.length]!)
+          : serviceContainers;
+        if (serviceContainers.length > 24) serviceMetricCursor = (serviceMetricCursor + metricBatch.length) % serviceContainers.length;
+        else serviceMetricCursor = 0;
+        const serviceMetrics = await Promise.all(metricBatch.map(async (container) => {
+          const usage = await runtime.stats(container.id).catch(() => null);
+          const revision = Number(container.revision ?? 0);
+          if (!usage || !container.serviceId || !Number.isSafeInteger(revision) || revision < 1 ||
+              !Number.isFinite(usage.cpuPercent) || usage.cpuPercent < 0 || !Number.isFinite(usage.memoryUsedBytes) || usage.memoryUsedBytes < 0) return null;
+          return { serviceId: container.serviceId, revision, cpuPercent: usage.cpuPercent, memoryUsedBytes: usage.memoryUsedBytes };
+        }));
         const mc = runtimeAvailable ? await minecraft.statuses() : [];
-        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc } });
+        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null) } });
         // Rotate in the background when 2/3 of the certificate's lifetime has passed.
         if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
           rotate().then((serial) => log("certificate rotated", { serial }), (e) => log("certificate rotation failed", { error: e.message }));

@@ -40,6 +40,20 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
     }, userId);
   }
 
+  async function syncNodeNow(r: Awaited<ReturnType<typeof load>>, userId: string) {
+    const creds = await sql<
+      { username: string; password_sha256: string | null; public_keys: string[]; server_id: string; read_only: boolean; expires_at: Date | null }[]
+    >`SELECT c.username, c.password_sha256, c.public_keys, c.server_id, c.read_only, c.expires_at
+      FROM sftp_credentials c JOIN minecraft_servers m ON m.id = c.server_id
+      WHERE m.node_id = ${r.node_id} AND c.revoked_at IS NULL AND m.deleted_at IS NULL`;
+    await runOp(r, "sftp.sync", {
+      credentials: creds.map((c) => ({
+        username: c.username, passwordSha256: c.password_sha256, publicKeys: c.public_keys,
+        serverId: c.server_id, readOnly: c.read_only, expiresUnixMs: c.expires_at ? c.expires_at.getTime() : null,
+      })),
+    }, userId, { timeoutS: 20 });
+  }
+
   const credList = (serverId: string) => sql<
     { id: string; label: string; username: string; read_only: boolean; has_password: boolean; key_count: number; expires_at: Date | null; last_used_at: Date | null; created_at: Date }[]
   >`SELECT id, label, username, read_only, password_sha256 IS NOT NULL AS has_password,
@@ -140,7 +154,8 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete(
     "/organizations/:orgId/minecraft/:serverId/sftp/credentials/:credId",
     {
-      schema: { tags: ["SFTP"], summary: "Revoke an SFTP credential", params: Params.extend({ credId: Id }), response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
+      schema: { tags: ["SFTP"], summary: "Revoke an SFTP credential and close active sessions", params: Params.extend({ credId: Id }),
+        response: { 202: z.object({ status: z.literal("revocation_pending"), operationId: Id }), 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
     },
     async (req, reply) => {
       const auth = requireAuth(req);
@@ -150,7 +165,11 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
         WHERE id = ${req.params.credId} AND server_id = ${req.params.serverId} AND revoked_at IS NULL RETURNING username`;
       if (!res.length) throw notFound("Credential");
       await audit(sql, req, { organizationId: req.params.orgId, action: "sftp.credential.revoke", targetType: "sftp_credential", targetId: req.params.credId, outcome: "success", metadata: { username: res[0]!.username } });
-      if (r.node_id && r.node_connected) await syncNode(r.node_id, auth.userId).catch(() => {});
+      if (r.node_id && r.node_connected) await syncNodeNow(r, auth.userId);
+      else if (r.node_id) {
+        const operationId = await syncNode(r.node_id, auth.userId);
+        return reply.code(202).send({ status: "revocation_pending" as const, operationId });
+      }
       return noContent(reply);
     },
   );

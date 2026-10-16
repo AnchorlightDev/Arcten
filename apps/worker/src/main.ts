@@ -9,7 +9,7 @@
 import postgres from "postgres";
 import { Redis } from "ioredis";
 import { randomUUID } from "node:crypto";
-import { minecraftReconciler, pruneMinecraft } from "./minecraft.js";
+import { minecraftReconciler, pruneConsoleAndWorkloadMetrics } from "./minecraft.js";
 import { evaluateAlerts } from "./alerts.js";
 import { rolloutDriver } from "./rollouts.js";
 import { deploymentOrchestrator } from "./deployments.js";
@@ -75,10 +75,10 @@ const JOBS: Job[] = [
     },
   },
   {
-    name: "prune-minecraft-console-and-metrics",
+    name: "prune-console-and-workload-metrics",
     everyMs: 5 * 60_000,
     timeoutMs: 120_000,
-    run: () => pruneMinecraft(sql),
+    run: () => pruneConsoleAndWorkloadMetrics(sql),
   },
   {
     name: "evaluate-alerts",

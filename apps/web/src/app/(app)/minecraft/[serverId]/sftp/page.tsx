@@ -19,11 +19,16 @@ export default function SftpPage() {
   const manage = access.has("sftp.manage");
   const [creating, setCreating] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
+  const [rowNotice, setRowNotice] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
 
   async function revoke(credId: string) {
     setRowError(null);
-    try { await unwrap(api.DELETE("/api/v1/organizations/{orgId}/minecraft/{serverId}/sftp/credentials/{credId}", { params: { path: { orgId: org.id, serverId, credId } } })); }
+    setRowNotice(null);
+    try {
+      const result = await unwrap(api.DELETE("/api/v1/organizations/{orgId}/minecraft/{serverId}/sftp/credentials/{credId}", { params: { path: { orgId: org.id, serverId, credId } } }));
+      if (result && result.status === "revocation_pending") setRowNotice(`The credential is revoked in Arcten, but this node is offline. Existing sessions and cached credentials may remain usable until the node reconnects and applies the revocation (operation ${result.operationId}).`);
+    }
     catch (err) { setRowError(errorMessage(err)); }
     refresh();
   }
@@ -51,6 +56,7 @@ export default function SftpPage() {
           {manage && <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setCreating(true)}>New credential</Button>}
         </div>
         {rowError && <div className="mb-3"><ErrorBanner message={rowError} /></div>}
+        {rowNotice && <div className="mb-3 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px] text-muted" role="status">{rowNotice}</div>}
         {!q.data ? <div className="card p-4"><Skeleton className="h-8" /></div>
           : q.data.credentials.length === 0 ? <EmptyState icon={<KeyRound className="h-5 w-5" />} title="No SFTP credentials" body="Create one to upload plugins, edit configs or pull backups over SFTP." />
           : <div className="card divide-y divide-line">

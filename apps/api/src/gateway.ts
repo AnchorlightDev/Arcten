@@ -23,7 +23,7 @@ export const PROTO_PATH =
 // Shapes produced by proto-loader (keepCase: false → camelCase).
 type AgentMessage = {
   hello?: { agentVersion: string; facts: Record<string, unknown>; completedOperationIds: string[] };
-  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[] };
+  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[] };
   consoleOutput?: { serverId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
   operationResult?: { operationId: string; success: boolean; message: string; resultJson: string };
   renewRequest?: { csrPem: string };
@@ -37,6 +37,7 @@ type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
   cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; tpsFiveMinutes: number; tpsFifteenMinutes: number; msptMean: number; msptMedian: number; msptMedianAvailable: boolean; msptP95: number; msptP95Available: boolean; tickMetricsAvailable: boolean;
 };
+type ServiceMetric = { serviceId: string; revision: number; cpuPercent: number; memoryUsedBytes: number };
 type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string };
 type ControlMessage =
   | { welcome: { nodeId: string; heartbeatIntervalSeconds: number; releasePublicKeys: string[] } }
@@ -179,6 +180,16 @@ export class AgentGateway {
                 VALUES (${s.nodeId}, now(), ${h.metrics.cpuPercent}, ${Math.round(h.metrics.memoryUsedBytes)}, ${Math.round(h.metrics.diskFreeBytes)},
                         ${Math.round(h.metrics.netRxBytes)}, ${Math.round(h.metrics.netTxBytes)}, ${h.metrics.load1})
                 ON CONFLICT DO NOTHING`;
+      for (const metric of (h.serviceMetrics ?? []).slice(0, 24)) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metric.serviceId) ||
+            !Number.isSafeInteger(metric.revision) || metric.revision < 1 || !Number.isFinite(metric.cpuPercent) || metric.cpuPercent < 0 || metric.cpuPercent > 1_000_000 ||
+            !Number.isSafeInteger(metric.memoryUsedBytes) || metric.memoryUsedBytes < 0) continue;
+        await sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes)
+                  SELECT s.id, r.number, now(), ${metric.cpuPercent}, ${metric.memoryUsedBytes}
+                  FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
+                  WHERE s.id = ${metric.serviceId} AND s.node_id = ${s.nodeId} AND s.deleted_at IS NULL AND r.number = ${metric.revision}
+                  ON CONFLICT DO NOTHING`;
+      }
       // Observed service state, derived from what's actually running on this node.
       const byService = new Map<string, { running: boolean; revision: number }>();
       for (const c of containers) {

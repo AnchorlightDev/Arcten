@@ -130,10 +130,18 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
       const org = req.params.orgId;
-      const [workloads, game, databases, nodes, alerts] = await Promise.all([
+      const [workloads, serviceUsage, game, databases, nodes, alerts] = await Promise.all([
         sql<{ kind: string; state: string; count: number }[]>`
           SELECT kind, observed_state AS state, count(*)::int AS count FROM services
           WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY kind, observed_state`,
+        sql<{ id: string; cpu: number; memory: string; cpuLimit: number; memoryLimit: string }[]>`
+          SELECT s.id, m.cpu_percent AS cpu, m.memory_used_bytes::text AS memory, s.cpu_millis AS "cpuLimit", s.memory_bytes::text AS "memoryLimit"
+          FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
+          JOIN LATERAL (
+            SELECT cpu_percent, memory_used_bytes FROM service_metrics
+            WHERE service_id = s.id AND revision = r.number AND sampled_at > now() - interval '2 minutes' ORDER BY sampled_at DESC LIMIT 1
+          ) m ON true
+          WHERE s.organization_id = ${org} AND s.deleted_at IS NULL AND s.kind IN ('web_application', 'background_worker')`,
         sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; tps: number | null; tps5m: number | null; tps15m: number | null; mspt: number | null; msptMedian: number | null; msptP95: number | null }[]>`
           SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, m.tps_1m AS tps, m.tps_5m AS "tps5m", m.tps_15m AS "tps15m", m.mspt_mean AS mspt, m.mspt_median AS "msptMedian", m.mspt_p95 AS "msptP95"
           FROM minecraft_servers s LEFT JOIN LATERAL (
@@ -161,6 +169,10 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
 
       const out = [
         promFamily("arcten_workloads", "Arcten workloads grouped by type and observed state.", "gauge", workloads.map((r) => promSample("arcten_workloads", { kind: r.kind, state: r.state }, r.count))),
+        promFamily("arcten_service_cpu_percent", "CPU usage of one host core for the active service revision.", "gauge", serviceUsage.map((r) => promSample("arcten_service_cpu_percent", { service_id: r.id }, r.cpu))),
+        promFamily("arcten_service_memory_used_bytes", "Memory used by the active service revision.", "gauge", serviceUsage.map((r) => promSample("arcten_service_memory_used_bytes", { service_id: r.id }, r.memory))),
+        promFamily("arcten_service_cpu_limit_utilization_ratio", "CPU usage divided by the configured service CPU limit; 1.0 means the limit is reached.", "gauge", serviceUsage.map((r) => promSample("arcten_service_cpu_limit_utilization_ratio", { service_id: r.id }, r.cpu / (r.cpuLimit / 10)))),
+        promFamily("arcten_service_memory_limit_utilization_ratio", "Memory usage divided by the configured service memory limit; 1.0 means the limit is reached.", "gauge", serviceUsage.map((r) => promSample("arcten_service_memory_limit_utilization_ratio", { service_id: r.id }, Number(r.memory) / Number(r.memoryLimit)))),
         promFamily("arcten_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databases.map((r) => promSample("arcten_databases", { engine: r.engine, state: r.state }, r.count))),
         promFamily("arcten_minecraft_servers_up", "Whether a Minecraft server is reported running.", "gauge", game.map((r) => promSample("arcten_minecraft_servers_up", { server_id: r.id, edition: r.edition }, r.state === "running" ? 1 : 0))),
         promFamily("arcten_minecraft_players_online", "Players reported online on a Minecraft server.", "gauge", game.filter((r) => r.players != null).map((r) => promSample("arcten_minecraft_players_online", { server_id: r.id, edition: r.edition }, r.players!))),

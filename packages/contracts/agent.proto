@@ -65,6 +65,15 @@ message Heartbeat {
   repeated ContainerState containers = 2;
   bool runtime_available = 3;
   repeated MinecraftState minecraft = 4;
+  repeated ServiceMetric service_metrics = 5;
+}
+
+// Bounded live usage samples for running, managed application containers.
+message ServiceMetric {
+  string service_id = 1;
+  uint32 revision = 2;
+  double cpu_percent = 3; // percent of one host core
+  double memory_used_bytes = 4;
 }
 
 // Live state of a Minecraft server container on this node.

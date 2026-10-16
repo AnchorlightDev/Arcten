@@ -28,6 +28,24 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'service_resource_pressure',
+           CASE WHEN max(m.memory_used_bytes)::numeric / nullif(s.memory_bytes, 0) >= 0.98 THEN 'critical' ELSE 'warning' END,
+           'service', s.id, s.name,
+           'Service ' || s.name || ' averaged ' || round(avg(m.cpu_percent / nullif(s.cpu_millis / 10.0, 0))::numeric)::text || '% of its CPU limit and peaked at ' ||
+           round((max(m.memory_used_bytes)::numeric / nullif(s.memory_bytes, 0) * 100))::text || '% of its memory limit over the last five minutes.',
+           'service_resource_pressure:' || s.id, now()
+    FROM services s
+    JOIN service_revisions r ON r.id = s.current_revision_id
+    JOIN service_metrics m ON m.service_id = s.id AND m.revision = r.number AND m.sampled_at > now() - interval '5 minutes'
+    WHERE s.deleted_at IS NULL AND s.kind IN ('web_application', 'background_worker') AND s.observed_state = 'running'
+      AND s.cpu_millis > 0 AND s.memory_bytes > 0
+    GROUP BY s.id, s.organization_id, s.name, s.cpu_millis, s.memory_bytes
+    HAVING count(*) >= 3 AND (avg(m.cpu_percent / nullif(s.cpu_millis / 10.0, 0)) >= 0.90 OR max(m.memory_used_bytes)::numeric / nullif(s.memory_bytes, 0) >= 0.90)
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
   // Node saturation uses a short rolling window so one noisy sample doesn't
   // page operators. Capacity totals come from the agent's validated facts.
   await sql`
@@ -150,10 +168,11 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), d.organization_id, 'database_replication_degraded',
-           CASE WHEN r.status = 'failed' THEN 'critical' ELSE 'warning' END,
+           CASE WHEN r.status = 'failed' OR n.connection_state <> 'connected' THEN 'critical' ELSE 'warning' END,
            'database', min(d.id::text)::uuid, min(d.name),
            CASE WHEN r.status = 'failed' THEN 'The shared PostgreSQL standby for ' || min(d.name) || ' failed.'
-             WHEN n.connection_state <> 'connected' OR r.updated_at < now() - interval '2 minutes' THEN 'The shared PostgreSQL standby health check for ' || min(d.name) || ' is stale.'
+             WHEN n.connection_state <> 'connected' THEN 'The primary node for the shared PostgreSQL standby serving ' || min(d.name) || ' is offline. The standby cannot be promoted safely until the old primary host is fenced; node disconnection alone does not prove it is stopped.'
+             WHEN r.updated_at < now() - interval '2 minutes' THEN 'The shared PostgreSQL standby health check for ' || min(d.name) || ' is stale.'
              ELSE 'The shared PostgreSQL standby for ' || min(d.name) || ' is lagging (' || coalesce(r.lag_bytes::text, 'unknown') || ' bytes behind).' END,
            'database_replication_degraded:' || r.id || ':' || d.organization_id, now()
     FROM database_server_replications r

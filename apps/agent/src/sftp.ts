@@ -53,7 +53,7 @@ export class SftpGateway {
   private server?: Server;
   private creds = new Map<string, SftpCredential>();
   private sessions = new Map<string, SftpSession>();
-  private clients = new Map<string, { client: Connection; credential: SftpCredential }>();
+  private clients = new Map<string, { client: Connection; credential: SftpCredential; expiryTimer?: NodeJS.Timeout }>();
   private rootReal = new Map<string, string>();
   private boundPort = 0;
 
@@ -74,6 +74,7 @@ export class SftpGateway {
       const replacement = next.get(active.credential.username);
       if (!replacement || !sameCredential(active.credential, replacement)) {
         this.opts.log?.(`Revoking active SFTP session for ${active.credential.username}`);
+        if (active.expiryTimer) clearTimeout(active.expiryTimer);
         active.client.end();
         this.clients.delete(id);
       }
@@ -166,8 +167,29 @@ export class SftpGateway {
       if (open >= limit) return client.end();
       const session: SftpSession = { id: randomUUID(), username: cred.username, serverId: cred.serverId, remoteIp, startedUnixMs: Date.now() };
       this.sessions.set(session.id, session);
-      this.clients.set(session.id, { client, credential: { ...cred, publicKeys: [...(cred.publicKeys ?? [])] } });
-      client.on("close", () => { this.sessions.delete(session.id); this.clients.delete(session.id); });
+      const active: { client: Connection; credential: SftpCredential; expiryTimer?: NodeJS.Timeout } = {
+        client, credential: { ...cred, publicKeys: [...(cred.publicKeys ?? [])] },
+      };
+      this.clients.set(session.id, active);
+      const expire = () => {
+        const expiry = active.credential.expiresUnixMs;
+        if (expiry == null) return;
+        const remaining = expiry - Date.now();
+        if (remaining <= 0) {
+          this.opts.log?.(`Closing expired SFTP session for ${active.credential.username}`);
+          client.end();
+          return;
+        }
+        // Node timers overflow above 2^31-1 ms; re-arm long expiries safely.
+        active.expiryTimer = setTimeout(expire, Math.min(remaining, 2_147_000_000));
+        active.expiryTimer.unref();
+      };
+      expire();
+      client.on("close", () => {
+        if (active.expiryTimer) clearTimeout(active.expiryTimer);
+        this.sessions.delete(session.id);
+        this.clients.delete(session.id);
+      });
 
       client.on("session", (acceptSession) => {
         const sess = acceptSession();
@@ -223,6 +245,17 @@ export class SftpGateway {
     let nextHandle = 0;
     const log = this.opts.log ?? (() => {});
     const writable = !cred.readOnly;
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const handle of handles.values()) if (handle.file) {
+        try { fs.closeSync(handle.file.fd); } catch { /* handle may already be closed */ }
+      }
+      handles.clear();
+    };
+    sftp.on("close", cleanup);
+    sftp.on("error", cleanup);
 
     const alloc = (h: Handle) => {
       const id = nextHandle++;

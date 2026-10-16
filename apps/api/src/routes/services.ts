@@ -296,6 +296,25 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  app.get(
+    "/organizations/:orgId/services/:serviceId/metrics",
+    { schema: { tags: ["Services"], summary: "Read recent CPU and memory samples for the active service revision", params: SvcParams,
+      querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), cpuPercent: z.number(), memoryUsedBytes: z.number() })) }), 403: ErrorBody, 404: ErrorBody } } },
+    async (req) => {
+      const auth = requireAuth(req);
+      const service = await load(req.params.orgId, req.params.serviceId);
+      if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, orgId: req.params.orgId,
+        target: { type: "service", id: service.id }, permission: "service.view" })) throw forbidden("service.view");
+      const rows = await sql<{ sampled_at: Date; cpu_percent: number; memory_used_bytes: string }[]>`
+        SELECT m.sampled_at, m.cpu_percent, m.memory_used_bytes::text
+        FROM service_metrics m JOIN services s ON s.id = m.service_id JOIN service_revisions r ON r.id = s.current_revision_id
+        WHERE m.service_id = ${service.id} AND m.revision = r.number AND m.sampled_at > now() - (${req.query.minutes} * interval '1 minute')
+        ORDER BY m.sampled_at DESC LIMIT 2500`;
+      return { points: rows.reverse().map((row) => ({ at: isoReq(row.sampled_at), cpuPercent: row.cpu_percent, memoryUsedBytes: Number(row.memory_used_bytes) })) };
+    },
+  );
+
   // ── Create ──────────────────────────────────────────────────────────────────
 
   app.post(

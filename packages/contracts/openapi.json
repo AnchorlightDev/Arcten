@@ -11100,6 +11100,160 @@
         }
       }
     },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/metrics": {
+      "get": {
+        "summary": "Read recent CPU and memory samples for the active service revision",
+        "tags": [
+          "Services"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 1440,
+              "default": 60
+            },
+            "in": "query",
+            "name": "minutes",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "cpuPercent": {
+                            "type": "number"
+                          },
+                          "memoryUsedBytes": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "cpuPercent",
+                          "memoryUsedBytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "points"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{orgId}/projects/{projectId}/services": {
       "post": {
         "summary": "Create a web application, background worker or scheduled workload, place it on a node and start its first deployment",
@@ -33308,7 +33462,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/{serverId}/sftp/credentials/{credId}": {
       "delete": {
-        "summary": "Revoke an SFTP credential",
+        "summary": "Revoke an SFTP credential and close active sessions",
         "tags": [
           "SFTP"
         ],
@@ -33342,6 +33496,33 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "revocation_pending"
+                      ]
+                    },
+                    "operationId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "operationId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "204": {
             "description": "Default Response",
             "content": {

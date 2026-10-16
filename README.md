@@ -39,7 +39,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Velocity + Minecraft networks (single-node Docker bridge or cross-node WireGuard backends) | ✅ (cross-node player login and firewall behavior need live-node verification) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (PostgreSQL standby monitoring and manual promotion; automatic failover remains planned) |
-| Monitoring & alerts (M5): health overview, Prometheus scrape, Minecraft TPS/MSPT and Spark median/p95 tick duration for Paper/Purpur and Spark-capable custom Java servers, auto-resolving alerts (node/workload failures, sustained node CPU/memory pressure, low disk, low Minecraft TPS/high MSPT, deployment/backup failure) | ✅ (90% CPU/memory, 10% free-disk, 18 TPS and 50 ms MSPT defaults, with per-organisation Minecraft thresholds; optional privacy-minimized Sentry error reporting) |
+| Monitoring & alerts (M5): health overview, service CPU/memory charts and limit utilization, Prometheus scrape, Minecraft TPS/MSPT and Spark median/p95 tick duration for Paper/Purpur and Spark-capable custom Java servers, auto-resolving alerts (node/workload failures, sustained node and service CPU/memory pressure, low disk, low Minecraft TPS/high MSPT, deployment/backup failure) | ✅ (90% CPU/memory, 10% free-disk, 18 TPS and 50 ms MSPT defaults, with per-organisation Minecraft thresholds; optional privacy-minimized Sentry error reporting) |
 | Alert notifications: signed webhooks, Discord and email (encrypted destinations, durable retries) | ✅ (platform-wide; email requires worker SMTP settings) |
 | Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ (cross-node restore targets stay stopped for operator-fenced cutover) |
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
@@ -49,7 +49,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | Agent release publishing from CI + verified public GitHub Release import | ✅ |
 | MFA (TOTP + recovery codes) | ✅ |
-| Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft servers) |
+| Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft servers; connected-node revocation closes active sessions and offline revocation is queued) |
 | Additional ports (§17): TCP/UDP allocations, conflict prevention, quotas, auto/manual | ✅ (Minecraft servers) |
 | OIDC / Microsoft Entra ID single sign-on (PKCE, JWKS-verified) | ✅ |
 
