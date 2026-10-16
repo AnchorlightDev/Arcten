@@ -13,6 +13,7 @@ import type { Sql } from "./db.js";
 import { getAppConfig, installationToken } from "./github.js";
 import { openValue, sealValue, type MasterKey } from "./secrets.js";
 import { signedJarPath } from "./jars.js";
+import { backupObjectUrl, getBackupStorage } from "./backup-storage.js";
 
 export interface Inject {
   env?: { serviceId: string; revisionId: string };
@@ -25,6 +26,9 @@ export interface Inject {
   jarDownload?: { jarId: string; nodeId: string };
   /** A managed database's password, decrypted into params.password. */
   dbSecret?: { databaseId: string };
+  /** A shared database server's administrator password, injected only while provisioning its first instance. */
+  dbServerSecret?: { serverId: string };
+  backupStorage?: { serverId?: string; databaseId?: string; backupId: string; action: "upload" | "download" | "delete"; storageKey?: string; optional?: boolean };
 }
 
 export async function networkSecret(sql: Sql, mk: MasterKey, networkId: string): Promise<string> {
@@ -78,6 +82,31 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
       SELECT password_cipher, password_key_version FROM managed_databases WHERE id = ${inj.dbSecret.databaseId}`;
     if (!d) throw new Error("Database not found for password injection");
     out.password = openValue(mk, d.password_cipher, d.password_key_version, `db-password:${inj.dbSecret.databaseId}`);
+  }
+
+  if (inj.dbServerSecret) {
+    const [s] = await sql<{ admin_password_cipher: Buffer; admin_key_version: number }[]>`
+      SELECT admin_password_cipher, admin_key_version FROM database_servers WHERE id = ${inj.dbServerSecret.serverId}`;
+    if (!s?.admin_password_cipher || !s.admin_key_version) throw new Error("Shared database administrator credential was not found.");
+    out.adminPassword = openValue(mk, s.admin_password_cipher, s.admin_key_version, `db-server-password:${inj.dbServerSecret.serverId}`);
+  }
+
+  if (inj.backupStorage) {
+    const { serverId, databaseId, backupId, action, storageKey } = inj.backupStorage;
+    const cfg = await getBackupStorage(sql, mk);
+    if (!cfg) {
+      if (!inj.backupStorage.optional) throw new Error("Off-node backup storage is not configured.");
+    } else {
+      const resourceKey = serverId ? `minecraft/${serverId}` : databaseId ? `databases/${databaseId}` : null;
+      if (!storageKey && !resourceKey) throw new Error("Backup storage resource ID is missing.");
+      const key = storageKey ?? `${cfg.prefix ? `${cfg.prefix}/` : ""}${resourceKey}/${backupId}.${databaseId ? "dump.gz" : "tar.gz"}`;
+      out.backupStorage = {
+        key,
+        ...(action === "upload" ? { uploadUrl: backupObjectUrl(cfg, key, "PUT") } : {}),
+        ...(action === "download" ? { downloadUrl: backupObjectUrl(cfg, key, "GET") } : {}),
+        ...(action === "delete" ? { deleteUrl: backupObjectUrl(cfg, key, "DELETE") } : {}),
+      };
+    }
   }
 
   if (inj.gitToken) {

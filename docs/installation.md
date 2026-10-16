@@ -79,10 +79,6 @@ Once a node runs under the launcher (installed by this script since 0.5.0), agen
 
 ## Control-plane backups
 
-The control plane database and `LODESTAR_MASTER_KEY` still need an operator-managed backup. Minecraft server schedules are configured per server under its **Backups** tab; they keep scheduled archives on that server's node and do not protect against losing the node.
+Back up the control plane with `bash deploy/docker/backup-control-plane.sh [destination-directory]`. The encrypted archive includes PostgreSQL and `LODESTAR_MASTER_KEY`. For unattended backups, install `age` and `rclone` on the host, create an age recipient, configure an rclone remote, copy `deploy/docker/backup.env.example` to `/etc/lodestar/backup.env`, edit the paths and recipient, and install `lodestar-backup.service` and `lodestar-backup.timer` into `/etc/systemd/system`. Set the service's `User`, `Group`, and `ExecStart` to match the account and checkout that can access Docker. Then run `systemctl daemon-reload && systemctl enable --now lodestar-backup.timer`. Check runs with `systemctl list-timers lodestar-backup.timer` and `journalctl -u lodestar-backup.service`. The timer encrypts with the recipient and uploads the result to the configured rclone destination. Keep the age private key outside this host. Recovery instructions are in [configuration.md](configuration.md).
 
-```bash
-docker compose -f deploy/docker/compose.yml exec postgres pg_dump -U lodestar -Fc lodestar > lodestar-$(date +%F).dump
-```
-
-Also back up `LODESTAR_MASTER_KEY` separately (e.g. in your password manager). A database backup without it can't decrypt the CA, so every node would need re-enrolling.
+Minecraft backups and logical database dumps can be copied to an S3-compatible target configured in **Settings → Backup storage**. These copies protect data from loss of the source node, but they do not create a running replica or automatically fail over traffic. Restore a database backup into a compatible database on another connected node, then point applications at its new connection details.

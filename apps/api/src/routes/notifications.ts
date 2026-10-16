@@ -1,0 +1,138 @@
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { randomBytes } from "node:crypto";
+import { isIP } from "node:net";
+import { z } from "zod";
+import { audit } from "../audit.js";
+import { ApiError, ErrorBody, notFound, requireAuth } from "../http.js";
+import { openValue, sealValue } from "../secrets.js";
+import { newId } from "../security.js";
+
+function safeWebhookUrl(raw: string) {
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.protocol !== "https:" || u.username || u.password || u.port && u.port !== "443") return false;
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (isIP(host) !== 0) return false;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false;
+  return true;
+}
+
+export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { sql, mk } = app.deps;
+  const admin = (req: Parameters<typeof requireAuth>[0]) => {
+    const auth = requireAuth(req);
+    if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+    return auth;
+  };
+
+  app.get("/settings/notifications/webhooks", {
+    schema: {
+      tags: ["Monitoring"], summary: "List configured alert notification channels",
+      response: { 200: z.object({ items: z.array(z.object({ id: z.string(), name: z.string(), channelType: z.enum(["webhook", "discord", "email"]), hostname: z.string(), enabled: z.boolean(), createdAt: z.string(), failedDeliveries: z.number(), lastDelivery: z.object({ status: z.enum(["pending", "delivered", "failed"]), attempts: z.number(), lastError: z.string().nullable(), deliveredAt: z.string().nullable(), createdAt: z.string() }).nullable() })) }), 403: ErrorBody },
+    },
+  }, async (req) => {
+    admin(req);
+    const rows = await sql<{ id: string; name: string; channel_type: "webhook" | "discord" | "email"; url_cipher: Buffer; key_version: number; enabled: boolean; created_at: Date; failed_deliveries: number; delivery_status: "pending" | "delivered" | "failed" | null; attempts: number | null; last_error: string | null; delivered_at: Date | null; delivery_created_at: Date | null }[]>`
+      SELECT w.id, w.name, w.channel_type, w.url_cipher, w.key_version, w.enabled, w.created_at,
+             (SELECT count(*)::int FROM alert_deliveries f WHERE f.webhook_id = w.id AND f.status = 'failed') AS failed_deliveries,
+             d.status AS delivery_status, d.attempts, d.last_error, d.delivered_at, d.created_at AS delivery_created_at
+      FROM alert_webhooks w LEFT JOIN LATERAL (
+        SELECT status, attempts, last_error, delivered_at, created_at FROM alert_deliveries WHERE webhook_id = w.id ORDER BY created_at DESC LIMIT 1
+      ) d ON true ORDER BY w.created_at`;
+    return { items: rows.map((r) => ({
+      id: r.id, name: r.name, channelType: r.channel_type, hostname: r.channel_type === "email" ? openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`) : new URL(openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`)).hostname, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
+      lastDelivery: r.delivery_status ? { status: r.delivery_status, attempts: r.attempts!, lastError: r.last_error, deliveredAt: r.delivered_at?.toISOString() ?? null, createdAt: r.delivery_created_at!.toISOString() } : null,
+    })) };
+  });
+
+  app.post("/settings/notifications/webhooks", {
+    schema: {
+      tags: ["Monitoring"], summary: "Create an encrypted alert notification channel",
+      body: z.object({ name: z.string().trim().min(1).max(80), channelType: z.enum(["webhook", "discord", "email"]).default("webhook"), url: z.string().max(2048) }),
+      response: { 201: z.object({ id: z.string(), signingSecret: z.string().nullable() }), 400: ErrorBody, 403: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = admin(req);
+    if (req.body.channelType === "email") {
+      if (!z.string().email().safeParse(req.body.url).success) throw new ApiError(400, "invalid_email_address", "Enter a valid notification email address.");
+    } else if (!safeWebhookUrl(req.body.url)) throw new ApiError(400, "unsafe_webhook_url", "Use a public HTTPS URL on port 443. Local and private network destinations are not allowed.");
+    if (req.body.channelType === "discord") {
+      const u = new URL(req.body.url);
+      if (!/^(?:discord\.com|discordapp\.com)$/i.test(u.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(u.pathname)) throw new ApiError(400, "invalid_discord_webhook", "Use a Discord webhook URL from discord.com or discordapp.com.");
+    }
+    const id = newId();
+    const sealed = sealValue(mk, req.body.url, `alert-webhook:${id}`);
+    const signingSecret = req.body.channelType === "email" ? null : randomBytes(32).toString("base64url");
+    const signing = sealValue(mk, signingSecret ?? "email-channel", `alert-webhook-signature:${id}`);
+    await sql`INSERT INTO alert_webhooks(id, name, channel_type, url_cipher, signing_cipher, key_version) VALUES (${id}, ${req.body.name}, ${req.body.channelType}, ${sealed.cipher}, ${signing.cipher}, ${sealed.version})`;
+    await audit(sql, req, { action: "alert.webhook.create", targetType: "alert_webhook", targetId: id, outcome: "success", metadata: { name: req.body.name, channelType: req.body.channelType } });
+    return reply.code(201).send({ id, signingSecret });
+  });
+
+  app.patch("/settings/notifications/webhooks/:webhookId", {
+    schema: {
+      tags: ["Monitoring"], summary: "Update an alert webhook channel",
+      params: z.object({ webhookId: z.string().uuid() }), body: z.object({ name: z.string().trim().min(1).max(80).optional(), url: z.string().min(1).max(2048).optional(), enabled: z.boolean().optional() }).refine((b) => Object.keys(b).length > 0),
+      response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    admin(req);
+    const rows = await sql<{ url_cipher: Buffer; key_version: number; channel_type: "webhook" | "discord" | "email" }[]>`SELECT url_cipher, key_version, channel_type FROM alert_webhooks WHERE id = ${req.params.webhookId}`;
+    const row = rows[0];
+    if (!row) throw notFound("Webhook channel");
+    if (req.body.url && (row.channel_type === "email" ? !z.string().email().safeParse(req.body.url).success : !safeWebhookUrl(req.body.url))) throw new ApiError(400, "invalid_destination", row.channel_type === "email" ? "Enter a valid email address." : "Use a public HTTPS URL on port 443.");
+    if (req.body.url && row.channel_type === "discord") {
+      const u = new URL(req.body.url);
+      if (!/^(?:discord\.com|discordapp\.com)$/i.test(u.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(u.pathname)) throw new ApiError(400, "invalid_discord_webhook", "Use a Discord webhook URL from discord.com or discordapp.com.");
+    }
+    const sealed = req.body.url ? sealValue(mk, req.body.url, `alert-webhook:${req.params.webhookId}`) : null;
+    await sql`UPDATE alert_webhooks SET name = coalesce(${req.body.name ?? null}, name),
+      url_cipher = coalesce(${sealed?.cipher ?? null}, url_cipher), key_version = coalesce(${sealed?.version ?? null}, key_version),
+      enabled = coalesce(${req.body.enabled ?? null}, enabled), updated_at = now() WHERE id = ${req.params.webhookId}`;
+    await audit(sql, req, { action: "alert.webhook.update", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success", metadata: { name: req.body.name, enabled: req.body.enabled, urlChanged: !!req.body.url } });
+    return reply.code(204).send(null);
+  });
+
+  app.post("/settings/notifications/webhooks/:webhookId/test", {
+    schema: {
+      tags: ["Monitoring"], summary: "Queue a signed test event for an alert webhook",
+      params: z.object({ webhookId: z.string().uuid() }), response: { 202: z.object({ deliveryId: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = admin(req);
+    const [channel] = await sql<{ enabled: boolean }[]>`SELECT enabled FROM alert_webhooks WHERE id = ${req.params.webhookId}`;
+    if (!channel) throw notFound("Webhook channel");
+    if (!channel.enabled) throw new ApiError(409, "webhook_paused", "Enable this webhook before sending a test event.");
+    const deliveryId = newId();
+    const eventId = `test:${newId()}`;
+    await sql`INSERT INTO alert_deliveries(id, webhook_id, event_id, event, payload)
+      VALUES (${deliveryId}, ${req.params.webhookId}, ${eventId}, 'alert.test', ${sql.json({ message: "Lodestar webhook test event", sentBy: auth.email } as never)})`;
+    await audit(sql, req, { action: "alert.webhook.test", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success" });
+    return reply.code(202).send({ deliveryId });
+  });
+
+  app.post("/settings/notifications/webhooks/:webhookId/retry", {
+    schema: {
+      tags: ["Monitoring"], summary: "Retry failed deliveries for an alert webhook",
+      params: z.object({ webhookId: z.string().uuid() }), response: { 202: z.object({ queued: z.number() }), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    admin(req);
+    const [channel] = await sql<{ id: string }[]>`SELECT id FROM alert_webhooks WHERE id = ${req.params.webhookId}`;
+    if (!channel) throw notFound("Webhook channel");
+    const result = await sql`UPDATE alert_deliveries SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL
+      WHERE webhook_id = ${req.params.webhookId} AND status = 'failed'`;
+    await audit(sql, req, { action: "alert.webhook.retry", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success", metadata: { queued: result.count } });
+    return reply.code(202).send({ queued: result.count });
+  });
+
+  app.delete("/settings/notifications/webhooks/:webhookId", {
+    schema: { tags: ["Monitoring"], summary: "Delete an alert webhook channel", params: z.object({ webhookId: z.string().uuid() }), response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req, reply) => {
+    admin(req);
+    const rows = await sql`DELETE FROM alert_webhooks WHERE id = ${req.params.webhookId} RETURNING id`;
+    if (!rows.length) throw notFound("Webhook channel");
+    await audit(sql, req, { action: "alert.webhook.delete", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success" });
+    return reply.code(204).send(null);
+  });
+};

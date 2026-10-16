@@ -11,6 +11,7 @@
  * Graceful stop = "stop" on the console, then wait; the runtime only kills as a last resort.
  */
 import { createHash } from "node:crypto";
+import { request as httpsRequest } from "node:https";
 import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -756,7 +757,7 @@ export class Minecraft {
 
   // ── Backups ─────────────────────────────────────────────────────────────────
 
-  async backup(serverId: string, backupId: string, log: Log) {
+  async backup(serverId: string, backupId: string, remote: { key: string; uploadUrl?: string } | undefined, log: Log) {
     const data = this.dataDir(serverId);
     if (!existsSync(data)) throw new Error("This server has no files on the node yet.");
     const file = this.backupFile(serverId, backupId);
@@ -785,13 +786,28 @@ export class Minecraft {
     }
     const sha256 = await hashFile(file, "sha256");
     const size = statSync(file).size;
+    if (remote) {
+      if (!remote.uploadUrl || !remote.key) throw new Error("Off-node backup upload instructions are incomplete.");
+      log("Uploading the verified archive to off-node storage", "system");
+      await putRemoteBackup(remote.uploadUrl, file, size);
+    }
     log(`Backup complete: ${(size / 1024 / 1024).toFixed(1)} MiB, sha256 ${sha256.slice(0, 16)}…`, "system");
-    return { sizeBytes: size, sha256, live };
+    return { sizeBytes: size, sha256, live, ...(remote ? { storageKey: remote.key } : {}) };
   }
 
-  async restore(serverId: string, backupId: string, sha256: string, log: Log) {
+  async restore(serverId: string, backupId: string, sha256: string, remote: { key: string; downloadUrl?: string } | undefined, log: Log) {
     const file = this.backupFile(serverId, backupId);
-    if (!existsSync(file)) throw new Error("That backup file is missing on the node.");
+    if (!existsSync(file)) {
+      if (!remote?.downloadUrl || !remote.key) throw new Error("That backup file is missing on the node and no off-node copy is available.");
+      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      log("Downloading the off-node backup archive", "system");
+      await getRemoteBackup(remote.downloadUrl, `${file}.part`);
+      if ((await hashFile(`${file}.part`, "sha256")) !== sha256) {
+        rmSync(`${file}.part`, { force: true });
+        throw new Error("Off-node backup checksum doesn't match; refusing to restore a damaged archive.");
+      }
+      renameSync(`${file}.part`, file);
+    }
     log("Verifying backup checksum", "system");
     if ((await hashFile(file, "sha256")) !== sha256) throw new Error("Backup checksum doesn't match; refusing to restore a damaged archive.");
     const c = await this.container(serverId);
@@ -821,7 +837,11 @@ export class Minecraft {
     return { restored: true, restarted: wasRunning };
   }
 
-  deleteBackup(serverId: string, backupId: string) {
+  async deleteBackup(serverId: string, backupId: string, remote: { key: string; deleteUrl?: string } | undefined) {
+    if (remote) {
+      if (!remote.deleteUrl || !remote.key) throw new Error("Off-node backup delete instructions are incomplete.");
+      await deleteRemoteBackup(remote.deleteUrl);
+    }
     rmSync(this.backupFile(serverId, backupId), { force: true });
     return { deleted: true };
   }
@@ -868,6 +888,53 @@ async function hashFile(file: string, algo: string): Promise<string> {
   const h = createHash(algo);
   await pipeline(createReadStream(file), h);
   return h.digest("hex");
+}
+
+function requirePresignedHttps(raw: string) {
+  const u = new URL(raw);
+  if (u.protocol !== "https:" || u.username || u.password || !u.searchParams.has("X-Amz-Signature")) throw new Error("Invalid off-node backup URL.");
+  return u;
+}
+
+async function putRemoteBackup(url: string, file: string, size: number) {
+  const u = requirePresignedHttps(url);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(u, { method: "PUT", headers: { "content-length": size, "content-type": "application/gzip" }, timeout: 1_800_000 }, (res) => {
+      res.resume();
+      if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) resolve();
+      else reject(new Error(`Off-node backup upload returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node backup upload timed out.")));
+    req.on("error", reject);
+    void pipeline(createReadStream(file), req).catch(reject);
+  });
+}
+
+async function getRemoteBackup(url: string, file: string) {
+  const u = requirePresignedHttps(url);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(u, { method: "GET", timeout: 1_800_000 }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`Off-node backup download returned HTTP ${res.statusCode ?? "unknown"}.`)); return; }
+      void pipeline(res, createWriteStream(file, { mode: 0o600 })).then(resolve, reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node backup download timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function deleteRemoteBackup(url: string) {
+  const u = requirePresignedHttps(url);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(u, { method: "DELETE", timeout: 30_000 }, (res) => {
+      res.resume();
+      if (res.statusCode && (res.statusCode >= 200 && res.statusCode < 300 || res.statusCode === 404)) resolve();
+      else reject(new Error(`Off-node backup delete returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node backup delete timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 /** Minecraft Server List Ping (handshake → status). Works with every Java edition server since 1.7. */

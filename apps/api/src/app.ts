@@ -39,6 +39,8 @@ import { mcPluginRoutes } from "./routes/mc-plugins.js";
 import { databaseRoutes } from "./routes/databases.js";
 import { monitoringRoutes } from "./routes/monitoring.js";
 import { dnsRoutes } from "./routes/dns.js";
+import { notificationRoutes } from "./routes/notifications.js";
+import { backupStorageRoutes } from "./routes/backup-storage.js";
 import type { Bus } from "./bus.js";
 import type { CA } from "./pki.js";
 
@@ -215,6 +217,8 @@ export async function buildApp(deps: Deps) {
       await v1.register(mcPluginRoutes);
       await v1.register(databaseRoutes);
       await v1.register(monitoringRoutes);
+      await v1.register(notificationRoutes);
+      await v1.register(backupStorageRoutes);
       await v1.register(dnsRoutes);
     },
     { prefix: "/api/v1" },

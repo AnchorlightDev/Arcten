@@ -5,6 +5,16 @@
  * pure function so they can be unit-tested.
  */
 import type { Runtime } from "./docker.js";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { request as httpsRequest } from "node:https";
+import { spawn } from "node:child_process";
+import { createGzip, createGunzip } from "node:zlib";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import { createInterface } from "node:readline";
 import { run, type Log } from "./workloads.js";
 
 export type DbEngine = "postgres" | "mysql" | "mariadb" | "redis";
@@ -50,13 +60,15 @@ export function engineConfig(engine: DbEngine, creds: DbCreds): EngineConfig {
       return {
         containerPort: 6379,
         dataDir: "/data",
-        env: {},
-        cmd: ["redis-server", "--requirepass", creds.password, "--appendonly", "yes"],
+        env: { REDIS_PASSWORD: creds.password },
+        // Keep the secret out of Docker's Cmd metadata; the agent injects it via env.
+        cmd: ["sh", "-lc", 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'],
       };
   }
 }
 
 export const dbContainerName = (slug: string, id: string) => `ls-db-${slug}-${id.slice(0, 8)}`;
+export const sharedDbContainerName = (id: string) => `ls-db-shared-${id.slice(0, 12)}`;
 export const dbVolumeName = (id: string) => `ls-db-vol-${id.slice(0, 12)}`;
 
 export interface DbProvisionParams {
@@ -72,6 +84,15 @@ export interface DbProvisionParams {
   memoryBytes: number;
   start: boolean;
 }
+
+export interface SharedDbServerParams {
+  serverId: string; slug: string; engine: DbEngine; version: string; image: string;
+  adminUsername: string; adminPassword: string; hostPort: number; cpuMillis: number; memoryBytes: number;
+}
+export interface SharedDbInstanceParams { serverId: string; databaseId: string; engine: DbEngine; dbName: string; username: string; password: string }
+export interface DatabaseBackupParams { databaseId: string; serverId?: string; engine: DbEngine; dbName: string; username: string; password: string; keyPrefix?: string; backupId: string; remote: { key: string; uploadUrl?: string } }
+export type DatabaseRestoreParams = Omit<DatabaseBackupParams, "remote"> & { sha256: string; remote: { key: string; downloadUrl?: string } };
+export interface DatabaseBackupDeleteParams { remote: { key: string; deleteUrl?: string } }
 
 export interface DbStatus {
   databaseId: string;
@@ -130,6 +151,135 @@ export class Databases {
     return { containerId: id };
   }
 
+  /** Creates the per-node/per-engine container and its persistent server volume. */
+  async provisionSharedServer(p: SharedDbServerParams, log: Log) {
+    validateSharedServer(p);
+    if (!(await this.runtime.imageExists(p.image))) {
+      log(`Pulling ${p.image}`, "system");
+      await run("docker", ["pull", p.image], (t) => log(t, "stdout"), { timeoutMs: 600_000 });
+    }
+    const existing = await this.sharedContainer(p.serverId);
+    if (!existing) {
+      const bootstrapUser = p.engine === "mysql" || p.engine === "mariadb" ? "lodestar_admin" : p.adminUsername;
+      const cfg = engineConfig(p.engine, { dbName: "postgres", username: bootstrapUser, password: p.adminPassword });
+      const containerId = await this.runtime.create({
+        name: sharedDbContainerName(p.serverId), image: p.image, cmd: cfg.cmd, env: cfg.env,
+        labels: { "lodestar.db.server": p.serverId, "lodestar.db.engine": p.engine, "lodestar.db.mode": "shared" },
+        network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
+        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp" }],
+        mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
+      });
+      await this.runtime.start(containerId);
+      log(`Created shared ${p.engine} ${p.version} server`, "system");
+    } else if (existing.state !== "running") {
+      await this.runtime.start(existing.id);
+    }
+    const c = await this.sharedContainer(p.serverId);
+    if (!c) throw new Error("Shared database server container was not created.");
+    await this.waitSharedReady(c.id, p.engine, log);
+    return { serverId: p.serverId, containerId: c.id };
+  }
+
+  /** Adds one isolated logical database/user to an existing shared engine server. */
+  async createSharedInstance(p: SharedDbInstanceParams, log: Log) {
+    validateSharedInstance(p);
+    const c = await this.sharedContainer(p.serverId);
+    if (!c || c.state !== "running") throw new Error("The shared database server is not running.");
+    const sql = sharedCreateSql(p);
+    try { await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sql }); }
+    catch (error) { throw new Error(`Could not create the logical database: ${(error as Error).message.replaceAll(p.password, "[redacted]")}`); }
+    log(`Created logical ${p.engine} database ${p.dbName}`, "system");
+    return { databaseId: p.databaseId, serverId: p.serverId, created: true };
+  }
+
+  async dropSharedInstance(p: SharedDbInstanceParams, log: Log) {
+    validateSharedInstance(p);
+    const c = await this.sharedContainer(p.serverId);
+    if (!c) return { databaseId: p.databaseId, dropped: true };
+    try { await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) }); }
+    catch (error) { throw new Error(`Could not drop the logical database: ${(error as Error).message.replaceAll(p.password, "[redacted]")}`); }
+    log(`Dropped logical ${p.engine} database ${p.dbName}`, "system");
+    return { databaseId: p.databaseId, dropped: true };
+  }
+
+  async sharedStatus(serverId: string): Promise<DbStatus> {
+    if (!ID.test(serverId)) throw new Error("Invalid shared database server ID.");
+    const c = await this.sharedContainer(serverId);
+    if (!c) return { databaseId: serverId, state: "absent", cpuPercent: 0, memoryUsedBytes: 0, exitCode: 0, restartCount: 0 };
+    const ins = await this.runtime.inspect(c.id);
+    const usage = c.state === "running" ? await this.runtime.stats(c.id).catch(() => null) : null;
+    return { databaseId: serverId, state: c.state, cpuPercent: usage?.cpuPercent ?? 0, memoryUsedBytes: usage?.memoryUsedBytes ?? 0, exitCode: ins?.state.exitCode ?? 0, restartCount: ins?.state.restartCount ?? 0 };
+  }
+
+  /** Creates a consistent logical dump and uploads only the compressed artifact off-node. */
+  async backup(p: DatabaseBackupParams, log: Log) {
+    validateBackup(p);
+    if (p.engine === "redis" && p.keyPrefix === undefined) throw new Error("Redis backups require an explicit key scope.");
+    const container = p.serverId ? await this.sharedContainer(p.serverId) : await this.container(p.databaseId);
+    if (!container || container.state !== "running") throw new Error("The database server must be running to take a backup.");
+    if (!p.remote.key || !p.remote.uploadUrl) throw new Error("Off-node database backup storage is not configured.");
+    const dir = mkdtempSync(path.join(tmpdir(), "lodestar-db-backup-"));
+    const file = path.join(dir, `${p.backupId}.sql.gz`);
+    try {
+      log(`Creating logical ${p.engine} backup`, "system");
+      if (p.engine === "redis") await createRedisBackup(container.id, p, file);
+      else {
+        const dump = databaseDumpArgs(container.id, p);
+        await commandToGzipFile("docker", dump.args, dump.env, file, 3_600_000);
+      }
+      const sha256 = await hashFile(file);
+      const sizeBytes = statSync(file).size;
+      log("Uploading database backup off-node", "system");
+      await putRemoteBackup(p.remote.uploadUrl, file, sizeBytes);
+      return { sizeBytes, sha256, storageKey: p.remote.key };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  /** Verifies the object checksum before applying its logical dump to this database. */
+  async restore(p: DatabaseRestoreParams, log: Log) {
+    validateBackup(p);
+    if (p.engine === "redis" && p.keyPrefix === undefined) throw new Error("Redis restore requires an explicit key scope.");
+    const container = p.serverId ? await this.sharedContainer(p.serverId) : await this.container(p.databaseId);
+    if (!container || container.state !== "running") throw new Error("The target database server must be running before restore.");
+    if (!p.remote.key || !p.remote.downloadUrl) throw new Error("This backup has no reachable off-node copy.");
+    const dir = mkdtempSync(path.join(tmpdir(), "lodestar-db-restore-"));
+    const file = path.join(dir, `${p.backupId}.sql.gz`);
+    try {
+      log("Downloading off-node database backup", "system");
+      await getRemoteBackup(p.remote.downloadUrl, file);
+      if (await hashFile(file) !== p.sha256) throw new Error("Database backup checksum doesn't match; refusing to restore a damaged archive.");
+      log("Applying logical database restore", "system");
+      if (p.engine === "redis") await restoreRedisBackup(container.id, p, file);
+      else {
+        const restore = databaseRestoreArgs(container.id, p);
+        await gzipFileToCommand(file, "docker", restore.args, restore.env, 3_600_000);
+      }
+      return { databaseId: p.databaseId, restored: true, sha256: p.sha256 };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  async deleteBackup(p: DatabaseBackupDeleteParams) {
+    if (!p.remote.key || !p.remote.deleteUrl) throw new Error("Off-node database backup delete instructions are incomplete.");
+    await deleteRemoteBackup(p.remote.deleteUrl);
+    return { deleted: true };
+  }
+
+  private async sharedContainer(serverId: string) {
+    const list = await this.runtime.listByLabel(`lodestar.db.server=${serverId}`);
+    return list[0] ?? null;
+  }
+
+  private async waitSharedReady(containerId: string, engine: DbEngine, log: Log) {
+    const checks: Record<DbEngine, string[]> = {
+      postgres: ["sh", "-lc", 'until pg_isready -U "$POSTGRES_USER" -d postgres; do sleep 1; done'],
+      mysql: ["sh", "-lc", 'until mysqladmin ping --silent -uroot -p"$MYSQL_ROOT_PASSWORD"; do sleep 1; done'],
+      mariadb: ["sh", "-lc", 'until mariadb-admin ping --silent -uroot -p"$MARIADB_ROOT_PASSWORD"; do sleep 1; done'],
+      redis: ["sh", "-lc", 'until redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG; do sleep 1; done'],
+    };
+    log("Waiting for shared database server readiness", "system");
+    await run("docker", ["exec", containerId, ...checks[engine]], (t) => log(t, "stdout"), { timeoutMs: 120_000 });
+  }
+
   async start(databaseId: string) {
     const c = await this.container(databaseId);
     if (!c) throw new Error("This database hasn't been set up on the node yet.");
@@ -179,4 +329,219 @@ export class Databases {
       restartCount: ins?.state.restartCount ?? 0,
     };
   }
+}
+
+function validateSharedServer(p: SharedDbServerParams) {
+  if (!/^[0-9a-f-]{36}$/.test(p.serverId)) throw new Error("Invalid shared database server ID.");
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(p.slug)) throw new Error("Invalid shared database server slug.");
+  if (!/^[\w.\-/:@]+$/.test(p.image)) throw new Error("Invalid database server image.");
+  if (!Number.isInteger(p.hostPort) || p.hostPort < 1 || p.hostPort > 65535) throw new Error("Invalid database server port.");
+  if (!p.adminUsername || !p.adminPassword) throw new Error("Shared database administrator credentials are missing.");
+}
+
+function validateSharedInstance(p: SharedDbInstanceParams) {
+  if (!/^[0-9a-f-]{36}$/.test(p.serverId) || !/^[0-9a-f-]{36}$/.test(p.databaseId)) throw new Error("Invalid shared database instance ID.");
+  for (const [label, value] of [["Database name", p.dbName], ["Username", p.username]] as const) {
+    if (!/^[a-z_][a-z0-9_]{0,62}$/i.test(value)) throw new Error(`Invalid ${label.toLowerCase()}.`);
+  }
+  if (!p.password) throw new Error("The logical database password is missing.");
+}
+
+function sharedClientArgs(containerId: string, engine: DbEngine): string[] {
+  const client: Record<DbEngine, string[]> = {
+    postgres: ["sh", "-lc", 'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres'],
+    mysql: ["sh", "-lc", 'mysql --user=root --password="$MYSQL_ROOT_PASSWORD"'],
+    mariadb: ["sh", "-lc", 'mariadb --user=root --password="$MARIADB_ROOT_PASSWORD"'],
+    redis: ["sh", "-lc", 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning'],
+  };
+  return ["exec", "-i", containerId, ...client[engine]];
+}
+
+const pgIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const sqlLiteral = (s: string) => `'${s.replace(/'/g, "''").replace(/\\/g, "\\\\")}'`;
+const mysqlIdent = (s: string) => `\`${s.replace(/`/g, "``")}\``;
+
+function sharedCreateSql(p: SharedDbInstanceParams): string {
+  if (p.engine === "postgres") {
+    return `DO $lodestar$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${sqlLiteral(p.username)}) THEN CREATE ROLE ${pgIdent(p.username)} LOGIN PASSWORD ${sqlLiteral(p.password)}; END IF; END $lodestar$;\nALTER ROLE ${pgIdent(p.username)} WITH LOGIN PASSWORD ${sqlLiteral(p.password)};\nSELECT format('CREATE DATABASE %I OWNER %I', ${sqlLiteral(p.dbName)}, ${sqlLiteral(p.username)}) WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = ${sqlLiteral(p.dbName)}) \\gexec\n`;
+  }
+  if (p.engine === "mysql" || p.engine === "mariadb") {
+    return `CREATE DATABASE IF NOT EXISTS ${mysqlIdent(p.dbName)};\nCREATE USER IF NOT EXISTS '${p.username}'@'%' IDENTIFIED BY ${sqlLiteral(p.password)};\nALTER USER '${p.username}'@'%' IDENTIFIED BY ${sqlLiteral(p.password)};\nGRANT ALL PRIVILEGES ON ${mysqlIdent(p.dbName)}.* TO '${p.username}'@'%';\nFLUSH PRIVILEGES;\n`;
+  }
+  return `ACL SETUSER ${p.username} reset on >${p.password} ~${p.dbName}:* &${p.dbName}:* +@read +@write +@connection +@transaction +@scripting +ping\n`;
+}
+
+function sharedDropSql(p: SharedDbInstanceParams): string {
+  if (p.engine === "postgres") return `DROP DATABASE IF EXISTS ${pgIdent(p.dbName)} WITH (FORCE);\nDROP ROLE IF EXISTS ${pgIdent(p.username)};\n`;
+  if (p.engine === "mysql" || p.engine === "mariadb") return `DROP DATABASE IF EXISTS ${mysqlIdent(p.dbName)};\nDROP USER IF EXISTS '${p.username}'@'%';\n`;
+  return `ACL DELUSER ${p.username}\n`;
+}
+
+function validateBackup(p: Pick<DatabaseBackupParams, "databaseId" | "serverId" | "backupId" | "dbName" | "username" | "password">) {
+  if (!ID.test(p.databaseId) || p.serverId && !ID.test(p.serverId) || !ID.test(p.backupId)) throw new Error("Invalid database backup identifier.");
+  if (!/^[a-z_][a-z0-9_]{0,62}$/i.test(p.dbName) || !/^[a-z_][a-z0-9_]{0,62}$/i.test(p.username)) throw new Error("Invalid database backup credentials.");
+  if (!p.password) throw new Error("The database password is missing.");
+}
+
+type DatabaseTargetParams = Pick<DatabaseBackupParams, "databaseId" | "serverId" | "engine" | "dbName" | "username" | "password" | "keyPrefix" | "backupId">;
+
+async function createRedisBackup(containerId: string, p: DatabaseTargetParams, file: string) {
+  const prefix = p.keyPrefix ?? "";
+  if (p.serverId && !prefix.endsWith(":")) throw new Error("Invalid Redis backup key prefix.");
+  const env = { ...(process.env as Record<string, string>), REDISCLI_AUTH: p.password };
+  const scan = await run("docker", ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_USER", containerId, "redis-cli", "--json", "--user", p.username, "--scan", "--pattern", `${prefix}*`], () => {}, { capture: true, timeoutMs: 3_600_000, env: { ...env, REDIS_USER: p.username } });
+  const keys: string[] = [];
+  for (const line of scan.split(/\r?\n/).filter(Boolean)) {
+    const item = JSON.parse(line) as string | string[];
+    keys.push(...(Array.isArray(item) ? item : [item]));
+  }
+  const rows = Readable.from((async function* () {
+    for (const key of keys) {
+      if (!key.startsWith(prefix)) throw new Error("Redis returned a key outside this database's namespace.");
+      const keyEnv = { ...env, REDIS_KEY: key };
+      const args = ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_USER", containerId, "sh", "-lc", 'redis-cli --raw --user "$REDIS_USER" DUMP "$REDIS_KEY" | base64 | tr -d "\\n"'];
+      const dump = await run("docker", args, () => {}, { capture: true, timeoutMs: 60_000, env: { ...keyEnv, REDIS_USER: p.username } });
+      const ttlRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", containerId, "redis-cli", "--raw", "--user", p.username, "PTTL", key], () => {}, { capture: true, timeoutMs: 60_000, env: keyEnv });
+      const ttlMs = Number(ttlRaw.trim());
+      if (!dump.startsWith("UkVESVM")) throw new Error("Redis couldn't export a key in this database's namespace.");
+      if (!Number.isInteger(ttlMs) || ttlMs < -1) continue; // Key expired between SCAN and DUMP.
+      yield `${JSON.stringify({ key: Buffer.from(key).toString("base64"), ttlMs, dump: dump.trim() })}\n`;
+    }
+  })());
+  await pipeline(rows, createGzip(), createWriteStream(file, { mode: 0o600 }));
+}
+
+async function restoreRedisBackup(containerId: string, p: DatabaseTargetParams, file: string) {
+  const prefix = p.keyPrefix ?? "";
+  const env = { ...(process.env as Record<string, string>), REDISCLI_AUTH: p.password };
+  await validateRedisBackupFile(file, prefix);
+  const existingRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--json", "--user", p.username, "--scan", "--pattern", `${prefix}*`], () => {}, { capture: true, timeoutMs: 3_600_000, env });
+  const existing: string[] = [];
+  for (const line of existingRaw.split(/\r?\n/).filter(Boolean)) {
+    const item = JSON.parse(line) as string | string[];
+    existing.push(...(Array.isArray(item) ? item : [item]));
+  }
+  for (const key of existing) {
+    if (!key.startsWith(prefix)) throw new Error("Redis returned a key outside this database's namespace.");
+    await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--user", p.username, "DEL", key], () => {}, { timeoutMs: 60_000, env });
+  }
+  const lines = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  for await (const line of lines) {
+    const row = JSON.parse(line) as { key: string; ttlMs: number; dump: string };
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(row.key)) throw new Error("Redis backup contains an invalid key encoding.");
+    const key = Buffer.from(row.key, "base64").toString();
+    if (!key.startsWith(prefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !/^UkVESVM[A-Za-z0-9+/]*={0,2}$/.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
+    const ttl = Math.max(0, row.ttlMs);
+    const args = ["exec", "-i", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_TTL", "-e", "REDIS_USER", containerId, "sh", "-lc", 'base64 -d | redis-cli --raw --user "$REDIS_USER" -x RESTORE "$REDIS_KEY" "$REDIS_TTL"'];
+    await run("docker", args, () => {}, { input: row.dump, timeoutMs: 60_000, env: { ...env, REDIS_KEY: key, REDIS_TTL: String(ttl), REDIS_USER: p.username } });
+  }
+}
+
+async function validateRedisBackupFile(file: string, prefix: string) {
+  const lines = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
+  for await (const line of lines) {
+    const row = JSON.parse(line) as { key: string; ttlMs: number; dump: string };
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(row.key)) throw new Error("Redis backup contains an invalid key encoding.");
+    const key = Buffer.from(row.key, "base64").toString();
+    if (!key.startsWith(prefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !/^UkVESVM[A-Za-z0-9+/]*={0,2}$/.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
+  }
+}
+
+function databaseDumpArgs(containerId: string, p: DatabaseTargetParams) {
+  const args: Record<Exclude<DbEngine, "redis">, string[]> = {
+    postgres: ["exec", "-e", "PGPASSWORD", containerId, "pg_dump", "-Fc", "--no-owner", "-U", p.username, "-d", p.dbName],
+    mysql: ["exec", "-e", "MYSQL_PWD", containerId, "mysqldump", "--single-transaction", "--skip-lock-tables", "--add-drop-table", "--routines", "--events", "-u", p.username, p.dbName],
+    mariadb: ["exec", "-e", "MYSQL_PWD", containerId, "mariadb-dump", "--single-transaction", "--skip-lock-tables", "--add-drop-table", "--routines", "--events", "-u", p.username, p.dbName],
+  };
+  const variable = p.engine === "postgres" ? "PGPASSWORD" : "MYSQL_PWD";
+  return { args: args[p.engine as Exclude<DbEngine, "redis">], env: { ...(process.env as Record<string, string>), [variable]: p.password } };
+}
+
+function databaseRestoreArgs(containerId: string, p: DatabaseTargetParams) {
+  const args: Record<Exclude<DbEngine, "redis">, string[]> = {
+    postgres: ["exec", "-i", "-e", "PGPASSWORD", containerId, "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges", "-U", p.username, "-d", p.dbName],
+    mysql: ["exec", "-i", "-e", "MYSQL_PWD", containerId, "mysql", "-u", p.username, p.dbName],
+    mariadb: ["exec", "-i", "-e", "MYSQL_PWD", containerId, "mariadb", "-u", p.username, p.dbName],
+  };
+  const variable = p.engine === "postgres" ? "PGPASSWORD" : "MYSQL_PWD";
+  return { args: args[p.engine as Exclude<DbEngine, "redis">], env: { ...(process.env as Record<string, string>), [variable]: p.password } };
+}
+
+async function commandToGzipFile(command: string, args: string[], env: Record<string, string>, file: string, timeoutMs: number) {
+  const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+  const exit = new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`${command} failed with exit ${code}: ${stderr.trim().slice(-1000)}`)));
+  });
+  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+  try { await Promise.all([pipeline(child.stdout, createGzip(), createWriteStream(file, { mode: 0o600 })), exit]); }
+  finally { clearTimeout(timer); }
+}
+
+async function gzipFileToCommand(file: string, command: string, args: string[], env: Record<string, string>, timeoutMs: number) {
+  const child = spawn(command, args, { env, stdio: ["pipe", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+  const exit = new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`${command} restore failed with exit ${code}: ${stderr.trim().slice(-1000)}`)));
+  });
+  const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+  try { await Promise.all([pipeline(createReadStream(file), createGunzip(), child.stdin), exit]); }
+  finally { clearTimeout(timer); }
+}
+
+async function hashFile(file: string) {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file), hash);
+  return hash.digest("hex");
+}
+
+function remoteBackupUrl(raw: string) {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password || !url.searchParams.has("X-Amz-Signature")) throw new Error("Invalid off-node database backup URL.");
+  return url;
+}
+
+async function putRemoteBackup(url: string, file: string, size: number) {
+  const dest = remoteBackupUrl(url);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(dest, { method: "PUT", headers: { "content-length": size, "content-type": "application/gzip" }, timeout: 3_600_000 }, (res) => {
+      res.resume();
+      if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) resolve();
+      else reject(new Error(`Off-node database backup upload returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node database backup upload timed out.")));
+    req.on("error", reject);
+    void pipeline(createReadStream(file), req).catch(reject);
+  });
+}
+
+async function getRemoteBackup(url: string, file: string) {
+  const source = remoteBackupUrl(url);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(source, { method: "GET", timeout: 3_600_000 }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`Off-node database backup download returned HTTP ${res.statusCode ?? "unknown"}.`)); return; }
+      void pipeline(res, createWriteStream(file, { mode: 0o600 })).then(resolve, reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node database backup download timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function deleteRemoteBackup(raw: string) {
+  const url = remoteBackupUrl(raw);
+  await new Promise<void>((resolve, reject) => {
+    const req = httpsRequest(url, { method: "DELETE", timeout: 30_000 }, (res) => {
+      res.resume();
+      if (res.statusCode && (res.statusCode >= 200 && res.statusCode < 300 || res.statusCode === 404)) resolve();
+      else reject(new Error(`Off-node database backup delete returned HTTP ${res.statusCode ?? "unknown"}.`));
+    });
+    req.on("timeout", () => req.destroy(new Error("Off-node database backup delete timed out.")));
+    req.on("error", reject);
+    req.end();
+  });
 }

@@ -29,7 +29,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
         const backupId = randomUUID();
         const operationId = randomUUID();
         await tx`INSERT INTO operations (id, node_id, kind, params, deadline_at)
-                 VALUES (${operationId}, ${item.node_id}, 'mc.backup', ${tx.json({ serverId: item.server_id, backupId } as never)}, now() + interval '1 hour')`;
+                 VALUES (${operationId}, ${item.node_id}, 'mc.backup', ${tx.json({ serverId: item.server_id, backupId, $inject: { backupStorage: { serverId: item.server_id, backupId, action: "upload", optional: true } } } as never)}, now() + interval '1 hour')`;
         await tx`INSERT INTO minecraft_backups (id, server_id, kind, note, operation_id, status)
                  VALUES (${backupId}, ${item.server_id}, 'scheduled', ${`Automatic backup of ${item.name}`}, ${operationId}, 'running')`;
         await tx`UPDATE minecraft_backup_schedules SET next_run_at = now() + ${item.interval_hours + " hours"}::interval WHERE server_id = ${item.server_id}`;
@@ -42,9 +42,9 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
       catch (error) { log("scheduled backup dispatch failed", { nodeId, error: (error as Error).message }); }
     }
 
-    const excess = await sql<{ id: string; server_id: string; node_id: string; retention_count: number }[]>`
-      SELECT id, server_id, node_id, retention_count FROM (
-        SELECT b.id, b.server_id, s.node_id, p.retention_count, b.cleanup_attempted_at,
+    const excess = await sql<{ id: string; server_id: string; node_id: string; retention_count: number; storage_key: string | null }[]>`
+      SELECT id, server_id, node_id, retention_count, storage_key FROM (
+        SELECT b.id, b.server_id, s.node_id, p.retention_count, b.cleanup_attempted_at, b.storage_key,
           row_number() OVER (PARTITION BY b.server_id ORDER BY b.created_at DESC) AS position
         FROM minecraft_backups b JOIN minecraft_backup_schedules p ON p.server_id = b.server_id
         JOIN minecraft_servers s ON s.id = b.server_id
@@ -58,7 +58,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
                              WHERE id = ${backup.id} AND status = 'succeeded' AND cleanup_attempted_at IS NULL RETURNING id`;
         if (!row.length) return false;
         await tx`INSERT INTO operations (id, node_id, kind, params, deadline_at)
-                 VALUES (${operationId}, ${backup.node_id}, 'mc.backup.delete', ${tx.json({ serverId: backup.server_id, backupId: backup.id } as never)}, now() + interval '1 hour')`;
+                 VALUES (${operationId}, ${backup.node_id}, 'mc.backup.delete', ${tx.json({ serverId: backup.server_id, backupId: backup.id, ...(backup.storage_key ? { $inject: { backupStorage: { serverId: backup.server_id, backupId: backup.id, action: "delete", storageKey: backup.storage_key } } } : {}) } as never)}, now() + interval '1 hour')`;
         return true;
       });
       if (!claimed) continue;

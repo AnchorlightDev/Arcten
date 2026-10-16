@@ -57,7 +57,7 @@ export default function NewDatabasePage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/databases" className="hover:text-fg">Databases</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title="New database" description="Lodestar runs the engine in a container with a persistent volume, generates credentials, and starts it." />
+      <PageHeader title="New database" description="Lodestar creates a separate database and credentials on the node’s shared engine server. The first database of an engine on a node provisions that server." />
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
       <form onSubmit={submit} className="card space-y-5 p-5" noValidate>
@@ -89,8 +89,8 @@ export default function NewDatabasePage() {
               {engineInfo?.versions.map((v) => <option key={v} value={v}>{v}</option>)}
             </select>
           </Field>
-          <Field label="Memory (MiB)" htmlFor="d-mem"><input id="d-mem" className="input" inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
-          <Field label="CPU (vCPU)" htmlFor="d-cpu"><input id="d-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
+          <Field label="Shared server memory (MiB)" htmlFor="d-mem" hint="Used only when a new engine server is created on the selected node."><input id="d-mem" className="input" inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
+          <Field label="Shared server CPU (vCPU)" htmlFor="d-cpu" hint="Later databases on that server reuse its existing allocation."><input id="d-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
         </div>
 
         {!isRedis && (

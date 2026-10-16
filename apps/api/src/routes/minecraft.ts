@@ -25,6 +25,20 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const { select, load, settings, queueOp, runOp, provision, reloadProxy, uploadedJar } = mcHelpers(app);
 
+  app.get("/organizations/:orgId/minecraft-backups", {
+    schema: { tags: ["Minecraft backups"], summary: "List off-node Minecraft backups available for recovery", params: OrgParams,
+      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serverId: Id, serverName: z.string(), edition: z.enum(["java", "bedrock"]), kind: z.enum(["server", "proxy"]), software: z.string(), version: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), networkId: Id.nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }) } },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+    const rows = await sql<{ backup_id: string; server_id: string; server_name: string; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; node_id: string | null; node_name: string | null; network_id: string | null; size_bytes: string | null; created_at: Date }[]>`
+      SELECT b.id AS backup_id, m.id AS server_id, m.name AS server_name, m.edition, m.kind, m.software, m.mc_version AS version,
+             m.node_id, n.name AS node_name, m.network_id, b.size_bytes, b.created_at
+      FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id LEFT JOIN nodes n ON n.id = m.node_id
+      WHERE m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
+      ORDER BY b.created_at DESC LIMIT 200`;
+    return { items: rows.map((x) => ({ backupId: x.backup_id, serverId: x.server_id, serverName: x.server_name, edition: x.edition, kind: x.kind, software: x.software, version: x.version, nodeId: x.node_id, nodeName: x.node_name, networkId: x.network_id, sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes), createdAt: isoReq(x.created_at) })) };
+  });
+
   // ── Catalogue ───────────────────────────────────────────────────────────────
 
   app.get("/organizations/:orgId/minecraft/software", {
@@ -422,13 +436,13 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Backups ─────────────────────────────────────────────────────────────────
 
   const Backup = z.object({
-    id: Id, kind: z.string(), status: z.string(), note: z.string().nullable(), sizeBytes: z.number().nullable(), sha256: z.string().nullable(),
+    id: Id, kind: z.string(), status: z.string(), note: z.string().nullable(), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), offsite: z.boolean(),
     error: z.string().nullable(), requestedBy: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
     restoring: z.boolean(),
   });
   const BackupSchedule = z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int(), nextRunAt: z.string().nullable() });
-  type BRow = { id: string; kind: string; status: string; note: string | null; size_bytes: string | null; sha256: string | null; error: string | null; requester: string | null; created_at: Date; finished_at: Date | null; restoring: boolean };
-  const toBackup = (b: BRow) => ({ id: b.id, kind: b.kind, status: b.status, note: b.note, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, error: b.error, requestedBy: b.requester, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at), restoring: b.restoring });
+  type BRow = { id: string; kind: string; status: string; note: string | null; size_bytes: string | null; sha256: string | null; storage_key: string | null; error: string | null; requester: string | null; created_at: Date; finished_at: Date | null; restoring: boolean };
+  const toBackup = (b: BRow) => ({ id: b.id, kind: b.kind, status: b.status, note: b.note, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, offsite: !!b.storage_key, error: b.error, requestedBy: b.requester, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at), restoring: b.restoring });
   const selectBackups = (serverId: string) => sql<BRow[]>`
     SELECT b.*, u.display_name AS requester,
       EXISTS (SELECT 1 FROM minecraft_restores x WHERE x.backup_id = b.id AND x.status = 'pending') AS restoring
@@ -436,7 +450,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     WHERE b.server_id = ${serverId} AND b.status <> 'deleted' ORDER BY b.created_at DESC LIMIT 100`;
 
   app.get("/organizations/:orgId/minecraft/servers/:serverId/backups", {
-    schema: { tags: ["Minecraft backups"], summary: "List backups (stored on the server's node)", params: SrvParams,
+    schema: { tags: ["Minecraft backups"], summary: "List Minecraft backups and off-node storage status", params: SrvParams,
       response: { 200: z.object({ items: z.array(Backup), schedule: BackupSchedule.nullable(), lastRestore: z.object({ status: z.string(), error: z.string().nullable(), finishedAt: z.string().nullable(), createdAt: z.string() }).nullable() }) } },
   }, async (req) => {
     demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
@@ -483,7 +497,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const [busy] = await sql`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running')`;
     if (busy) throw new ApiError(409, "backup_in_progress", "A backup is already running for this server.");
     const id = newId();
-    const opId = await queueOp(r.node_id, "mc.backup", { serverId: r.id, backupId: id }, auth.userId, 3600);
+    const opId = await queueOp(r.node_id, "mc.backup", { serverId: r.id, backupId: id, $inject: { backupStorage: { serverId: r.id, backupId: id, action: "upload", optional: true } } }, auth.userId, 3600);
     await sql`INSERT INTO minecraft_backups (id, server_id, note, operation_id, requested_by, status) VALUES (${id}, ${r.id}, ${req.body.note ?? null}, ${opId}, ${auth.userId}, 'running')`;
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.create", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: id } });
     const [b] = (await selectBackups(r.id)).filter((x) => x.id === id);
@@ -497,16 +511,50 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
-    const [b] = await sql<{ id: string; sha256: string | null; status: string }[]>`SELECT id, sha256, status FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
+    const [b] = await sql<{ id: string; sha256: string | null; status: string; storage_key: string | null }[]>`SELECT id, sha256, status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
     if (!b || b.status === "deleted") throw notFound("Backup");
     if (b.status !== "succeeded" || !b.sha256) throw new ApiError(409, "backup_not_ready", "Only completed backups can be restored.");
     const [busy] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending'`;
     if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
     const id = newId();
-    const opId = await queueOp(r.node_id!, "mc.restore", { serverId: r.id, backupId: b.id, sha256: b.sha256 }, auth.userId, 3600);
+    const opId = await queueOp(r.node_id!, "mc.restore", { serverId: r.id, backupId: b.id, sha256: b.sha256, ...(b.storage_key ? { $inject: { backupStorage: { serverId: r.id, backupId: b.id, action: "download", storageKey: b.storage_key } } } : {}) }, auth.userId, 3600);
     await sql`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${r.id}, ${b.id}, ${opId}, ${auth.userId})`;
     if (r.observed_state === "running" || r.observed_state === "starting") await sql`UPDATE minecraft_servers SET observed_state = 'stopping' WHERE id = ${r.id}`;
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: b.id } });
+    return reply.code(202).send({ restoreId: id });
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/restore-from-backup", {
+    schema: { tags: ["Minecraft backups"], summary: "Recover an off-node backup onto a prepared server on another node", params: SrvParams,
+      body: z.object({ sourceBackupId: Id, confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
+    const target = await load(req.params.orgId, req.params.serverId);
+    if (!target.node_id || !target.node_connected || !["running", "stopped"].includes(target.observed_state) || target.pending_action) {
+      throw new ApiError(409, "target_unavailable", "Prepare a running or stopped recovery server on a connected node first.");
+    }
+    if (target.kind !== "server" || target.network_id) throw new ApiError(409, "unsupported_recovery_target", "Cross-node recovery currently supports standalone Minecraft servers, not proxies or network members.");
+    const [source] = await sql<{ id: string; server_id: string; sha256: string | null; status: string; storage_key: string | null; node_id: string | null; edition: "java" | "bedrock"; kind: "server" | "proxy"; software: string; version: string; network_id: string | null }[]>`
+      SELECT b.id, b.server_id, b.sha256, b.status, b.storage_key, m.node_id, m.edition, m.kind, m.software, m.mc_version AS version, m.network_id
+      FROM minecraft_backups b JOIN minecraft_servers m ON m.id = b.server_id
+      WHERE b.id = ${req.body.sourceBackupId} AND m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL`;
+    if (!source || source.status === "deleted") throw notFound("Source backup");
+    if (source.status !== "succeeded" || !source.sha256 || !source.storage_key) throw new ApiError(409, "backup_not_ready", "Choose a completed off-node backup.");
+    if (source.node_id === target.node_id || source.server_id === target.id) throw new ApiError(409, "same_node_recovery", "Choose a backup from a server on a different node.");
+    if (source.kind !== "server" || source.network_id || source.edition !== target.edition || source.software !== target.software || source.version !== target.mc_version) {
+      throw new ApiError(409, "recovery_server_mismatch", "The recovery target must be a standalone server with matching edition, software, and version.");
+    }
+    const [busy] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${target.id} AND status = 'pending' LIMIT 1`;
+    if (busy) throw new ApiError(409, "restore_in_progress", "A restore is already running for this server.");
+    const id = newId();
+    const opId = await queueOp(target.node_id, "mc.restore", {
+      serverId: target.id, backupId: source.id, sha256: source.sha256,
+      $inject: { backupStorage: { serverId: source.server_id, backupId: source.id, action: "download", storageKey: source.storage_key } },
+    }, auth.userId, 3600);
+    await sql`INSERT INTO minecraft_restores (id, server_id, backup_id, operation_id, requested_by) VALUES (${id}, ${target.id}, ${source.id}, ${opId}, ${auth.userId})`;
+    if (target.observed_state === "running") await sql`UPDATE minecraft_servers SET observed_state = 'stopping' WHERE id = ${target.id}`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.restore.cross_node", targetType: "minecraft_server", targetId: target.id, outcome: "success", metadata: { sourceServerId: source.server_id, sourceBackupId: source.id, targetNodeId: target.node_id } });
     return reply.code(202).send({ restoreId: id });
   });
 
@@ -516,10 +564,10 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
-    const [b] = await sql<{ status: string }[]>`SELECT status FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
+    const [b] = await sql<{ status: string; storage_key: string | null }[]>`SELECT status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
     if (!b || b.status === "deleted") throw notFound("Backup");
     if (b.status === "running" || b.status === "pending" || b.status === "deleting") throw new ApiError(409, "backup_in_progress", "Wait for this backup operation to finish.");
-    await runOp(r, "mc.backup.delete", { backupId: req.params.backupId }, auth.userId);
+    await runOp(r, "mc.backup.delete", { backupId: req.params.backupId, ...(b.storage_key ? { $inject: { backupStorage: { serverId: r.id, backupId: req.params.backupId, action: "delete", storageKey: b.storage_key } } } : {}) }, auth.userId);
     await sql`UPDATE minecraft_backups SET status = 'deleted' WHERE id = ${req.params.backupId}`;
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: req.params.backupId } });
     return noContent(reply);

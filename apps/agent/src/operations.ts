@@ -12,7 +12,7 @@ import type { State } from "./state.js";
 import type { Minecraft } from "./minecraft.js";
 import type { ReleasePackage } from "./release-format.js";
 import type { SftpCredential, SftpGateway } from "./sftp.js";
-import type { Databases, DbEngine } from "./database.js";
+import type { Databases, DatabaseBackupDeleteParams, DatabaseBackupParams, DatabaseRestoreParams, DbEngine } from "./database.js";
 
 export interface OpRequest {
   id: string;
@@ -73,6 +73,7 @@ export class Executor {
     try {
       const prm = JSON.parse(op.paramsJson || "{}");
       if (typeof prm.serviceId === "string") lane = `service:${prm.serviceId}`;
+      else if (typeof prm.serverId === "string" && op.kind.startsWith("db.")) lane = `dbserver:${prm.serverId}`;
       // Console commands and file reads shouldn't queue behind a long backup; everything else on a server is ordered.
       else if (typeof prm.serverId === "string") lane = op.kind === "mc.command" || op.kind.startsWith("mc.files.") || op.kind.startsWith("mc.plugins.") ? `mcfast:${prm.serverId}` : `mc:${prm.serverId}`;
       else if (typeof prm.databaseId === "string") lane = `db:${prm.databaseId}`;
@@ -220,6 +221,40 @@ export class Executor {
           dbName: String(p.dbName ?? "app"), username: String(p.username ?? "app"), password: String(p.password ?? ""),
           hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 500), memoryBytes: Number(p.memoryBytes ?? 0), start: p.start !== false,
         }, log) };
+      case "db.shared.provision": {
+        const serverId = String(p.serverId ?? "");
+        const engine = p.engine as DbEngine;
+        await db.provisionSharedServer({
+          serverId, slug: String(p.serverSlug ?? ""), engine, version: String(p.version ?? ""), image: String(p.image ?? ""),
+          adminUsername: String(p.adminUsername ?? "lodestar_admin"), adminPassword: String(p.adminPassword ?? ""),
+          hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
+        }, log);
+        return { message: "Shared database server ready", data: await db.createSharedInstance({
+          serverId, databaseId: id, engine, dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""),
+        }, log) };
+      }
+      case "db.shared.create":
+        return { message: "Logical database created", data: await db.createSharedInstance({
+          serverId: String(p.serverId ?? ""), databaseId: id, engine: p.engine as DbEngine,
+          dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""),
+        }, log) };
+      case "db.shared.drop":
+        return { message: "Logical database removed", data: await db.dropSharedInstance({
+          serverId: String(p.serverId ?? ""), databaseId: id, engine: p.engine as DbEngine,
+          dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: "unused",
+        }, log) };
+      case "db.shared.status": return { message: "Shared server status", data: await db.sharedStatus(String(p.serverId ?? "")) };
+      case "db.backup": return { message: "Database backup complete", data: await db.backup({
+        databaseId: id, serverId: typeof p.serverId === "string" ? p.serverId : undefined, engine: p.engine as DbEngine,
+        dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""), keyPrefix: typeof p.keyPrefix === "string" ? p.keyPrefix : undefined,
+        backupId: String(p.backupId ?? ""), remote: p.backupStorage as DatabaseBackupParams["remote"],
+      }, log) };
+      case "db.restore": return { message: "Database restore complete", data: await db.restore({
+        databaseId: id, serverId: typeof p.serverId === "string" ? p.serverId : undefined, engine: p.engine as DbEngine,
+        dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""), keyPrefix: typeof p.keyPrefix === "string" ? p.keyPrefix : undefined,
+        backupId: String(p.backupId ?? ""), sha256: String(p.sha256 ?? ""), remote: p.backupStorage as DatabaseRestoreParams["remote"],
+      }, log) };
+      case "db.backup.delete": return { message: "Database backup deleted", data: await db.deleteBackup({ remote: p.backupStorage as DatabaseBackupDeleteParams["remote"] }) };
       case "db.start": return { message: "Started", data: await db.start(id) };
       case "db.stop": return { message: "Stopped", data: await db.stop(id) };
       case "db.restart": return { message: "Restarted", data: await db.restart(id) };
@@ -249,12 +284,12 @@ export class Executor {
       case "mc.files.mkdir": return { message: "Created", data: mc.mkdir(id, str("path")) };
       case "mc.files.delete": return { message: "Deleted", data: mc.deletePath(id, str("path")) };
       case "mc.files.rename": return { message: "Renamed", data: mc.renamePath(id, str("from"), str("to")) };
-      case "mc.backup": return { message: "Backup complete", data: await mc.backup(id, str("backupId"), log) };
-      case "mc.restore": return { message: "Restore complete", data: await mc.restore(id, str("backupId"), str("sha256"), log) };
+      case "mc.backup": return { message: "Backup complete", data: await mc.backup(id, str("backupId"), p.backupStorage as { key: string; uploadUrl?: string } | undefined, log) };
+      case "mc.restore": return { message: "Restore complete", data: await mc.restore(id, str("backupId"), str("sha256"), p.backupStorage as { key: string; downloadUrl?: string } | undefined, log) };
       case "mc.proxy.reload": return { message: "Proxy configuration updated", data: await mc.reloadProxy(id, p.proxy as never, str("forwardingSecret"), log) };
       case "mc.network.diagnose": return { message: "Checks complete", data: await mc.diagnose({ ...(p as Record<string, unknown>), proxyId: id } as never) };
       case "mc.network.remove": return { message: "Network removed", data: await mc.removeNetwork(str("dockerNetwork")) };
-      case "mc.backup.delete": return { message: "Backup deleted", data: mc.deleteBackup(id, str("backupId")) };
+      case "mc.backup.delete": return { message: "Backup deleted", data: await mc.deleteBackup(id, str("backupId"), p.backupStorage as { key: string; deleteUrl?: string } | undefined) };
       case "mc.plugins.list": return { message: "Listed", data: mc.listPlugins(id, str("dir")) };
       case "mc.plugins.install": return { message: "Installed", data: await mc.installPlugin(id, str("dir"), str("url"), str("checksum"), str("filename"), log) };
       case "mc.plugins.delete": return { message: "Removed", data: mc.deletePlugin(id, str("dir"), str("filename")) };

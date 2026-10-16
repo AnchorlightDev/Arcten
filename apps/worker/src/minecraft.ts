@@ -33,12 +33,12 @@ export function minecraftReconciler(sql: postgres.Sql, log: Log) {
     }
 
     // Backups.
-    const backups = await sql<{ id: string; op_status: string; result: { sizeBytes?: number; sha256?: string } | null; error: string | null }[]>`
+    const backups = await sql<{ id: string; op_status: string; result: { sizeBytes?: number; sha256?: string; storageKey?: string } | null; error: string | null }[]>`
       SELECT b.id, o.status AS op_status, o.result, o.error FROM minecraft_backups b JOIN operations o ON o.id = b.operation_id
       WHERE b.status IN ('pending', 'running') AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
     for (const b of backups) {
       if (b.op_status === "succeeded" && b.result?.sha256) {
-        await sql`UPDATE minecraft_backups SET status = 'succeeded', size_bytes = ${b.result.sizeBytes ?? null}, sha256 = ${b.result.sha256}, finished_at = now()
+        await sql`UPDATE minecraft_backups SET status = 'succeeded', size_bytes = ${b.result.sizeBytes ?? null}, sha256 = ${b.result.sha256}, storage_key = ${b.result.storageKey ?? null}, finished_at = now()
                   WHERE id = ${b.id} AND status IN ('pending', 'running')`;
       } else {
         await sql`UPDATE minecraft_backups SET status = 'failed', error = ${b.error ?? "The node didn't report back in time."}, finished_at = now()
@@ -63,14 +63,21 @@ export function minecraftReconciler(sql: postgres.Sql, log: Log) {
     }
 
     // Restores.
-    const restores = await sql<{ id: string; server_id: string; op_status: string; error: string | null }[]>`
-      SELECT r.id, r.server_id, o.status AS op_status, o.error FROM minecraft_restores r JOIN operations o ON o.id = r.operation_id
+    const restores = await sql<{ id: string; server_id: string; op_status: string; error: string | null; desired_state: string }[]>`
+      SELECT r.id, r.server_id, o.status AS op_status, o.error, m.desired_state FROM minecraft_restores r JOIN operations o ON o.id = r.operation_id
+      JOIN minecraft_servers m ON m.id = r.server_id
       WHERE r.status = 'pending' AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
     for (const r of restores) {
       const ok = r.op_status === "succeeded";
       await sql`UPDATE minecraft_restores SET status = ${ok ? "succeeded" : "failed"}, error = ${ok ? null : r.error ?? "The node didn't report back in time."}, finished_at = now()
                 WHERE id = ${r.id} AND status = 'pending'`;
-      if (!ok) await sql`UPDATE minecraft_servers SET last_error = ${`Restore failed: ${r.error ?? "timed out"}. The previous files were kept.`} WHERE id = ${r.server_id}`;
+      if (ok) {
+        await sql`UPDATE minecraft_servers SET observed_state = ${r.desired_state === "running" ? "running" : "stopped"}, last_error = NULL, updated_at = now()
+                  WHERE id = ${r.server_id} AND observed_state IN ('stopping', 'starting', 'running', 'stopped')`;
+      } else {
+        await sql`UPDATE minecraft_servers SET observed_state = CASE WHEN ${r.desired_state} = 'running' THEN 'running' ELSE 'stopped' END,
+                    last_error = ${`Restore failed: ${r.error ?? "timed out"}. The previous files were kept.`}, updated_at = now() WHERE id = ${r.server_id}`;
+      }
     }
   };
 }

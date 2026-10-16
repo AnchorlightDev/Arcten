@@ -97,7 +97,7 @@ const LATER = [
   ["Authentication", "MFA (TOTP), recovery codes and Microsoft Entra ID via OIDC", "Milestone 7"],
   ["More integrations", "Cloudflare DNS, Sentry", "Milestone 5"],
   ["Storage", "Local and S3-compatible backup targets", "Milestone 5"],
-  ["Notifications", "Email, Discord and webhook alerts", "Milestone 5"],
+  ["Notifications", "Email and Discord channels (webhooks available in Settings → Notifications)", "Milestone 5"],
 
 ] as const;
 

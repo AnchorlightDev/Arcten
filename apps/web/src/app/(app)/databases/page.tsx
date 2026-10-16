@@ -17,7 +17,7 @@ export default function DatabasesPage() {
 
   return (
     <>
-      <PageHeader title="Databases" description="Managed PostgreSQL, MySQL, MariaDB and Redis instances, each on a node with a persistent volume."
+      <PageHeader title="Databases" description="App databases and credentials share an engine server on each node; legacy dedicated instances remain supported."
         actions={can("service.deploy") ? <Link href="/databases/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New database</Button></Link> : undefined} />
       {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />}
       {!q.data ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24" />)}</div>
@@ -29,7 +29,7 @@ export default function DatabasesPage() {
                   <div className="flex items-center gap-2 text-[13px] font-semibold"><Database className="h-4 w-4 text-muted" />{d.name}</div>
                   <Badge tone={TONE[d.status]}>{d.status.replace("_", " ")}</Badge>
                 </div>
-                <div className="mt-2 text-xs text-muted">{d.engineName} {d.version}</div>
+                <div className="mt-2 text-xs text-muted">{d.engineName} {d.version} · {d.serverMode === "shared" ? "Shared server" : "Dedicated server"}</div>
                 <div className="mt-1 text-xs text-subtle">{d.projectName} · {d.node?.name ?? "unplaced"}{d.address ? ` · ${d.address}` : ""}</div>
               </Link>
             ))}

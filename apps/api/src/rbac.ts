@@ -13,6 +13,7 @@ export const PERMISSIONS = [
   "service.deploy",
   "service.operate",
   "secret.reveal",
+  "backups.manage",
   "database.delete",
   "node.manage",
 ] as const;
@@ -25,9 +26,9 @@ export type PlatformRole = "owner" | "admin" | "none";
 const ORG_ROLE_PERMS: Record<OrgRole, readonly Permission[]> = {
   org_admin: [
     "org.read", "org.members.manage", "org.audit.read", "project.read", "project.create",
-    "project.update", "project.delete", "service.deploy", "service.operate", "secret.reveal", "database.delete",
+    "project.update", "project.delete", "service.deploy", "service.operate", "secret.reveal", "backups.manage", "database.delete",
   ],
-  operator: ["org.read", "org.audit.read", "project.read", "project.create", "project.update", "service.deploy", "service.operate"],
+  operator: ["org.read", "org.audit.read", "project.read", "project.create", "project.update", "service.deploy", "service.operate", "backups.manage"],
   // A developer can deploy but cannot reveal production secrets or delete databases.
   developer: ["org.read", "project.read", "service.deploy"],
   viewer: ["org.read", "project.read"],

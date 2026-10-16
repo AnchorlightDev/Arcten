@@ -2,7 +2,7 @@
 
 **by Anchorlight** — a self-hosted platform for websites, APIs, Minecraft servers, Velocity networks and databases across your own machines, managed from one panel.
 
-> **Status: 0.1.0 (version pinned). Milestone 4 + agent auto-updates + granular access control.** Velocity networks: a proxy in front of private backends, generated forwarding secret, topology view and connection checks. Everything from M0–M2 (identity, real nodes over mutual TLS, web services from Git with zero-downtime deploys) plus **Minecraft servers**: Paper, Purpur, Vanilla or a custom jar, verified downloads, automatic Java selection, live console, file manager, live backups and restore, and player/CPU/memory metrics. Proxies/networks, databases and off-node backups are **not implemented yet**.
+> **Status: 0.1.0 (version pinned). Milestone 5 is in progress.** Lodestar includes identity and access controls, mutual-TLS nodes, Git-based web deployments, Minecraft Java and Bedrock servers, single-node Velocity networks, managed databases, monitoring, signed agent updates, and configurable off-node backups. Automatic cross-node service/database failover and WireGuard networking remain incomplete.
 
 ## What works today
 
@@ -33,9 +33,12 @@
 | Scheduled Minecraft backups with on-node retention | ✅ |
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
-| Managed databases (§9): PostgreSQL/MySQL/MariaDB/Redis, persistent volume, connection reveal | ✅ |
+| Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (cross-node replication/recovery remains planned) |
 | Monitoring & alerts (M5): health overview + auto-resolving alerts (node offline, workload failures) | ✅ |
-| Platform backups, notification channels | ⏳ Milestone 5 |
+| Alert notifications: signed webhooks, Discord and email (encrypted destinations, durable retries) | ✅ (platform-wide; email requires worker SMTP settings) |
+| Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ |
+| Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
+| Encrypted control-plane database + master-key backup/restore scripts | ✅ (daily systemd timer and rclone off-host upload available) |
 | Per-node port bind address (`LODESTAR_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
 | WireGuard multi-node networking | ⏳ Deferred — only needed for private cross-node traffic (single/LAN installs don't) |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |

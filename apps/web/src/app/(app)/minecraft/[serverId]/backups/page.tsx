@@ -19,6 +19,8 @@ export default function MinecraftBackups() {
   const [error, setError] = useState<string | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [recoveryId, setRecoveryId] = useState("");
+  const [confirmRecovery, setConfirmRecovery] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [intervalHours, setIntervalHours] = useState<24 | 168>(24);
   const [retentionCount, setRetentionCount] = useState("7");
@@ -27,6 +29,11 @@ export default function MinecraftBackups() {
     queryKey: ["mc-backups", s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/backups", { params })),
     refetchInterval: (q) => (q.state.data?.items.some((b) => b.status === "running" || b.status === "deleting" || b.restoring) || q.state.data?.lastRestore?.status === "pending" ? 1500 : 10_000),
+  });
+  const recoveryList = useQuery({
+    queryKey: ["minecraft-recovery-backups", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft-backups", { params: { path: { orgId: org.id } } })),
+    enabled: can("backups.manage"),
   });
   const reload = () => { void qc.invalidateQueries({ queryKey: ["mc-backups", s.id] }); refresh(); };
 
@@ -40,6 +47,7 @@ export default function MinecraftBackups() {
   const running = items.some((b) => b.status === "running");
   const restoring = list.data?.lastRestore?.status === "pending";
   const target = items.find((b) => b.id === restoreId);
+  const recoverySource = recoveryList.data?.items.find((b) => b.backupId === recoveryId);
   const operate = can("service.operate");
   const manageBackups = can("backups.manage");
   useEffect(() => {
@@ -76,7 +84,7 @@ export default function MinecraftBackups() {
       {manageBackups && s.edition !== "bedrock" && (
         <section className="card p-4">
           <h2 className="text-[13px] font-semibold">Automatic backups</h2>
-          <p className="mt-1 text-xs text-muted">Backups run on this server&apos;s node. Retention only removes older scheduled backups; manual backups are kept.</p>
+          <p className="mt-1 text-xs text-muted">Backups are created on this server&apos;s node{items.some((b) => b.offsite) ? " and copied to off-node storage" : ""}. Retention only removes older scheduled backups; manual backups are kept.</p>
           <form onSubmit={saveSchedule} className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="flex items-center gap-2 text-[13px] sm:col-span-2">
               <input type="checkbox" checked={scheduleEnabled} onChange={(e) => setScheduleEnabled(e.target.checked)} />
@@ -97,6 +105,17 @@ export default function MinecraftBackups() {
           </form>
         </section>
       )}
+      {manageBackups && s.kind === "server" && !s.network && ["running", "stopped"].includes(s.status) && (
+        <section className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-end">
+          <div className="flex-1"><Field label="Recover from an off-node backup" htmlFor="mc-recovery-source" hint="Prepare a compatible standalone server on this node first. The source remains unchanged.">
+            <select id="mc-recovery-source" className="input" value={recoveryId} onChange={(e) => setRecoveryId(e.target.value)}>
+              <option value="">Choose a compatible backup</option>
+              {recoveryList.data?.items.filter((b) => b.serverId !== s.id && b.nodeId !== s.node?.id && b.kind === "server" && !b.networkId && b.edition === s.edition && b.software === s.software && b.version === s.version).map((b) => <option key={b.backupId} value={b.backupId}>{b.serverName} · {b.nodeName ?? "source node"} · {new Date(b.createdAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}</option>)}
+            </select>
+          </Field></div>
+          <Button variant="secondary" icon={<RotateCcw className="h-3.5 w-3.5" />} disabled={!recoveryId || restoring || running} onClick={() => setConfirmRecovery(true)}>Recover onto this node</Button>
+        </section>
+      )}
       {error && <ErrorBanner message={error} />}
       {list.data?.lastRestore && (
         <div className={`flex items-center gap-2 rounded-md border px-3 py-2.5 text-[13px] ${list.data.lastRestore.status === "failed" ? "border-danger/30 bg-danger/[.07]" : list.data.lastRestore.status === "pending" ? "border-accent/30 bg-accent/[.07]" : "border-ok/30 bg-ok/[.07]"}`} role="status">
@@ -108,11 +127,11 @@ export default function MinecraftBackups() {
 
       <div className="card overflow-x-auto">
         {!list.data ? <div className="p-4"><Skeleton className="h-20" /></div>
-          : items.length === 0 ? <EmptyState icon={<Archive className="h-5 w-5" />} title="No backups yet" body="Take a backup now, or configure an automatic schedule above. Off-node storage is not available yet." />
+          : items.length === 0 ? <EmptyState icon={<Archive className="h-5 w-5" />} title="No backups yet" body="Take a backup now, or configure an automatic schedule above. Configure an off-node target in Settings → Backup storage to protect against node loss." />
           : (
             <table className="w-full min-w-[640px] text-[13px]">
               <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
-                <tr><th className="px-4 py-2 font-medium">Taken</th><th className="px-4 py-2 font-medium">Status</th><th className="px-4 py-2 font-medium">Note</th><th className="px-4 py-2 text-right font-medium">Size</th><th className="w-48 px-2 py-2"><span className="sr-only">Actions</span></th></tr>
+                <tr><th className="px-4 py-2 font-medium">Taken</th><th className="px-4 py-2 font-medium">Status</th><th className="px-4 py-2 font-medium">Storage</th><th className="px-4 py-2 font-medium">Note</th><th className="px-4 py-2 text-right font-medium">Size</th><th className="w-48 px-2 py-2"><span className="sr-only">Actions</span></th></tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {items.map((b) => (
@@ -127,6 +146,7 @@ export default function MinecraftBackups() {
                         : b.status === "succeeded" ? <Badge tone={b.error ? "warn" : "ok"} title={b.error ?? undefined}>{b.error ? "Complete · cleanup issue" : "Complete"}</Badge>
                         : <Badge tone="danger" className="max-w-[260px]"><span className="truncate" title={b.error ?? ""}>Failed{b.error ? `: ${b.error}` : ""}</span></Badge>}
                     </td>
+                    <td className="px-4 py-2.5"><Badge tone={b.offsite ? "ok" : "neutral"}>{b.offsite ? "Node + off-node" : "Node only"}</Badge></td>
                     <td className="max-w-[240px] truncate px-4 py-2.5 text-muted">{b.note ?? "—"}</td>
                     <td className="px-4 py-2.5 text-right font-mono text-xs" title={b.sha256 ? `sha256 ${b.sha256}` : undefined}>{b.sizeBytes != null ? fmtBytes(b.sizeBytes) : "—"}</td>
                     <td className="px-2 py-1.5">
@@ -143,7 +163,7 @@ export default function MinecraftBackups() {
             </table>
           )}
       </div>
-      <p className="text-2xs text-subtle">Backups are stored on {s.node?.name ?? "the node"} next to the server, so they don&apos;t protect against losing the node. Off-node storage (S3 or a separate local target) is still planned.</p>
+      <p className="text-2xs text-subtle">Backups always keep a local archive on {s.node?.name ?? "the node"}{items.some((b) => b.offsite) ? "; backups marked Node + off-node also have an S3-compatible copy that can be restored if the local archive is missing." : ". Configure an S3-compatible target in Settings → Backup storage to protect against losing the node."}</p>
 
       <Modal open={!!restoreId} onOpenChange={(o) => !o && setRestoreId(null)} title="Restore this backup?"
         description={`Stops the server, replaces all of its files with the backup from ${target ? new Date(target.createdAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" }) : ""}, then starts it again if it was running. Anything since then is lost.`}
@@ -151,7 +171,12 @@ export default function MinecraftBackups() {
           <Button variant="danger" loading={busy === "restore"} onClick={async () => { if (await act("restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/backups/{backupId}/restore", { params: { path: { ...params.path, backupId: restoreId! } }, body: { confirm: true } })))) setRestoreId(null); }}>Restore</Button></>}>
         <p className="text-[13px] text-muted">Tip: take a fresh backup first if you might want today&apos;s world back.</p>
       </Modal>
-      <Modal open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)} title="Delete this backup?" description="The archive is removed from the node. This can't be undone."
+      <Modal open={confirmRecovery} onOpenChange={setConfirmRecovery} title="Recover this world onto this node?"
+        description={`This replaces all files on ${s.name} with the verified off-node backup from ${recoverySource?.serverName ?? "the selected server"}. The source server remains unchanged. Switch player traffic after you confirm the recovered world is healthy.`}
+        footer={<><Button variant="ghost" onClick={() => setConfirmRecovery(false)}>Cancel</Button><Button variant="danger" loading={busy === "cross-restore"} onClick={async () => { if (await act("cross-restore", () => unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/restore-from-backup", { params, body: { sourceBackupId: recoveryId, confirm: true } })))) setConfirmRecovery(false); }}>Recover world</Button></>}>
+        <p className="text-[13px] text-muted">The target is stopped while the archive is verified and restored. Its game address may differ from the original server.</p>
+      </Modal>
+      <Modal open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)} title="Delete this backup?" description="The archive is removed from the node and, if present, off-node storage. This can't be undone."
         footer={<><Button variant="ghost" onClick={() => setDeleteId(null)}>Cancel</Button>
           <Button variant="danger" loading={busy === "delete"} onClick={async () => { if (await act("delete", () => unwrap(api.DELETE("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/backups/{backupId}", { params: { path: { ...params.path, backupId: deleteId! } } })))) setDeleteId(null); }}>Delete</Button></>}>
         <span />

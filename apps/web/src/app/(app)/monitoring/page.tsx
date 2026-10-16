@@ -71,7 +71,7 @@ export default function MonitoringPage() {
             </div>}
       </section>
 
-      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Tick rate (TPS), Prometheus export and notification channels (email/Discord) are planned.</p>
+      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Alert notifications support email, Discord, and signed webhooks. Tick rate (TPS) and Prometheus export remain planned.</p>
     </>
   );
 }
