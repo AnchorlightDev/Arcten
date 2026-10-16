@@ -24,6 +24,7 @@
 | Resource-aware scheduler with explanations; maintenance and drain | ✅ |
 | Linux installer + systemd unit | ✅ |
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
+| Build engine (§10.2): Node.js & static-site builders (auto-detect, no Dockerfile needed) | ✅ |
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
 | GitHub App: private repos, push-to-deploy | ✅ (needs a real GitHub App to try; see M2 report) |
 | Minecraft servers (Paper/Purpur/Vanilla/custom jar), console, files, backups, metrics | ✅ (Paper download path untested here; see M3 report) |

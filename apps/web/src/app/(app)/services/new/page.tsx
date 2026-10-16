@@ -38,6 +38,11 @@ export default function NewServicePage() {
   const [repoUrl, setRepoUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [dockerfilePath, setDockerfile] = useState("Dockerfile");
+  const [builder, setBuilder] = useState<"node" | "static" | "dockerfile">("node");
+  const [buildCommand, setBuildCommand] = useState("");
+  const [startCommand, setStartCommand] = useState("");
+  const [outputDir, setOutputDir] = useState("dist");
+  const [nodeVersion, setNodeVersion] = useState("22");
   const [port, setPort] = useState("3000");
   const [healthPath, setHealthPath] = useState("/");
   const [cpu, setCpu] = useState("0.5");
@@ -70,7 +75,11 @@ export default function NewServicePage() {
         body: {
           name,
           source: sourceType === "github" ? { type: "github", installationId: installationId!, repoFullName, branch } : { type: "git", repoUrl, branch },
-          dockerfilePath,
+          builder,
+          ...(builder === "dockerfile" ? { dockerfilePath } : {}),
+          ...(builder !== "dockerfile" ? { runtimeVersion: nodeVersion.trim() || null, buildCommand: buildCommand.trim() || null } : {}),
+          ...(builder === "node" ? { startCommand: startCommand.trim() || null } : {}),
+          ...(builder === "static" ? { outputDir: outputDir.trim() || null } : {}),
           port: Number(port),
           healthPath,
           cpuMillis: Math.round(Number(cpu) * 1000),
@@ -150,10 +159,41 @@ export default function NewServicePage() {
               <input id="s-url" className="input font-mono text-xs" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/owner/repo.git" />
             </Field>
           )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Branch" htmlFor="s-branch"><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>
+          <Field label="Branch" htmlFor="s-branch"><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>
+
+          <fieldset>
+            <legend className="label">How to build it</legend>
+            <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Builder">
+              {([
+                ["node", "Node.js", "Auto-detected: installs deps, runs your build, starts the app. No Dockerfile needed."],
+                ["static", "Static site", "Builds then serves the output folder (React, Vite, Next export, plain HTML)."],
+                ["dockerfile", "Dockerfile", "Build from a Dockerfile in the repo."],
+              ] as const).map(([v, t, d]) => (
+                <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => setBuilder(v)}
+                  className={cx("rounded border px-3 py-2.5 text-left", builder === v ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
+                  <div className="text-[13px] font-medium">{t}</div>
+                  <div className="mt-0.5 text-xs text-muted">{d}</div>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          {builder === "dockerfile" ? (
             <Field label="Dockerfile path" htmlFor="s-df" error={fe("dockerfilePath")}><input id="s-df" className="input font-mono text-xs" value={dockerfilePath} onChange={(e) => setDockerfile(e.target.value)} /></Field>
-          </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Node.js version" htmlFor="s-nv" hint="Major version, e.g. 22."><input id="s-nv" className="input font-mono text-xs" value={nodeVersion} onChange={(e) => setNodeVersion(e.target.value)} placeholder="22" /></Field>
+              <Field label="Build command" htmlFor="s-bc" hint={builder === "static" ? "Required unless the repo is plain files." : "Optional — defaults to your \"build\" script."}>
+                <input id="s-bc" className="input font-mono text-xs" value={buildCommand} onChange={(e) => setBuildCommand(e.target.value)} placeholder={builder === "static" ? "npm run build" : "(auto)"} />
+              </Field>
+              {builder === "node" && (
+                <Field label="Start command" htmlFor="s-sc" hint="Optional — defaults to your &quot;start&quot; script."><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder="(auto, e.g. node server.js)" /></Field>
+              )}
+              {builder === "static" && (
+                <Field label="Output directory" htmlFor="s-od" hint="The built files to serve, e.g. dist or build."><input id="s-od" className="input font-mono text-xs" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></Field>
+              )}
+            </div>
+          )}
         </Section>
 
         <Section n={3} title="Runtime" desc="The new revision only receives traffic after its health check passes.">

@@ -29,7 +29,7 @@ const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["dockerfile", "node", "static"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
@@ -66,6 +66,7 @@ type SvcRow = {
   desired_state: "running" | "stopped"; observed_state: string; node_id: string | null; node_name: string | null; node_connected: boolean | null;
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; port: number | null; start_command: string | null;
+  builder: "dockerfile" | "node" | "static"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
@@ -88,7 +89,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, kind: r.kind, name: r.name, slug: r.slug,
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
-    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy },
+    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
     port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
     currentRevision: r.current_revision_id && r.rev_number != null
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
@@ -215,6 +216,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           source: Source,
           dockerfilePath: RelPath.default("Dockerfile"),
           buildContext: z.string().trim().max(200).default("."),
+          builder: z.enum(["dockerfile", "node", "static"]).default("dockerfile"),
+          buildCommand: z.string().trim().max(500).nullable().default(null),
+          outputDir: z.string().trim().max(200).nullable().default(null),
+          runtimeVersion: z.string().trim().regex(/^[\w.]{0,20}$/, "e.g. 22").nullable().default(null),
           port: z.number().int().min(1).max(65535).default(3000),
           startCommand: z.string().trim().max(500).nullable().default(null),
           healthPath: z.string().regex(/^\/[^\s]{0,199}$/, "Start with /").default("/"),
@@ -263,12 +268,12 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       try {
         await sql.begin(async (tx) => {
           await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name,
-                     github_installation_id, branch, dockerfile_path, build_context, auto_deploy, port, start_command, cpu_millis, memory_bytes,
+                     github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
                      health_path, health_timeout_s, created_by)
-                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, 'web_application', ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
+                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
                      ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : `https://github.com/${b.source.repoFullName}.git`},
                      ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "github" ? b.source.installationId : null},
-                     ${b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
+                     ${b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
                      ${b.memoryBytes}, ${b.healthPath}, ${b.healthTimeoutSeconds}, ${auth.userId})`;
           await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
                    VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;

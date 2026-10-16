@@ -88,6 +88,25 @@ describe("placement", () => {
   });
 });
 
+describe("build providers (§10.2)", () => {
+  it("creates a Node.js service without a Dockerfile", async () => {
+    await addNode("builders", { memGiB: 8 });
+    const r = await owner.post(`${base()}/projects/${projectId}/services`, serviceBody({ name: "Node App", domains: [], builder: "node", startCommand: "node index.js", runtimeVersion: "22" }));
+    expect(r.status).toBe(201);
+    expect(r.body.source.builder).toBe("node");
+    expect(r.body.source.runtimeVersion).toBe("22");
+    expect(r.body.kind).toBe("web_application");
+  });
+
+  it("creates a static site, typed static_site", async () => {
+    const r = await owner.post(`${base()}/projects/${projectId}/services`, serviceBody({ name: "Static Site", domains: [], builder: "static", buildCommand: "npm run build", outputDir: "dist" }));
+    expect(r.status).toBe(201);
+    expect(r.body.source.builder).toBe("static");
+    expect(r.body.source.outputDir).toBe("dist");
+    expect(r.body.kind).toBe("static_site");
+  });
+});
+
 describe("environment variables", () => {
   it("are encrypted at rest — the plaintext never appears in the database", async () => {
     const rows = await t.sql`SELECT encode(value_cipher, 'escape') AS c FROM service_env_vars WHERE service_id = ${serviceId}`;

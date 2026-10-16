@@ -3,6 +3,27 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Build engine: Node.js and static sites without a Dockerfile (spec §10.2)
+
+### Added
+- Services can now be built from source with an auto-detected **builder** instead
+  of a hand-written Dockerfile:
+  - **Node.js** — the agent detects the package manager (npm / pnpm / yarn) and
+    the build/start scripts, installs dependencies, runs the build, and starts the
+    app. Optional overrides: build command, start command, Node version.
+  - **Static site** — builds, then serves the output directory with `serve` on
+    `$PORT` (React/Vite/Next export, or plain files with no build step). Created
+    services are typed `static_site`.
+- Migration `0014_builders`: `builder`, `build_command`, `output_dir`,
+  `runtime_version` on services.
+- Agent `builders.ts`: runtime detection + a pure Dockerfile generator (multi-
+  stage for static), wired into `image.build`; the Dockerfile builder is unchanged.
+- Panel: the service create wizard now offers **Node.js / Static site / Dockerfile**
+  with the relevant fields (Node version, build/start command, output directory).
+- Tests: 11 agent unit (generator for npm/pnpm/yarn, overrides, version fallback,
+  missing start/build errors, traversal guard, detection) and 2 API (create a
+  Node.js service and a static site).
+
 ## 0.1.0 — Usability: ungrouped resources, GitHub auto-setup, auto public IP, motion
 
 ### Added

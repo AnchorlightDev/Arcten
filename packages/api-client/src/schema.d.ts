@@ -3612,6 +3612,11 @@ export interface paths {
                                     dockerfilePath: string;
                                     buildContext: string;
                                     autoDeploy: boolean;
+                                    /** @enum {string} */
+                                    builder: "dockerfile" | "node" | "static";
+                                    buildCommand: string | null;
+                                    outputDir: string | null;
+                                    runtimeVersion: string | null;
                                 };
                                 port: number | null;
                                 startCommand: string | null;
@@ -3729,6 +3734,11 @@ export interface paths {
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
+                                /** @enum {string} */
+                                builder: "dockerfile" | "node" | "static";
+                                buildCommand: string | null;
+                                outputDir: string | null;
+                                runtimeVersion: string | null;
                             };
                             port: number | null;
                             startCommand: string | null;
@@ -3929,6 +3939,11 @@ export interface paths {
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
+                                /** @enum {string} */
+                                builder: "dockerfile" | "node" | "static";
+                                buildCommand: string | null;
+                                outputDir: string | null;
+                                runtimeVersion: string | null;
                             };
                             port: number | null;
                             startCommand: string | null;
@@ -4056,6 +4071,17 @@ export interface paths {
                         dockerfilePath?: string;
                         /** @default . */
                         buildContext?: string;
+                        /**
+                         * @default dockerfile
+                         * @enum {string}
+                         */
+                        builder?: "dockerfile" | "node" | "static";
+                        /** @default null */
+                        buildCommand?: string | null;
+                        /** @default null */
+                        outputDir?: string | null;
+                        /** @default null */
+                        runtimeVersion?: string | null;
                         /** @default 3000 */
                         port?: number;
                         /** @default null */
@@ -4129,6 +4155,11 @@ export interface paths {
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
+                                /** @enum {string} */
+                                builder: "dockerfile" | "node" | "static";
+                                buildCommand: string | null;
+                                outputDir: string | null;
+                                runtimeVersion: string | null;
                             };
                             port: number | null;
                             startCommand: string | null;

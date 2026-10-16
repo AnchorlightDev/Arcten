@@ -7739,6 +7739,32 @@
                               },
                               "autoDeploy": {
                                 "type": "boolean"
+                              },
+                              "builder": {
+                                "type": "string",
+                                "enum": [
+                                  "dockerfile",
+                                  "node",
+                                  "static"
+                                ]
+                              },
+                              "buildCommand": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "outputDir": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "runtimeVersion": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               }
                             },
                             "required": [
@@ -7748,7 +7774,11 @@
                               "branch",
                               "dockerfilePath",
                               "buildContext",
-                              "autoDeploy"
+                              "autoDeploy",
+                              "builder",
+                              "buildCommand",
+                              "outputDir",
+                              "runtimeVersion"
                             ],
                             "additionalProperties": false
                           },
@@ -8096,6 +8126,32 @@
                         },
                         "autoDeploy": {
                           "type": "boolean"
+                        },
+                        "builder": {
+                          "type": "string",
+                          "enum": [
+                            "dockerfile",
+                            "node",
+                            "static"
+                          ]
+                        },
+                        "buildCommand": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "outputDir": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "runtimeVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -8105,7 +8161,11 @@
                         "branch",
                         "dockerfilePath",
                         "buildContext",
-                        "autoDeploy"
+                        "autoDeploy",
+                        "builder",
+                        "buildCommand",
+                        "outputDir",
+                        "runtimeVersion"
                       ],
                       "additionalProperties": false
                     },
@@ -8517,6 +8577,32 @@
                         },
                         "autoDeploy": {
                           "type": "boolean"
+                        },
+                        "builder": {
+                          "type": "string",
+                          "enum": [
+                            "dockerfile",
+                            "node",
+                            "static"
+                          ]
+                        },
+                        "buildCommand": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "outputDir": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "runtimeVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -8526,7 +8612,11 @@
                         "branch",
                         "dockerfilePath",
                         "buildContext",
-                        "autoDeploy"
+                        "autoDeploy",
+                        "builder",
+                        "buildCommand",
+                        "outputDir",
+                        "runtimeVersion"
                       ],
                       "additionalProperties": false
                     },
@@ -9065,6 +9155,39 @@
                     "maxLength": 200,
                     "default": "."
                   },
+                  "builder": {
+                    "type": "string",
+                    "enum": [
+                      "dockerfile",
+                      "node",
+                      "static"
+                    ],
+                    "default": "dockerfile"
+                  },
+                  "buildCommand": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500,
+                    "default": null
+                  },
+                  "outputDir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200,
+                    "default": null
+                  },
+                  "runtimeVersion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[\\w.]{0,20}$",
+                    "default": null
+                  },
                   "port": {
                     "type": "integer",
                     "minimum": 1,
@@ -9302,6 +9425,32 @@
                         },
                         "autoDeploy": {
                           "type": "boolean"
+                        },
+                        "builder": {
+                          "type": "string",
+                          "enum": [
+                            "dockerfile",
+                            "node",
+                            "static"
+                          ]
+                        },
+                        "buildCommand": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "outputDir": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "runtimeVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -9311,7 +9460,11 @@
                         "branch",
                         "dockerfilePath",
                         "buildContext",
-                        "autoDeploy"
+                        "autoDeploy",
+                        "builder",
+                        "buildCommand",
+                        "outputDir",
+                        "runtimeVersion"
                       ],
                       "additionalProperties": false
                     },

@@ -22,6 +22,7 @@ interface DepRow {
   // service
   slug: string; node_id: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
+  builder: "dockerfile" | "node" | "static"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
 }
 
@@ -30,7 +31,8 @@ const BUILD_TIMEOUT_S = 20 * 60;
 export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
     SELECT d.*, s.slug, s.node_id, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
-           s.port, s.start_command, s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
+           s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
+           s.cpu_millis, s.memory_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id
     FROM deployments d JOIN services s ON s.id = d.service_id`;
 
   async function op(nodeId: string, kind: string, params: Record<string, unknown>, deadlineS: number) {
@@ -109,6 +111,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
           const opId = await op(d.node_id, "image.build", {
             serviceId: d.service_id, deploymentId: d.id, slug: d.slug, repoUrl: d.repo_url, ref,
             dockerfilePath: d.dockerfile_path, buildContext: d.build_context, buildArgs: {}, timeoutSeconds: BUILD_TIMEOUT_S,
+            builder: d.builder, buildCommand: d.build_command, startCommand: d.start_command, outputDir: d.output_dir, runtimeVersion: d.runtime_version,
             $inject: {
               buildArgs: { serviceId: d.service_id },
               ...(d.github_installation_id ? { gitToken: { installationId: Number(d.github_installation_id), repoFullName: d.repo_full_name } } : {}),

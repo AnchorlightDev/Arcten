@@ -8,9 +8,10 @@
  *         the previous revision keeps serving untouched.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { detectNode, generateDockerfile } from "./builders.js";
 import type { Runtime } from "./docker.js";
 import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
 
@@ -30,6 +31,12 @@ export interface BuildParams {
   buildArgs: Record<string, string>;
   gitToken?: string;            // injected at dispatch; never persisted
   timeoutSeconds: number;
+  /** "dockerfile" (default) uses dockerfilePath; "node"/"static" generate one. */
+  builder?: "dockerfile" | "node" | "static";
+  buildCommand?: string | null;
+  startCommand?: string | null;
+  outputDir?: string | null;
+  runtimeVersion?: string | null;
 }
 
 export interface DeployParams {
@@ -85,7 +92,15 @@ export class Workloads {
       safeLog(`Commit ${commitSha.slice(0, 12)}: ${meta[2] ?? ""}`, "system");
 
       const context = within(dir, p.buildContext);
-      const dockerfile = within(dir, p.dockerfilePath);
+      let dockerfile = within(dir, p.dockerfilePath);
+      // Builders without a Dockerfile: detect the runtime and generate one.
+      if (p.builder && p.builder !== "dockerfile") {
+        const detected = detectNode(context);
+        const generated = generateDockerfile(p.builder, { buildCommand: p.buildCommand, startCommand: p.startCommand, outputDir: p.outputDir, runtimeVersion: p.runtimeVersion }, detected);
+        dockerfile = path.join(context, ".lodestar.Dockerfile");
+        writeFileSync(dockerfile, generated);
+        safeLog(`Generated ${p.builder} Dockerfile (${detected.packageManager}${detected.hasBuildScript ? ", build script" : ""})`, "system");
+      }
       const tag = `lodestar/${p.slug}:${p.deploymentId.slice(0, 8)}`;
       const iid = path.join(dir, ".lodestar-iid");
       const args = [
