@@ -5,7 +5,7 @@
  *
  * Needs: Docker, git, the agent built, and images named by E2E_BASE_IMAGE (build
  * base for the fixture app) and E2E_EDGE_IMAGE (Traefik). The API and agent must
- * allow local git (LODESTAR_ALLOW_LOCAL_GIT=1 / LODESTAR_AGENT_ALLOW_LOCAL_GIT=1),
+ * allow local git (ARCTEN_ALLOW_LOCAL_GIT=1 / ARCTEN_AGENT_ALLOW_LOCAL_GIT=1),
  * because the fixture repository is served from disk.
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -19,7 +19,7 @@ import { expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
-const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/lodestar-agent.mjs", import.meta.url));
+const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/arcten-agent.mjs", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("../fixtures/hello-web", import.meta.url));
 const API = process.env.E2E_API_URL ?? "http://localhost:8080";
 const BASE_IMAGE = process.env.E2E_BASE_IMAGE ?? "node:22-alpine";
@@ -27,15 +27,15 @@ const EDGE_IMAGE = process.env.E2E_EDGE_IMAGE ?? "traefik:v3.3";
 const EDGE_PORT = Number(process.env.E2E_EDGE_PORT ?? 80);
 const RUN = Date.now().toString(36);
 const NODE = `e2e-web-${RUN}`;
-const HOST = `e2e-${RUN}.lodestar.test`;
+const HOST = `e2e-${RUN}.arcten.test`;
 const SERVICE = `E2E Web ${RUN}`;
 
-const stateDir = mkdtempSync(path.join(tmpdir(), "lodestar-e2e-web-agent-"));
-const repo = mkdtempSync(path.join(tmpdir(), "lodestar-e2e-repo-"));
+const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-web-agent-"));
+const repo = mkdtempSync(path.join(tmpdir(), "arcten-e2e-repo-"));
 let agent: ChildProcess | null = null;
 let serviceUrl = "";
 
-const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=E2E", "-c", "user.email=e2e@lodestar.test", ...a]);
+const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=E2E", "-c", "user.email=e2e@arcten.test", ...a]);
 
 /** GET through the node's edge proxy with the service's Host header. */
 function viaEdge(): Promise<{ status: number; body: string }> {
@@ -62,12 +62,12 @@ test.beforeAll(async ({ browser }) => {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
   await signIn(page);
-  const headers = { "x-lodestar-csrf": "1" };
+  const headers = { "x-arcten-csrf": "1" };
   const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: 443, acmeEmail: null, acmeStaging: false } });
   expect(edge.status()).toBe(200);
   const tok = await (await page.request.post("/api/v1/nodes/enrollment-tokens", { headers, data: { name: NODE, roles: ["web"], publicIp: "127.0.0.1" } })).json();
   execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", stateDir]);
-  agent = spawn(process.execPath, [AGENT, "run", "--state-dir", stateDir], { stdio: "ignore", env: { ...process.env, LODESTAR_AGENT_ALLOW_LOCAL_GIT: "1" } });
+  agent = spawn(process.execPath, [AGENT, "run", "--state-dir", stateDir], { stdio: "ignore", env: { ...process.env, ARCTEN_AGENT_ALLOW_LOCAL_GIT: "1" } });
   await expect.poll(async () => (await (await page.request.get("/api/v1/nodes")).json()).items.find((n: { name: string }) => n.name === NODE)?.status, { timeout: 20_000 }).toBe("online");
   await ctx.close();
 });
@@ -81,7 +81,7 @@ test.afterAll(async ({ browser }) => {
     const id = serviceUrl.split("/services/")[1]!.split("/")[0]!;
     const me = await (await page.request.get("/api/v1/auth/me")).json();
     const svc = await (await page.request.get(`/api/v1/organizations/${me.organizations[0].id}/services/${id}`)).json();
-    await page.request.delete(`/api/v1/organizations/${me.organizations[0].id}/services/${id}`, { headers: { "x-lodestar-csrf": "1" }, data: { confirmSlug: svc.slug } });
+    await page.request.delete(`/api/v1/organizations/${me.organizations[0].id}/services/${id}`, { headers: { "x-arcten-csrf": "1" }, data: { confirmSlug: svc.slug } });
     await new Promise((r) => setTimeout(r, 4000));
   }
   await ctx.close();

@@ -19,7 +19,7 @@ CREATE TABLE minecraft_servers (
     port                integer NOT NULL CHECK (port BETWEEN 1024 AND 65535),
     jvm_preset          text NOT NULL DEFAULT 'aikar' CHECK (jvm_preset IN ('aikar', 'none')),
     jvm_extra_args      text NOT NULL DEFAULT '',
-    properties          jsonb NOT NULL DEFAULT '{}',   -- server.properties overrides managed by Lodestar
+    properties          jsonb NOT NULL DEFAULT '{}',   -- server.properties overrides managed by Arcten
     eula_accepted_at    timestamptz NOT NULL,
     eula_accepted_by    uuid NOT NULL REFERENCES users(id),
     desired_state       text NOT NULL DEFAULT 'running' CHECK (desired_state IN ('running', 'stopped')),

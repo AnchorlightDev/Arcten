@@ -10,7 +10,7 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "lodestar_session"
+        "name": "arcten_session"
       },
       "apiToken": {
         "type": "http",
@@ -8595,7 +8595,7 @@
     },
     "/api/v1/agent/download/{file}": {
       "get": {
-        "summary": "Agent bundle files (checksum in x-lodestar-sha256)",
+        "summary": "Agent bundle files (checksum in x-arcten-sha256)",
         "tags": [
           "Agent"
         ],
@@ -8604,9 +8604,9 @@
             "schema": {
               "type": "string",
               "enum": [
-                "lodestar-agent.mjs",
+                "arcten-agent.mjs",
                 "agent.proto",
-                "lodestar-agent-launcher.sh"
+                "arcten-agent-launcher.sh"
               ]
             },
             "in": "path",
@@ -9436,6 +9436,9 @@
                           "memoryBytes": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "healthPath": {
                             "type": "string"
                           },
@@ -9559,6 +9562,7 @@
                           "startCommand",
                           "cpuMillis",
                           "memoryBytes",
+                          "diskBytes",
                           "healthPath",
                           "healthTimeoutSeconds",
                           "currentRevision",
@@ -9835,6 +9839,9 @@
                     "memoryBytes": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "healthPath": {
                       "type": "string"
                     },
@@ -9958,6 +9965,7 @@
                     "startCommand",
                     "cpuMillis",
                     "memoryBytes",
+                    "diskBytes",
                     "healthPath",
                     "healthTimeoutSeconds",
                     "currentRevision",
@@ -10080,6 +10088,11 @@
                   "memoryBytes": {
                     "type": "integer",
                     "minimum": 33554432
+                  },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552
                   }
                 },
                 "required": [
@@ -10298,6 +10311,9 @@
                     "memoryBytes": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "healthPath": {
                       "type": "string"
                     },
@@ -10421,6 +10437,7 @@
                     "startCommand",
                     "cpuMillis",
                     "memoryBytes",
+                    "diskBytes",
                     "healthPath",
                     "healthTimeoutSeconds",
                     "currentRevision",
@@ -10759,7 +10776,7 @@
     },
     "/api/v1/organizations/{orgId}/projects/{projectId}/services": {
       "post": {
-        "summary": "Create a web application or background worker, place it on a node and start its first deployment",
+        "summary": "Create a web application, background worker or scheduled workload, place it on a node and start its first deployment",
         "tags": [
           "Services"
         ],
@@ -10866,7 +10883,8 @@
                     "type": "string",
                     "enum": [
                       "web_application",
-                      "background_worker"
+                      "background_worker",
+                      "scheduled_job"
                     ]
                   },
                   "dockerfilePath": {
@@ -10953,6 +10971,12 @@
                     "type": "integer",
                     "minimum": 33554432,
                     "default": 536870912
+                  },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552,
+                    "default": 2147483648
                   },
                   "nodeId": {
                     "type": [
@@ -11228,6 +11252,9 @@
                     "memoryBytes": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "healthPath": {
                       "type": "string"
                     },
@@ -11351,6 +11378,7 @@
                     "startCommand",
                     "cpuMillis",
                     "memoryBytes",
+                    "diskBytes",
                     "healthPath",
                     "healthTimeoutSeconds",
                     "currentRevision",
@@ -13063,7 +13091,7 @@
     },
     "/api/v1/organizations/{orgId}/services/{serviceId}/logs": {
       "get": {
-        "summary": "Recent runtime logs from the running container (fetched live from the node)",
+        "summary": "Recent runtime logs or scheduled job output",
         "tags": [
           "Services"
         ],
@@ -16524,6 +16552,9 @@
                           "cpuMillis": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "jvmPreset": {
                             "type": "string",
                             "enum": [
@@ -16610,6 +16641,7 @@
                           "address",
                           "memoryBytes",
                           "cpuMillis",
+                          "diskBytes",
                           "jvmPreset",
                           "jvmExtraArgs",
                           "properties",
@@ -16701,6 +16733,12 @@
                     "type": "integer",
                     "minimum": 536870912,
                     "maximum": 274877906944
+                  },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552,
+                    "default": 10737418240
                   },
                   "cpuMillis": {
                     "type": "integer",
@@ -16963,6 +17001,9 @@
                     "cpuMillis": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "jvmPreset": {
                       "type": "string",
                       "enum": [
@@ -17049,6 +17090,7 @@
                     "address",
                     "memoryBytes",
                     "cpuMillis",
+                    "diskBytes",
                     "jvmPreset",
                     "jvmExtraArgs",
                     "properties",
@@ -17432,6 +17474,9 @@
                     "cpuMillis": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "jvmPreset": {
                       "type": "string",
                       "enum": [
@@ -17518,6 +17563,7 @@
                     "address",
                     "memoryBytes",
                     "cpuMillis",
+                    "diskBytes",
                     "jvmPreset",
                     "jvmExtraArgs",
                     "properties",
@@ -17600,6 +17646,11 @@
                     "type": "integer",
                     "minimum": 536870912,
                     "maximum": 274877906944
+                  },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552
                   },
                   "cpuMillis": {
                     "type": "integer",
@@ -17852,6 +17903,9 @@
                     "cpuMillis": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "jvmPreset": {
                       "type": "string",
                       "enum": [
@@ -17938,6 +17992,7 @@
                     "address",
                     "memoryBytes",
                     "cpuMillis",
+                    "diskBytes",
                     "jvmPreset",
                     "jvmExtraArgs",
                     "properties",
@@ -18506,6 +18561,9 @@
                     "cpuMillis": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "jvmPreset": {
                       "type": "string",
                       "enum": [
@@ -18592,6 +18650,7 @@
                     "address",
                     "memoryBytes",
                     "cpuMillis",
+                    "diskBytes",
                     "jvmPreset",
                     "jvmExtraArgs",
                     "properties",
@@ -21674,7 +21733,7 @@
                       "format": {
                         "type": "string",
                         "enum": [
-                          "lodestar-release/1"
+                          "arcten-release/1"
                         ]
                       },
                       "manifest": {
@@ -23463,6 +23522,9 @@
                               "cpuMillis": {
                                 "type": "number"
                               },
+                              "diskBytes": {
+                                "type": "number"
+                              },
                               "jvmPreset": {
                                 "type": "string",
                                 "enum": [
@@ -23549,6 +23611,7 @@
                               "address",
                               "memoryBytes",
                               "cpuMillis",
+                              "diskBytes",
                               "jvmPreset",
                               "jvmExtraArgs",
                               "properties",
@@ -23749,6 +23812,9 @@
                                 "cpuMillis": {
                                   "type": "number"
                                 },
+                                "diskBytes": {
+                                  "type": "number"
+                                },
                                 "jvmPreset": {
                                   "type": "string",
                                   "enum": [
@@ -23835,6 +23901,7 @@
                                 "address",
                                 "memoryBytes",
                                 "cpuMillis",
+                                "diskBytes",
                                 "jvmPreset",
                                 "jvmExtraArgs",
                                 "properties",
@@ -24180,6 +24247,9 @@
                         "cpuMillis": {
                           "type": "number"
                         },
+                        "diskBytes": {
+                          "type": "number"
+                        },
                         "jvmPreset": {
                           "type": "string",
                           "enum": [
@@ -24266,6 +24336,7 @@
                         "address",
                         "memoryBytes",
                         "cpuMillis",
+                        "diskBytes",
                         "jvmPreset",
                         "jvmExtraArgs",
                         "properties",
@@ -24466,6 +24537,9 @@
                           "cpuMillis": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "jvmPreset": {
                             "type": "string",
                             "enum": [
@@ -24552,6 +24626,7 @@
                           "address",
                           "memoryBytes",
                           "cpuMillis",
+                          "diskBytes",
                           "jvmPreset",
                           "jvmExtraArgs",
                           "properties",
@@ -24967,6 +25042,9 @@
                         "cpuMillis": {
                           "type": "number"
                         },
+                        "diskBytes": {
+                          "type": "number"
+                        },
                         "jvmPreset": {
                           "type": "string",
                           "enum": [
@@ -25053,6 +25131,7 @@
                         "address",
                         "memoryBytes",
                         "cpuMillis",
+                        "diskBytes",
                         "jvmPreset",
                         "jvmExtraArgs",
                         "properties",
@@ -25253,6 +25332,9 @@
                           "cpuMillis": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "jvmPreset": {
                             "type": "string",
                             "enum": [
@@ -25339,6 +25421,7 @@
                           "address",
                           "memoryBytes",
                           "cpuMillis",
+                          "diskBytes",
                           "jvmPreset",
                           "jvmExtraArgs",
                           "properties",
@@ -25702,6 +25785,12 @@
                         "maximum": 64000,
                         "default": 1000
                       },
+                      "diskBytes": {
+                        "type": "integer",
+                        "minimum": 268435456,
+                        "maximum": 2199023255552,
+                        "default": 1073741824
+                      },
                       "port": {
                         "type": "integer",
                         "minimum": 1024,
@@ -25779,6 +25868,12 @@
                           "type": "integer",
                           "minimum": 250,
                           "maximum": 64000
+                        },
+                        "diskBytes": {
+                          "type": "integer",
+                          "minimum": 268435456,
+                          "maximum": 2199023255552,
+                          "default": 10737418240
                         },
                         "properties": {
                           "type": "object",
@@ -26103,6 +26198,9 @@
                         "cpuMillis": {
                           "type": "number"
                         },
+                        "diskBytes": {
+                          "type": "number"
+                        },
                         "jvmPreset": {
                           "type": "string",
                           "enum": [
@@ -26189,6 +26287,7 @@
                         "address",
                         "memoryBytes",
                         "cpuMillis",
+                        "diskBytes",
                         "jvmPreset",
                         "jvmExtraArgs",
                         "properties",
@@ -26389,6 +26488,9 @@
                           "cpuMillis": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "jvmPreset": {
                             "type": "string",
                             "enum": [
@@ -26475,6 +26577,7 @@
                           "address",
                           "memoryBytes",
                           "cpuMillis",
+                          "diskBytes",
                           "jvmPreset",
                           "jvmExtraArgs",
                           "properties",
@@ -26746,6 +26849,12 @@
                         "type": "integer",
                         "minimum": 250,
                         "maximum": 64000
+                      },
+                      "diskBytes": {
+                        "type": "integer",
+                        "minimum": 268435456,
+                        "maximum": 2199023255552,
+                        "default": 10737418240
                       },
                       "properties": {
                         "type": "object",
@@ -27071,6 +27180,9 @@
                         "cpuMillis": {
                           "type": "number"
                         },
+                        "diskBytes": {
+                          "type": "number"
+                        },
                         "jvmPreset": {
                           "type": "string",
                           "enum": [
@@ -27157,6 +27269,7 @@
                         "address",
                         "memoryBytes",
                         "cpuMillis",
+                        "diskBytes",
                         "jvmPreset",
                         "jvmExtraArgs",
                         "properties",
@@ -27357,6 +27470,9 @@
                           "cpuMillis": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "jvmPreset": {
                             "type": "string",
                             "enum": [
@@ -27443,6 +27559,7 @@
                           "address",
                           "memoryBytes",
                           "cpuMillis",
+                          "diskBytes",
                           "jvmPreset",
                           "jvmExtraArgs",
                           "properties",
@@ -27938,6 +28055,9 @@
                         "cpuMillis": {
                           "type": "number"
                         },
+                        "diskBytes": {
+                          "type": "number"
+                        },
                         "jvmPreset": {
                           "type": "string",
                           "enum": [
@@ -28024,6 +28144,7 @@
                         "address",
                         "memoryBytes",
                         "cpuMillis",
+                        "diskBytes",
                         "jvmPreset",
                         "jvmExtraArgs",
                         "properties",
@@ -28224,6 +28345,9 @@
                           "cpuMillis": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "jvmPreset": {
                             "type": "string",
                             "enum": [
@@ -28310,6 +28434,7 @@
                           "address",
                           "memoryBytes",
                           "cpuMillis",
+                          "diskBytes",
                           "jvmPreset",
                           "jvmExtraArgs",
                           "properties",
@@ -32913,6 +33038,12 @@
                     "minimum": 536870912,
                     "maximum": 68719476736
                   },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552,
+                    "default": 10737418240
+                  },
                   "cpuMillis": {
                     "type": "integer",
                     "minimum": 250,
@@ -33160,6 +33291,9 @@
                     "cpuMillis": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "jvmPreset": {
                       "type": "string",
                       "enum": [
@@ -33246,6 +33380,7 @@
                     "address",
                     "memoryBytes",
                     "cpuMillis",
+                    "diskBytes",
                     "jvmPreset",
                     "jvmExtraArgs",
                     "properties",
@@ -34878,6 +35013,9 @@
                           "memoryBytes": {
                             "type": "number"
                           },
+                          "diskBytes": {
+                            "type": "number"
+                          },
                           "resourceVersion": {
                             "type": "number"
                           },
@@ -34910,6 +35048,7 @@
                           "keyPrefix",
                           "cpuMillis",
                           "memoryBytes",
+                          "diskBytes",
                           "resourceVersion",
                           "createdAt",
                           "updatedAt"
@@ -35127,6 +35266,9 @@
                     "memoryBytes": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "resourceVersion": {
                       "type": "number"
                     },
@@ -35159,6 +35301,7 @@
                     "keyPrefix",
                     "cpuMillis",
                     "memoryBytes",
+                    "diskBytes",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"
@@ -35469,6 +35612,12 @@
                     "maximum": 68719476736,
                     "default": 536870912
                   },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552,
+                    "default": 5368709120
+                  },
                   "nodeId": {
                     "type": "string",
                     "format": "uuid"
@@ -35638,6 +35787,9 @@
                     "memoryBytes": {
                       "type": "number"
                     },
+                    "diskBytes": {
+                      "type": "number"
+                    },
                     "resourceVersion": {
                       "type": "number"
                     },
@@ -35670,6 +35822,7 @@
                     "keyPrefix",
                     "cpuMillis",
                     "memoryBytes",
+                    "diskBytes",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"
@@ -35969,7 +36122,7 @@
     },
     "/api/v1/organizations/{orgId}/databases/{dbId}/connection": {
       "get": {
-        "summary": "Reveal connection details (audited)",
+        "summary": "Reveal private connection details (audited)",
         "tags": [
           "Databases"
         ],
@@ -36081,6 +36234,43 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -39766,7 +39956,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/dns": {
       "post": {
-        "summary": "Create an A + SRV record for a Minecraft server via Cloudflare",
+        "summary": "Create an A record and, for Java servers, an SRV record via Cloudflare",
         "tags": [
           "DNS"
         ],
@@ -39827,7 +40017,10 @@
                       ]
                     },
                     "srv": {
-                      "type": "string",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "enum": [
                         "created",
                         "updated",

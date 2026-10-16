@@ -158,7 +158,7 @@ describe("dispatch-time injection", () => {
   it("freezes the env into a revision on first run, so rollbacks are exact", async () => {
     const revId = crypto.randomUUID();
     await t.sql`INSERT INTO service_revisions (id, service_id, number, image_ref, image_digest, config)
-                VALUES (${revId}, ${serviceId}, 1, 'lodestar/hello:1', ${"sha256:" + "a".repeat(64)}, '{}')`;
+                VALUES (${revId}, ${serviceId}, 1, 'arcten/hello:1', ${"sha256:" + "a".repeat(64)}, '{}')`;
     const first = await expand(t.sql, t.mk, { $inject: { env: { serviceId, revisionId: revId } } });
     expect(first.env).toEqual({ GREETING: "G'day", API_KEY: "sk_live_never_in_plaintext" });
     expect(first.$inject).toBeUndefined();
@@ -192,7 +192,7 @@ describe("deployments", () => {
     expect(published).toContain(nodeId);
 
     // The agent reports a successful build.
-    await t.sql`UPDATE operations SET status = 'succeeded', result = ${t.sql.json({ imageRef: "lodestar/hello:x", imageDigest: "sha256:" + "b".repeat(64), commitSha: "c".repeat(40), commitMessage: "Initial", commitAuthor: "Ben" } as never)}
+    await t.sql`UPDATE operations SET status = 'succeeded', result = ${t.sql.json({ imageRef: "arcten/hello:x", imageDigest: "sha256:" + "b".repeat(64), commitSha: "c".repeat(40), commitMessage: "Initial", commitAuthor: "Ben" } as never)}
                 WHERE kind = 'image.build' AND params->>'deploymentId' = ${d.body.id}`;
     await tick();
     const [dep] = await t.sql`SELECT d.status, d.commit_sha, o.kind, o.params FROM deployments d JOIN operations o ON o.id = d.deploy_operation_id WHERE d.id = ${d.body.id}`;
@@ -296,7 +296,7 @@ describe("GitHub", () => {
     });
 
     beforeAll(async () => {
-      await saveAppConfig(t.sql, t.mk, { appId: "1", slug: "lodestar-test", privateKeyPem: privateKey, webhookSecret: WEBHOOK_SECRET });
+      await saveAppConfig(t.sql, t.mk, { appId: "1", slug: "arcten-test", privateKeyPem: privateKey, webhookSecret: WEBHOOK_SECRET });
       await t.sql`INSERT INTO github_installations (id, organization_id, account_login, account_type) VALUES (777, ${orgId}, 'anchorlight', 'Organization')`;
       const r = await owner.post(`${base()}/projects/${projectId}/services`, serviceBody({
         name: "Site", domains: [], env: [], deploy: false, source: { type: "github", installationId: 777, repoFullName: "anchorlight/site", branch: "main" },

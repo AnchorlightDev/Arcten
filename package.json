@@ -10,8 +10,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --filter ./apps/api test",
-    "test:e2e": "pnpm --filter @lodestar/e2e test",
-    "migrate": "pnpm --filter @lodestar/api migrate",
-    "openapi": "pnpm --filter @lodestar/api openapi && pnpm --filter @lodestar/api-client generate"
+    "test:e2e": "pnpm --filter @arcten/e2e test",
+    "migrate": "pnpm --filter @arcten/api migrate",
+    "openapi": "pnpm --filter @arcten/api openapi && pnpm --filter @arcten/api-client generate"
   }
 }

@@ -15,7 +15,7 @@ export interface Bus {
   close(): Promise<void>;
 }
 
-const channel = (nodeId: string) => `lodestar:node:${nodeId}`;
+const channel = (nodeId: string) => `arcten:node:${nodeId}`;
 
 export function localBus(): Bus {
   const ee = new EventEmitter();

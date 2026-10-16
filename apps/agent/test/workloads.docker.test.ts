@@ -1,7 +1,7 @@
 /**
  * Real Docker: build from a git repo, deploy behind the edge proxy, update,
  * and fail a deploy without disturbing the running revision.
- * Runs only with LODESTAR_DOCKER_TESTS=1 (needs Docker, git, and the images
+ * Runs only with ARCTEN_DOCKER_TESTS=1 (needs Docker, git, and the images
  * named by TEST_BASE_IMAGE / TEST_EDGE_IMAGE).
  */
 import { execFileSync } from "node:child_process";
@@ -14,12 +14,12 @@ import { dockerRuntime } from "../src/docker.js";
 import { EDGE_CONTAINER } from "../src/edge.js";
 import { httpStatus, Workloads } from "../src/workloads.js";
 
-const enabled = process.env.LODESTAR_DOCKER_TESTS === "1";
+const enabled = process.env.ARCTEN_DOCKER_TESTS === "1";
 const BASE = process.env.TEST_BASE_IMAGE ?? "node:22-alpine";
 const EDGE_IMAGE = process.env.TEST_EDGE_IMAGE ?? "traefik:v3.3";
 const FIXTURE = fileURLToPath(new URL("../../../tests/e2e/fixtures/hello-web", import.meta.url));
 const SERVICE = "5e7c1d2a-0000-4000-8000-00000000abcd";
-const HOST = "hello.lodestar.test";
+const HOST = "hello.arcten.test";
 const edge = { image: EDGE_IMAGE, httpPort: 18080, httpsPort: 18443, acmeEmail: null, acmeStaging: false };
 
 const rt = dockerRuntime();
@@ -52,12 +52,12 @@ async function buildAndDeploy(ref: string, env: Record<string, string> = {}, hea
 
 describe.skipIf(!enabled)("workloads on real Docker", () => {
   beforeAll(() => {
-    repo = mkdtempSync(path.join(tmpdir(), "lodestar-fixture-"));
+    repo = mkdtempSync(path.join(tmpdir(), "arcten-fixture-"));
     cpSync(FIXTURE, repo, { recursive: true });
     execFileSync("git", ["init", "-q", "-b", "main", repo]);
     git("add", ".");
     git("commit", "-qm", "Initial hello-web");
-    w = new Workloads(rt, mkdtempSync(path.join(tmpdir(), "lodestar-agent-state-")), { allowLocalGit: true });
+    w = new Workloads(rt, mkdtempSync(path.join(tmpdir(), "arcten-agent-state-")), { allowLocalGit: true });
   });
   afterAll(async () => {
     await w?.remove(SERVICE, () => {});
@@ -97,7 +97,7 @@ describe.skipIf(!enabled)("workloads on real Docker", () => {
     expect((await get()).body).toContain("v2");
     expect(ok).toBeGreaterThan(20);
     expect(failures).toBe(0);
-    const containers = (await rt.listByLabel(`lodestar.service=${SERVICE}`)).filter((c) => c.state === "running");
+    const containers = (await rt.listByLabel(`arcten.service=${SERVICE}`)).filter((c) => c.state === "running");
     expect(containers).toHaveLength(1);
   }, 240_000);
 
@@ -108,7 +108,7 @@ describe.skipIf(!enabled)("workloads on real Docker", () => {
     const after = await get();
     expect(after.status).toBe(200);
     expect(after.body).toBe(before);
-    const running = (await rt.listByLabel(`lodestar.service=${SERVICE}`)).filter((c) => c.state === "running");
+    const running = (await rt.listByLabel(`arcten.service=${SERVICE}`)).filter((c) => c.state === "running");
     expect(running).toHaveLength(1);
   }, 240_000);
 

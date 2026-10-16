@@ -82,6 +82,7 @@ export default function MinecraftOverview() {
           {[
             ["Software", `${s.softwareName} ${s.version}${s.build ? ` #${s.build}` : ""}`],
             ["Memory", fmtBytes(s.memoryBytes)],
+            ["Disk reservation", fmtBytes(s.diskBytes)],
             ["CPU", fmtCpu(s.cpuMillis)],
             ["Port", `${s.port ?? "—"}${s.edition === "bedrock" ? " / UDP" : ""}`],
             ...(s.edition === "bedrock" ? [] : [["JVM flags", s.jvmPreset === "aikar" ? "Aikar's" : "Defaults"] as [string, string]]),

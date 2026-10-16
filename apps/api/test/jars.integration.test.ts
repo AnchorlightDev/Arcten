@@ -15,7 +15,7 @@ const fakeJar = () => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), rand
 async function upload(bytes: Buffer, q: Record<string, string>) {
   return t.app.inject({
     method: "POST", url: `${base()}/minecraft/jars?${new URLSearchParams(q)}`, payload: bytes,
-    headers: { cookie: owner.cookie, "x-lodestar-csrf": "1", "content-type": "application/octet-stream" },
+    headers: { cookie: owner.cookie, "x-arcten-csrf": "1", "content-type": "application/octet-stream" },
   }).then((r) => ({ status: r.statusCode, body: r.json() }));
 }
 
@@ -63,7 +63,7 @@ describe("using an uploaded jar", () => {
     serverId = r.body.id;
     expect(r.body).toMatchObject({ version: "1.21.4", javaVersion: 21, softwareName: "Uploaded JAR", jar: { id: paperJar.id, name: "Paper 1.21.4 (patched)" } });
     const [op] = await t.sql<{ params: Record<string, any> }[]>`SELECT params FROM operations WHERE params->>'serverId' = ${serverId}`;
-    expect(op!.params.jarUrl).toBe(`lodestar-jar:${paperJar.id}`);
+    expect(op!.params.jarUrl).toBe(`arcten-jar:${paperJar.id}`);
     expect(op!.params.jarChecksum).toBe(`sha256:${paperJar.sha256}`);
     expect(op!.params.$inject).toEqual({ jarDownload: { jarId: paperJar.id, nodeId } });
     // At dispatch the gateway swaps in a signed link for this node.
@@ -80,7 +80,7 @@ describe("using an uploaded jar", () => {
     const link = signedJarPath(t.mk, paperJar.id, nodeId);
     const ok = await t.app.inject({ method: "GET", url: link });
     expect(ok.statusCode).toBe(200);
-    expect(ok.headers["x-lodestar-sha256"]).toBe(paperJar.sha256);
+    expect(ok.headers["x-arcten-sha256"]).toBe(paperJar.sha256);
     expect(Buffer.from(ok.rawPayload).equals(paperJar.bytes)).toBe(true);
     expect((await t.app.inject({ method: "GET", url: link.replace(/sig=[\w-]+/, "sig=AAAA") })).statusCode).toBe(403);
     expect((await t.app.inject({ method: "GET", url: link.replace(nodeId, crypto.randomUUID()) })).statusCode).toBe(403); // signed for another node

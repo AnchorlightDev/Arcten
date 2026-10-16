@@ -2,7 +2,7 @@
  * Milestone 1 acceptance: a real Linux node registers through the panel,
  * reports resources over mutual TLS and executes authorised lifecycle
  * operations. Spawns the real agent bundle against the local Docker engine.
- * Requires: agent built (pnpm --filter @lodestar/agent build), Docker running,
+ * Requires: agent built (pnpm --filter @arcten/agent build), Docker running,
  * and an image to run as a managed test container (E2E_TEST_IMAGE).
  */
 import { expect, test } from "@playwright/test";
@@ -15,12 +15,12 @@ import { expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
-const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/lodestar-agent.mjs", import.meta.url));
+const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/arcten-agent.mjs", import.meta.url));
 const API = process.env.E2E_API_URL ?? "http://localhost:8080";
-const IMAGE = process.env.E2E_TEST_IMAGE ?? "lodestar/probe:test";
+const IMAGE = process.env.E2E_TEST_IMAGE ?? "arcten/probe:test";
 const NAME = `e2e-node-${Date.now().toString(36)}`;
-const CONTAINER = `lodestar-e2e-${Date.now().toString(36)}`;
-const stateDir = mkdtempSync(path.join(tmpdir(), "lodestar-e2e-agent-"));
+const CONTAINER = `arcten-e2e-${Date.now().toString(36)}`;
+const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-agent-"));
 let agent: ChildProcess | null = null;
 let containerId = "";
 
@@ -29,7 +29,7 @@ const runAgent = () => {
 };
 
 test.beforeAll(() => {
-  containerId = execFileSync("docker", ["run", "-d", "--name", CONTAINER, "--label", "lodestar.managed=true", IMAGE]).toString().trim().slice(0, 12);
+  containerId = execFileSync("docker", ["run", "-d", "--name", CONTAINER, "--label", "arcten.managed=true", IMAGE]).toString().trim().slice(0, 12);
 });
 test.afterAll(() => {
   agent?.kill("SIGKILL");
@@ -104,7 +104,7 @@ test("workloads keep running when the agent disappears; work queues until it ret
   // Queue a restart while offline via the API (the UI hides actions for offline nodes).
   const nodeId = page.url().split("/").pop()!;
   const res = await page.request.post(`/api/v1/nodes/${nodeId}/operations`, {
-    headers: { "x-lodestar-csrf": "1" },
+    headers: { "x-arcten-csrf": "1" },
     data: { kind: "container.restart", params: { containerId, timeoutSeconds: 2 } },
   });
   expect(res.status()).toBe(202);

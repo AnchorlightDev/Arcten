@@ -26,7 +26,7 @@ describe("bedrockServerProperties", () => {
 
 describe("extractBedrock", () => {
   const dirs: string[] = [];
-  const makeDir = () => { const d = mkdtempSync(path.join(os.tmpdir(), "lodestar-bds-")); dirs.push(d); return d; };
+  const makeDir = () => { const d = mkdtempSync(path.join(os.tmpdir(), "arcten-bds-")); dirs.push(d); return d; };
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
   function makeZip(dir: string) {

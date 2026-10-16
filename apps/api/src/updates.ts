@@ -70,7 +70,7 @@ export async function loadPackage(sql: Sql, releaseId: string): Promise<ReleaseP
   const [r] = await sql<{ manifest_raw: string; signature: string; key_id: string }[]>`SELECT manifest_raw, signature, key_id FROM agent_releases WHERE id = ${releaseId}`;
   if (!r) return null;
   const files = await sql<{ name: string; content: Buffer }[]>`SELECT name, content FROM agent_release_files WHERE release_id = ${releaseId}`;
-  return { format: "lodestar-release/1", manifest: r.manifest_raw, signature: r.signature, keyId: r.key_id, files: Object.fromEntries(files.map((f) => [f.name, f.content.toString("base64")])) };
+  return { format: "arcten-release/1", manifest: r.manifest_raw, signature: r.signature, keyId: r.key_id, files: Object.fromEntries(files.map((f) => [f.name, f.content.toString("base64")])) };
 }
 
 /**
@@ -96,7 +96,7 @@ export async function startRollout(sql: Sql, releaseId: string, userId: string |
   const id = newId();
   await sql.begin(async (tx) => {
     // Lock out concurrent rollout creation, then supersede older active rollouts for overlapping nodes.
-    await tx`SELECT pg_advisory_xact_lock(hashtext('lodestar-agent-rollouts'))`;
+    await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-agent-rollouts'))`;
     if (!opts.nodeIds) {
       await tx`UPDATE agent_rollouts SET status = 'superseded', finished_at = now(), updated_at = now(),
                  paused_reason = ${`Superseded by ${rel.version}`}

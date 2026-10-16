@@ -50,7 +50,7 @@ automatically from where the agent connects.
 ## Uninstall
 
 ```powershell
-wsl -d Ubuntu-24.04 -u root bash -c "systemctl disable --now lodestar-agent; rm -rf /opt/lodestar-agent /etc/systemd/system/lodestar-agent.service /var/lib/lodestar-agent"
+wsl -d Ubuntu-24.04 -u root bash -c "systemctl disable --now arcten-agent; rm -rf /opt/arcten-agent /etc/systemd/system/arcten-agent.service /var/lib/arcten-agent"
 ```
 
 Then revoke the node in Arcten (Nodes → the node → Remove).

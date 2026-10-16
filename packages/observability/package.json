@@ -1,5 +1,5 @@
 {
-  "name": "@lodestar/observability",
+  "name": "@arcten/observability",
   "version": "0.1.0",
   "private": true,
   "type": "module",

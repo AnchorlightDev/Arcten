@@ -158,7 +158,7 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
     try {
       const data = JSON.parse(await f.text());
       const m = JSON.parse(data.manifest ?? "{}");
-      if (data.format !== "lodestar-release/1" || !m.version) throw new Error("That file isn't an Arcten release package (make one with: arcten release pack).");
+      if (data.format !== "arcten-release/1" || !m.version) throw new Error("That file isn't an Arcten release package (make one with: arcten release pack).");
       setPkg({ name: f.name, data, version: m.version, channel: m.channel });
     } catch (e) {
       setError(e instanceof SyntaxError ? "That file isn't valid JSON." : (e as Error).message);
@@ -192,7 +192,7 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
         {result && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-[13px]" role="status">{result}</div>}
         <div className="space-y-2 rounded-md border border-line bg-bg/30 p-3">
           <Field label="Public GitHub Release URL" htmlFor="release-url" hint="Private releases can be downloaded and uploaded below.">
-            <input id="release-url" className="input" type="url" value={releaseUrl} onChange={(e) => { setReleaseUrl(e.target.value); setPreview(null); }} placeholder="https://github.com/owner/repo/releases/tag/lodestar-agent-0.5.1" />
+            <input id="release-url" className="input" type="url" value={releaseUrl} onChange={(e) => { setReleaseUrl(e.target.value); setPreview(null); }} placeholder="https://github.com/owner/repo/releases/tag/arcten-agent-0.5.1" />
           </Field>
           <div className="flex justify-end"><Button type="button" loading={previewBusy} disabled={!keysTrusted || !releaseUrl.trim()} onClick={() => void previewRelease()}>Preview release</Button></div>
           {preview && <div className="space-y-1 rounded border border-ok/30 bg-ok/[.05] px-3 py-2 text-xs" role="status">

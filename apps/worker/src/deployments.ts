@@ -20,7 +20,7 @@ interface DepRow {
   commit_sha: string | null; from_revision_id: string | null; revision_id: string | null;
   build_operation_id: string | null; deploy_operation_id: string | null;
   // service
-  slug: string; kind: "web_application" | "static_site" | "background_worker"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
+  slug: string; kind: "web_application" | "static_site" | "background_worker" | "scheduled_job"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
   builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
@@ -59,7 +59,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
       edge: edge!.value,
-      $inject: { env: { serviceId: d.service_id, revisionId }, ...(rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]! } } : {}) },
+      $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]! } } : {}) },
     }, d.health_timeout_s + 180);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
               stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;
@@ -184,7 +184,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
         await sql.begin(async (tx) => {
           await tx`UPDATE services SET current_revision_id = ${d.revision_id}, node_id = ${d.target_node_id}, observed_state = 'running', observed_at = now(), desired_state = 'running', updated_at = now()
                    WHERE id = ${d.service_id}`;
-          await tx`UPDATE deployments SET status = 'succeeded', stage = ${d.kind === "background_worker" ? "Worker running" : "Live"}, finished_at = now() WHERE id = ${d.id}`;
+          await tx`UPDATE deployments SET status = 'succeeded', stage = ${d.kind === "background_worker" ? "Worker running" : d.kind === "scheduled_job" ? "Job image ready" : "Live"}, finished_at = now() WHERE id = ${d.id}`;
         });
         log("deployment succeeded", { deployment: d.id });
       } else {

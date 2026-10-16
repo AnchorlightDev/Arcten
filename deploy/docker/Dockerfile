@@ -1,7 +1,7 @@
-# Lodestar control plane images. Build from the repository root:
-#   docker build -f deploy/docker/Dockerfile --target api    -t lodestar/api .
-#   docker build -f deploy/docker/Dockerfile --target worker -t lodestar/worker .
-#   docker build -f deploy/docker/Dockerfile --target web    -t lodestar/web .
+# Arcten control plane images. Build from the repository root:
+#   docker build -f deploy/docker/Dockerfile --target api    -t arcten/api .
+#   docker build -f deploy/docker/Dockerfile --target worker -t arcten/worker .
+#   docker build -f deploy/docker/Dockerfile --target web    -t arcten/web .
 
 FROM node:22-alpine AS base
 RUN npm install -g pnpm@10.18.0 && apk add --no-cache tini
@@ -22,49 +22,49 @@ RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile --filter "
 
 FROM deps AS build
 COPY . .
-ARG LODESTAR_API_ORIGIN=http://api:8080
-ENV LODESTAR_API_ORIGIN=$LODESTAR_API_ORIGIN NEXT_TELEMETRY_DISABLED=1
-RUN pnpm --filter @lodestar/api build && pnpm --filter @lodestar/worker build && pnpm --filter @lodestar/agent build && pnpm --filter @lodestar/web build
-RUN pnpm --filter @lodestar/api deploy --prod --legacy /out/api && pnpm --filter @lodestar/worker deploy --prod --legacy /out/worker
+ARG ARCTEN_API_ORIGIN=http://api:8080
+ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_TELEMETRY_DISABLED=1
+RUN pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
+RUN pnpm --filter @arcten/api deploy --prod --legacy /out/api && pnpm --filter @arcten/worker deploy --prod --legacy /out/worker
 
 FROM node:22-alpine AS api
-RUN apk add --no-cache tini && addgroup -S lodestar && adduser -S -G lodestar lodestar
+RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
 WORKDIR /app
-COPY --from=build --chown=lodestar:lodestar /out/api ./
-COPY --from=build --chown=lodestar:lodestar /repo/apps/api/dist ./dist
-COPY --from=build --chown=lodestar:lodestar /repo/database/migrations ./migrations
-COPY --from=build --chown=lodestar:lodestar /repo/packages/contracts/agent.proto ./contracts/agent.proto
-COPY --from=build --chown=lodestar:lodestar /repo/apps/agent/dist ./agent-dist
-COPY --from=build --chown=lodestar:lodestar /repo/deploy/linux/install-agent.sh ./agent-dist/install-agent.sh
-COPY --from=build --chown=lodestar:lodestar /repo/deploy/linux/lodestar-agent-launcher.sh ./agent-dist/lodestar-agent-launcher.sh
-ENV NODE_ENV=production LODESTAR_MIGRATIONS_DIR=/app/migrations LODESTAR_API_PORT=8080 \
-    LODESTAR_PROTO_PATH=/app/contracts/agent.proto LODESTAR_AGENT_DIST_DIR=/app/agent-dist \
-    LODESTAR_AGENT_INSTALLER=/app/agent-dist/install-agent.sh
-USER lodestar
+COPY --from=build --chown=arcten:arcten /out/api ./
+COPY --from=build --chown=arcten:arcten /repo/apps/api/dist ./dist
+COPY --from=build --chown=arcten:arcten /repo/database/migrations ./migrations
+COPY --from=build --chown=arcten:arcten /repo/packages/contracts/agent.proto ./contracts/agent.proto
+COPY --from=build --chown=arcten:arcten /repo/apps/agent/dist ./agent-dist
+COPY --from=build --chown=arcten:arcten /repo/deploy/linux/install-agent.sh ./agent-dist/install-agent.sh
+COPY --from=build --chown=arcten:arcten /repo/deploy/linux/arcten-agent-launcher.sh ./agent-dist/arcten-agent-launcher.sh
+ENV NODE_ENV=production ARCTEN_MIGRATIONS_DIR=/app/migrations ARCTEN_API_PORT=8080 \
+    ARCTEN_PROTO_PATH=/app/contracts/agent.proto ARCTEN_AGENT_DIST_DIR=/app/agent-dist \
+    ARCTEN_AGENT_INSTALLER=/app/agent-dist/install-agent.sh
+USER arcten
 EXPOSE 8080 8443
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 CMD wget -qO- http://127.0.0.1:8080/api/v1/health || exit 1
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/main.js"]
 
 FROM node:22-alpine AS worker
-RUN apk add --no-cache tini && addgroup -S lodestar && adduser -S -G lodestar lodestar
-RUN mkdir -p /var/lib/lodestar/ingress && chown -R lodestar:lodestar /var/lib/lodestar
+RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+RUN mkdir -p /var/lib/arcten/ingress && chown -R arcten:arcten /var/lib/arcten
 WORKDIR /app
-COPY --from=build --chown=lodestar:lodestar /out/worker ./
-COPY --from=build --chown=lodestar:lodestar /repo/apps/worker/dist ./dist
+COPY --from=build --chown=arcten:arcten /out/worker ./
+COPY --from=build --chown=arcten:arcten /repo/apps/worker/dist ./dist
 ENV NODE_ENV=production
-USER lodestar
+USER arcten
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/main.js"]
 
 FROM node:22-alpine AS web
-RUN apk add --no-cache tini && addgroup -S lodestar && adduser -S -G lodestar lodestar
+RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
 WORKDIR /app
-COPY --from=build --chown=lodestar:lodestar /repo/apps/web/.next/standalone ./
-COPY --from=build --chown=lodestar:lodestar /repo/apps/web/.next/static ./apps/web/.next/static
-COPY --from=build --chown=lodestar:lodestar /repo/apps/web/public ./apps/web/public
+COPY --from=build --chown=arcten:arcten /repo/apps/web/.next/standalone ./
+COPY --from=build --chown=arcten:arcten /repo/apps/web/.next/static ./apps/web/.next/static
+COPY --from=build --chown=arcten:arcten /repo/apps/web/public ./apps/web/public
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
-USER lodestar
+USER arcten
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "apps/web/server.js"]

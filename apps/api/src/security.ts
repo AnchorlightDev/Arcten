@@ -22,7 +22,7 @@ export async function verifyPassword(encoded: string, pw: string): Promise<boole
 // Verified against when the user doesn't exist so timing doesn't leak account existence.
 let dummy: Promise<string> | undefined;
 export async function burnVerify(pw: string): Promise<void> {
-  dummy ??= hashPassword("lodestar-timing-equaliser");
+  dummy ??= hashPassword("arcten-timing-equaliser");
   await verifyPassword(await dummy, pw);
 }
 

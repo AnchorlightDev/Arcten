@@ -64,7 +64,7 @@ describe("generateDockerfile — static", () => {
 describe("detectNode", () => {
   const dirs: string[] = [];
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
-  const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), "lodestar-det-")); dirs.push(d); return d; };
+  const tmp = () => { const d = mkdtempSync(path.join(os.tmpdir(), "arcten-det-")); dirs.push(d); return d; };
 
   it("reads the package manager and scripts", () => {
     const d = tmp();

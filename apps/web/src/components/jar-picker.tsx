@@ -26,7 +26,7 @@ function uploadJar(orgId: string, file: File, q: { name: string; kind: string; m
     xhr.open("POST", `/api/v1/organizations/${orgId}/minecraft/jars?${qs}`);
     xhr.withCredentials = true;
     xhr.setRequestHeader("content-type", "application/octet-stream");
-    xhr.setRequestHeader("x-lodestar-csrf", "1");
+    xhr.setRequestHeader("x-arcten-csrf", "1");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       let body: { error?: { message?: string } } & Record<string, unknown> = {};

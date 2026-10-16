@@ -7,7 +7,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { ServiceStatusBadge } from "@/components/service-status";
 import { Button, cx, ErrorBanner, Skeleton } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { ServiceCtx } from "@/lib/service-context";
 
@@ -44,7 +44,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
     qc.invalidateQueries({ queryKey: ["deployments", serviceId] });
   };
 
-  if (q.error instanceof LodestarApiError && q.error.status === 404) {
+  if (q.error instanceof ArctenApiError && q.error.status === 404) {
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">Service not found</h1>
@@ -89,11 +89,11 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
               <ServiceStatusBadge status={s.status} />
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-              <span className="inline-flex items-center gap-1.5">
-                {s.source.type === "github" ? <GitBranch className="h-3.5 w-3.5" /> : <GitBranch className="h-3.5 w-3.5" />}
-                <span className="font-mono text-xs">{s.source.repoFullName ?? s.source.repoUrl}</span>
-                <span className="font-mono text-xs text-subtle">#{s.source.branch}</span>
-              </span>
+              {s.kind !== "scheduled_job" && <span className="inline-flex items-center gap-1.5">
+                <GitBranch className="h-3.5 w-3.5" />
+                <span className="font-mono text-xs">{s.source.repoFullName ?? s.source.repoUrl ?? s.source.imageRef}</span>
+                {s.source.branch && <span className="font-mono text-xs text-subtle">#{s.source.branch}</span>}
+              </span>}
               {s.domains[0] && (
                 <a href={`http://${s.domains[0]}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-accent">
                   {s.domains[0]} <ExternalLink className="h-3 w-3" />
@@ -108,7 +108,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
                 <Button icon={<Play className="h-3.5 w-3.5" />} loading={busy === "start"} onClick={() => action("start")}>Start</Button>
               ) : (
                 <>
-                  <Button icon={<RotateCw className="h-3.5 w-3.5" />} loading={busy === "restart"} disabled={s.status === "deploying"} onClick={() => action("restart")}>Restart</Button>
+                  {s.kind !== "scheduled_job" && <Button icon={<RotateCw className="h-3.5 w-3.5" />} loading={busy === "restart"} disabled={s.status === "deploying"} onClick={() => action("restart")}>Restart</Button>}
                   <Button icon={<Square className="h-3.5 w-3.5" />} loading={busy === "stop"} disabled={s.status === "deploying"} onClick={() => action("stop")}>Stop</Button>
                 </>
               )
@@ -123,7 +123,10 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
       {actionError && <div className="mb-4"><ErrorBanner message={actionError} /></div>}
 
       <div className="mb-6 flex gap-5 overflow-x-auto border-b border-line" role="tablist">
-        {TABS.filter(([suffix]) => suffix !== "/scheduled-jobs" || ["web_application", "static_site", "background_worker"].includes(s?.kind ?? "")).map(([suffix, label]) => {
+        {TABS.filter(([suffix]) =>
+          (suffix !== "/scheduled-jobs" || ["web_application", "static_site", "background_worker", "scheduled_job"].includes(s?.kind ?? ""))
+          && (suffix !== "/domains" || s?.kind === "web_application" || s?.kind === "static_site")
+        ).map(([suffix, label]) => {
           const href = base + suffix;
           const active = suffix === "" ? pathname === base : pathname.startsWith(href);
           return (

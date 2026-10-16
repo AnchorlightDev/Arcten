@@ -9,20 +9,21 @@ type Log = (message: string, extra?: Record<string, unknown>) => void;
 interface LostService {
   id: string; organization_id: string; node_id: string; node_name: string; ingress_fenced: boolean; ingress_fenced_source_ip: string | null; kind: string; internal_only: boolean;
   placement_node_id: string | null;
-  cpu_millis: number; memory_bytes: string; failover_delay_minutes: number; current_revision_id: string | null;
+  cpu_millis: number; memory_bytes: string; disk_bytes: string; failover_delay_minutes: number; current_revision_id: string | null;
   image_ref: string | null; domains: string[] | null; domain_count: number; verified_domain_count: number; active_deployment: boolean; active_operation: boolean;
 }
 interface Candidate {
   id: string; name: string; roles: string[]; ingress_fenced: boolean; ingress_fenced_source_ip: string | null; cpu_cores: number | string | null; memory_total: number | string | null;
   system_cpu: number; system_memory: string; cpu_overcommit: number | string; memory_overcommit: number | string;
-  reserved_cpu: number; reserved_memory: string;
+  reserved_cpu: number; reserved_memory: string; disk_free: string | null; reserved_disk: string;
 }
 
-function canFit(n: Candidate, cpu: number, memory: number) {
-  if (!n.ingress_fenced || n.ingress_fenced_source_ip !== process.env.LODESTAR_INGRESS_SOURCE_IP?.trim() || !n.roles.some((r) => r === "web" || r === "general") || n.cpu_cores == null || n.memory_total == null) return false;
+function canFit(n: Candidate, cpu: number, memory: number, disk: number) {
+  if (!n.ingress_fenced || n.ingress_fenced_source_ip !== process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || !n.roles.some((r) => r === "web" || r === "general") || n.cpu_cores == null || n.memory_total == null || n.disk_free == null) return false;
   const freeCpu = Math.floor((Number(n.cpu_cores) * 1000 - n.system_cpu) * Number(n.cpu_overcommit)) - n.reserved_cpu;
   const freeMemory = Math.floor((Number(n.memory_total) - Number(n.system_memory)) * Number(n.memory_overcommit)) - Number(n.reserved_memory);
-  return freeCpu >= cpu && freeMemory >= memory;
+  const freeDisk = Number(n.disk_free) - Number(n.reserved_disk);
+  return freeCpu >= cpu && freeMemory >= memory && freeDisk >= disk;
 }
 
 async function auditFailover(sql: Sql, organizationId: string, serviceId: string, action: string, metadata: Record<string, unknown>) {
@@ -36,7 +37,8 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
   return async function tick() {
     const lost = await sql<LostService[]>`
       SELECT s.id, s.organization_id, s.node_id, n.name AS node_name, n.ingress_fenced, host(n.ingress_fenced_source_ip) AS ingress_fenced_source_ip, s.kind, s.internal_only, s.placement_node_id,
-        s.cpu_millis, s.memory_bytes, s.failover_delay_minutes, s.current_revision_id, r.image_ref,
+        s.cpu_millis, s.memory_bytes, coalesce((SELECT disk_bytes FROM resource_reservations WHERE owner_type = 'service' AND owner_id = s.id), 0)::text AS disk_bytes,
+        s.failover_delay_minutes, s.current_revision_id, r.image_ref,
         (SELECT array_agg(d.hostname ORDER BY d.created_at) FROM domains d WHERE d.service_id = s.id) AS domains,
         (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id) AS domain_count,
         (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id AND d.dns_status = 'verified') AS verified_domain_count,
@@ -51,15 +53,15 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
     let started = 0;
     let blocked = 0;
     for (const s of lost) {
-      let dnsReady = !!process.env.LODESTAR_SHARED_INGRESS_IP;
+      let dnsReady = !!process.env.ARCTEN_SHARED_INGRESS_IP;
       for (const hostname of s.domains ?? []) {
         const a = await dns.resolve4(hostname).catch(() => [] as string[]);
         const aaaa = await dns.resolve6(hostname).catch(() => [] as string[]);
-        if (a.length !== 1 || a[0] !== process.env.LODESTAR_SHARED_INGRESS_IP?.trim() || aaaa.length) dnsReady = false;
+        if (a.length !== 1 || a[0] !== process.env.ARCTEN_SHARED_INGRESS_IP?.trim() || aaaa.length) dnsReady = false;
       }
-      const why = !process.env.LODESTAR_SHARED_INGRESS_IP || !process.env.LODESTAR_INGRESS_SOURCE_IP
+      const why = !process.env.ARCTEN_SHARED_INGRESS_IP || !process.env.ARCTEN_INGRESS_SOURCE_IP
         ? "Shared ingress IPs are not configured on the worker."
-        : !s.ingress_fenced || s.ingress_fenced_source_ip !== process.env.LODESTAR_INGRESS_SOURCE_IP?.trim() ? "The source node has no valid attestation for the current ingress source IP."
+        : !s.ingress_fenced || s.ingress_fenced_source_ip !== process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() ? "The source node has no valid attestation for the current ingress source IP."
         : !s.current_revision_id || !s.image_ref?.includes("@sha256:") ? "The current revision is not available from the shared image registry."
         : s.placement_node_id && s.placement_node_id !== s.node_id ? "The service is pinned to a different node; clear its placement pin before automatic recovery."
         : s.placement_node_id ? "The service is pinned to its disconnected source node; clear its placement pin before automatic recovery."
@@ -83,17 +85,19 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           n.system_reserved_cpu_millis AS system_cpu, n.system_reserved_memory_bytes AS system_memory,
           n.cpu_overcommit_ratio AS cpu_overcommit, n.memory_overcommit_ratio AS memory_overcommit,
           coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
-          coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_memory
+          coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_memory,
+          (SELECT disk_free_bytes FROM node_metrics m WHERE m.node_id = n.id ORDER BY m.created_at DESC LIMIT 1)::text AS disk_free,
+          coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_disk
         FROM nodes n WHERE n.id <> ${s.node_id} AND (${s.placement_node_id}::uuid IS NULL OR n.id = ${s.placement_node_id}) AND n.connection_state = 'connected' AND n.removed_at IS NULL
           AND NOT n.maintenance AND NOT n.draining AND n.ingress_fenced AND n.public_ip IS NOT NULL
         ORDER BY n.name`;
-      const target = candidates.find((n) => canFit(n, s.cpu_millis, Number(s.memory_bytes)));
+      const target = candidates.find((n) => canFit(n, s.cpu_millis, Number(s.memory_bytes), Number(s.disk_bytes)));
       if (!target) {
         const id = randomUUID();
         const inserted = await sql`INSERT INTO service_failovers (id, service_id, source_node_id, revision_id, status, stage, error)
-                  VALUES (${id}, ${s.id}, ${s.node_id}, ${s.current_revision_id}, 'needs_operator', 'No recovery capacity', 'No connected, fenced web node has enough reserved CPU and memory capacity.')
+                  VALUES (${id}, ${s.id}, ${s.node_id}, ${s.current_revision_id}, 'needs_operator', 'No recovery capacity', 'No connected, fenced web node has enough reserved CPU, memory, and disk capacity.')
                   ON CONFLICT DO NOTHING RETURNING id`;
-        if (inserted.length) await auditFailover(sql, s.organization_id, s.id, 'service.failover.blocked', { attemptId: id, sourceNodeId: s.node_id, reason: 'No connected, fenced web node has enough reserved CPU and memory capacity.' });
+        if (inserted.length) await auditFailover(sql, s.organization_id, s.id, 'service.failover.blocked', { attemptId: id, sourceNodeId: s.node_id, reason: 'No connected, fenced web node has enough reserved CPU, memory, and disk capacity.' });
         blocked++;
         continue;
       }
@@ -115,14 +119,16 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
               n.system_reserved_cpu_millis AS system_cpu, n.system_reserved_memory_bytes AS system_memory,
               n.cpu_overcommit_ratio AS cpu_overcommit, n.memory_overcommit_ratio AS memory_overcommit,
               coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
-              coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_memory
+              coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_memory,
+              (SELECT disk_free_bytes FROM node_metrics m WHERE m.node_id = n.id ORDER BY m.created_at DESC LIMIT 1)::text AS disk_free,
+              coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_disk
             FROM nodes n WHERE n.id = ${target.id} AND n.connection_state = 'connected' AND n.removed_at IS NULL AND NOT n.maintenance AND NOT n.draining FOR UPDATE`;
-          if (!node || !canFit(node, s.cpu_millis, Number(s.memory_bytes))) throw new Error("Recovery capacity changed before reservation.");
+          if (!node || !canFit(node, s.cpu_millis, Number(s.memory_bytes), Number(s.disk_bytes))) throw new Error("Recovery capacity changed before reservation.");
           const [source] = await tx<{ connection_state: string; disconnected_at: Date | null; ingress_fenced: boolean; ingress_fenced_source_ip: string | null }[]>`
             SELECT connection_state, disconnected_at, ingress_fenced, host(ingress_fenced_source_ip) AS ingress_fenced_source_ip
             FROM nodes WHERE id = ${s.node_id} AND removed_at IS NULL FOR UPDATE`;
           if (!source || source.connection_state !== "disconnected" || !source.disconnected_at || source.disconnected_at > new Date(Date.now() - s.failover_delay_minutes * 60_000)) throw new Error("Source node recovered or confirmation window changed.");
-          if (!source.ingress_fenced || source.ingress_fenced_source_ip !== process.env.LODESTAR_INGRESS_SOURCE_IP?.trim()) throw new Error("Source node fencing changed before recovery started.");
+          if (!source.ingress_fenced || source.ingress_fenced_source_ip !== process.env.ARCTEN_INGRESS_SOURCE_IP?.trim()) throw new Error("Source node fencing changed before recovery started.");
           const [service] = await tx<{ enabled: boolean; desired_state: string; node_id: string | null; current_revision_id: string | null }[]>`
             SELECT failover_enabled AS enabled, desired_state, node_id, current_revision_id FROM services WHERE id = ${s.id} AND deleted_at IS NULL FOR UPDATE`;
           if (!service || !service.enabled || service.desired_state !== "running" || service.node_id !== s.node_id || service.current_revision_id !== s.current_revision_id) throw new Error("Service changed before recovery could start.");
@@ -137,8 +143,8 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
                    WHERE node_id = ${s.node_id} AND status = 'queued' AND params->>'serviceId' = ${s.id}::text`;
           await tx`INSERT INTO service_failovers (id, service_id, source_node_id, target_node_id, revision_id, status, stage)
                    VALUES (${attemptId}, ${s.id}, ${s.node_id}, ${target.id}, ${s.current_revision_id}, 'queued', 'Reserved recovery capacity')`;
-          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
-                   VALUES (${randomUUID()}, ${target.id}, 'service_failover', ${attemptId}, ${s.cpu_millis}, ${s.memory_bytes})`;
+          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+                   VALUES (${randomUUID()}, ${target.id}, 'service_failover', ${attemptId}, ${s.cpu_millis}, ${s.memory_bytes}, ${s.disk_bytes})`;
           await tx`INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, node_id, status, stage)
                    VALUES (${deploymentId}, ${s.id}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${s.id}),
                      'failover', ${s.current_revision_id}, ${target.id}, 'queued', 'Cold failover: starting on recovery node')`;

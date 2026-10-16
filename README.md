@@ -17,15 +17,15 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Audit log, with secret redaction | ✅ |
 | OpenAPI 3.1 contract + generated TypeScript client | ✅ |
 | Web panel (dark/light, desktop/mobile, WCAG AA checked) | ✅ |
-| PWA install and offline state | ✅ (network-only; no dashboard data or actions cached) |
+| PWA install, offline notice and prompted app updates | ✅ (network-only; no dashboard data or actions cached) |
 | Maintenance worker (session/token cleanup, lockout expiry) | ✅ |
-| `arcten` CLI: login/logout, status, projects/services/databases/Minecraft/networks/backups/nodes list, service deploy/restart, version | ✅ (write operations remain in the panel) |
+| `arcten` CLI: login/logout, status, resource lists, service deploy/actions/logs/revisions/rollback, dedicated database actions, node maintenance/drain/update controls, version | ✅ |
 | Node agent: enrollment, mTLS, heartbeats, metrics, cert rotation and revocation | ✅ |
 | Container lifecycle operations (managed containers only), operation history | ✅ |
 | Resource-aware scheduler with explanations; maintenance and drain | ✅ |
 | Linux installer + systemd unit | ✅ |
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
-| Background workers and scheduled application commands (IANA timezone cron, isolated one-shot runs, resource reservation, run history) | ✅ (attached to application services; standalone scheduled-job workload and persistent mounts remain incomplete) |
+| Background workers and scheduled workloads (IANA timezone cron, immutable prepared images, isolated one-shot runs, optional persistent data mounts, resource reservation, run history) | ✅ (persistent data is node-local and unbounded; parallel runs remain disabled) |
 | Build engine (§10.2): auto-detected Node.js, Python, PHP, Go, Java, static-site and custom Dockerfile providers | ✅ (new language presets need real-project deployment verification) |
 | Optional OCI registry and digest-pinned prebuilt images | ✅ (per-service registry credentials remain incomplete) |
 | Shared control-plane ingress routes panel and service domains to nodes | ✅ |
@@ -43,7 +43,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ (cross-node restore targets stay stopped for operator-fenced cutover) |
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
 | Encrypted control-plane database + master-key backup/restore scripts | ✅ (daily systemd timer and rclone off-host upload available) |
-| Per-node port bind address (`LODESTAR_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
+| Per-node port bind address (`ARCTEN_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
 | WireGuard multi-node networking | ⏳ Deferred — only needed for private cross-node traffic (single/LAN installs don't) |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | Agent release publishing from CI + verified public GitHub Release import | ✅ |
@@ -75,7 +75,7 @@ Requirements: Node 22+, pnpm 10, PostgreSQL 16 and Redis 7 (or Docker for those 
 ```bash
 pnpm install
 docker compose -f deploy/docker/compose.dev.yml up -d     # Postgres + Redis
-export LODESTAR_DATABASE_URL=postgres://lodestar:lodestar_dev@localhost:5432/lodestar
+export ARCTEN_DATABASE_URL=postgres://arcten:arcten_dev@localhost:5432/arcten
 pnpm dev                                                   # api :8080, web :3000, worker
 ```
 
@@ -86,11 +86,11 @@ See [docs/development.md](docs/development.md) for Windows/WSL2 notes and [docs/
 ## Tests
 
 ```bash
-pnpm --filter @lodestar/api test        # 70 unit + integration tests incl. real gRPC/mTLS agent sessions
-pnpm --filter @lodestar/agent test      # 7 agent tests
+pnpm --filter @arcten/api test        # 70 unit + integration tests incl. real gRPC/mTLS agent sessions
+pnpm --filter @arcten/agent test      # 7 agent tests
 tests/e2e/reset-dev.sh && pnpm dev      # fresh stack, then:
 pnpm test:e2e                           # 13 Playwright tests incl. a real agent on real Docker
-                                        # (needs Docker + lodestar/probe:test, see tests/e2e/fixtures/probe)
+                                        # (needs Docker + arcten/probe:test, see tests/e2e/fixtures/probe)
 ```
 
 ## Documentation

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Sandbox-only: builds a minimal Java 21 runtime image (lodestar/java:21) from the host's
+# Sandbox-only: builds a minimal Java 21 runtime image (arcten/java:21) from the host's
 # OpenJDK when Docker Hub (eclipse-temurin) is unreachable. CI and real nodes use eclipse-temurin.
 set -euo pipefail
 JDK=${JDK:-$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")}
-TAG=${1:-lodestar/java:21}
+TAG=${1:-arcten/java:21}
 root=$(mktemp -d)
 mkdir -p "$root/opt/java" "$root/tmp" "$root/etc" "$root/bin"
 cp -rL "$JDK"/. "$root/opt/java/" 2>/dev/null || true

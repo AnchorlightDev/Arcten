@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install the Lodestar control plane on a host that already runs Coolify.
-# Coolify's Traefik keeps 80/443 and routes the Lodestar domain to the panel.
-# Usage: sudo DOMAIN=lodestar.example.com ./install-alongside-coolify.sh
+# Install the Arcten control plane on a host that already runs Coolify.
+# Coolify's Traefik keeps 80/443 and routes the Arcten domain to the panel.
+# Usage: sudo DOMAIN=arcten.example.com ./install-alongside-coolify.sh
 set -euo pipefail
-DOMAIN="${DOMAIN:?set DOMAIN=lodestar.your.domain}"
-DIR="${DIR:-/opt/lodestar}"
-REPO="${REPO:-https://github.com/AnchorlightDev/Lodestar.git}"
+DOMAIN="${DOMAIN:?set DOMAIN=arcten.your.domain}"
+DIR="${DIR:-/opt/arcten}"
+REPO="${REPO:-https://github.com/AnchorlightDev/Arcten.git}"
 DYN=/data/coolify/proxy/dynamic
 
 command -v docker >/dev/null || { echo "docker missing"; exit 1; }
@@ -24,36 +24,36 @@ ENV=deploy/docker/.env
 if [ ! -f "$ENV" ]; then
   cat > "$ENV" <<EOV
 POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '/+=')
-LODESTAR_PUBLIC_URL=https://$DOMAIN
-LODESTAR_ENV=production
-LODESTAR_COOKIE_SECURE=true
-LODESTAR_WEB_BIND=$GW:3100
-LODESTAR_MASTER_KEY=$(openssl rand -base64 32)
-LODESTAR_AGENT_GATEWAY_ADDRESS=$DOMAIN:8443
-LODESTAR_GATEWAY_BIND=0.0.0.0:8443
+ARCTEN_PUBLIC_URL=https://$DOMAIN
+ARCTEN_ENV=production
+ARCTEN_COOKIE_SECURE=true
+ARCTEN_WEB_BIND=$GW:3100
+ARCTEN_MASTER_KEY=$(openssl rand -base64 32)
+ARCTEN_AGENT_GATEWAY_ADDRESS=$DOMAIN:8443
+ARCTEN_GATEWAY_BIND=0.0.0.0:8443
 EOV
   chmod 600 "$ENV"
-  echo ">>> Created $ENV — copy LODESTAR_MASTER_KEY into your password manager now."
+  echo ">>> Created $ENV — copy ARCTEN_MASTER_KEY into your password manager now."
 fi
 
-cat > "$DYN/lodestar.yaml" <<EOT
+cat > "$DYN/arcten.yaml" <<EOT
 http:
   routers:
-    lodestar-http:
+    arcten-http:
       rule: Host(\`$DOMAIN\`)
       entryPoints: [http]
-      middlewares: [lodestar-https]
-      service: lodestar
-    lodestar:
+      middlewares: [arcten-https]
+      service: arcten
+    arcten:
       rule: Host(\`$DOMAIN\`)
       entryPoints: [https]
-      service: lodestar
+      service: arcten
       tls: { certResolver: letsencrypt }
   middlewares:
-    lodestar-https:
+    arcten-https:
       redirectScheme: { scheme: https }
   services:
-    lodestar:
+    arcten:
       loadBalancer:
         servers: [{ url: "http://host.docker.internal:3100" }]
 EOT

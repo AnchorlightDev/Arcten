@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build signed agent packages from successful agent changes on `main`, publish them as GitHub Releases, and let platform administrators import public releases into Lodestar.
+**Goal:** Build signed agent packages from successful agent changes on `main`, publish them as GitHub Releases, and let platform administrators import public releases into Arcten.
 
 **Architecture:** Add an agent-release job to existing CI. Add API helpers and admin routes that accept only canonical public GitHub release URLs, fetch and verify the package, preview its manifest, then publish through the existing `publishRelease` and rollout behavior. Add the preview/import controls to the existing Agent updates screen while retaining local package upload.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - “The repository's existing CI workflow uses `main`; references to `master` mean this configured primary branch.”
-- “The signing key is supplied through a protected GitHub Actions environment secret named `LODESTAR_AGENT_RELEASE_PRIVATE_KEY`.”
+- “The signing key is supplied through a protected GitHub Actions environment secret named `ARCTEN_AGENT_RELEASE_PRIVATE_KEY`.”
 - “This first version imports public GitHub Releases without a GitHub credential. Private releases continue to use the existing download-and-upload flow.”
 - “Import remains a platform-admin action; pushes to `main` do not directly trigger production node updates.”
 - Preserve the existing JSON upload endpoint, release format, trusted-key checks, rollout policy, and rollback behavior.
@@ -44,13 +44,13 @@
 - Modify: `.github/workflows/ci.yml`
 
 **Interfaces:**
-- Consumes: `apps/agent/src/agent.ts` embedded `AGENT_VERSION`; existing `pnpm --filter @lodestar/agent build`; CLI `release pack` command; GitHub environment secret `LODESTAR_AGENT_RELEASE_PRIVATE_KEY`.
-- Produces: GitHub Release tagged `lodestar-agent-<AGENT_VERSION>` with `lodestar-agent-<AGENT_VERSION>.lodestar-release.json` and source commit SHA in notes.
+- Consumes: `apps/agent/src/agent.ts` embedded `AGENT_VERSION`; existing `pnpm --filter @arcten/agent build`; CLI `release pack` command; GitHub environment secret `ARCTEN_AGENT_RELEASE_PRIVATE_KEY`.
+- Produces: GitHub Release tagged `arcten-agent-<AGENT_VERSION>` with `arcten-agent-<AGENT_VERSION>.arcten-release.json` and source commit SHA in notes.
 
 - [x] Add a `release-agent` job that needs all existing CI jobs, runs only on pushes to `refs/heads/main`, and checks the pushed commit range for changes under `apps/agent/` or `packages/contracts/agent.proto`.
 - [x] Configure the job with the `agent-release` environment, `contents: write`, pnpm 10, Node 22, and frozen-lockfile dependency installation. Skip the protected publishing job entirely when no relevant files changed.
-- [x] Extract `AGENT_VERSION` from agent source, fail if it is empty or an existing `lodestar-agent-<version>` release tag exists, and build the agent.
-- [x] Write `LODESTAR_AGENT_RELEASE_PRIVATE_KEY` to a runner-temporary file with mode `0600`; call CLI `release pack` with the extracted version, `stable` channel, source SHA notes, and deterministic output filename.
+- [x] Extract `AGENT_VERSION` from agent source, fail if it is empty or an existing `arcten-agent-<version>` release tag exists, and build the agent.
+- [x] Write `ARCTEN_AGENT_RELEASE_PRIVATE_KEY` to a runner-temporary file with mode `0600`; call CLI `release pack` with the extracted version, `stable` channel, source SHA notes, and deterministic output filename.
 - [x] Create the GitHub Release and attach the package JSON. Ensure secrets are only available in the push job, never on pull requests.
 - [x] Validate the workflow structure and run the local agent build command. Expected: job conditions and asset names are explicit; local build exits successfully.
 
@@ -67,7 +67,7 @@
 - Consumes: Task 1 tag and asset naming; existing `verifyPackage`, `publishRelease`, `startRollout`, trusted key settings, and audit conventions.
 
 - [x] Implement strict parsing for canonical `https://github.com/<owner>/<repo>/releases/tag/<tag>` URLs; reject credentials, query strings, fragments, alternate hosts, and unexpected paths.
-- [x] Resolve tags through fixed GitHub API URLs. Select exactly one `.lodestar-release.json` asset; stream with a 40 MiB cap, 15-second timeout, and redirect allowlist for GitHub release asset hosts.
+- [x] Resolve tags through fixed GitHub API URLs. Select exactly one `.arcten-release.json` asset; stream with a 40 MiB cap, 15-second timeout, and redirect allowlist for GitHub release asset hosts.
 - [x] Verify downloaded packages against configured trusted signing keys and confirm the bundle's embedded `AGENT_VERSION` matches the signed manifest before returning preview metadata; do not return package file contents from preview.
 - [x] Add the preview route with platform-role authorization and typed responses. Map malformed URLs/packages to 400, missing assets/releases to 404, duplicate releases to 409, and GitHub/network failures to 502.
 - [x] Add the import route with platform-role authorization. Re-fetch and verify the asset, publish through `publishRelease`, preserve audit logging, and apply the existing auto-rollout setting unless request `rollout` overrides it.

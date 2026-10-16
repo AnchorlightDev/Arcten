@@ -1,5 +1,5 @@
 /**
- * Arcten edge proxy: one Traefik container per node ("lodestar-edge") using
+ * Arcten edge proxy: one Traefik container per node ("arcten-edge") using
  * the file provider. Each service gets one dynamic config file; switching a
  * route to a new revision is an atomic rewrite of that file.
  *
@@ -9,8 +9,8 @@ import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync, readFileSync 
 import path from "node:path";
 import type { Runtime } from "./docker.js";
 
-export const EDGE_NETWORK = "lodestar-edge";
-export const EDGE_CONTAINER = "lodestar-edge";
+export const EDGE_NETWORK = "arcten-edge";
+export const EDGE_CONTAINER = "arcten-edge";
 
 export interface EdgeConfig {
   image: string;
@@ -35,7 +35,7 @@ export interface RouteSpec {
 }
 
 /** Internal-only hostname used to verify a specific route config is live. */
-export const probeHost = (revisionName: string) => `${revisionName}.probe.lodestar.internal`;
+export const probeHost = (revisionName: string) => `${revisionName}.probe.arcten.internal`;
 
 const HOST_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
@@ -97,7 +97,7 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail">
 /** Traefik static configuration as CLI flags. */
 export function edgeArgs(edge: EdgeConfig): string[] {
   const args = [
-    "--providers.file.directory=/etc/lodestar/dynamic",
+    "--providers.file.directory=/etc/arcten/dynamic",
     "--providers.file.watch=true",
     "--entryPoints.web.address=:80",
     "--entryPoints.websecure.address=:443",
@@ -111,7 +111,7 @@ export function edgeArgs(edge: EdgeConfig): string[] {
   if (edge.acmeEmail) {
     args.push(
       "--certificatesResolvers.le.acme.email=" + edge.acmeEmail,
-      "--certificatesResolvers.le.acme.storage=/var/lib/lodestar-edge/acme.json",
+      "--certificatesResolvers.le.acme.storage=/var/lib/arcten-edge/acme.json",
       "--certificatesResolvers.le.acme.httpChallenge.entryPoint=web",
     );
     if (edge.acmeStaging) args.push("--certificatesResolvers.le.acme.caServer=https://acme-staging-v02.api.letsencrypt.org/directory");
@@ -137,7 +137,7 @@ export class Edge {
     mkdirSync(acmeDir, { recursive: true, mode: 0o700 });
     const fingerprint = JSON.stringify({ dir: this.stateDir, image: edge.image, args: edgeArgs(edge), http: edge.httpPort, https: edge.httpsPort });
     const existing = await this.runtime.inspect(EDGE_CONTAINER);
-    if (existing && existing.labels["lodestar.edge.config"] === fingerprint) {
+    if (existing && existing.labels["arcten.edge.config"] === fingerprint) {
       if (!existing.state.running) {
         log("Starting edge proxy");
         await this.runtime.start(existing.id);
@@ -157,7 +157,7 @@ export class Edge {
       image: edge.image,
       cmd: edgeArgs(edge),
       env: {},
-      labels: { "lodestar.role": "edge", "lodestar.edge.config": fingerprint },
+      labels: { "arcten.role": "edge", "arcten.edge.config": fingerprint },
       network: EDGE_NETWORK,
       cpuMillis: 1000,
       memoryBytes: 256 * 1024 * 1024,
@@ -166,8 +166,8 @@ export class Edge {
         { container: 443, host: edge.httpsPort, protocol: "tcp" },
       ],
       mounts: [
-        { source: this.dynamicDir, target: "/etc/lodestar/dynamic", readOnly: true },
-        { source: acmeDir, target: "/var/lib/lodestar-edge", readOnly: false },
+        { source: this.dynamicDir, target: "/etc/arcten/dynamic", readOnly: true },
+        { source: acmeDir, target: "/var/lib/arcten-edge", readOnly: false },
       ],
       capAdd: ["NET_BIND_SERVICE"],
       readOnlyRootfs: true,

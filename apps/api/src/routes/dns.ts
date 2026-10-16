@@ -79,7 +79,7 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id
         WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
-      const ingressIp = process.env.LODESTAR_SHARED_INGRESS_IP?.trim();
+      const ingressIp = process.env.ARCTEN_SHARED_INGRESS_IP?.trim();
       const targetIp = ingressIp || svc.node_ip;
       if (!targetIp) throw new ApiError(409, "no_node_ip", "Configure the shared ingress IP or set a public IP on this service's node.");
       const domains = svc.domains ?? [];
@@ -94,12 +94,12 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post(
     "/organizations/:orgId/minecraft/servers/:serverId/dns",
-    { schema: { tags: ["DNS"], summary: "Create an A + SRV record for a Minecraft server via Cloudflare", params: z.object({ orgId: Id, serverId: Id }), body: z.object({ domain: z.string().trim().toLowerCase().regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, "A hostname like mc.example.com") }), response: { 200: z.object({ host: z.enum(["created", "updated", "unchanged"]), srv: z.enum(["created", "updated", "unchanged"]) }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody } } },
+    { schema: { tags: ["DNS"], summary: "Create an A record and, for Java servers, an SRV record via Cloudflare", params: z.object({ orgId: Id, serverId: Id }), body: z.object({ domain: z.string().trim().toLowerCase().regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, "A hostname like mc.example.com") }), response: { 200: z.object({ host: z.enum(["created", "updated", "unchanged"]), srv: z.enum(["created", "updated", "unchanged"]).nullable() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
-      const [srv] = await sql<{ id: string; port: number | null; node_ip: string | null }[]>`
-        SELECT m.id, m.port, host(n.public_ip) AS node_ip FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id
+      const [srv] = await sql<{ id: string; edition: string; port: number | null; node_ip: string | null }[]>`
+        SELECT m.id, m.edition, m.port, host(n.public_ip) AS node_ip FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id
         WHERE m.id = ${req.params.serverId} AND m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL`;
       if (!srv) throw notFound("Server");
       if (!srv.node_ip || !srv.port) throw new ApiError(409, "not_reachable", "This server has no public IP and port to point at (network backends are private).");
@@ -110,8 +110,7 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!zoneName) throw new ApiError(400, "no_zone", `No Cloudflare zone owns ${domain}.`);
       const zoneId = zones.find((z) => z.name === zoneName)!.id;
       const hostOutcome = await cf.upsert(zoneId, { type: "A", name: domain, content: srv.node_ip });
-      const srvSpec = buildSrv(domain, domain, srv.port);
-      const srvOutcome = await cf.upsert(zoneId, srvSpec);
+      const srvOutcome = srv.edition === "java" ? await cf.upsert(zoneId, buildSrv(domain, domain, srv.port)) : null;
       await audit(sql, req, { organizationId: req.params.orgId, action: "dns.minecraft.point", targetType: "minecraft_server", targetId: srv.id, outcome: "success", metadata: { domain, ip: srv.node_ip, port: srv.port } });
       return { host: hostOutcome, srv: srvOutcome };
     },

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AuthFrame } from "@/components/auth-frame";
 import { Button, ErrorBanner, Field } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap, useSetupStatus } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap, useSetupStatus } from "@/lib/api";
 
 export default function SetupPage() {
   const router = useRouter();
@@ -36,7 +36,7 @@ export default function SetupPage() {
       await qc.invalidateQueries();
       router.replace("/overview");
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
       setBusy(false);
     }

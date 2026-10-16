@@ -40,7 +40,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   if (!identity || !o.state.credentials()) throw new Error("This node isn't enrolled. Run: arcten-agent enroll --url <panel> --token <token>");
 
   const def = protoLoader.loadSync(o.protoPath, { keepCase: false, longs: Number, enums: String, defaults: true, oneofs: true });
-  const pkg = grpc.loadPackageDefinition(def) as unknown as { lodestar: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor } } } };
+  const pkg = grpc.loadPackageDefinition(def) as unknown as { arcten: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor } } } };
 
   let pendingRenew: { keyPem: string; resolve: (serial: string) => void; reject: (e: Error) => void } | null = null;
   let stream: grpc.ClientDuplexStream<unknown, Record<string, any>> | null = null;
@@ -76,7 +76,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     }, left);
   }
 
-  const workloads = new Workloads(runtime, o.state.dir, { allowLocalGit: process.env.LODESTAR_AGENT_ALLOW_LOCAL_GIT === "1" });
+  const workloads = new Workloads(runtime, o.state.dir, { allowLocalGit: process.env.ARCTEN_AGENT_ALLOW_LOCAL_GIT === "1" });
   // Console lines are sent on whichever stream is live; while disconnected they're kept (bounded) and sent on reconnect.
   let consoleBacklog: { serverId: string; lines: ConsoleLine[] }[] = [];
   const sendConsole = (serverId: string, lines: ConsoleLine[]) => {
@@ -86,17 +86,17 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       if (consoleBacklog.length > 200) consoleBacklog = consoleBacklog.slice(-200);
     }
   };
-  const minecraft = new Minecraft(runtime, o.state.dir, { allowHttpDownloads: process.env.LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS === "1", controlPlaneUrl: identity.controlPlaneUrl, onConsole: sendConsole });
+  const minecraft = new Minecraft(runtime, o.state.dir, { allowHttpDownloads: process.env.ARCTEN_AGENT_ALLOW_HTTP_DOWNLOADS === "1", controlPlaneUrl: identity.controlPlaneUrl, onConsole: sendConsole });
 
   // Per-node SFTP gateway. Its host key is generated once and persisted so the
   // fingerprint is stable. A failure to bind never stops the agent.
   let sftp: SftpGateway | undefined;
   let sftpPort = 0;
-  if (process.env.LODESTAR_AGENT_SFTP !== "0") {
+  if (process.env.ARCTEN_AGENT_SFTP !== "0") {
     try {
       if (!o.state.read("sftp-host-key.pem")) o.state.write("sftp-host-key.pem", generateHostKey(), 0o600);
       const g = new SftpGateway({ hostKeyPem: o.state.read("sftp-host-key.pem")!, rootFor: (id) => minecraft.dataDir(id), log: (m) => log(m) });
-      sftpPort = await g.listen(Number(process.env.LODESTAR_AGENT_SFTP_PORT ?? 2022), process.env.LODESTAR_AGENT_SFTP_HOST ?? "0.0.0.0");
+      sftpPort = await g.listen(Number(process.env.ARCTEN_AGENT_SFTP_PORT ?? 2022), process.env.ARCTEN_AGENT_SFTP_HOST ?? "0.0.0.0");
       sftp = g;
       log("sftp gateway listening", { port: sftpPort, fingerprint: g.fingerprint() });
     } catch (e) {
@@ -111,7 +111,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
   while (!o.signal?.aborted) {
     const creds = o.state.credentials()!;
-    const client = new pkg.lodestar.agent.v1.AgentGateway(
+    const client = new pkg.arcten.agent.v1.AgentGateway(
       identity.gatewayAddress,
       grpc.credentials.createSsl(Buffer.from(creds.ca), Buffer.from(creds.key), Buffer.from(creds.cert)),
       { "grpc.keepalive_time_ms": 20_000, "grpc.keepalive_timeout_ms": 10_000, "grpc.max_receive_message_length": 80 * 1024 * 1024, "grpc.max_send_message_length": 80 * 1024 * 1024 },

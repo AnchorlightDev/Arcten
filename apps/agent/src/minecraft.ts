@@ -3,7 +3,7 @@
  *
  * Layout (all under the agent's state directory, owned by the agent user):
  *   minecraft/<serverId>/data/              server directory, mounted at /data in the container
- *   minecraft/<serverId>/data/.lodestar/    verified server jar (not visible in the file manager)
+ *   minecraft/<serverId>/data/.arcten/    verified server jar (not visible in the file manager)
  *   minecraft/<serverId>/backups/<id>.tar.gz
  *
  * The container runs the Java image for the server's Java version, as the agent's
@@ -22,7 +22,7 @@ import { run, type Log } from "./workloads.js";
 import { disablePaperVelocity, mergePaperGlobal, readPaperVelocity, readVelocityServers, velocityToml, type VelocityOptions } from "./network-config.js";
 import { BEDROCK_PORT, BEDROCK_PORTV6, bedrockServerProperties, extractBedrock } from "./bedrock.js";
 
-export const MC_LABEL = "lodestar.minecraft";
+export const MC_LABEL = "arcten.minecraft";
 const ID = /^[0-9a-f-]{36}$/;
 const CONTAINER_PORT = 25565;
 const STOP_TIMEOUT_MS = 90_000;
@@ -55,7 +55,7 @@ export interface ProvisionParams {
   /** Linux image for the Bedrock binary (edition = "bedrock" only). */
   bedrockImage?: string;
   /** Additional user-managed ports (spec §17), published alongside the game port. */
-  extraPorts?: { container: number; host: number; protocol: "tcp" | "udp" }[];
+  extraPorts?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp?: string }[];
   /** "proxy" = Velocity. Defaults to "server". */
   kind?: "server" | "proxy";
   /** Set when the server belongs to a network. hostPort is 0 for backends (no public port). */
@@ -130,7 +130,7 @@ export class Minecraft {
     if (kind === "proxy" && !p.network?.proxy) throw new Error("A proxy needs its network configuration.");
     if (!/^[\w.\-/:@]+$/.test(p.javaImage)) throw new Error("Invalid Java image reference.");
     const data = this.dataDir(p.serverId);
-    mkdirSync(path.join(data, ".lodestar"), { recursive: true, mode: 0o750 });
+    mkdirSync(path.join(data, ".arcten"), { recursive: true, mode: 0o750 });
     mkdirSync(path.join(this.base(p.serverId), "backups"), { recursive: true, mode: 0o700 });
 
     const jar = await this.ensureJar(p.serverId, p.jarUrl, p.jarChecksum, log);
@@ -173,13 +173,13 @@ export class Minecraft {
     const heap = heapBytes(p.memoryBytes);
     const flags = p.jvmPreset === "aikar" ? aikarFlags(heap) : [];
     const extra = splitArgs(p.jvmExtraArgs);
-    const cmd = ["java", `-Xms${mib(heap)}M`, `-Xmx${mib(heap)}M`, ...flags, ...extra, "-jar", `/data/.lodestar/${path.basename(jar)}`, "nogui"];
+    const cmd = ["java", `-Xms${mib(heap)}M`, `-Xmx${mib(heap)}M`, ...flags, ...extra, "-jar", `/data/.arcten/${path.basename(jar)}`, "nogui"];
     const id = await this.runtime.create({
       name: containerName(p.slug, p.serverId),
       image: p.javaImage,
       cmd,
       env: { HOME: "/data" },
-      labels: { [MC_LABEL]: p.serverId, "lodestar.minecraft.kind": kind },
+      labels: { [MC_LABEL]: p.serverId, "arcten.minecraft.kind": kind },
       // Network members share a private bridge; only the proxy (or a standalone server) publishes a port.
       network: p.network?.dockerNetwork ?? "bridge",
       cpuMillis: p.cpuMillis,
@@ -208,7 +208,7 @@ export class Minecraft {
     const image = p.bedrockImage ?? "ubuntu:24.04";
     if (!/^[\w.\-/:@]+$/.test(image)) throw new Error("Invalid Bedrock image reference.");
     const data = this.dataDir(p.serverId);
-    mkdirSync(path.join(data, ".lodestar"), { recursive: true, mode: 0o750 });
+    mkdirSync(path.join(data, ".arcten"), { recursive: true, mode: 0o750 });
     mkdirSync(path.join(this.base(p.serverId), "backups"), { recursive: true, mode: 0o700 });
 
     await this.ensureBedrock(p.serverId, p.jarUrl, p.jarChecksum, data, log);
@@ -232,7 +232,7 @@ export class Minecraft {
       cmd: ["./bedrock_server"],
       // The binary loads its shared libraries from the working directory.
       env: { HOME: "/data", LD_LIBRARY_PATH: "." },
-      labels: { [MC_LABEL]: p.serverId, "lodestar.minecraft.kind": "server", "lodestar.minecraft.edition": "bedrock" },
+      labels: { [MC_LABEL]: p.serverId, "arcten.minecraft.kind": "server", "arcten.minecraft.edition": "bedrock" },
       network: "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
@@ -260,7 +260,7 @@ export class Minecraft {
     const u = new URL(url);
     if (u.protocol !== "https:" && !(this.opts.allowHttpDownloads && u.protocol === "http:")) throw new Error("The Bedrock server must be downloaded over https://.");
     if (u.username || u.password) throw new Error("Download URLs can't contain credentials.");
-    const dir = path.join(data, ".lodestar");
+    const dir = path.join(data, ".arcten");
     const zipPath = path.join(dir, `bedrock-${hex.slice(0, 16)}.zip`);
     if (!(existsSync(zipPath) && (await hashFile(zipPath, algo)) === hex)) {
       log(`Downloading Bedrock server from ${u.origin}${u.pathname}`, "system");
@@ -469,7 +469,7 @@ export class Minecraft {
     // The control plane's own URL is trusted as enrolled (it may be http:// on a private network); anything else must be https.
     if (u.protocol !== "https:" && !fromControlPlane && !(this.opts.allowHttpDownloads && u.protocol === "http:")) throw new Error("Server jars must be downloaded over https://.");
     if (u.username || u.password) throw new Error("Download URLs can't contain credentials.");
-    const dir = path.join(this.dataDir(serverId), ".lodestar");
+    const dir = path.join(this.dataDir(serverId), ".arcten");
     const target = path.join(dir, `server-${hex.slice(0, 16)}.jar`);
     if (existsSync(target) && (await hashFile(target, algo)) === hex) {
       log(`Server jar already present (${algo} verified)`, "system");
@@ -536,7 +536,7 @@ export class Minecraft {
     // Stop the runtime from restarting it when the process exits cleanly.
     await this.runtime.setRestartPolicy(containerId, "no");
     // Velocity's shutdown command is "end"; Minecraft servers use "stop".
-    const cmd = (await this.runtime.inspect(containerId))?.labels["lodestar.minecraft.kind"] === "proxy" ? "end" : "stop";
+    const cmd = (await this.runtime.inspect(containerId))?.labels["arcten.minecraft.kind"] === "proxy" ? "end" : "stop";
     log(`Sending "${cmd}" to the console`, "system");
     try {
       await this.runtime.writeStdin(containerId, `${cmd}\n`);
@@ -670,7 +670,7 @@ export class Minecraft {
 
   // ── Files ───────────────────────────────────────────────────────────────────
 
-  /** Resolves a user path inside the server directory. Refuses traversal, symlinks and the .lodestar folder. */
+  /** Resolves a user path inside the server directory. Refuses traversal, symlinks and the .arcten folder. */
   resolve(serverId: string, rel: string, opts: { mustExist?: boolean; allowRoot?: boolean } = {}): string {
     const root = this.dataDir(serverId);
     if (!existsSync(root)) throw new Error("This server has no files on the node yet.");
@@ -678,7 +678,7 @@ export class Minecraft {
     if (clean.length > 500) throw new Error("Path too long.");
     const parts = clean === "" ? [] : clean.split("/");
     if (parts.some((p) => p === ".." || p === "." || p === "" || /[\x00-\x1f]/.test(p))) throw new Error("Invalid path.");
-    if (parts[0] === ".lodestar") throw new Error("That folder is managed by Arcten.");
+    if (parts[0] === ".arcten") throw new Error("That folder is managed by Arcten.");
     if (!parts.length && !opts.allowRoot) throw new Error("Choose a file or folder.");
     let cur = root;
     for (const p of parts) {
@@ -698,7 +698,7 @@ export class Minecraft {
     if (!statSync(dir).isDirectory()) throw new Error("Not a folder.");
     const entries: FileEntry[] = [];
     for (const name of readdirSync(dir)) {
-      if (dir === this.dataDir(serverId) && name === ".lodestar") continue;
+      if (dir === this.dataDir(serverId) && name === ".arcten") continue;
       const st = lstatSync(path.join(dir, name));
       if (st.isSymbolicLink()) continue;
       entries.push({ name, type: st.isDirectory() ? "dir" : "file", size: st.isDirectory() ? 0 : st.size, modifiedUnixMs: st.mtimeMs });
@@ -729,7 +729,7 @@ export class Minecraft {
       if (expectedModifiedUnixMs && Math.abs(st.mtimeMs - expectedModifiedUnixMs) > 1) throw new Error("This file changed on the server since you opened it. Reload it and try again.");
     }
     mkdirSync(path.dirname(f), { recursive: true });
-    const tmp = `${f}.lodestar-tmp`;
+    const tmp = `${f}.arcten-tmp`;
     writeFileSync(tmp, buf, { mode: 0o640 });
     renameSync(tmp, f);
     return { size: buf.length, modifiedUnixMs: statSync(f).mtimeMs };
@@ -765,8 +765,8 @@ export class Minecraft {
     const c = await this.container(serverId);
     // Proxies have no world to save: copy their files as they are.
     const inspect = c ? await this.runtime.inspect(c.id) : null;
-    const isProxy = inspect?.labels["lodestar.minecraft.kind"] === "proxy";
-    const isBedrock = inspect?.labels["lodestar.minecraft.edition"] === "bedrock";
+    const isProxy = inspect?.labels["arcten.minecraft.kind"] === "proxy";
+    const isBedrock = inspect?.labels["arcten.minecraft.edition"] === "bedrock";
     const live = c?.state === "running" && !isProxy;
     let stoppedForBackup = false;
     try {
@@ -788,7 +788,7 @@ export class Minecraft {
         }
       }
       log("Archiving server files", "system");
-      await run("tar", ["-czf", `${file}.part`, "--exclude=./.lodestar", "--exclude=./session.lock", "-C", data, "."], (t) => log(t, "stdout"), { timeoutMs: 1_800_000 });
+      await run("tar", ["-czf", `${file}.part`, "--exclude=./.arcten", "--exclude=./session.lock", "-C", data, "."], (t) => log(t, "stdout"), { timeoutMs: 1_800_000 });
       renameSync(`${file}.part`, file);
     } catch (e) {
       rmSync(`${file}.part`, { force: true });
@@ -844,7 +844,7 @@ export class Minecraft {
       log("Extracting backup", "system");
       await run("tar", ["-xzf", file, "-C", data, "--no-same-owner"], (t) => log(t, "stdout"), { timeoutMs: 1_800_000 });
       // The verified jar and EULA acceptance aren't part of backups; carry them over.
-      renameSync(path.join(old, ".lodestar"), path.join(data, ".lodestar"));
+      renameSync(path.join(old, ".arcten"), path.join(data, ".arcten"));
       if (existsSync(path.join(old, "eula.txt"))) writeFileSync(path.join(data, "eula.txt"), readFileSync(path.join(old, "eula.txt")));
       rmSync(old, { recursive: true, force: true });
     } catch (e) {

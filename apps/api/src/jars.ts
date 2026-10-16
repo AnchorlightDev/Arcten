@@ -7,9 +7,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { MasterKey } from "./secrets.js";
 
 const LINK_TTL_S = 15 * 60;
-export const JAR_PLACEHOLDER = "lodestar-jar:";
+export const JAR_PLACEHOLDER = "arcten-jar:";
 
-const keyFor = (mk: MasterKey) => createHmac("sha256", mk.key).update("lodestar-jar-download-v1").digest();
+const keyFor = (mk: MasterKey) => createHmac("sha256", mk.key).update("arcten-jar-download-v1").digest();
 const mac = (mk: MasterKey, jarId: string, nodeId: string, exp: number) => createHmac("sha256", keyFor(mk)).update(`${jarId}.${nodeId}.${exp}`).digest("base64url");
 
 /** Path (relative to the control plane URL the node enrolled with). The agent receives it as "cp:<path>". */

@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, ScrollText } from "lucide-react";
 import { useState } from "react";
 import { describe, OutcomeIcon } from "@/components/activity";
 import { Button, cx, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 const FILTERS = [
@@ -29,7 +29,7 @@ export default function ActivityPage() {
     placeholderData: keepPreviousData,
   });
 
-  if (q.error instanceof LodestarApiError && q.error.status === 403) {
+  if (q.error instanceof ArctenApiError && q.error.status === 403) {
     return (
       <>
         <PageHeader title="Activity" />

@@ -120,7 +120,7 @@ function ThemeToggle() {
     const next = theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     try {
-      localStorage.setItem("lodestar-theme", next);
+      localStorage.setItem("arcten-theme", next);
     } catch {
       /* ignore */
     }

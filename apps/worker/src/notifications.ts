@@ -105,7 +105,7 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
     const req = request({
       protocol: "https:", hostname: address.address, family: address.family, servername: hostname, port: 443,
       path: `${url.pathname}${url.search}`, method: "POST", timeout: 10_000,
-      headers: { host: url.host, "content-type": "application/json", "content-length": body.length, "user-agent": "Arcten-Alerts/1", "x-lodestar-event-id": eventId, "x-lodestar-signature": `sha256=${signature}` },
+      headers: { host: url.host, "content-type": "application/json", "content-length": body.length, "user-agent": "Arcten-Alerts/1", "x-arcten-event-id": eventId, "x-arcten-signature": `sha256=${signature}` },
     }, (res) => {
       res.resume();
       if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) resolve();
@@ -118,12 +118,12 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
 }
 
 async function sendEmail(to: string, eventId: string, event: string, payload: unknown) {
-  const host = process.env.LODESTAR_SMTP_HOST;
-  const user = process.env.LODESTAR_SMTP_USER;
-  const password = process.env.LODESTAR_SMTP_PASSWORD;
-  const from = process.env.LODESTAR_SMTP_FROM;
-  const port = Number(process.env.LODESTAR_SMTP_PORT ?? "465");
-  if (!host || !user || !password || !from || !/^[^<>\s@]+@[^<>\s@]+$/.test(from) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Email delivery requires LODESTAR_SMTP_HOST, PORT, USER, PASSWORD, and a valid LODESTAR_SMTP_FROM address on the worker.");
+  const host = process.env.ARCTEN_SMTP_HOST;
+  const user = process.env.ARCTEN_SMTP_USER;
+  const password = process.env.ARCTEN_SMTP_PASSWORD;
+  const from = process.env.ARCTEN_SMTP_FROM;
+  const port = Number(process.env.ARCTEN_SMTP_PORT ?? "465");
+  if (!host || !user || !password || !from || !/^[^<>\s@]+@[^<>\s@]+$/.test(from) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Email delivery requires ARCTEN_SMTP_HOST, PORT, USER, PASSWORD, and a valid ARCTEN_SMTP_FROM address on the worker.");
   let socket: Socket | TLSSocket = port === 465
     ? connectTls({ host, port, servername: host, timeout: 10_000 })
     : connectTcp({ host, port, timeout: 10_000 });
@@ -160,7 +160,7 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     else await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
     const greeting = await response();
     if (!greeting.startsWith("220")) throw new Error(`SMTP greeting failed: ${greeting.slice(0, 300)}`);
-    await command("EHLO lodestar", [250]);
+    await command("EHLO arcten", [250]);
     if (!isTls) {
       await command("STARTTLS", [220]);
       const secured = connectTls({ socket: socket as Socket, servername: host, timeout: 10_000 });
@@ -169,7 +169,7 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
       iterator = socket[Symbol.asyncIterator]();
       await new Promise<void>((resolve, reject) => { socket.once("secureConnect", resolve); socket.once("error", reject); });
       isTls = true;
-      await command("EHLO lodestar", [250]);
+      await command("EHLO arcten", [250]);
     }
     await command("AUTH LOGIN", [334]);
     await command(Buffer.from(user).toString("base64"), [334]);
@@ -181,7 +181,7 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     const subject = `Arcten: ${event}`.replace(/[\r\n]/g, " ");
     const body = JSON.stringify({ id: eventId, type: event, occurredAt: new Date().toISOString(), data }, null, 2)
       .replace(/^\./gm, "..");
-    socket.write(`From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${eventId.replace(/[^a-zA-Z0-9.-]/g, "-")}@lodestar>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);
+    socket.write(`From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${eventId.replace(/[^a-zA-Z0-9.-]/g, "-")}@arcten>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);
     const accepted = await response();
     if (!accepted.startsWith("250")) throw new Error(`SMTP message rejected: ${accepted.slice(0, 300)}`);
     await command("QUIT", [221]);
@@ -256,6 +256,6 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
 export function notificationMasterKey(encoded: string | undefined): Buffer | null {
   if (!encoded) return null;
   const key = Buffer.from(encoded, "base64");
-  if (key.length !== 32) throw new Error("LODESTAR_MASTER_KEY must be 32 bytes, base64-encoded.");
+  if (key.length !== 32) throw new Error("ARCTEN_MASTER_KEY must be 32 bytes, base64-encoded.");
   return key;
 }

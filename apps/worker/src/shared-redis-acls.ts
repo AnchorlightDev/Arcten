@@ -20,7 +20,7 @@ export function sharedRedisAclReconciler(sql: postgres.Sql, publish: Publish, lo
     for (const candidate of candidates) {
       const operationId = randomUUID();
       const queued = await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${candidate.id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${candidate.id}`}))`;
         const [db] = await tx<{
           id: string; node_id: string; engine: string; db_name: string; username: string; server_id: string;
           shared_redis_acl_version: number; pending_action: string | null; deleted_at: Date | null; connected: boolean;

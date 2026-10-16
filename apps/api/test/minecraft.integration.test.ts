@@ -72,9 +72,9 @@ const body = (over: Record<string, unknown> = {}) => ({
 beforeAll(async () => {
   await startUpstream();
   const port = (upstream.address() as AddressInfo).port;
-  process.env.LODESTAR_PAPER_API = `http://127.0.0.1:${port}/paper`;
-  process.env.LODESTAR_PURPUR_API = `http://127.0.0.1:${port}/purpur`;
-  process.env.LODESTAR_MOJANG_MANIFEST = `http://127.0.0.1:${port}/mojang/manifest.json`;
+  process.env.ARCTEN_PAPER_API = `http://127.0.0.1:${port}/paper`;
+  process.env.ARCTEN_PURPUR_API = `http://127.0.0.1:${port}/purpur`;
+  process.env.ARCTEN_MOJANG_MANIFEST = `http://127.0.0.1:${port}/mojang/manifest.json`;
   t = await setupTestApp();
   owner = client(t.app);
   const s = await owner.post("/api/v1/setup", { ...OWNER, bootstrapToken: t.bootstrapToken });
@@ -128,7 +128,7 @@ describe("creating a server", () => {
     expect(JSON.stringify(r.body)).toMatch(/EULA/);
   });
 
-  it("refuses Lodestar-managed properties and unsafe JVM arguments", async () => {
+  it("refuses Arcten-managed properties and unsafe JVM arguments", async () => {
     const a = await owner.post(`${base()}/projects/${projectId}/minecraft/servers`, body({ properties: { "server-port": "1234" } }));
     expect(a.status).toBe(400);
     const b = await owner.post(`${base()}/projects/${projectId}/minecraft/servers`, body({ jvmExtraArgs: "-Dx=1 -jar /etc/passwd" }));

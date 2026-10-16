@@ -15,7 +15,7 @@ export interface GitHubAppConfig {
   webhookSecret: string;
 }
 
-export const GITHUB_API = process.env.LODESTAR_GITHUB_API ?? "https://api.github.com";
+export const GITHUB_API = process.env.ARCTEN_GITHUB_API ?? "https://api.github.com";
 
 export async function getAppConfig(sql: Sql, mk: MasterKey): Promise<GitHubAppConfig | null> {
   const raw = await getSecret(sql, mk, "github.app");

@@ -13,7 +13,7 @@ async function main() {
   const config = loadConfig();
   const sql = connect(config.databaseUrl);
   await sql`SELECT 1`.catch((err) => {
-    throw new Error(`Cannot reach PostgreSQL at LODESTAR_DATABASE_URL: ${err.message}`);
+    throw new Error(`Cannot reach PostgreSQL at ARCTEN_DATABASE_URL: ${err.message}`);
   });
   const applied = await migrate(sql, config.migrationsDir);
   if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);

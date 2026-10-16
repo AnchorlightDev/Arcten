@@ -14,7 +14,7 @@ export function connect(url: string): Sql {
   });
 }
 
-const MIGRATION_LOCK = 0x10de57a2; // "lodestar"
+const MIGRATION_LOCK = 0x10de57a2; // "arcten"
 
 /**
  * Applies every *.up.sql in `dir` not yet recorded in schema_migrations, in

@@ -273,7 +273,7 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
             await audit(sql, req, { organizationId: s.organization_id, action: "deployment.push", targetType: "service", targetId: s.id, outcome: "success", actorLabel: `github:${head.author?.username ?? "push"}`, metadata: { name: s.name, commit: head.id, branch } });
             queued++;
           }
-          if (queued) await app.deps.redis?.publish("lodestar:deployments", "push").catch(() => {});
+          if (queued) await app.deps.redis?.publish("arcten:deployments", "push").catch(() => {});
           outcome = queued ? "deployments_queued" : services.length ? "failover_in_progress" : "no_matching_services";
           detail = `${repo}@${branch} → ${queued} service(s)`;
         }

@@ -27,7 +27,7 @@ export function printBootstrapBanner(token: string, config: Config) {
   const lines = [
     "",
     "  ┌──────────────────────────────────────────────────────────────────────┐",
-    "  │  LODESTAR FIRST-RUN SETUP                                            │",
+    "  │  ARCTEN FIRST-RUN SETUP                                            │",
     "  │  No administrator exists yet. Open the panel and enter this one-time │",
     "  │  setup token to create the Platform Owner account:                   │",
     "  └──────────────────────────────────────────────────────────────────────┘",

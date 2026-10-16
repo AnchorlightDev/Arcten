@@ -18,7 +18,7 @@ import type { MasterKey } from "./secrets.js";
 import { loadPackage, trustedReleaseKeys } from "./updates.js";
 
 export const PROTO_PATH =
-  process.env.LODESTAR_PROTO_PATH ?? fileURLToPath(new URL("../../../packages/contracts/agent.proto", import.meta.url));
+  process.env.ARCTEN_PROTO_PATH ?? fileURLToPath(new URL("../../../packages/contracts/agent.proto", import.meta.url));
 
 // Shapes produced by proto-loader (keepCase: false → camelCase).
 type AgentMessage = {
@@ -57,7 +57,7 @@ interface Session {
 export function loadAgentProto() {
   const def = protoLoader.loadSync(PROTO_PATH, { keepCase: false, longs: Number, enums: String, defaults: true, oneofs: true });
   return grpc.loadPackageDefinition(def) as unknown as {
-    lodestar: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor & { service: grpc.ServiceDefinition } } } };
+    arcten: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor & { service: grpc.ServiceDefinition } } } };
   };
 }
 
@@ -81,7 +81,7 @@ export class AgentGateway {
 
   async start(port = this.deps.config.gatewayPort, host = "0.0.0.0"): Promise<number> {
     const proto = loadAgentProto();
-    this.server.addService(proto.lodestar.agent.v1.AgentGateway.service, {
+    this.server.addService(proto.arcten.agent.v1.AgentGateway.service, {
       connect: (call: Stream) => void this.onConnect(call),
     });
     const { certPem, keyPem } = issueServerCert(this.deps.ca, this.deps.config.gatewayNames);

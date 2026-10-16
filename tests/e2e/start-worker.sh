@@ -5,5 +5,5 @@ stop_app() { for p in $(pgrep -x node; pgrep -f "npm exec"); do [ "$(readlink /p
 stop_app "$(cd "$(dirname "$0")/../../apps/worker" && pwd)"
 sleep 0.5
 cd "$(dirname "$0")/../../apps/worker"
-LODESTAR_DATABASE_URL=${LODESTAR_DATABASE_URL:-postgres://lodestar:lodestar_dev@localhost:5432/lodestar} nohup npx tsx src/main.ts > /tmp/worker.log 2>&1 &
+ARCTEN_DATABASE_URL=${ARCTEN_DATABASE_URL:-postgres://arcten:arcten_dev@localhost:5432/arcten} nohup npx tsx src/main.ts > /tmp/worker.log 2>&1 &
 sleep 2; head -1 /tmp/worker.log

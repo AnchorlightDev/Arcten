@@ -40,7 +40,7 @@ export interface CreateSpec {
   network: string;
   cpuMillis: number;
   memoryBytes: number;
-  ports?: { container: number; host: number; protocol: "tcp" | "udp" }[];
+  ports?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp?: string }[];
   mounts?: { source: string; target: string; readOnly: boolean }[];
   capAdd?: string[];
   readOnlyRootfs?: boolean;
@@ -83,7 +83,7 @@ export interface Runtime {
   waitStopped(id: string, timeoutMs: number): Promise<boolean>;
 }
 
-export const MANAGED_LABEL = "lodestar.managed";
+export const MANAGED_LABEL = "arcten.managed";
 
 export class DockerError extends Error {
   constructor(public status: number, message: string) {
@@ -129,9 +129,9 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     status: c.Status,
     managed: c.Labels?.[MANAGED_LABEL] === "true",
     createdUnix: c.Created,
-    serviceId: c.Labels?.["lodestar.service"],
-    revision: c.Labels?.["lodestar.revision"],
-    kind: c.Labels?.["lodestar.kind"],
+    serviceId: c.Labels?.["arcten.service"],
+    revision: c.Labels?.["arcten.revision"],
+    kind: c.Labels?.["arcten.kind"],
   });
 
   /** Raw buffer request (for multiplexed log streams). */
@@ -217,12 +217,11 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     async create(spec) {
       const exposed: Record<string, object> = {};
       const bindings: Record<string, { HostPort: string; HostIp?: string }[]> = {};
-      // Optional: bind every published port to one host interface (e.g. a LAN IP)
-      // so workloads aren't exposed on every interface. Default = all interfaces.
-      const bindIp = process.env.LODESTAR_AGENT_BIND_IP?.trim();
+      // Per-port bindings let private allocations stay off public interfaces.
+      const bindIp = process.env.ARCTEN_AGENT_BIND_IP?.trim();
       for (const p of spec.ports ?? []) {
         exposed[`${p.container}/${p.protocol}`] = {};
-        bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host), ...(bindIp ? { HostIp: bindIp } : {}) }];
+        bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host), ...((p.hostIp ?? bindIp) ? { HostIp: p.hostIp ?? bindIp } : {}) }];
       }
       const res = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(spec.name)}`, {
         Image: spec.image,

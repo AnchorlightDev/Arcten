@@ -3,8 +3,8 @@ import { githubManifest } from "../src/github.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 
 describe("githubManifest", () => {
-  it("points GitHub at Lodestar's webhook and callback, read-only on push", () => {
-    const m = githubManifest("https://panel.test/", "Lodestar");
+  it("points GitHub at Arcten's webhook and callback, read-only on push", () => {
+    const m = githubManifest("https://panel.test/", "Arcten");
     expect(m.hook_attributes.url).toBe("https://panel.test/api/v1/github/webhook");
     expect(m.redirect_url).toBe("https://panel.test/settings/integrations/github/app-callback");
     expect(m.default_permissions).toEqual({ contents: "read", metadata: "read" });
@@ -74,7 +74,7 @@ describe("workspace branding", () => {
 
 describe("GitHub App automatic setup", () => {
   it("returns a manifest and the GitHub create URL for platform admins", async () => {
-    const r = await owner.post("/api/v1/settings/github/manifest", { name: "Lodestar" });
+    const r = await owner.post("/api/v1/settings/github/manifest", { name: "Arcten" });
     expect(r.status).toBe(200);
     expect(r.body.postUrl).toContain("https://github.com/settings/apps/new?state=");
     expect(JSON.parse(r.body.manifest).redirect_url).toContain("/settings/integrations/github/app-callback");

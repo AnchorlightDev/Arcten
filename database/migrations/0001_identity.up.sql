@@ -1,4 +1,4 @@
--- Lodestar migration 0001: identity, organisations, projects, sessions, audit.
+-- Arcten migration 0001: identity, organisations, projects, sessions, audit.
 -- Conventions: UUID primary keys, timestamptz everywhere, soft references
 -- forbidden (all relationships use foreign keys).
 

@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthFrame } from "@/components/auth-frame";
 import { Button, ErrorBanner, Field, Skeleton } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, ROLE_LABEL, unwrap, useMe } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, ROLE_LABEL, unwrap, useMe } from "@/lib/api";
 
 export default function InvitePage() {
   const { token } = useParams<{ token: string }>();
@@ -32,11 +32,11 @@ export default function InvitePage() {
     try {
       const body = invite.data?.existingAccount ? { token } : { token, displayName, password };
       const res = await unwrap(api.POST("/api/v1/invitations/accept", { body }));
-      localStorage.setItem("lodestar-org", res.organizationId);
+      localStorage.setItem("arcten-org", res.organizationId);
       await qc.invalidateQueries();
       router.replace("/overview");
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
       setBusy(false);
     }

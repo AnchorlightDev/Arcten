@@ -113,8 +113,8 @@ export async function fetchPublicRelease(input: string, trustedKeys: string[]) {
   if (typeof apiRelease.html_url !== "string" || !Array.isArray(apiRelease.assets)) {
     throw new ReleaseImportError(502, "GitHub returned an unreadable release response.");
   }
-  const assets = apiRelease.assets.filter((asset) => typeof asset.name === "string" && asset.name.endsWith(".lodestar-release.json"));
-  if (assets.length !== 1) throw new ReleaseImportError(assets.length ? 400 : 404, assets.length ? "The release must contain exactly one .lodestar-release.json package." : "The release has no .lodestar-release.json package asset.");
+  const assets = apiRelease.assets.filter((asset) => typeof asset.name === "string" && asset.name.endsWith(".arcten-release.json"));
+  if (assets.length !== 1) throw new ReleaseImportError(assets.length ? 400 : 404, assets.length ? "The release must contain exactly one .arcten-release.json package." : "The release has no .arcten-release.json package asset.");
   const asset = assets[0]!;
   if (!Number.isSafeInteger(asset.id) || typeof asset.name !== "string") throw new ReleaseImportError(502, "GitHub returned invalid release asset metadata.");
   if (typeof asset.size === "number" && asset.size > MAX_PACKAGE_BYTES) throw new ReleaseImportError(400, "The release package is larger than the 40 MiB limit.");
@@ -125,7 +125,7 @@ export async function fetchPublicRelease(input: string, trustedKeys: string[]) {
   try { verified = verifyPackage(pkg, trustedKeys); } catch (error) {
     throw new ReleaseImportError(400, `Release package rejected: ${(error as Error).message}`);
   }
-  const embedded = /AGENT_VERSION\s*=\s*["']([^"']+)["']/.exec(verified.files["lodestar-agent.mjs"]!.toString())?.[1];
+  const embedded = /AGENT_VERSION\s*=\s*["']([^"']+)["']/.exec(verified.files["arcten-agent.mjs"]!.toString())?.[1];
   if (!embedded || embedded !== verified.manifest.version) throw new ReleaseImportError(400, "The signed release version does not match the agent bundle version.");
   return {
     package: pkg,

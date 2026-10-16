@@ -14,8 +14,8 @@ import { expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
-const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/lodestar-agent.mjs", import.meta.url));
-const JAR = readFileSync(fileURLToPath(new URL("../fixtures/mc-test-server/lodestar-test-server.jar", import.meta.url)));
+const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/arcten-agent.mjs", import.meta.url));
+const JAR = readFileSync(fileURLToPath(new URL("../fixtures/mc-test-server/arcten-test-server.jar", import.meta.url)));
 /** Same jar with a different zip comment: a distinct file (new SHA-256) that Java still opens. */
 function variant(tag: string): Buffer {
   const eocd = JAR.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
@@ -28,8 +28,8 @@ const API = process.env.E2E_API_URL ?? "http://localhost:8080";
 const JAVA_IMAGE = process.env.E2E_JAVA_IMAGE ?? "eclipse-temurin:21-jre";
 const RUN = Date.now().toString(36);
 const NODE = `e2e-jar-${RUN}`;
-const H = { "x-lodestar-csrf": "1" };
-const stateDir = mkdtempSync(path.join(tmpdir(), "lodestar-e2e-jar-agent-"));
+const H = { "x-arcten-csrf": "1" };
+const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-jar-agent-"));
 let agent: ChildProcess | null = null;
 let orgId = "";
 let serverUrl = "";
@@ -49,9 +49,9 @@ test.beforeAll(async ({ browser }) => {
   await page.request.put("/api/v1/settings/minecraft", { headers: H, data: { javaImages: { "21": JAVA_IMAGE }, portRangeStart: 25900, portRangeEnd: 25920 } });
   const tok = await (await page.request.post("/api/v1/nodes/enrollment-tokens", { headers: H, data: { name: NODE, roles: ["minecraft"], publicIp: "127.0.0.1" } })).json();
   execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", stateDir]);
-  // Deliberately WITHOUT LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS: uploaded jars come from the control plane itself.
+  // Deliberately WITHOUT ARCTEN_AGENT_ALLOW_HTTP_DOWNLOADS: uploaded jars come from the control plane itself.
   const env = { ...process.env };
-  delete env.LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS;
+  delete env.ARCTEN_AGENT_ALLOW_HTTP_DOWNLOADS;
   agent = spawn(process.execPath, [AGENT, "run", "--state-dir", stateDir], { stdio: "ignore", env });
   await expect.poll(async () => (await (await page.request.get("/api/v1/nodes")).json()).items.find((n: { name: string }) => n.name === NODE)?.status, { timeout: 20_000 }).toBe("online");
   for (const n of (await (await page.request.get("/api/v1/nodes")).json()).items as { id: string; name: string; status: string; resourceVersion: number }[]) {

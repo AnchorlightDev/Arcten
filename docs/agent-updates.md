@@ -6,34 +6,34 @@ Publish a signed agent release once, and every node updates itself: a canary fir
 
 1. **Create a signing key** on a trusted machine (keep the private key offline):
    ```sh
-   pnpm --filter @lodestar/cli exec tsx src/main.ts release keygen --out ~/lodestar-keys
+   pnpm --filter @arcten/cli exec tsx src/main.ts release keygen --out ~/arcten-keys
    ```
-2. **Trust it:** Nodes → Agent updates → *Add key*, paste `lodestar-release.pub`.
-3. **Make sure nodes run under the launcher.** Nodes installed with 0.5.0 or later already do. For older nodes, re-run the installer once (`curl -fsSL <panel>/api/v1/agent/install.sh | sudo LODESTAR_URL=<panel> bash`). The node page says when an agent can't update itself.
+2. **Trust it:** Nodes → Agent updates → *Add key*, paste `arcten-release.pub`.
+3. **Make sure nodes run under the launcher.** Nodes installed with 0.5.0 or later already do. For older nodes, re-run the installer once (`curl -fsSL <panel>/api/v1/agent/install.sh | sudo ARCTEN_URL=<panel> bash`). The node page says when an agent can't update itself.
 
 Nodes pin the trusted keys when they enroll (or on their first connection if they have none). After that, a node only accepts a new key if it comes inside a release signed by a key it already trusts. So someone who takes over the panel still can't push code to your nodes without your private key.
 
 ## Releasing
 
 ```sh
-pnpm --filter @lodestar/agent build
-pnpm --filter @lodestar/cli exec tsx src/main.ts release pack \
-  --key ~/lodestar-keys/lodestar-release.key --version 0.5.1 --channel stable --notes "What changed"
+pnpm --filter @arcten/agent build
+pnpm --filter @arcten/cli exec tsx src/main.ts release pack \
+  --key ~/arcten-keys/arcten-release.key --version 0.5.1 --channel stable --notes "What changed"
 ```
 
-Upload the `.lodestar-release.json` under Nodes → Agent updates → *Publish*. With **Roll out automatically** on (the default), it starts straight away.
+Upload the `.arcten-release.json` under Nodes → Agent updates → *Publish*. With **Roll out automatically** on (the default), it starts straight away.
 
 ### Publish from GitHub Releases
 
 For public repositories, Arcten can import the signed package directly from a GitHub Release. Private releases can still use the upload flow above.
 
 1. Create a protected GitHub Actions environment named `agent-release`. Restrict its deployment branches to `main` and add any required reviewers for your release policy.
-2. Add the signing private key as an environment secret named `LODESTAR_AGENT_RELEASE_PRIVATE_KEY`. For example, with the GitHub CLI:
+2. Add the signing private key as an environment secret named `ARCTEN_AGENT_RELEASE_PRIVATE_KEY`. For example, with the GitHub CLI:
    ```sh
-   gh secret set LODESTAR_AGENT_RELEASE_PRIVATE_KEY --env agent-release < ~/lodestar-keys/lodestar-release.key
+   gh secret set ARCTEN_AGENT_RELEASE_PRIVATE_KEY --env agent-release < ~/arcten-keys/arcten-release.key
    ```
    Keep the public key trusted under Nodes → Agent updates → *Trusted signing keys*.
-3. When changing agent code or `packages/contracts/agent.proto`, bump `AGENT_VERSION` in `apps/agent/src/agent.ts` to a new SemVer version. The release job builds only after CI succeeds on `main`, signs the package, and creates `lodestar-agent-<version>` with the package asset and source commit SHA in its notes. Reusing a published version fails; bump the version before merging another release.
+3. When changing agent code or `packages/contracts/agent.proto`, bump `AGENT_VERSION` in `apps/agent/src/agent.ts` to a new SemVer version. The release job builds only after CI succeeds on `main`, signs the package, and creates `arcten-agent-<version>` with the package asset and source commit SHA in its notes. Reusing a published version fails; bump the version before merging another release.
 4. In Nodes → Agent updates, paste the public release URL in the GitHub Release field and choose *Preview release*. Review the verified version, channel, signing key, asset, and notes, then choose *Import and publish*. Arcten verifies the package again as it imports it and applies the configured auto-rollout policy (or the checkbox override).
 
 The workflow only runs for pushes to `main` that change agent code or its protocol. It does not import or roll out a release by itself. Private GitHub Releases are not fetched; download their package and use the existing upload control instead.

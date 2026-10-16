@@ -3,20 +3,20 @@
  * apps/api and apps/cli carry byte-identical copies; a test enforces that.
  *
  * A release package is one JSON file:
- *   { format: "lodestar-release/1", manifest: "<exact signed JSON text>", signature: "<base64 Ed25519>",
+ *   { format: "arcten-release/1", manifest: "<exact signed JSON text>", signature: "<base64 Ed25519>",
  *     keyId: "<16 hex>", files: { "<name>": "<base64>" } }
  * The manifest lists each file's sha256 and size, so the signature covers the code.
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 
-export const RELEASE_FORMAT = "lodestar-release/1";
-export const RELEASE_FILES = ["lodestar-agent.mjs", "agent.proto"] as const;
+export const RELEASE_FORMAT = "arcten-release/1";
+export const RELEASE_FILES = ["arcten-agent.mjs", "agent.proto"] as const;
 export const CHANNELS = ["stable", "beta"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 export interface ReleaseManifest {
   schema: 1;
-  product: "lodestar-agent";
+  product: "arcten-agent";
   version: string;
   channel: Channel;
   createdAt: string;
@@ -82,7 +82,7 @@ export function createPackage(o: { privateKeyPem: string; version: string; chann
   if (!isVersion(o.version)) throw new Error(`Invalid version "${o.version}" (expected x.y.z)`);
   for (const f of RELEASE_FILES) if (!o.files[f]) throw new Error(`Missing ${f}`);
   const manifest: ReleaseManifest = {
-    schema: 1, product: "lodestar-agent", version: o.version, channel: o.channel, createdAt: o.createdAt ?? new Date().toISOString(),
+    schema: 1, product: "arcten-agent", version: o.version, channel: o.channel, createdAt: o.createdAt ?? new Date().toISOString(),
     ...(o.notes ? { notes: o.notes } : {}),
     files: Object.entries(o.files).map(([name, buf]) => ({ name, sha256: sha256(buf), size: buf.length })),
     ...(o.addTrustedKeys?.length ? { addTrustedKeys: o.addTrustedKeys } : {}),
@@ -121,7 +121,7 @@ export function verifyPackage(pkg: ReleasePackage, trustedKeys: string[]): { man
   } catch {
     throw new Error("The signed manifest isn't valid JSON.");
   }
-  if (manifest.schema !== 1 || manifest.product !== "lodestar-agent" || !isVersion(manifest.version) || !CHANNELS.includes(manifest.channel)) {
+  if (manifest.schema !== 1 || manifest.product !== "arcten-agent" || !isVersion(manifest.version) || !CHANNELS.includes(manifest.channel)) {
     throw new Error("The manifest isn't an Arcten agent release.");
   }
   const files: Record<string, Buffer> = {};

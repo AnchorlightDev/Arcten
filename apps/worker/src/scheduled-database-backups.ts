@@ -9,7 +9,7 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
   return async function tick() {
     const dispatch = new Set<string>();
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext('lodestar-database-backup-schedules'))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-database-backup-schedules'))`;
       const due = await tx<{
         database_id: string; interval_hours: number; node_id: string | null; connected: boolean | null;
         observed_state: string; engine: string; db_name: string; username: string; server_id: string | null; server_mode: string | null;
@@ -21,7 +21,7 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
         WHERE s.enabled AND s.next_run_at <= now() AND d.deleted_at IS NULL
         ORDER BY s.next_run_at LIMIT 25`;
       for (const db of due) {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${db.database_id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${db.database_id}`}))`;
         const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${db.database_id} AND deleted_at IS NULL FOR UPDATE`;
         if (!active) continue;
         if (active.pending_action) {
@@ -73,7 +73,7 @@ export function scheduledDatabaseBackups(sql: postgres.Sql, publish: Publish, lo
       ) old WHERE position > retention_count AND storage_key IS NOT NULL LIMIT 25`) {
       const operationId = randomUUID();
       const claimed = await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${db.database_id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${db.database_id}`}))`;
         const [restoring] = await tx`SELECT 1 FROM database_restores WHERE backup_id = ${db.id} AND status = 'pending' LIMIT 1`;
         if (restoring) return false;
         const row = await tx`UPDATE database_backups SET status = 'deleting', cleanup_operation_id = ${operationId}

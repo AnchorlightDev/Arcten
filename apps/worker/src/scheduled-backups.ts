@@ -9,7 +9,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
   return async function tick() {
     const dispatch: string[] = [];
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext('lodestar-minecraft-backup-schedules'))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-minecraft-backup-schedules'))`;
       const due = await tx<{ server_id: string; interval_hours: number; node_id: string | null; node_connected: boolean | null; observed_state: string; name: string }[]>`
         SELECT p.server_id, p.interval_hours, s.node_id, n.connection_state = 'connected' AS node_connected, s.observed_state, s.name
         FROM minecraft_backup_schedules p JOIN minecraft_servers s ON s.id = p.server_id
@@ -17,7 +17,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
         WHERE p.enabled AND p.next_run_at <= now() AND s.deleted_at IS NULL
         ORDER BY p.next_run_at LIMIT 20 FOR UPDATE OF p SKIP LOCKED`;
       for (const item of due) {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${item.server_id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${item.server_id}`}))`;
         const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${item.server_id} AND deleted_at IS NULL`;
         if (!active) continue;
         if (!item.node_id || !item.node_connected || !["running", "stopped"].includes(item.observed_state)) {
@@ -62,7 +62,7 @@ export function scheduledMinecraftBackups(sql: postgres.Sql, publish: Publish, l
     for (const backup of excess) {
       const operationId = randomUUID();
       const claimed = await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${backup.server_id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${backup.server_id}`}))`;
         const [restoring] = await tx`SELECT 1 FROM minecraft_restores WHERE backup_id = ${backup.id} AND status = 'pending' LIMIT 1`;
         if (restoring) return false;
         const row = await tx`UPDATE minecraft_backups SET status = 'deleting', cleanup_operation_id = ${operationId}

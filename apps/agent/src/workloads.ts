@@ -43,7 +43,7 @@ export interface BuildParams {
 export interface DeployParams {
   serviceId: string;
   slug: string;
-  kind?: "web_application" | "static_site" | "background_worker";
+  kind?: "web_application" | "static_site" | "background_worker" | "scheduled_job";
   deploymentId: string;
   revision: number;
   image: string;                // local image ref or registry/repository@sha256:…
@@ -70,6 +70,7 @@ export interface ScheduledJobParams {
   cpuMillis: number;
   memoryBytes: number;
   timeoutSeconds: number;
+  persistentMountPath?: string | null;
 }
 
 export class Workloads {
@@ -120,16 +121,16 @@ export class Workloads {
           : p.builder;
         if (!builder) throw new Error("Couldn't detect a supported runtime. Add a Dockerfile or choose a builder explicitly.");
         const generated = generateDockerfile(builder, { buildCommand: p.buildCommand, startCommand: p.startCommand, outputDir: p.outputDir, runtimeVersion: p.runtimeVersion }, detected);
-        dockerfile = path.join(context, ".lodestar.Dockerfile");
+        dockerfile = path.join(context, ".arcten.Dockerfile");
         writeFileSync(dockerfile, generated);
         safeLog(`Generated ${p.builder} Dockerfile (${detected.packageManager}${detected.hasBuildScript ? ", build script" : ""})`, "system");
       }
-      const tag = `lodestar/${p.slug}:${p.deploymentId.slice(0, 8)}`;
-      const iid = path.join(dir, ".lodestar-iid");
+      const tag = `arcten/${p.slug}:${p.deploymentId.slice(0, 8)}`;
+      const iid = path.join(dir, ".arcten-iid");
       const args = [
         "build", "--progress=plain", "--pull=false",
         "-f", dockerfile, "-t", tag, "--iidfile", iid,
-        "--label", "lodestar.managed=true", "--label", `lodestar.service=${p.serviceId}`, "--label", `lodestar.commit=${commitSha}`,
+        "--label", "arcten.managed=true", "--label", `arcten.service=${p.serviceId}`, "--label", `arcten.commit=${commitSha}`,
         ...Object.entries(p.buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
         context,
       ];
@@ -141,7 +142,7 @@ export class Workloads {
       let imageDigest = digest;
       if (p.registry) {
         validateRegistry(p.registry);
-        const repository = `${p.registry.host}/${[p.registry.namespace, `lodestar-${p.slug}-${p.serviceId.slice(0, 8)}`].filter(Boolean).join("/")}`;
+        const repository = `${p.registry.host}/${[p.registry.namespace, `arcten-${p.slug}-${p.serviceId.slice(0, 8)}`].filter(Boolean).join("/")}`;
         const registryTag = `${repository}:${p.deploymentId}`;
         const dockerConfig = this.dockerConfigDir();
         try {
@@ -178,9 +179,11 @@ export class Workloads {
   async deploy(p: DeployParams, log: Log) {
     if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
     const isWorker = p.kind === "background_worker";
+    const isScheduledJob = p.kind === "scheduled_job";
     if (isWorker && p.domains.length) throw new Error("Background workers cannot be assigned public domains.");
-    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Arcten image or an immutable registry digest.");
-    await this.edge.ensure(p.edge, (t) => log(t, "system"));
+    if (isScheduledJob && p.domains.length) throw new Error("Scheduled jobs cannot be assigned public domains.");
+    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^arcten\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Arcten image or an immutable registry digest.");
+    if (!isScheduledJob) await this.edge.ensure(p.edge, (t) => log(t, "system"));
     const deploySecrets = [p.registry?.password].filter((x): x is string => !!x);
     const safeLog: Log = (text, stream) => log(deploySecrets.reduce((value, secret) => value.split(secret).join("***"), text), stream);
 
@@ -197,8 +200,16 @@ export class Workloads {
       }
     }
 
+    // Scheduled-only workloads prepare an immutable revision on this node,
+    // but don't keep an idle container running between isolated job runs.
+    if (isScheduledJob) {
+      if (!await this.runtime.imageExists(p.image)) throw new Error("The scheduled workload image wasn't available after deployment.");
+      log(`Scheduled workload image for revision ${p.revision} is ready`, "system");
+      return { containerName: "", revision: p.revision, retired: [] };
+    }
+
     const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
-    const previous = (await this.runtime.listByLabel(`lodestar.service=${p.serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job" && c.name !== name);
+    const previous = (await this.runtime.listByLabel(`arcten.service=${p.serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job" && c.name !== name);
     const previousRunning = previous.filter((c) => c.state === "running");
 
     let id: string;
@@ -214,11 +225,11 @@ export class Workloads {
         cmd: p.startCommand ? ["/bin/sh", "-c", p.startCommand] : undefined,
         env: { PORT: String(p.port), ...p.env },
         labels: {
-          "lodestar.service": p.serviceId,
-          "lodestar.kind": p.kind ?? "web_application",
-          "lodestar.revision": String(p.revision),
-          "lodestar.deployment": p.deploymentId,
-          "lodestar.port": String(p.port),
+          "arcten.service": p.serviceId,
+          "arcten.kind": p.kind ?? "web_application",
+          "arcten.revision": String(p.revision),
+          "arcten.deployment": p.deploymentId,
+          "arcten.port": String(p.port),
         },
         network: EDGE_NETWORK,
         cpuMillis: p.cpuMillis,
@@ -352,7 +363,7 @@ export class Workloads {
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
   private async current(serviceId: string) {
-    const all = (await this.runtime.listByLabel(`lodestar.service=${serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job");
+    const all = (await this.runtime.listByLabel(`arcten.service=${serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job");
     return all.sort((a, b) => Number(b.revision ?? 0) - Number(a.revision ?? 0) || b.createdUnix - a.createdUnix)[0] ?? null;
   }
 
@@ -369,7 +380,7 @@ export class Workloads {
     const c = await this.current(serviceId);
     await this.edge.ensure(edge, (t) => log(t, "system"));
     const inspect = c ? await this.runtime.inspect(c.id) : null;
-    const port = Number(inspect?.labels["lodestar.port"] ?? 0);
+    const port = Number(inspect?.labels["arcten.port"] ?? 0);
     this.edge.writeRoutes({ serviceId, target: c && port ? { host: c.name, port } : null, domains, healthPath }, edge);
     return { domains: domains.map((d) => d.hostname), target: c?.name ?? null };
   }
@@ -382,21 +393,29 @@ export class Workloads {
 
   async runScheduledJob(p: ScheduledJobParams, log: Log) {
     if (![p.serviceId, p.scheduleId, p.runId].every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) throw new Error("Invalid scheduled job identity.");
-    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Scheduled jobs must use an Arcten image or immutable registry digest.");
+    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^arcten\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Scheduled jobs must use an Arcten image or immutable registry digest.");
     if (!p.command.trim() || p.command.length > 1000 || !p.env || typeof p.env !== "object" || Object.values(p.env).some((value) => typeof value !== "string") || !Number.isInteger(p.timeoutSeconds) || p.timeoutSeconds < 10 || p.timeoutSeconds > 3600 || !Number.isInteger(p.cpuMillis) || p.cpuMillis < 50 || p.cpuMillis > 64000 || !Number.isSafeInteger(p.memoryBytes) || p.memoryBytes < 32 * 1024 * 1024) throw new Error("Invalid scheduled job parameters.");
+    if (p.persistentMountPath != null && !validPersistentMountPath(p.persistentMountPath)) throw new Error("Invalid scheduled job persistent mount path.");
     if (!await this.runtime.imageExists(p.image)) throw new Error("The scheduled job image is not present on this node. Redeploy the service before retrying.");
     const name = `ls-job-${p.serviceId.slice(0, 8)}-${p.scheduleId.slice(0, 6)}-${p.runId.slice(0, 6)}`;
     const existing = await this.runtime.inspect(name);
     let id: string;
     if (existing) {
-      if (existing.labels["lodestar.managed"] !== "true" || existing.labels["lodestar.kind"] !== "scheduled_job" || existing.labels["lodestar.run"] !== p.runId || existing.labels["lodestar.schedule"] !== p.scheduleId || existing.labels["lodestar.service"] !== p.serviceId) throw new Error("Refused to reuse a container that doesn't belong to this scheduled run.");
+      if (existing.labels["arcten.managed"] !== "true" || existing.labels["arcten.kind"] !== "scheduled_job" || existing.labels["arcten.run"] !== p.runId || existing.labels["arcten.schedule"] !== p.scheduleId || existing.labels["arcten.service"] !== p.serviceId) throw new Error("Refused to reuse a container that doesn't belong to this scheduled run.");
       id = existing.id;
       log(`Resuming scheduled command container ${name}`, "system");
     } else {
+      const mounts = p.persistentMountPath ? [{
+        source: path.join(this.stateDir, "volumes", p.serviceId, p.scheduleId),
+        target: p.persistentMountPath,
+        readOnly: false,
+      }] : [];
+      if (mounts.length) mkdirSync(mounts[0]!.source, { recursive: true, mode: 0o700 });
       id = await this.runtime.create({
         name, image: p.image, cmd: ["/bin/sh", "-c", p.command], env: p.env,
-        labels: { "lodestar.service": p.serviceId, "lodestar.kind": "scheduled_job", "lodestar.schedule": p.scheduleId, "lodestar.run": p.runId, "lodestar.revision": String(p.revision) },
+        labels: { "arcten.service": p.serviceId, "arcten.kind": "scheduled_job", "arcten.schedule": p.scheduleId, "arcten.run": p.runId, "arcten.revision": String(p.revision) },
         network: EDGE_NETWORK, cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
+        mounts,
         restartPolicy: "no", stopTimeoutSeconds: 10,
       });
       log(`Starting scheduled command on service revision ${p.revision}`, "system");
@@ -430,12 +449,12 @@ export class Workloads {
   async cleanupScheduledJobContainer(id: string) {
     if (!/^[a-f0-9]{12,64}$/.test(id)) return;
     const c = await this.runtime.inspect(id);
-    if (c?.labels["lodestar.managed"] === "true" && c.labels["lodestar.kind"] === "scheduled_job") await this.runtime.remove(id);
+    if (c?.labels["arcten.managed"] === "true" && c.labels["arcten.kind"] === "scheduled_job") await this.runtime.remove(id);
   }
 
   async remove(serviceId: string, log: Log) {
     this.edge.removeRoutes(serviceId);
-    for (const c of await this.runtime.listByLabel(`lodestar.service=${serviceId}`)) {
+    for (const c of await this.runtime.listByLabel(`arcten.service=${serviceId}`)) {
       if (!c.managed) continue;
       log(`Removing ${c.name}`, "system");
       await this.runtime.remove(c.id);
@@ -450,6 +469,13 @@ function within(root: string, rel: string): string {
   const abs = path.resolve(root, rel || ".");
   if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(`Path escapes the repository: ${rel}`);
   return abs;
+}
+
+function validPersistentMountPath(value: string) {
+  const parts = value.split("/").slice(1);
+  return value.length <= 240 && value.length > 1 && /^\/[A-Za-z0-9._/-]+$/.test(value) && value !== "/" &&
+    parts.every((part) => part.length > 0 && part !== "." && part !== "..") &&
+    !/^\/(proc|sys|dev|run|etc|usr|bin|sbin|lib|lib64)(\/|$)/.test(value);
 }
 
 function redactUrl(u: string) {

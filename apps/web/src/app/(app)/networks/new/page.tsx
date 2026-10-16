@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
 import { JarPicker } from "@/components/jar-picker";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 type Backend = { backendName: string; software: "paper" | "purpur" | "custom" | "upload"; version: string; memGiB: string; cpu: string; customUrl: string; customSha: string; jarId: string };
@@ -93,7 +93,7 @@ export default function NewNetworkPage() {
       await qc.invalidateQueries({ queryKey: ["mc-networks", org.id] });
       router.push(`/networks/${n.id}`);
     } catch (e) {
-      setError(e instanceof LodestarApiError && e.body.code === "validation_failed" ? Object.entries(e.fieldErrors()).map(([k, v]) => `${k}: ${v}`).join("; ") || errorMessage(e) : errorMessage(e));
+      setError(e instanceof ArctenApiError && e.body.code === "validation_failed" ? Object.entries(e.fieldErrors()).map(([k, v]) => `${k}: ${v}`).join("; ") || errorMessage(e) : errorMessage(e));
       setBusy(false);
     }
   }

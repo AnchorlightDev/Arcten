@@ -1,7 +1,7 @@
 /**
- * Real Docker: a proxy and two backends on a private network. Uses the Lodestar test server jar in
+ * Real Docker: a proxy and two backends on a private network. Uses the Arcten test server jar in
  * both roles (in proxy mode it reads velocity.toml and probes every backend over the network).
- * Runs only with LODESTAR_DOCKER_TESTS=1 (TEST_JAVA_IMAGE, and the jar built).
+ * Runs only with ARCTEN_DOCKER_TESTS=1 (TEST_JAVA_IMAGE, and the jar built).
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,9 +14,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dockerRuntime } from "../src/docker.js";
 import { containerName, Minecraft, slp, type ConsoleLine, type ProvisionParams } from "../src/minecraft.js";
 
-const enabled = process.env.LODESTAR_DOCKER_TESTS === "1";
+const enabled = process.env.ARCTEN_DOCKER_TESTS === "1";
 const JAVA = process.env.TEST_JAVA_IMAGE ?? "eclipse-temurin:21-jre";
-const JAR = fileURLToPath(new URL("../../../tests/e2e/fixtures/mc-test-server/lodestar-test-server.jar", import.meta.url));
+const JAR = fileURLToPath(new URL("../../../tests/e2e/fixtures/mc-test-server/arcten-test-server.jar", import.meta.url));
 const NET = "ls-net-agenttest01";
 const SECRET = "Fwd_secret_0123456789abcdefABCDEF";
 const SECRET_SHA = createHash("sha256").update(SECRET).digest("hex");
@@ -52,7 +52,7 @@ describe.skipIf(!enabled)("Velocity network on real Docker", () => {
     srv = http.createServer((_q, r) => r.end(bytes));
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
     jarUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/server.jar`;
-    mc = new Minecraft(rt, mkdtempSync(path.join(tmpdir(), "lodestar-net-")), { allowHttpDownloads: true, onConsole: (id, l) => (lines[id] ??= []).push(...l) });
+    mc = new Minecraft(rt, mkdtempSync(path.join(tmpdir(), "arcten-net-")), { allowHttpDownloads: true, onConsole: (id, l) => (lines[id] ??= []).push(...l) });
   });
   afterAll(async () => {
     for (const id of [PROXY, LOBBY, SURV]) await mc?.remove(id, true, log).catch(() => {});
@@ -72,7 +72,7 @@ describe.skipIf(!enabled)("Velocity network on real Docker", () => {
       const props = mc.readFile(id, "server.properties", false).text!;
       expect(props).toMatch(/^online-mode=false$/m);
       expect(mc.readFile(id, "config/paper-global.yml", false).text).toContain(`secret: ${SECRET}`);
-      const [c] = await rt.listByLabel(`lodestar.minecraft=${id}`);
+      const [c] = await rt.listByLabel(`arcten.minecraft=${id}`);
       const ins = (await rt.inspect(c!.id))!;
       expect(Object.values(ins.hostPorts).filter((p) => p > 0)).toEqual([]); // no public port
       expect(ins.networks[NET]).toBeTruthy();
@@ -109,12 +109,12 @@ describe.skipIf(!enabled)("Velocity network on real Docker", () => {
   });
 
   it("reloads the proxy's backend list without restarting it", async () => {
-    const before = (await rt.inspect((await rt.listByLabel(`lodestar.minecraft=${PROXY}`))[0]!.id))!.state.startedAt;
+    const before = (await rt.inspect((await rt.listByLabel(`arcten.minecraft=${PROXY}`))[0]!.id))!.state.startedAt;
     const r = await mc.reloadProxy(PROXY, proxyCfg([["lobby", "lobby", LOBBY]], ["lobby"]), SECRET, log);
     expect(r.reloaded).toBe(true);
     await saw(PROXY, /Configuration successfully reloaded/);
     expect(readFileSync(path.join(mc.dataDir(PROXY), "velocity.toml"), "utf8")).not.toContain("survival");
-    expect((await rt.inspect((await rt.listByLabel(`lodestar.minecraft=${PROXY}`))[0]!.id))!.state.startedAt).toBe(before);
+    expect((await rt.inspect((await rt.listByLabel(`arcten.minecraft=${PROXY}`))[0]!.id))!.state.startedAt).toBe(before);
   });
 
   it("stops the proxy with Velocity's own command", async () => {

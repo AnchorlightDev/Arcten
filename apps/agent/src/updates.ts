@@ -2,7 +2,7 @@
  * Self-update for the agent.
  *
  * Layout under the state directory:
- *   releases/<version>/lodestar-agent.mjs, agent.proto   verified files
+ *   releases/<version>/arcten-agent.mjs, agent.proto   verified files
  *   releases/current -> <version>                        what the launcher runs
  *   releases/previous                                    path to roll back to ("builtin" = the installed copy)
  *   releases/pending.json                                an update waiting to prove itself
@@ -33,7 +33,7 @@ export class Updater {
 
   /** Whether this agent is supervised by the launcher (required to restart into a new version). */
   get supported(): boolean {
-    return this.env.LODESTAR_AGENT_LAUNCHER === "1";
+    return this.env.ARCTEN_AGENT_LAUNCHER === "1";
   }
 
   trustedKeys(): string[] {

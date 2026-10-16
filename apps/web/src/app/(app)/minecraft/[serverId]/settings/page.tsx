@@ -5,7 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button, ErrorBanner, Field, Modal } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { JarPicker } from "@/components/jar-picker";
 import { useOrg } from "@/lib/org";
@@ -19,6 +19,7 @@ export default function MinecraftSettings() {
   const qc = useQueryClient();
   const [name, setName] = useState(s.name);
   const [memGiB, setMemGiB] = useState(String(s.memoryBytes / 1024 ** 3));
+  const [diskGiB, setDiskGiB] = useState(String(s.diskBytes / 1024 ** 3));
   const [cpu, setCpu] = useState(String(s.cpuMillis / 1000));
   const [version, setVersion] = useState(s.version);
   const [jvmPreset, setJvmPreset] = useState(s.jvmPreset);
@@ -33,7 +34,7 @@ export default function MinecraftSettings() {
   const [deleting, setDeleting] = useState(false);
 
   // Keep the form in step with the server (e.g. after someone else saves) unless the user is editing.
-  useEffect(() => { setSaved(false); }, [name, memGiB, cpu, version, jvmPreset, jvmExtra, props]);
+  useEffect(() => { setSaved(false); }, [name, memGiB, diskGiB, cpu, version, jvmPreset, jvmExtra, props]);
 
   const versions = useQuery({
     queryKey: ["mc-versions", org.id, s.software],
@@ -55,6 +56,7 @@ export default function MinecraftSettings() {
           resourceVersion: s.resourceVersion,
           ...(name !== s.name ? { name } : {}),
           ...(Number(memGiB) * 1024 ** 3 !== s.memoryBytes ? { memoryBytes: Math.round(Number(memGiB) * 1024) * 1024 * 1024 } : {}),
+          ...(Number(diskGiB) * 1024 ** 3 !== s.diskBytes ? { diskBytes: Math.round(Number(diskGiB) * 1024 ** 3) } : {}),
           ...(Number(cpu) * 1000 !== s.cpuMillis ? { cpuMillis: Math.round(Number(cpu) * 1000) } : {}),
           ...(version !== s.version ? { version } : {}),
           ...(jvmPreset !== s.jvmPreset ? { jvmPreset } : {}),
@@ -65,7 +67,7 @@ export default function MinecraftSettings() {
       refresh();
       setSaved(true);
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -107,6 +109,7 @@ export default function MinecraftSettings() {
               )}
             </Field>
             <Field label="Memory (GiB)" htmlFor="ms-mem" error={fe("memoryBytes")}><input id="ms-mem" className="input" inputMode="decimal" value={memGiB} onChange={(e) => setMemGiB(e.target.value)} /></Field>
+            <Field label="Disk reservation (GiB)" htmlFor="ms-disk" error={fe("diskBytes")} hint="Reserved against node free space."><input id="ms-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
             <Field label="CPU (vCPU)" htmlFor="ms-cpu" error={fe("cpuMillis")}><input id="ms-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
             <Field label="JVM flags" htmlFor="ms-jvm">
               <select id="ms-jvm" className="input" value={jvmPreset} onChange={(e) => setJvmPreset(e.target.value as "aikar" | "none")}>

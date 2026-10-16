@@ -143,7 +143,7 @@ export class Executor {
       case "service.deploy": {
         sid();
         const r = await w!.deploy(p as never, log);
-        return { message: p.kind === "background_worker" ? `Worker revision ${r.revision} is running` : `Revision ${r.revision} is live`, data: r };
+        return { message: p.kind === "background_worker" ? `Worker revision ${r.revision} is running` : p.kind === "scheduled_job" ? `Scheduled workload revision ${r.revision} is ready` : `Revision ${r.revision} is live`, data: r };
       }
       case "service.run-job": {
         sid();
@@ -246,7 +246,7 @@ export class Executor {
         const engine = p.engine as DbEngine;
         await db.provisionSharedServer({
           serverId, slug: String(p.serverSlug ?? ""), engine, version: String(p.version ?? ""), image: String(p.image ?? ""),
-          adminUsername: String(p.adminUsername ?? "lodestar_admin"), adminPassword: String(p.adminPassword ?? ""),
+          adminUsername: String(p.adminUsername ?? "arcten_admin"), adminPassword: String(p.adminPassword ?? ""),
           hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
         }, log);
         return { message: "Shared database server ready", data: await db.createSharedInstance({

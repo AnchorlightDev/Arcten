@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, timeAgo } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useService } from "@/lib/service-context";
 
@@ -31,7 +31,7 @@ export default function DomainsTab() {
       setHost("");
       reload();
     } catch (er) {
-      setErr(er instanceof LodestarApiError && er.body.code === "validation_failed" ? "Enter a full hostname such as app.example.com" : errorMessage(er));
+      setErr(er instanceof ArctenApiError && er.body.code === "validation_failed" ? "Enter a full hostname such as app.example.com" : errorMessage(er));
     } finally { setBusy(null); }
   }
   async function verify(id: string) {

@@ -1,5 +1,5 @@
 /**
- * Typed Lodestar API client. Types are generated from packages/contracts/openapi.json
+ * Typed Arcten API client. Types are generated from packages/contracts/openapi.json
  * (run `pnpm openapi` at the repo root) — never hand-written.
  */
 import createClient from "openapi-fetch";
@@ -12,7 +12,7 @@ export interface ApiErrorBody {
   error: { code: string; message: string; correlationId: string; details?: { field: string; message: string }[] };
 }
 
-export class LodestarApiError extends Error {
+export class ArctenApiError extends Error {
   constructor(
     public status: number,
     public body: ApiErrorBody["error"],
@@ -24,12 +24,12 @@ export class LodestarApiError extends Error {
   }
 }
 
-export function createLodestarClient(baseUrl = "") {
+export function createArctenClient(baseUrl = "") {
   const client = createClient<paths>({ baseUrl, credentials: "include" });
   client.use({
     onRequest({ request }) {
       // Required by the API on every state-changing request (CSRF defence).
-      if (request.method !== "GET") request.headers.set("x-lodestar-csrf", "1");
+      if (request.method !== "GET") request.headers.set("x-arcten-csrf", "1");
       return request;
     },
   });
@@ -45,7 +45,7 @@ export async function unwrap<T>(p: Promise<{ data?: T; error?: unknown; response
       message: `Request failed (${response.status})`,
       correlationId: response.headers.get("x-correlation-id") ?? "",
     };
-    throw new LodestarApiError(response.status, body);
+    throw new ArctenApiError(response.status, body);
   }
   return data as T;
 }

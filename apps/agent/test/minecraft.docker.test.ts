@@ -3,7 +3,7 @@
  * ping it over the real Server List Ping protocol, send commands, manage files, back up
  * live, restore, and stop gracefully.
  *
- * Runs only with LODESTAR_DOCKER_TESTS=1. Needs TEST_JAVA_IMAGE (default eclipse-temurin:21-jre)
+ * Runs only with ARCTEN_DOCKER_TESTS=1. Needs TEST_JAVA_IMAGE (default eclipse-temurin:21-jre)
  * and the test server jar (tests/e2e/fixtures/mc-test-server/build.sh). The jar is a stand-in
  * for Paper where Paper can't be downloaded; it speaks the status protocol and Paper's console
  * lines but isn't a playable server.
@@ -19,9 +19,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dockerRuntime } from "../src/docker.js";
 import { Minecraft, slp, type ConsoleLine } from "../src/minecraft.js";
 
-const enabled = process.env.LODESTAR_DOCKER_TESTS === "1";
+const enabled = process.env.ARCTEN_DOCKER_TESTS === "1";
 const JAVA = process.env.TEST_JAVA_IMAGE ?? "eclipse-temurin:21-jre";
-const JAR = fileURLToPath(new URL("../../../tests/e2e/fixtures/mc-test-server/lodestar-test-server.jar", import.meta.url));
+const JAR = fileURLToPath(new URL("../../../tests/e2e/fixtures/mc-test-server/arcten-test-server.jar", import.meta.url));
 const ID = "6d1c2b3a-0000-4000-8000-000000000c01";
 const BACKUP = "7e2d3c4b-0000-4000-8000-000000000b01";
 const PORT = 25599;
@@ -51,7 +51,7 @@ const sawLine = (re: RegExp) => until(() => consoleLines.some((l) => re.test(l.t
 
 const params = (over: Record<string, unknown> = {}) => ({
   serverId: ID, slug: "survival", jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 1000,
-  hostPort: PORT, jvmPreset: "aikar" as const, jvmExtraArgs: "", properties: { motd: "Lodestar test", "max-players": "12" },
+  hostPort: PORT, jvmPreset: "aikar" as const, jvmExtraArgs: "", properties: { motd: "Arcten test", "max-players": "12" },
   eulaAcceptedAt: new Date().toISOString(), start: true, ...over,
 });
 
@@ -63,7 +63,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     jarServer = http.createServer((_req, res) => res.end(bytes));
     await new Promise<void>((r) => jarServer.listen(0, "127.0.0.1", () => r()));
     jarUrl = `http://127.0.0.1:${(jarServer.address() as AddressInfo).port}/server.jar`;
-    stateDir = mkdtempSync(path.join(tmpdir(), "lodestar-mc-test-"));
+    stateDir = mkdtempSync(path.join(tmpdir(), "arcten-mc-test-"));
     mc = new Minecraft(rt, stateDir, { allowHttpDownloads: true, onConsole: (_id, l) => consoleLines.push(...l) });
   }, 30_000);
 
@@ -74,7 +74,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
 
   it("refuses a jar whose checksum doesn't match, without changing anything", async () => {
     await expect(mc.provision(params({ jarChecksum: `sha256:${"0".repeat(64)}` }), log)).rejects.toThrow(/Checksum mismatch/);
-    expect((await rt.listByLabel(`lodestar.minecraft=${ID}`)).length).toBe(0);
+    expect((await rt.listByLabel(`arcten.minecraft=${ID}`)).length).toBe(0);
   }, 60_000);
 
   it("refuses plain-http downloads unless explicitly allowed", async () => {
@@ -87,19 +87,19 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     const s = await until(status, (x) => !!x?.ready, 90_000);
     expect(s!.containerState).toBe("running");
     const ping = await until(() => slp("127.0.0.1", PORT, 2000), (p) => !!p);
-    expect(ping).toMatchObject({ online: 0, max: 12, version: "1.21.4", motd: "Lodestar test" });
+    expect(ping).toMatchObject({ online: 0, max: 12, version: "1.21.4", motd: "Arcten test" });
     const st = await until(status, (x) => (x?.playersMax ?? -1) === 12);
     expect(st!.memoryUsedBytes).toBeGreaterThan(0);
     // server.properties: our managed keys win, the operator's settings are kept.
     const props = mc.readFile(ID, "server.properties", false).text!;
     expect(props).toMatch(/^server-port=25565$/m);
     expect(props).toMatch(/^enable-rcon=false$/m);
-    expect(props).toMatch(/^motd=Lodestar test$/m);
+    expect(props).toMatch(/^motd=Arcten test$/m);
     expect(mc.readFile(ID, "eula.txt", false).text).toMatch(/^eula=true$/m);
   }, 120_000);
 
   it("runs as the agent's user with no capabilities", async () => {
-    const [c] = await rt.listByLabel(`lodestar.minecraft=${ID}`);
+    const [c] = await rt.listByLabel(`arcten.minecraft=${ID}`);
     const res = await fetchInspect(c!.id);
     expect(res.Config.User).toBe(`${process.getuid!()}:${process.getgid!()}`);
     expect(res.HostConfig.CapDrop).toEqual(["ALL"]);
@@ -107,9 +107,9 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
   });
 
   it("sends console commands and streams their output", async () => {
-    await mc.command(ID, "/say Kia ora from Lodestar");
-    await sawLine(/\[Server\] Kia ora from Lodestar/);
-    expect(consoleLines.some((l) => l.stream === "input" && l.text === "> say Kia ora from Lodestar")).toBe(true);
+    await mc.command(ID, "/say Kia ora from Arcten");
+    await sawLine(/\[Server\] Kia ora from Arcten/);
+    expect(consoleLines.some((l) => l.stream === "input" && l.text === "> say Kia ora from Arcten")).toBe(true);
     await expect(mc.command(ID, "say a\nop attacker")).rejects.toThrow(/single line/);
   }, 30_000);
 
@@ -119,8 +119,8 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     expect(mc.listFiles(ID, "plugins").entries.map((e) => e.name)).toEqual(["hello.txt"]);
     const root = mc.listFiles(ID, "").entries.map((e) => e.name);
     expect(root).toContain("world");
-    expect(root).not.toContain(".lodestar");
-    for (const bad of ["../../etc/passwd", "/../x", ".lodestar/server.jar", "plugins/../../x"]) {
+    expect(root).not.toContain(".arcten");
+    for (const bad of ["../../etc/passwd", "/../x", ".arcten/server.jar", "plugins/../../x"]) {
       expect(() => mc.readFile(ID, bad, false), bad).toThrow();
     }
     const before = mc.readFile(ID, "plugins/hello.txt", false);
@@ -161,7 +161,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
 
   it("removes the container and its files", async () => {
     await mc.remove(ID, true, log);
-    expect(await rt.listByLabel(`lodestar.minecraft=${ID}`)).toHaveLength(0);
+    expect(await rt.listByLabel(`arcten.minecraft=${ID}`)).toHaveLength(0);
     expect(existsSync(path.join(stateDir, "minecraft", ID))).toBe(false);
   }, 60_000);
 });

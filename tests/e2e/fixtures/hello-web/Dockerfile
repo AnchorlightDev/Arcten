@@ -1,5 +1,5 @@
 # Real deployments use the default base. Tests in sandboxes without Docker Hub
-# pass --build-arg BASE_IMAGE=lodestar/node-base:22 (a locally built image).
+# pass --build-arg BASE_IMAGE=arcten/node-base:22 (a locally built image).
 ARG BASE_IMAGE=node:22-alpine
 FROM ${BASE_IMAGE}
 ARG APP_VERSION=dev

@@ -1,6 +1,6 @@
 "use client";
 
-import type { paths } from "@lodestar/api-client";
+import type { paths } from "@arcten/api-client";
 import { createContext, useContext } from "react";
 
 export type McServer = paths["/api/v1/organizations/{orgId}/minecraft/servers/{serverId}"]["get"]["responses"][200]["content"]["application/json"];

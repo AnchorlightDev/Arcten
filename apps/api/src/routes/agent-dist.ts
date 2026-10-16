@@ -6,13 +6,13 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { ApiError } from "../http.js";
 
-const DIST = process.env.LODESTAR_AGENT_DIST_DIR ?? fileURLToPath(new URL("../../../agent/dist", import.meta.url));
-const INSTALLER = process.env.LODESTAR_AGENT_INSTALLER ?? fileURLToPath(new URL("../../../../deploy/linux/install-agent.sh", import.meta.url));
+const DIST = process.env.ARCTEN_AGENT_DIST_DIR ?? fileURLToPath(new URL("../../../agent/dist", import.meta.url));
+const INSTALLER = process.env.ARCTEN_AGENT_INSTALLER ?? fileURLToPath(new URL("../../../../deploy/linux/install-agent.sh", import.meta.url));
 
 const FILES: Record<string, { file: string; type: string }> = {
-  "lodestar-agent.mjs": { file: path.join(DIST, "lodestar-agent.mjs"), type: "text/javascript; charset=utf-8" },
+  "arcten-agent.mjs": { file: path.join(DIST, "arcten-agent.mjs"), type: "text/javascript; charset=utf-8" },
   "agent.proto": { file: path.join(DIST, "agent.proto"), type: "text/plain; charset=utf-8" },
-  "lodestar-agent-launcher.sh": { file: process.env.LODESTAR_AGENT_LAUNCHER_PATH ?? path.join(path.dirname(INSTALLER), "lodestar-agent-launcher.sh"), type: "text/x-shellscript; charset=utf-8" },
+  "arcten-agent-launcher.sh": { file: process.env.ARCTEN_AGENT_LAUNCHER_PATH ?? path.join(path.dirname(INSTALLER), "arcten-agent-launcher.sh"), type: "text/x-shellscript; charset=utf-8" },
 };
 
 /** Public downloads used by the node installer. Contain no secrets. */
@@ -27,17 +27,17 @@ export const agentDistRoutes: FastifyPluginAsyncZod = async (app) => {
     "/agent/download/:file",
     {
       schema: {
-        tags: ["Agent"], summary: "Agent bundle files (checksum in x-lodestar-sha256)", security: [],
+        tags: ["Agent"], summary: "Agent bundle files (checksum in x-arcten-sha256)", security: [],
         params: z.object({ file: z.enum(Object.keys(FILES) as [string, ...string[]]) }),
       },
     },
     async (req, reply) => {
       const f = FILES[req.params.file]!;
       const body = await readFile(f.file).catch(() => null);
-      if (!body) throw new ApiError(503, "agent_not_built", "The agent bundle hasn't been built on this control plane (pnpm --filter @lodestar/agent build).");
+      if (!body) throw new ApiError(503, "agent_not_built", "The agent bundle hasn't been built on this control plane (pnpm --filter @arcten/agent build).");
       return reply
         .header("content-type", f.type)
-        .header("x-lodestar-sha256", createHash("sha256").update(body).digest("hex"))
+        .header("x-arcten-sha256", createHash("sha256").update(body).digest("hex"))
         .send(body);
     },
   );

@@ -1,11 +1,10 @@
 {
-  "name": "@lodestar/cli",
+  "name": "@arcten/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "arcten": "./dist/main.js",
-    "lodestar": "./dist/main.js"
+    "arcten": "./dist/main.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

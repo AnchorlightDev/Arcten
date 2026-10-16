@@ -213,7 +213,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       const url = config.publicUrl;
       return reply.code(201).send({
         id, token: raw, expiresAt: isoReq(row!.expires_at),
-        installCommand: `curl -fsSL ${url}/api/v1/agent/install.sh | sudo LODESTAR_URL=${url} LODESTAR_ENROLL_TOKEN=${raw} bash`,
+        installCommand: `curl -fsSL ${url}/api/v1/agent/install.sh | sudo ARCTEN_URL=${url} ARCTEN_ENROLL_TOKEN=${raw} bash`,
         manualCommand: `arcten-agent enroll --url ${url} --token ${raw}`,
       });
     },
@@ -366,7 +366,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       requirePlatform(requireAuth(req));
       const before = await loadNode(req.params.nodeId);
       const b = req.body;
-      if (b.ingressFenced === true && !config.ingressSourceIp) throw new ApiError(409, "ingress_source_ip_missing", "Set LODESTAR_INGRESS_SOURCE_IP before attesting this node's firewall.");
+      if (b.ingressFenced === true && !config.ingressSourceIp) throw new ApiError(409, "ingress_source_ip_missing", "Set ARCTEN_INGRESS_SOURCE_IP before attesting this node's firewall.");
       // Draining implies maintenance (no new placements); leaving maintenance stops draining.
       const maintenance = b.draining === true ? true : b.maintenance;
       const draining = b.maintenance === false ? false : b.draining;
@@ -478,7 +478,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!target) throw new ApiError(404, "container_not_found", "That container isn't in the node's last reported state.");
         if (!target.managed) {
           await audit(sql, req, { action: `node.operation.${b.kind}`, targetType: "node", targetId: node.id, outcome: "denied", metadata: { container: target.name, reason: "unmanaged" } });
-          throw new ApiError(403, "unmanaged_container", "Arcten only operates containers it manages (label lodestar.managed=true).");
+          throw new ApiError(403, "unmanaged_container", "Arcten only operates containers it manages (label arcten.managed=true).");
         }
       }
       if (b.idempotencyKey) {

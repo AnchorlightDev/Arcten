@@ -2,7 +2,7 @@
  * Arcten internal PKI for agent mutual TLS.
  *
  * - One CA per installation. Its private key is stored encrypted (secrets.ts).
- * - Node certificates: CN=node:<id>, URI SAN lodestar://node/<id>, clientAuth only,
+ * - Node certificates: CN=node:<id>, URI SAN arcten://node/<id>, clientAuth only,
  *   short-lived (default 30 days) and rotated by the agent at 2/3 of lifetime.
  * - The gateway's server certificate is re-issued on every start from the same CA.
  */
@@ -101,7 +101,7 @@ export function signNodeCsr(ca: CA, csrPem: string, nodeId: string, ttlMs: numbe
     { name: "basicConstraints", cA: false, critical: true },
     { name: "keyUsage", digitalSignature: true, keyEncipherment: true, critical: true },
     { name: "extKeyUsage", clientAuth: true },
-    { name: "subjectAltName", altNames: [{ type: 6, value: `lodestar://node/${nodeId}` }] },
+    { name: "subjectAltName", altNames: [{ type: 6, value: `arcten://node/${nodeId}` }] },
     { name: "authorityKeyIdentifier", keyIdentifier: ca.cert.generateSubjectKeyIdentifier().getBytes() },
   ]);
   cert.sign(ca.key, forge.md.sha256.create());
@@ -118,7 +118,7 @@ export function issueServerCert(ca: CA, names: string[]): { certPem: string; key
   cert.serialNumber = serial();
   cert.validity.notBefore = new Date(Date.now() - 60_000);
   cert.validity.notAfter = new Date(Date.now() + 90 * 24 * 3600_000);
-  cert.setSubject([{ name: "commonName", value: "lodestar-agent-gateway" }]);
+  cert.setSubject([{ name: "commonName", value: "arcten-agent-gateway" }]);
   cert.setIssuer(ca.cert.subject.attributes);
   const isIp = (n: string) => /^\d+\.\d+\.\d+\.\d+$/.test(n) || n.includes(":");
   cert.setExtensions([

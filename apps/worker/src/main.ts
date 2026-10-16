@@ -21,21 +21,21 @@ import { sharedRedisAclReconciler } from "./shared-redis-acls.js";
 import { sharedIngressReconciler } from "./shared-ingress.js";
 import { serviceFailoverWorker } from "./service-failover.js";
 import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
-import { captureException } from "@lodestar/observability/sentry";
+import { captureException } from "@arcten/observability/sentry";
 
-const DATABASE_URL = process.env.LODESTAR_DATABASE_URL;
+const DATABASE_URL = process.env.ARCTEN_DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error("LODESTAR_DATABASE_URL is required");
+  console.error("ARCTEN_DATABASE_URL is required");
   process.exit(1);
 }
 const sql = postgres(DATABASE_URL, { max: 4, onnotice: () => {} });
-const redis = new Redis(process.env.LODESTAR_REDIS_URL ?? "redis://localhost:6379/0", { lazyConnect: true, maxRetriesPerRequest: 1 });
+const redis = new Redis(process.env.ARCTEN_REDIS_URL ?? "redis://localhost:6379/0", { lazyConnect: true, maxRetriesPerRequest: 1 });
 redis.on("error", () => {});
 const workerId = `worker-${randomUUID().slice(0, 8)}`;
-const sentryDsn = process.env.LODESTAR_SENTRY_DSN || null;
+const sentryDsn = process.env.ARCTEN_SENTRY_DSN || null;
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
-const deliverNotifications = alertNotificationDelivery(sql, notificationMasterKey(process.env.LODESTAR_MASTER_KEY));
+const deliverNotifications = alertNotificationDelivery(sql, notificationMasterKey(process.env.ARCTEN_MASTER_KEY));
 const reportWorkerError = (message: string, error: Error) => {
   log(message, { error: error.message });
   void captureException(sentryDsn, "worker", error);
@@ -134,7 +134,7 @@ const JOBS: Job[] = [
 
 /** Redis lease so concurrent worker replicas don't run the same job. Fails closed. */
 async function withLease(job: Job, fn: () => Promise<void>) {
-  const key = `lodestar:lease:${job.name}`;
+  const key = `arcten:lease:${job.name}`;
   let ok: string | null = null;
   try {
     ok = await redis.set(key, workerId, "PX", job.timeoutMs, "NX");
@@ -192,20 +192,20 @@ async function main() {
   // Deployments: woken by Redis signals, with a 1 s poll as the source of truth.
   const tick = deploymentOrchestrator(
     sql,
-    async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})),
+    async (nodeId) => void (await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})),
     log,
   );
   const deployTick = tick;
   const mcTick = minecraftReconciler(sql, log);
   const dbTick = databaseReconciler(sql, log);
-  const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
-  const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
-  const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
-  const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
-  const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
+  const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const ingressTick = sharedIngressReconciler(sql, log);
-  const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => reportWorkerError("scheduled backup tick failed", err));
   runBackups();
   timers.push(setInterval(runBackups, 60_000));
@@ -226,7 +226,7 @@ async function main() {
   const both = async () => { await deployTick(); await mcTick(); await dbTick(); await rolloutTick(); };
   const sub = redis.duplicate({ lazyConnect: false, enableOfflineQueue: true, maxRetriesPerRequest: null });
   sub.on("error", () => {});
-  void sub.subscribe("lodestar:deployments", "lodestar:operations").catch(() => {});
+  void sub.subscribe("arcten:deployments", "arcten:operations").catch(() => {});
   sub.on("message", () => void runDeployments(both));
   timers.push(setInterval(() => void runDeployments(both), 1000));
   for (const job of JOBS) {

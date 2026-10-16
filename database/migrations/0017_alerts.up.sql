@@ -1,4 +1,4 @@
--- Lodestar migration 0017: alerts (spec §2 observability, Milestone 5).
+-- Arcten migration 0017: alerts (spec §2 observability, Milestone 5).
 --
 -- The worker evaluates conditions (offline nodes, failed/unhealthy workloads) and
 -- upserts an alert per condition, keyed by a dedupe key so an ongoing problem is

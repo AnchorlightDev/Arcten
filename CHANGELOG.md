@@ -13,7 +13,7 @@
 - **GitHub agent releases**: successful `main` CI runs publish versioned, signed
   agent packages as GitHub Releases when agent code or its protocol changes. A
   platform administrator can preview and import a public release from Nodes →
-  Agent updates; Lodestar verifies the trusted signing key and bundle version,
+  Agent updates; Arcten verifies the trusted signing key and bundle version,
   then uses the existing publish and rollout policy. Local package upload remains
   available for private releases.
 
@@ -26,7 +26,7 @@
 - **Single sign-on via OpenID Connect**, including Microsoft Entra ID:
   authorization-code flow with **PKCE**, id_token verified against the provider's
   **JWKS** (RS256), issuer, audience, expiry and nonce. A matched (verified-email)
-  Lodestar user is signed in; unknown emails are rejected unless **auto-provision**
+  Arcten user is signed in; unknown emails are rejected unless **auto-provision**
   is enabled — preserving invite-only by default.
 - API (`oidc.ts` + `routes/oidc.js`): discovery + JWKS with caching, a pure
   `verifyIdToken`, `/auth/oidc` (login-page availability), `/auth/oidc/start`
@@ -81,7 +81,7 @@
 ## 0.1.0 — Port bind address; WireGuard deferred
 
 ### Added
-- `LODESTAR_AGENT_BIND_IP`: bind every published port on a node to one host
+- `ARCTEN_AGENT_BIND_IP`: bind every published port on a node to one host
   interface (e.g. a LAN address), so a database or other workload isn't exposed on
   every interface. Default is unchanged (all interfaces).
 
@@ -89,7 +89,7 @@
 - WireGuard multi-node private networking (§18.5) is **deferred**: it's only needed
   for private traffic *between different nodes*. Single-node and same-node
   dependencies use Docker's bridge; cross-node reach uses the node address, and
-  `LODESTAR_AGENT_BIND_IP` plus a firewall covers LAN exposure.
+  `ARCTEN_AGENT_BIND_IP` plus a firewall covers LAN exposure.
 
 ## 0.1.0 — Managed databases (spec §9)
 
@@ -143,7 +143,7 @@
 
 ### Notes
 - Modrinth search/version calls hit `api.modrinth.com` (configurable via
-  `LODESTAR_MODRINTH_API`); covered by mapping unit tests, with the live calls
+  `ARCTEN_MODRINTH_API`); covered by mapping unit tests, with the live calls
   exercised in use. Hangar support can follow behind the same provider shape.
 
 ## 0.1.0 — Build engine: Node.js and static sites without a Dockerfile (spec §10.2)
@@ -178,8 +178,8 @@
   `0013_ungrouped`.
 - **One-click GitHub App setup** (manifest flow): instead of registering an app
   and pasting an App ID, slug, webhook secret and private key, a platform admin
-  clicks "Set up GitHub App automatically" — Lodestar hands GitHub a manifest,
-  GitHub creates the app and redirects back, and Lodestar exchanges the code for
+  clicks "Set up GitHub App automatically" — Arcten hands GitHub a manifest,
+  GitHub creates the app and redirects back, and Arcten exchanges the code for
   the credentials and stores them encrypted. Manual entry stays as a fallback.
   (`POST /settings/github/manifest` + `…/exchange`, callback page in the panel.)
 - **Automatic node public IP**: the address is detected from where the agent
@@ -331,7 +331,7 @@
   inheritance to a child service, self-service, platform-wide owner).
 
 ### Fixed
-- `LODESTAR_MIGRATIONS_DIR` default used `URL.pathname`, which produced an invalid
+- `ARCTEN_MIGRATIONS_DIR` default used `URL.pathname`, which produced an invalid
   `C:\C:\…` path on Windows; it now uses `fileURLToPath`.
 
 ### Changed
@@ -373,10 +373,10 @@
 Pulled forward from Milestone 7.
 
 ### Added
-- Signed releases (`lodestar-release/1`): an Ed25519 signature over a manifest listing each file's sha256. The CLI gets `lodestar release keygen` and `lodestar release pack`.
+- Signed releases (`arcten-release/1`): an Ed25519 signature over a manifest listing each file's sha256. The CLI gets `arcten release keygen` and `arcten release pack`.
 - Trusted signing keys in the panel. Nodes pin keys at enrollment or first connection, and new keys are only accepted inside a release signed by a trusted key.
 - Agent self-update (`agent.update`): verifies the signature and checksums, refuses downgrades, stages the release, flips `releases/current` atomically, and restarts (exit 75). The new version must reconnect within 120 s or it rolls back on its own.
-- `lodestar-agent-launcher` (installed once, never auto-updated): runs the current release and restores the previous version after 3 failed starts. The installer and systemd unit now use it.
+- `arcten-agent-launcher` (installed once, never auto-updated): runs the current release and restores the previous version after 3 failed starts. The installer and systemd unit now use it.
 - Migration `0005_agent_updates`: releases (files stored in the database), rollouts, per-node progress, node update channel and hold.
 - Worker rollout driver: least-loaded canary, then batches, success only on reconnect with the new version, automatic pause on failure, offline nodes wait.
 - API: update settings and keys, publish/withdraw releases, start rollouts (all nodes or specific ones), pause/resume/cancel, and per-node update info (channel, hold, available version, last rollback).
@@ -424,9 +424,9 @@ Pulled forward from Milestone 7.
 
 ### Added
 - Migration `0002_nodes`: nodes, enrollment tokens, node certificates, node metrics, operations, resource reservations, port allocations, encrypted platform secrets.
-- Internal CA (node-forge) with the CA key encrypted at rest under `LODESTAR_MASTER_KEY` (AES-256-GCM).
+- Internal CA (node-forge) with the CA key encrypted at rest under `ARCTEN_MASTER_KEY` (AES-256-GCM).
 - Agent gateway: gRPC bidirectional stream over mutual TLS (`packages/contracts/agent.proto`), with serial-based revocation checks, superseding duplicate connections, Redis-signalled dispatch plus a sweep.
-- Lodestar Agent: enrollment (local key + CSR), heartbeats with CPU/memory/disk/network, Docker container inventory, allowlisted operations with a replay journal and per-container ordering, automatic certificate rotation, reconnect with backoff, exit code 3 when revoked.
+- Arcten Agent: enrollment (local key + CSR), heartbeats with CPU/memory/disk/network, Docker container inventory, allowlisted operations with a replay journal and per-container ordering, automatic certificate rotation, reconnect with backoff, exit code 3 when revoked.
 - Node API: enrollment tokens, list/detail, labels/roles/maintenance/drain/reserves/overcommit (optimistic concurrency), metrics window, operations with idempotency keys, revoke, remove, scheduler dry-run.
 - Resource-aware scheduler (allocatable = capacity − system reserve − reservations; explicit overcommit; role preference; labels; port collisions; explanations).
 - Worker jobs: mark silent nodes offline, time out operations, prune node metrics after 24 h.

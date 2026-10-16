@@ -5,7 +5,7 @@ import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useService } from "@/lib/service-context";
 
@@ -25,7 +25,7 @@ export default function SettingsTab() {
   useEffect(() => { if (failover.data) setFailoverDelay(String(failover.data.delayMinutes)); }, [failover.data?.delayMinutes]);
   const init = () => ({
     name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000),
-    healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)),
+    healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
     startCommand: s.startCommand ?? "", autoDeploy: s.source.autoDeploy,
   });
   const [f, setF] = useState(init);
@@ -49,12 +49,13 @@ export default function SettingsTab() {
           resourceVersion: s.resourceVersion, name: f.name, branch: f.branch, dockerfilePath: f.dockerfilePath, port: Number(f.port),
           healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), cpuMillis: Math.round(Number(f.cpu) * 1000),
           memoryBytes: Math.round(Number(f.mem) * 1048576), startCommand: f.startCommand.trim() || null, autoDeploy: f.autoDeploy,
+          diskBytes: Math.round(Number(f.diskGiB) * 1024 ** 3),
         },
       }));
       refresh();
       setSaved(true);
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
     } finally { setBusy(false); }
   }
@@ -129,6 +130,7 @@ export default function SettingsTab() {
           <div />
           <Field label="CPU (vCPU)" htmlFor="st-cpu" error={errors.cpuMillis}><input id="st-cpu" className="input" inputMode="decimal" value={f.cpu} onChange={set("cpu")} /></Field>
           <Field label="Memory (MiB)" htmlFor="st-mem" error={errors.memoryBytes} hint="Must fit on the node."><input id="st-mem" className="input" inputMode="numeric" value={f.mem} onChange={set("mem")} /></Field>
+          <Field label="Disk reservation (GiB)" htmlFor="st-disk" error={errors.diskBytes} hint="Reserved against node free space."><input id="st-disk" className="input" inputMode="decimal" value={f.diskGiB} onChange={set("diskGiB")} /></Field>
         </fieldset>
         {editable && <div className="flex justify-end p-3"><Button variant="primary" type="submit" loading={busy}>Save settings</Button></div>}
       </form>

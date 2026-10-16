@@ -1,4 +1,4 @@
--- Lodestar migration 0015: managed databases (spec §9).
+-- Arcten migration 0015: managed databases (spec §9).
 --
 -- A managed database is a first-class workload: a database engine run in a
 -- container on a node, with a persistent volume, generated credentials (the

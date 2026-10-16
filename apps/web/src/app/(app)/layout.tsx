@@ -5,14 +5,14 @@ import { useEffect, type ReactNode } from "react";
 import { BrandSpinner } from "@/components/brand";
 import { AppShell } from "@/components/shell";
 import { ErrorBanner } from "@/components/ui";
-import { errorMessage, LodestarApiError, useMe } from "@/lib/api";
+import { errorMessage, ArctenApiError, useMe } from "@/lib/api";
 import { OrgProvider } from "@/lib/org";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   const me = useMe();
   const router = useRouter();
   const pathname = usePathname();
-  const unauth = me.error instanceof LodestarApiError && me.error.status === 401;
+  const unauth = me.error instanceof ArctenApiError && me.error.status === 401;
 
   useEffect(() => {
     if (unauth) router.replace(`/login?next=${encodeURIComponent(pathname)}`);

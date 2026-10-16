@@ -21,16 +21,16 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const stateDir = flag("state-dir") ?? process.env.LODESTAR_AGENT_STATE ?? "/var/lib/lodestar-agent";
-const diskPath = flag("disk-path") ?? process.env.LODESTAR_AGENT_DISK_PATH ?? "/";
+const stateDir = flag("state-dir") ?? process.env.ARCTEN_AGENT_STATE ?? "/var/lib/arcten-agent";
+const diskPath = flag("disk-path") ?? process.env.ARCTEN_AGENT_DISK_PATH ?? "/";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const protoPath =
-  flag("proto") ?? process.env.LODESTAR_AGENT_PROTO ??
+  flag("proto") ?? process.env.ARCTEN_AGENT_PROTO ??
   [path.join(here, "agent.proto"), path.join(here, "../../../packages/contracts/agent.proto")].find((p) => existsSync(p))!;
 
 async function enroll() {
-  const url = (flag("url") ?? process.env.LODESTAR_URL ?? "").replace(/\/$/, "");
-  const token = flag("token") ?? process.env.LODESTAR_ENROLL_TOKEN;
+  const url = (flag("url") ?? process.env.ARCTEN_URL ?? "").replace(/\/$/, "");
+  const token = flag("token") ?? process.env.ARCTEN_ENROLL_TOKEN;
   if (!url || !token) throw new Error("Usage: arcten-agent enroll --url <panel URL> --token <enrollment token>");
   const state = new State(stateDir);
   if (state.enrolled() && !args.includes("--force")) {
@@ -44,10 +44,10 @@ async function enroll() {
   } catch (e) {
     runtimeError = (e as Error).message;
   }
-  const { keyPem, csrPem } = newKeyAndCsr("lodestar-node");
+  const { keyPem, csrPem } = newKeyAndCsr("arcten-node");
   const res = await fetch(`${url}/api/v1/agent/enroll`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-lodestar-csrf": "1" },
+    headers: { "content-type": "application/json", "x-arcten-csrf": "1" },
     body: JSON.stringify({ token, csrPem, facts: facts(diskPath, dockerVersion, runtimeError) }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, any>;

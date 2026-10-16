@@ -1,4 +1,4 @@
--- Lodestar migration 0002: nodes, agent enrollment and certificates, operations,
+-- Arcten migration 0002: nodes, agent enrollment and certificates, operations,
 -- scheduling reservations and encrypted platform secrets.
 
 -- Encrypted platform secrets (e.g. the internal CA private key). Ciphertext is

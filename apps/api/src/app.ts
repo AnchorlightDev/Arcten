@@ -15,7 +15,7 @@ import type { Config } from "./config.js";
 import type { Sql } from "./db.js";
 import { ApiError } from "./http.js";
 import { hashToken } from "./security.js";
-import { captureException } from "@lodestar/observability/sentry";
+import { captureException } from "@arcten/observability/sentry";
 import { setupRoutes } from "./routes/setup.js";
 import { authRoutes } from "./routes/auth.js";
 import { orgRoutes } from "./routes/organizations.js";
@@ -45,8 +45,8 @@ import { backupStorageRoutes } from "./routes/backup-storage.js";
 import type { Bus } from "./bus.js";
 import type { CA } from "./pki.js";
 
-export const SESSION_COOKIE = "lodestar_session";
-export const CSRF_HEADER = "x-lodestar-csrf";
+export const SESSION_COOKIE = "arcten_session";
+export const CSRF_HEADER = "x-arcten-csrf";
 export const VERSION = "0.1.0";
 
 export interface Deps {

@@ -1,4 +1,4 @@
--- Lodestar migration 0014: build engine providers (spec §10.2).
+-- Arcten migration 0014: build engine providers (spec §10.2).
 --
 -- Besides a hand-written Dockerfile, a service can be built from source with an
 -- auto-detected builder: 'node' (a Node.js app) or 'static' (a static site). The

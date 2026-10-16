@@ -19,6 +19,7 @@ import { containerName, dockerNetworkName, mcHelpers, ServerOut, toOut, type Row
 import { toCapacity } from "./nodes.js";
 
 const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
 const BackendName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "Lowercase letters, numbers, - and _ (max 32), e.g. lobby");
 const Memory = z.number().int().min(512 * MiB).max(256 * 1024 * MiB);
 const Cpu = z.number().int().min(250).max(64_000);
@@ -29,11 +30,12 @@ const NewBackend = z.object({
   version: z.string().trim().min(1).max(32).optional(),
   jarId: Id.optional(),
   customJar: z.object({
-    url: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
+    url: z.string().url().refine((u) => u.startsWith("https://") || process.env.ARCTEN_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
     sha256: z.string().regex(/^[0-9a-fA-F]{64}$/),
   }).optional(),
   memoryBytes: Memory,
   cpuMillis: Cpu,
+  diskBytes: z.number().int().min(256 * MiB).max(2048 * 1024 * MiB).default(10 * GiB),
   properties: z.record(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), z.string().max(1000)).default({}),
 });
 const Proxy = z.object({
@@ -42,6 +44,7 @@ const Proxy = z.object({
   customJar: NewBackend.shape.customJar,
   memoryBytes: Memory.default(1024 * MiB),
   cpuMillis: Cpu.default(1000),
+  diskBytes: z.number().int().min(256 * MiB).max(2048 * 1024 * MiB).default(GiB),
   port: z.number().int().min(1024).max(65535).optional(),
   motd: z.string().max(200).default("An Arcten network"),
   maxPlayers: z.number().int().min(1).max(100_000).default(500),
@@ -102,14 +105,14 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function insertServer(tx: TransactionSql, f: {
     id: string; orgId: string; projectId: string; name: string; slug: string; nodeId: string; kind: "server" | "proxy"; networkId: string; backendName: string | null;
-    software: string; version: string; build: string | null; url: string; checksum: string; java: number; memoryBytes: number; cpuMillis: number; port: number | null;
+    software: string; version: string; build: string | null; url: string; checksum: string; java: number; memoryBytes: number; cpuMillis: number; diskBytes: number; port: number | null;
     properties: Record<string, string>; userId: string; jarId?: string | null;
   }) {
     await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, kind, network_id, backend_name, software, mc_version, build, jar_url, jar_checksum, jar_id,
-               java_version, memory_bytes, cpu_millis, port, properties, eula_accepted_at, eula_accepted_by, created_by)
+               java_version, memory_bytes, cpu_millis, disk_bytes, port, properties, eula_accepted_at, eula_accepted_by, created_by)
              VALUES (${f.id}, ${f.projectId}, ${f.orgId}, ${f.name}, ${f.slug}, ${f.nodeId}, ${f.kind}, ${f.networkId}, ${f.backendName}, ${f.software}, ${f.version}, ${f.build},
-               ${f.url}, ${f.checksum}, ${f.jarId ?? null}, ${f.java}, ${f.memoryBytes}, ${f.cpuMillis}, ${f.port}, ${tx.json(f.properties)}, now(), ${f.userId}, ${f.userId})`;
-    await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes) VALUES (${newId()}, ${f.nodeId}, 'minecraft_server', ${f.id}, ${f.cpuMillis}, ${f.memoryBytes})`;
+               ${f.url}, ${f.checksum}, ${f.jarId ?? null}, ${f.java}, ${f.memoryBytes}, ${f.cpuMillis}, ${f.diskBytes}, ${f.port}, ${tx.json(f.properties)}, now(), ${f.userId}, ${f.userId})`;
+    await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${newId()}, ${f.nodeId}, 'minecraft_server', ${f.id}, ${f.cpuMillis}, ${f.memoryBytes}, ${f.diskBytes})`;
     if (f.port) await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${f.nodeId}, ${f.port}, 'tcp', 'minecraft_server', ${f.id})`;
   }
 
@@ -196,7 +199,8 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
     // Everything runs on one node (until multi-node networking): place the whole network at once.
     const cpu = b.proxy.cpuMillis + b.backends.reduce((a, x) => a + x.cpuMillis, 0);
     const mem = b.proxy.memoryBytes + b.backends.reduce((a, x) => a + x.memoryBytes, 0);
-    const placement = place({ cpuMillis: cpu, memoryBytes: mem, diskBytes: 0, ports: b.proxy.port ? [{ port: b.proxy.port, protocol: "tcp" }] : [], preferredRoles: ["minecraft", "proxy", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, await nodeCapacity());
+    const disk = b.proxy.diskBytes + b.backends.reduce((a, x) => a + x.diskBytes, 0);
+    const placement = place({ cpuMillis: cpu, memoryBytes: mem, diskBytes: disk, ports: b.proxy.port ? [{ port: b.proxy.port, protocol: "tcp" }] : [], preferredRoles: ["minecraft", "proxy", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, await nodeCapacity());
     if (!placement.chosen) throw new ApiError(409, "no_capacity", `No single node can host this network (${(cpu / 1000).toFixed(1)} vCPU, ${Math.round(mem / MiB)} MiB in total). ${placement.summary}`, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
     const nodeId = placement.chosen.nodeId;
 
@@ -212,14 +216,14 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
         await insertServer(tx, {
           id: proxyId, orgId: req.params.orgId, projectId: req.params.projectId, name: `${b.name} proxy`, slug: `${slug}-proxy`, nodeId, kind: "proxy", networkId, backendName: null,
           software: proxyJar.software, version: proxyJar.version, build: proxyJar.build, url: proxyJar.url, checksum: proxyJar.checksum, java: proxyJava, jarId: proxyJar.jarId,
-          memoryBytes: b.proxy.memoryBytes, cpuMillis: b.proxy.cpuMillis, port, properties: { motd: b.proxy.motd, "max-players": String(b.proxy.maxPlayers) }, userId: auth.userId,
+          memoryBytes: b.proxy.memoryBytes, cpuMillis: b.proxy.cpuMillis, diskBytes: b.proxy.diskBytes, port, properties: { motd: b.proxy.motd, "max-players": String(b.proxy.maxPlayers) }, userId: auth.userId,
         });
         for (const [i, x] of b.backends.entries()) {
           const j = backendJars[i]!;
           await insertServer(tx, {
             id: backendIds[i]!, orgId: req.params.orgId, projectId: req.params.projectId, name: x.name ?? `${b.name} ${x.backendName}`, slug: `${slug}-${x.backendName.replace(/_/g, "-")}`.slice(0, 40).replace(/-$/, ""),
             nodeId, kind: "server", networkId, backendName: x.backendName, software: j.software, version: j.version, build: j.build, url: j.url, checksum: j.checksum,
-            java: j.javaVersion, jarId: j.jarId, memoryBytes: x.memoryBytes, cpuMillis: x.cpuMillis, port: null, properties: x.properties, userId: auth.userId,
+            java: j.javaVersion, jarId: j.jarId, memoryBytes: x.memoryBytes, cpuMillis: x.cpuMillis, diskBytes: x.diskBytes, port: null, properties: x.properties, userId: auth.userId,
           });
         }
         await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.network.create", targetType: "minecraft_network", targetId: networkId, outcome: "success",
@@ -303,14 +307,14 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
     } else {
       const j = await source(req.params.orgId, "server", b);
       await checkJava(j.javaVersion);
-      const fit = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: [] }, await nodeCapacity(n.node_id));
+      const fit = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes, ports: [] }, await nodeCapacity(n.node_id));
       if (!fit.chosen) throw new ApiError(409, "no_capacity", `${n.node_name} can't fit that: ${fit.candidates[0]?.reasons.join("; ")}`);
       id = newId();
       await sql.begin(async (tx) => {
         await insertServer(tx, {
           id, orgId: req.params.orgId, projectId: n.project_id, name: b.name ?? `${n.name} ${b.backendName}`, slug: `${n.slug}-${b.backendName.replace(/_/g, "-")}`.slice(0, 40).replace(/-$/, ""),
           nodeId: n.node_id, kind: "server", networkId: n.id, backendName: b.backendName, software: j.software, version: j.version, build: j.build, url: j.url, checksum: j.checksum,
-          java: j.javaVersion, jarId: j.jarId, memoryBytes: b.memoryBytes, cpuMillis: b.cpuMillis, port: null, properties: b.properties, userId: auth.userId,
+          java: j.javaVersion, jarId: j.jarId, memoryBytes: b.memoryBytes, cpuMillis: b.cpuMillis, diskBytes: b.diskBytes, port: null, properties: b.properties, userId: auth.userId,
         });
       });
       await h.provision((await h.select(sql`m.id = ${id}`))[0]!, auth.userId, true);
@@ -396,8 +400,8 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
     }, auth.userId, { timeoutS: 45 });
     // Arcten-side checks the node can't see.
     const pending = members.filter((m) => !m.applied_at || (m.config_changed_at && m.config_changed_at > m.applied_at));
-    if (pending.length) r.checks.unshift({ id: "lodestar.pending", target: "network", label: "Configuration applied", status: "warn", detail: `${pending.map((m) => m.name).join(", ")} ha${pending.length === 1 ? "s" : "ve"} changes that aren't applied yet.`, fix: "Apply the network." });
-    if (!n.try_order.length) r.checks.unshift({ id: "lodestar.try", target: "network", label: "Players have somewhere to go", status: "fail", detail: "The try list is empty, so the proxy has no server to send players to.", fix: "Add a backend to the try order." });
+    if (pending.length) r.checks.unshift({ id: "arcten.pending", target: "network", label: "Configuration applied", status: "warn", detail: `${pending.map((m) => m.name).join(", ")} ha${pending.length === 1 ? "s" : "ve"} changes that aren't applied yet.`, fix: "Apply the network." });
+    if (!n.try_order.length) r.checks.unshift({ id: "arcten.try", target: "network", label: "Players have somewhere to go", status: "fail", detail: "The try list is empty, so the proxy has no server to send players to.", fix: "Add a backend to the try order." });
     return r;
   });
 

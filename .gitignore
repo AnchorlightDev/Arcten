@@ -8,5 +8,5 @@ dist/
 coverage/
 test-results/
 playwright-report/
-.lodestar/
+.arcten/
 dump.rdb

@@ -1,4 +1,4 @@
-// Fixture web app used by Lodestar's deployment tests.
+// Fixture web app used by Arcten's deployment tests.
 const http = require("node:http");
 const port = Number(process.env.PORT || 3000);
 const greeting = process.env.GREETING || "Hello";

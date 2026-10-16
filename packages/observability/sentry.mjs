@@ -39,7 +39,7 @@ export async function captureException(dsn, component, error) {
     platform: "node",
     level: "error",
     logger: "arcten",
-    environment: process.env.LODESTAR_ENV ?? process.env.NODE_ENV ?? "production",
+    environment: process.env.ARCTEN_ENV ?? process.env.NODE_ENV ?? "production",
     tags: { component },
     exception: { values: [{ type, value: "Exception message omitted for privacy.", stacktrace: { frames: exceptionFrames(error) } }] },
   };

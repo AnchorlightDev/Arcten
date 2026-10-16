@@ -53,6 +53,7 @@ export class SftpGateway {
   private server?: Server;
   private creds = new Map<string, SftpCredential>();
   private sessions = new Map<string, SftpSession>();
+  private clients = new Map<string, { client: Connection; credential: SftpCredential }>();
   private rootReal = new Map<string, string>();
   private boundPort = 0;
 
@@ -68,7 +69,16 @@ export class SftpGateway {
 
   /** Replaces the credential set. Sessions whose credential disappeared are closed. */
   configure(creds: SftpCredential[]): void {
-    this.creds = new Map(creds.map((c) => [c.username, c]));
+    const next = new Map(creds.map((c) => [c.username, c]));
+    for (const [id, active] of this.clients) {
+      const replacement = next.get(active.credential.username);
+      if (!replacement || !sameCredential(active.credential, replacement)) {
+        this.opts.log?.(`Revoking active SFTP session for ${active.credential.username}`);
+        active.client.end();
+        this.clients.delete(id);
+      }
+    }
+    this.creds = next;
   }
 
   /** SHA256 fingerprint of the host key, as shown by OpenSSH (`SHA256:...`). */
@@ -156,7 +166,8 @@ export class SftpGateway {
       if (open >= limit) return client.end();
       const session: SftpSession = { id: randomUUID(), username: cred.username, serverId: cred.serverId, remoteIp, startedUnixMs: Date.now() };
       this.sessions.set(session.id, session);
-      client.on("close", () => this.sessions.delete(session.id));
+      this.clients.set(session.id, { client, credential: { ...cred, publicKeys: [...(cred.publicKeys ?? [])] } });
+      client.on("close", () => { this.sessions.delete(session.id); this.clients.delete(session.id); });
 
       client.on("session", (acceptSession) => {
         const sess = acceptSession();
@@ -260,7 +271,7 @@ export class SftpGateway {
       guard(reqid, () => {
         const full = this.resolve(cred, p);
         if (!fs.statSync(full).isDirectory()) throw new SftpError(STATUS_CODE.FAILURE, "Not a directory.");
-        const entries = fs.readdirSync(full, { withFileTypes: true }).filter((e) => !(full === this.root(cred.serverId) && e.name === ".lodestar"));
+        const entries = fs.readdirSync(full, { withFileTypes: true }).filter((e) => !(full === this.root(cred.serverId) && e.name === ".arcten"));
         sftp.handle(reqid, alloc({ dir: { entries, pos: 0, path: full }, path: full }));
       }),
     );
@@ -359,6 +370,13 @@ export class SftpGateway {
   }
 }
 
+function sameCredential(a: SftpCredential, b: SftpCredential): boolean {
+  return a.username === b.username && a.serverId === b.serverId && a.readOnly === b.readOnly &&
+    (a.passwordSha256 ?? null) === (b.passwordSha256 ?? null) &&
+    (a.expiresUnixMs ?? null) === (b.expiresUnixMs ?? null) &&
+    [...(a.publicKeys ?? [])].sort().join("\n") === [...(b.publicKeys ?? [])].sort().join("\n");
+}
+
 class SftpError extends Error {
   constructor(
     public code: number,
@@ -384,5 +402,5 @@ function toAttrs(s: fs.Stats): import("ssh2").Attributes {
 function longname(name: string, s: fs.Stats): string {
   const type = s.isDirectory() ? "d" : "-";
   const size = String(s.size).padStart(10);
-  return `${type}rw-r--r-- 1 lodestar lodestar ${size} ${name}`;
+  return `${type}rw-r--r-- 1 arcten arcten ${size} ${name}`;
 }

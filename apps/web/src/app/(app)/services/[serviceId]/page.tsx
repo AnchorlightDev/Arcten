@@ -74,6 +74,7 @@ export default function ServiceOverview() {
               ["Health check", `GET ${s.healthPath}`],
               ["CPU", fmtCpu(s.cpuMillis)],
               ["Memory", fmtBytes(s.memoryBytes)],
+              ["Disk reservation", fmtBytes(s.diskBytes)],
               ["Dockerfile", s.source.dockerfilePath],
               ["Auto-deploy", s.source.type === "github" ? (s.source.autoDeploy ? "On push" : "Off") : "GitHub sources only"],
               ["Node", s.node ? `${s.node.name}${s.node.connected ? "" : " (offline)"}` : "—"],

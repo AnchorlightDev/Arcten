@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Arcten control plane — one-shot installer.
 #   sudo bash install.sh
-# Runs in the background (survives SSH drops), logs to /var/log/lodestar-install.log,
+# Runs in the background (survives SSH drops), logs to /var/log/arcten-install.log,
 # and shows progress. Re-run any time; it keeps your existing .env/keys.
 # Override defaults with env vars: DOMAIN, GATEWAY_HOST, PROXY (none|caddy), DIR.
 set -euo pipefail
@@ -9,16 +9,16 @@ DOMAIN="${DOMAIN:-panel.anchorlight.dev}"
 GATEWAY_HOST="${GATEWAY_HOST:-gateway.anchorlight.dev}"
 PROXY="${PROXY:-none}"
 DIR="${DIR:-$(cd "$(dirname "$0")" && pwd)}"
-LOG=/var/log/lodestar-install.log
+LOG=/var/log/arcten-install.log
 [ "$(id -u)" = 0 ] || { echo "Run with sudo"; exit 1; }
 
 # Re-launch detached so a dropped SSH session doesn't kill the build.
-if [ -z "${LODESTAR_DETACHED:-}" ]; then
-  systemctl reset-failed lodestar-install 2>/dev/null || true
-  systemctl stop lodestar-install 2>/dev/null || true
+if [ -z "${ARCTEN_DETACHED:-}" ]; then
+  systemctl reset-failed arcten-install 2>/dev/null || true
+  systemctl stop arcten-install 2>/dev/null || true
   : > "$LOG"
-  systemd-run --unit=lodestar-install --collect \
-    --setenv=LODESTAR_DETACHED=1 --setenv=DOMAIN="$DOMAIN" --setenv=GATEWAY_HOST="$GATEWAY_HOST" \
+  systemd-run --unit=arcten-install --collect \
+    --setenv=ARCTEN_DETACHED=1 --setenv=DOMAIN="$DOMAIN" --setenv=GATEWAY_HOST="$GATEWAY_HOST" \
     --setenv=PROXY="$PROXY" --setenv=DIR="$DIR" \
     bash -c "bash '$DIR/install.sh' >> '$LOG' 2>&1"
   echo "Installing in the background. Safe to disconnect; watch again with: sudo tail -f $LOG"
@@ -40,16 +40,16 @@ ENV=deploy/docker/.env
 if [ ! -f "$ENV" ]; then
   cat > "$ENV" <<EOV
 POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '/+=')
-LODESTAR_PUBLIC_URL=https://$DOMAIN
-LODESTAR_ENV=production
-LODESTAR_COOKIE_SECURE=true
-LODESTAR_WEB_BIND=127.0.0.1:3100
-LODESTAR_MASTER_KEY=$(openssl rand -base64 32)
-LODESTAR_AGENT_GATEWAY_ADDRESS=$GATEWAY_HOST:8443
-LODESTAR_GATEWAY_BIND=0.0.0.0:8443
+ARCTEN_PUBLIC_URL=https://$DOMAIN
+ARCTEN_ENV=production
+ARCTEN_COOKIE_SECURE=true
+ARCTEN_WEB_BIND=127.0.0.1:3100
+ARCTEN_MASTER_KEY=$(openssl rand -base64 32)
+ARCTEN_AGENT_GATEWAY_ADDRESS=$GATEWAY_HOST:8443
+ARCTEN_GATEWAY_BIND=0.0.0.0:8443
 EOV
   chmod 600 "$ENV"
-  echo "Created $ENV — save LODESTAR_MASTER_KEY in your password manager (don't paste it anywhere)."
+  echo "Created $ENV — save ARCTEN_MASTER_KEY in your password manager (don't paste it anywhere)."
 else
   echo "Keeping existing $ENV"
 fi
@@ -92,4 +92,4 @@ echo " Open:  https://$DOMAIN/setup"
 echo " Token: ${T:-<not found — run: cd $DIR && sudo $C logs api | grep lsb_>}"
 echo " Nodes connect to $GATEWAY_HOST:8443 (forward TCP 8443; DNS-only record)."
 echo "=============================================================="
-echo "LODESTAR-INSTALL-DONE"
+echo "ARCTEN-INSTALL-DONE"

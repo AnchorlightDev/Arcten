@@ -11,14 +11,14 @@ export function scheduledServiceJobs(sql: postgres.Sql, publish: Publish, log: L
     const nodes = new Set<string>();
     let started = 0;
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext('lodestar-scheduled-service-jobs'))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
       const due = await tx<{
-        id: string; service_id: string; cron: string; time_zone: string; command: string; timeout_seconds: number;
+        id: string; service_id: string; cron: string; time_zone: string; command: string; timeout_seconds: number; persistent_mount_path: string | null;
         node_id: string | null; connected: boolean | null; desired_state: string; deleted_at: Date | null;
         revision_id: string | null; revision_number: number | null; image_ref: string | null; cpu_millis: number; memory_bytes: string;
         node_cpu_cores: number | null; node_memory_bytes: number | null; node_system_cpu: number; node_system_memory: string; cpu_overcommit: number; memory_overcommit: number; reserved_cpu: number; reserved_memory: string;
       }[]>`
-        SELECT j.id, j.service_id, j.cron, j.time_zone, j.command, j.timeout_seconds,
+        SELECT j.id, j.service_id, j.cron, j.time_zone, j.command, j.timeout_seconds, j.persistent_mount_path,
           s.node_id, n.connection_state = 'connected' AS connected, s.desired_state, s.deleted_at,
           r.id AS revision_id, r.number AS revision_number, r.image_ref, s.cpu_millis, s.memory_bytes,
           (n.facts->>'cpuCores')::double precision AS node_cpu_cores, (n.facts->>'memoryTotalBytes')::double precision AS node_memory_bytes,
@@ -28,7 +28,7 @@ export function scheduledServiceJobs(sql: postgres.Sql, publish: Publish, log: L
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations WHERE node_id = n.id), 0) AS reserved_memory
         FROM service_schedules j JOIN services s ON s.id = j.service_id
         LEFT JOIN nodes n ON n.id = s.node_id AND n.removed_at IS NULL LEFT JOIN service_revisions r ON r.id = s.current_revision_id
-        WHERE j.enabled AND j.next_run_at <= now()
+        WHERE j.enabled AND j.next_run_at <= now() AND s.kind IN ('web_application', 'static_site', 'background_worker', 'scheduled_job')
         ORDER BY j.next_run_at LIMIT 25 FOR UPDATE OF j SKIP LOCKED`;
       for (const job of due) {
         let next: Date;
@@ -66,7 +66,7 @@ export function scheduledServiceJobs(sql: postgres.Sql, publish: Publish, log: L
         await tx`INSERT INTO operations (id, node_id, kind, params, deadline_at)
           VALUES (${operationId}, ${job.node_id}, 'service.run-job', ${tx.json({
             serviceId: job.service_id, scheduleId: job.id, runId, revision: job.revision_number, image: job.image_ref,
-            command: job.command, cpuMillis: runCpu, memoryBytes: runMemory, timeoutSeconds: job.timeout_seconds,
+            command: job.command, cpuMillis: runCpu, memoryBytes: runMemory, timeoutSeconds: job.timeout_seconds, persistentMountPath: job.persistent_mount_path,
             $inject: { env: { serviceId: job.service_id, revisionId: job.revision_id } },
           } as never)}, now() + ${job.timeout_seconds + 90 + " seconds"}::interval)`;
         await tx`INSERT INTO service_schedule_runs (id, schedule_id, service_id, operation_id, revision_id, status)
@@ -90,6 +90,11 @@ export function scheduledServiceJobs(sql: postgres.Sql, publish: Publish, log: L
     });
     const running = await sql`UPDATE service_schedule_runs r SET status = 'running'
       FROM operations o WHERE o.id = r.operation_id AND r.status = 'queued' AND o.status = 'dispatched' RETURNING r.id`;
+    await sql`UPDATE services s SET observed_state = CASE
+        WHEN s.desired_state = 'stopped' AND EXISTS (SELECT 1 FROM service_schedule_runs r WHERE r.service_id = s.id AND r.status IN ('queued','running')) THEN 'running'
+        WHEN s.desired_state = 'stopped' THEN 'stopped'
+        ELSE 'running' END, observed_at = now()
+      WHERE s.kind = 'scheduled_job' AND s.deleted_at IS NULL AND s.current_revision_id IS NOT NULL`;
 
     for (const node of nodes) {
       try { await publish(node); }

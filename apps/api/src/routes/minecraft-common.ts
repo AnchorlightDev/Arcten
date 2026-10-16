@@ -22,7 +22,7 @@ export const ServerOut = z.object({
   status: Status, desiredState: z.enum(["running", "stopped"]), pendingAction: z.string().nullable(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
   port: z.number().nullable(), address: z.string().nullable(),
-  memoryBytes: z.number(), cpuMillis: z.number(), jvmPreset: z.enum(["aikar", "none"]), jvmExtraArgs: z.string(),
+  memoryBytes: z.number(), cpuMillis: z.number(), diskBytes: z.number(), jvmPreset: z.enum(["aikar", "none"]), jvmExtraArgs: z.string(),
   properties: z.record(z.string()), playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
   reportedVersion: z.string().nullable(), lastError: z.string().nullable(), startedAt: z.string().nullable(),
   restartRequired: z.boolean(), eulaAcceptedAt: z.string(),
@@ -34,7 +34,7 @@ export type Row = {
   kind: "server" | "proxy"; edition: "java" | "bedrock"; network_id: string | null; network_name: string | null; backend_name: string | null;
   jar_id: string | null; jar_name: string | null;
   software: Software | "bedrock"; mc_version: string; build: string | null; jar_url: string; jar_checksum: string; java_version: number | null;
-  memory_bytes: string; cpu_millis: number; port: number | null; jvm_preset: "aikar" | "none"; jvm_extra_args: string; properties: Record<string, string>;
+  memory_bytes: string; cpu_millis: number; disk_bytes: string; port: number | null; jvm_preset: "aikar" | "none"; jvm_extra_args: string; properties: Record<string, string>;
   eula_accepted_at: Date; desired_state: "running" | "stopped"; observed_state: string; last_error: string | null;
   players_online: number | null; players_max: number | null; reported_version: string | null; started_at: Date | null;
   config_changed_at: Date | null; applied_at: Date | null; pending_operation_id: string | null; pending_action: string | null;
@@ -58,7 +58,7 @@ export function toOut(r: Row): z.infer<typeof ServerOut> {
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
     // Network backends have no address of their own: players join through the proxy.
     port: r.port, address: r.node_ip && r.port ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
-    memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
+    memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, diskBytes: Number(r.disk_bytes), jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
     properties: r.properties ?? {}, playersOnline: r.players_online, playersMax: r.players_max, reportedVersion: r.reported_version,
     lastError: r.last_error, startedAt: iso(r.started_at),
     restartRequired: !!(r.config_changed_at && (!r.applied_at || r.config_changed_at > r.applied_at)),
@@ -102,13 +102,13 @@ export function mcHelpers(app: FastifyInstance) {
   /** Provisions a native Bedrock server (UDP, no Java). Shares lifecycle with Java once running. */
   async function provisionBedrock(r: Row, userId: string | null, start: boolean) {
     const bs = await settingsBedrock();
-    const extra = await sql<{ port: number; container_port: number | null; protocol: "tcp" | "udp" }[]>`
-      SELECT port, container_port, protocol FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
+    const extra = await sql<{ port: number; container_port: number | null; protocol: "tcp" | "udp"; exposure: "public" | "private" }[]>`
+      SELECT port, container_port, protocol, exposure FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
     const opId = await queueOp(r.node_id!, "mc.provision", {
       serverId: r.id, slug: r.slug, kind: "server", edition: "bedrock", bedrockImage: bs.image,
       jarUrl: r.jar_url, jarChecksum: r.jar_checksum, memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis,
       hostPort: r.port ?? 0, properties: r.properties ?? {}, eulaAcceptedAt: isoReq(r.eula_accepted_at), start,
-      extraPorts: extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol })),
+      extraPorts: extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol, ...(e.exposure === "private" ? { hostIp: "127.0.0.1" } : {}) })),
     }, userId, 900);
     await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'provision', observed_state = 'provisioning',
               last_error = NULL, desired_state = ${start ? "running" : "stopped"}, updated_at = now() WHERE id = ${r.id}`;
@@ -156,9 +156,9 @@ export function mcHelpers(app: FastifyInstance) {
         }
       : {};
     // Additional user-managed ports (spec §17), published alongside the game port.
-    const extra = await sql<{ port: number; container_port: number | null; protocol: "tcp" | "udp" }[]>`
-      SELECT port, container_port, protocol FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
-    const extraPorts = extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol }));
+    const extra = await sql<{ port: number; container_port: number | null; protocol: "tcp" | "udp"; exposure: "public" | "private" }[]>`
+      SELECT port, container_port, protocol, exposure FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${r.id} AND node_id = ${r.node_id}`;
+    const extraPorts = extra.map((e) => ({ container: e.container_port ?? e.port, host: e.port, protocol: e.protocol, ...(e.exposure === "private" ? { hostIp: "127.0.0.1" } : {}) }));
     const opId = await queueOp(r.node_id!, "mc.provision", {
       serverId: r.id, slug: r.slug, kind: r.kind, jarUrl: r.jar_url, jarChecksum: r.jar_checksum, javaImage: image,
       memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, hostPort: r.port ?? 0, jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,

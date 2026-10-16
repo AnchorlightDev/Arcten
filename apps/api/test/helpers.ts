@@ -8,22 +8,22 @@ import { loadOrCreateCA } from "../src/pki.js";
 import { loadMasterKey } from "../src/secrets.js";
 
 export const TEST_DB =
-  process.env.LODESTAR_TEST_DATABASE_URL ?? "postgres://lodestar:lodestar_dev@localhost:5432/lodestar_test";
+  process.env.ARCTEN_TEST_DATABASE_URL ?? "postgres://arcten:arcten_dev@localhost:5432/arcten_test";
 
 /** Fresh schema + app per test file. Requires a real PostgreSQL; Redis optional. */
 export async function setupTestApp(opts: { redis?: boolean; rateLimit?: number } = {}) {
   const config = loadConfig({
-    LODESTAR_DATABASE_URL: TEST_DB,
-    LODESTAR_LOG_LEVEL: "silent",
-    LODESTAR_PUBLIC_URL: "http://panel.test",
-    LODESTAR_LOGIN_RATE_LIMIT: String(opts.rateLimit ?? 1000),
-    LODESTAR_LOCKOUT_ATTEMPTS: "3",
+    ARCTEN_DATABASE_URL: TEST_DB,
+    ARCTEN_LOG_LEVEL: "silent",
+    ARCTEN_PUBLIC_URL: "http://panel.test",
+    ARCTEN_LOGIN_RATE_LIMIT: String(opts.rateLimit ?? 1000),
+    ARCTEN_LOCKOUT_ATTEMPTS: "3",
   } as NodeJS.ProcessEnv);
   const sql = connect(config.databaseUrl);
   await sql`DROP SCHEMA public CASCADE`;
   await sql`CREATE SCHEMA public`;
   await migrate(sql, config.migrationsDir);
-  const redis = opts.redis ? new Redis(process.env.LODESTAR_REDIS_URL ?? "redis://localhost:6379/15") : null;
+  const redis = opts.redis ? new Redis(process.env.ARCTEN_REDIS_URL ?? "redis://localhost:6379/15") : null;
   if (redis) await redis.flushdb();
   const mk = loadMasterKey({ env: "development", value: Buffer.alloc(32, 7).toString("base64"), devKeyFile: "" });
   const ca = await loadOrCreateCA(sql, mk);
@@ -57,7 +57,7 @@ export function client(app: App) {
       method: method as "GET",
       url,
       ...(body !== undefined ? { payload: body as object } : {}),
-      headers: { ...(cookie ? { cookie } : {}), ...(method !== "GET" ? { "x-lodestar-csrf": "1" } : {}), ...headers },
+      headers: { ...(cookie ? { cookie } : {}), ...(method !== "GET" ? { "x-arcten-csrf": "1" } : {}), ...headers },
     });
     const set = res.headers["set-cookie"];
     const first = Array.isArray(set) ? set[0] : set;

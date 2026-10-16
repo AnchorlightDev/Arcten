@@ -103,12 +103,12 @@ test("invited developer gets restricted access", async ({ page, browser }) => {
 
   // The API refuses even if the UI is bypassed
   const res = await dev.request.post(`/api/v1/organizations/${crypto.randomUUID()}/projects`, {
-    headers: { "x-lodestar-csrf": "1" }, data: { name: "Sneaky project" },
+    headers: { "x-arcten-csrf": "1" }, data: { name: "Sneaky project" },
   });
   expect(res.status()).toBe(404); // other tenants are invisible
   const me = await (await dev.request.get("/api/v1/auth/me")).json();
   const own = await dev.request.post(`/api/v1/organizations/${me.organizations[0].id}/projects`, {
-    headers: { "x-lodestar-csrf": "1" }, data: { name: "Sneaky project" },
+    headers: { "x-arcten-csrf": "1" }, data: { name: "Sneaky project" },
   });
   expect(own.status()).toBe(403); // own org, but developers can't create projects
   await ctx.close();
@@ -122,7 +122,7 @@ test("invited developer gets restricted access", async ({ page, browser }) => {
 test("audit log records what happened", async ({ page }) => {
   await signIn(page);
   await page.goto("/activity");
-  for (const text of ["created project", "archived project", "invited", "joined the organisation", "set up Lodestar"]) {
+  for (const text of ["created project", "archived project", "invited", "joined the organisation", "set up Arcten"]) {
     await expect(page.getByText(text).first()).toBeVisible();
   }
   await page.getByRole("button", { name: "Sign-ins" }).click();

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 type EnvRow = { key: string; value: string; isSecret: boolean; buildTime: boolean };
@@ -32,7 +32,7 @@ export default function NewServicePage() {
 
   const [projectId, setProjectId] = useState("");
   const [name, setName] = useState("");
-  const [workloadType, setWorkloadType] = useState<"web_application" | "background_worker">("web_application");
+  const [workloadType, setWorkloadType] = useState<"web_application" | "background_worker" | "scheduled_job">("web_application");
   const [sourceType, setSourceType] = useState<"github" | "git" | "image">("git");
   const [installationId, setInstallationId] = useState<number | null>(null);
   const [repoFullName, setRepoFullName] = useState("");
@@ -49,6 +49,7 @@ export default function NewServicePage() {
   const [healthPath, setHealthPath] = useState("/");
   const [cpu, setCpu] = useState("0.5");
   const [mem, setMem] = useState("512");
+  const [diskGiB, setDiskGiB] = useState("2");
   const [domain, setDomain] = useState("");
   const [env, setEnv] = useState<EnvRow[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -87,6 +88,7 @@ export default function NewServicePage() {
           healthPath,
           cpuMillis: Math.round(Number(cpu) * 1000),
           memoryBytes: Math.round(Number(mem) * 1024 * 1024),
+          diskBytes: Math.round(Number(diskGiB) * 1024 ** 3),
           domains: workloadType === "web_application" && domain.trim() ? [domain.trim().toLowerCase()] : [],
           env: env.filter((x) => x.key),
         } as never,
@@ -94,7 +96,7 @@ export default function NewServicePage() {
       await qc.invalidateQueries({ queryKey: ["services", org.id] });
       router.push(`/services/${s.id}/deployments`);
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
       setBusy(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -108,16 +110,16 @@ export default function NewServicePage() {
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/services" className="hover:text-fg">Services</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">New</span>
       </nav>
-      <PageHeader title={workloadType === "background_worker" ? "New background worker" : "New web service"} description={workloadType === "background_worker" ? "Build and run a long-lived process with no public HTTP route." : "Arcten builds your source, checks the app is healthy, then routes your domain to it."} />
+      <PageHeader title={workloadType === "scheduled_job" ? "New scheduled workload" : workloadType === "background_worker" ? "New background worker" : "New web service"} description={workloadType === "scheduled_job" ? "Prepare an image for isolated scheduled commands. No idle container stays running between jobs." : workloadType === "background_worker" ? "Build and run a long-lived process with no public HTTP route." : "Arcten builds your source, checks the app is healthy, then routes your domain to it."} />
       {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
       <form onSubmit={submit} className="card px-5" noValidate>
         <Section n={1} title="Basics">
           <fieldset>
             <legend className="label">Workload type</legend>
-            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Workload type">
-              {([["web_application", "Web application", "HTTP health checks and optional public domains."], ["background_worker", "Background worker", "Long-running process without public routing."]] as const).map(([value, label, hint]) => (
-                <button key={value} type="button" role="radio" aria-checked={workloadType === value} onClick={() => { setWorkloadType(value); if (value === "background_worker") { setDomain(""); if (builder === "static") setBuilder("auto"); } }}
+            <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Workload type">
+              {([["web_application", "Web application", "HTTP health checks and optional public domains."], ["background_worker", "Background worker", "Long-running process without public routing."], ["scheduled_job", "Scheduled workload", "Image plus cron commands; runs only on schedule."]] as const).map(([value, label, hint]) => (
+                <button key={value} type="button" role="radio" aria-checked={workloadType === value} onClick={() => { setWorkloadType(value); if (value !== "web_application") setDomain(""); if (value !== "web_application" && builder === "static") setBuilder("auto"); }}
                   className={cx("rounded border px-3 py-2.5 text-left", workloadType === value ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
                   <div className="text-[13px] font-medium">{label}</div><div className="mt-0.5 text-xs text-muted">{hint}</div>
                 </button>
@@ -137,7 +139,7 @@ export default function NewServicePage() {
           </div>
         </Section>
 
-        <Section n={2} title="Source" desc={workloadType === "background_worker" ? "Arcten builds the selected source on the target node; keep the process running to keep the worker healthy." : "Arcten fetches the exact commit and builds it with BuildKit on the target node."}>
+        <Section n={2} title="Source" desc={workloadType === "scheduled_job" ? "Arcten builds or pulls the selected image and keeps the immutable revision ready for scheduled runs." : workloadType === "background_worker" ? "Arcten builds the selected source on the target node; keep the process running to keep the worker healthy." : "Arcten fetches the exact commit and builds it with BuildKit on the target node."}>
           <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Source type">
             {([["github", "GitHub", GitBranch], ["git", "Public Git URL", GitBranch], ["image", "Prebuilt OCI image", Package]] as const).map(([v, l, Icon]) => (
               <button type="button" key={v} role="radio" aria-checked={sourceType === v} onClick={() => { setSourceType(v); if (v === "image") setBuilder("dockerfile"); }}
@@ -191,7 +193,7 @@ export default function NewServicePage() {
                 ["java", "Java", "Builds Maven or Gradle projects into a JRE image."],
                 ["static", "Static site", "Builds then serves the output folder (React, Vite, Next export, plain HTML)."],
                 ["dockerfile", "Dockerfile", "Build from a Dockerfile in the repo."],
-              ] as const).filter(([v]) => workloadType !== "background_worker" || v !== "static").map(([v, t, d]) => (
+              ] as const).filter(([v]) => workloadType === "web_application" || v !== "static").map(([v, t, d]) => (
                 <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => { setBuilder(v); if (v !== "auto") setNodeVersion(({ node: "22", python: "3.12", php: "8.3", go: "1.24", java: "21", static: "22", dockerfile: "22" } as const)[v]); if (v === "php") setPort("80"); }}
                   className={cx("rounded border px-3 py-2.5 text-left", builder === v ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
                   <div className="text-[13px] font-medium">{t}</div>
@@ -229,14 +231,15 @@ export default function NewServicePage() {
           )}
         </Section>
 
-        <Section n={3} title="Runtime" desc={workloadType === "background_worker" ? "The new worker replaces the old one only after its process stays running through startup." : "The new revision only receives traffic after its health check passes."}>
-          <div className="grid gap-4 sm:grid-cols-2">
+        <Section n={3} title="Runtime" desc={workloadType === "scheduled_job" ? "CPU and memory are reserved for job execution. Configure cron commands after the workload image is ready." : workloadType === "background_worker" ? "The new worker replaces the old one only after its process stays running through startup." : "The new revision only receives traffic after its health check passes."}>
+          <div className="grid gap-4 sm:grid-cols-3">
             {workloadType === "web_application" && <>
               <Field label="Port the app listens on" htmlFor="s-port" error={fe("port")} hint="Also provided to the app as PORT."><input id="s-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
               <Field label="Health check path" htmlFor="s-health" error={fe("healthPath")} hint="Must return 2xx or 3xx."><input id="s-health" className="input font-mono text-xs" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></Field>
             </>}
             <Field label="CPU (vCPU)" htmlFor="s-cpu"><input id="s-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
             <Field label="Memory (MiB)" htmlFor="s-mem" hint="Hard limit; reserved on the node."><input id="s-mem" className="input" inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
+            <Field label="Disk reservation (GiB)" htmlFor="s-disk" hint="Reserved against node free space."><input id="s-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
           </div>
         </Section>
 

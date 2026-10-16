@@ -6,8 +6,8 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Lodestar test fixture standing in for a Paper server where Paper can't be downloaded (CI sandboxes).
- * It is NOT a Minecraft server: it implements only what Lodestar manages from the outside —
+ * Arcten test fixture standing in for a Paper server where Paper can't be downloaded (CI sandboxes).
+ * It is NOT a Minecraft server: it implements only what Arcten manages from the outside —
  * EULA gate, server.properties, a world folder, Paper-style console lines and commands, graceful stop,
  * and the real Server List Ping protocol (handshake/status/ping) on server-port.
  *
@@ -30,7 +30,7 @@ public class TestServer {
   public static void main(String[] args) throws Exception {
     long t0 = System.currentTimeMillis();
     if (Files.exists(Path.of("velocity.toml"))) { runProxy(t0); return; }
-    log("Starting minecraft server version 1.21.4 (Lodestar test server)");
+    log("Starting minecraft server version 1.21.4 (Arcten test server)");
     Path eula = Path.of("eula.txt");
     Properties e = new Properties();
     if (Files.exists(eula)) try (var r = Files.newBufferedReader(eula)) { e.load(r); }
@@ -70,7 +70,7 @@ public class TestServer {
         case "help" -> log("Commands: list, say, save-all, save-off, save-on, stop, version");
         case "list" -> log("There are 0 of a max of " + props.getProperty("max-players", "20").trim() + " players online: ");
         case "say" -> log("[Server] " + c.substring(Math.min(c.length(), 4)).trim());
-        case "version" -> log("This server is running Lodestar test server (MC: 1.21.4)");
+        case "version" -> log("This server is running Arcten test server (MC: 1.21.4)");
         case "save-all" -> { touchWorld(); log("Saved the game"); }
         case "save-off" -> { saving.set(false); log("Automatic saving is now disabled"); }
         case "save-on" -> { saving.set(true); log("Automatic saving is now enabled"); }
@@ -129,7 +129,7 @@ public class TestServer {
 
   static void runProxy(long t0) throws Exception {
     proxy = true;
-    log("Booting up Velocity 3.4.0 (Lodestar test proxy)...");
+    log("Booting up Velocity 3.4.0 (Arcten test proxy)...");
     readToml();
     if (!Files.exists(Path.of("forwarding.secret"))) { log("ERROR: forwarding.secret is missing"); System.exit(1); }
     int port = Integer.parseInt(props.getProperty("server-port", "25565").trim());
@@ -149,7 +149,7 @@ public class TestServer {
       if (c.equals("end") || c.equals("shutdown")) { log("Shutting down the proxy..."); ss.close(); System.exit(0); }
       else if (c.equals("velocity reload")) { readToml(); checkBackends(); log("Configuration successfully reloaded."); }
       else if (c.equals("glist")) log("There are 0 players online.");
-      else if (c.equals("velocity version")) log("Velocity 3.4.0 (Lodestar test proxy)");
+      else if (c.equals("velocity version")) log("Velocity 3.4.0 (Arcten test proxy)");
       else log("Unknown command.");
     }
     Thread.currentThread().join();
@@ -191,7 +191,7 @@ public class TestServer {
       int next = readVarInt(in);
       if (next != 1) {
         // Login: politely refuse (this fixture cannot play).
-        String reason = "{\"text\":\"Lodestar test server: joining is not supported\"}";
+        String reason = "{\"text\":\"Arcten test server: joining is not supported\"}";
         send(out, 0, str(reason));
         return;
       }

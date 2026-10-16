@@ -5,6 +5,6 @@ stop_app() { for p in $(pgrep -x node; pgrep -f "npm exec"); do [ "$(readlink /p
 stop_app "$(cd "$(dirname "$0")/../../apps/api" && pwd)"
 sleep 1
 cd "$(dirname "$0")/../../apps/api"
-LODESTAR_ALLOW_LOCAL_GIT=1 LODESTAR_ALLOW_HTTP_DOWNLOADS=1 LODESTAR_DATABASE_URL=${LODESTAR_DATABASE_URL:-postgres://lodestar:lodestar_dev@localhost:5432/lodestar} nohup npx tsx src/main.ts > /tmp/api.log 2>&1 &
+ARCTEN_ALLOW_LOCAL_GIT=1 ARCTEN_ALLOW_HTTP_DOWNLOADS=1 ARCTEN_DATABASE_URL=${ARCTEN_DATABASE_URL:-postgres://arcten:arcten_dev@localhost:5432/arcten} nohup npx tsx src/main.ts > /tmp/api.log 2>&1 &
 for i in $(seq 1 40); do curl -sf localhost:8080/api/v1/health >/dev/null && break; sleep 0.5; done
 curl -s localhost:8080/api/v1/health; echo

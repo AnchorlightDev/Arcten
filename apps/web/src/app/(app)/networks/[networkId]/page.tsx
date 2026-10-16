@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { NetworkTopology } from "@/components/network-topology";
 import { Badge, Button, cx, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 type Check = { id: string; target: string; label: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
@@ -38,7 +38,7 @@ export default function NetworkPage() {
   useEffect(() => { if (n && order === null) setOrder(n.tryOrder); }, [n, order]);
   useEffect(() => { if (n?.proxy && motd === null) setMotd(n.proxy.properties.motd ?? ""); }, [n, motd]);
 
-  if (q.error instanceof LodestarApiError && q.error.status === 404) {
+  if (q.error instanceof ArctenApiError && q.error.status === 404) {
     return <div className="card px-6 py-14 text-center"><h1 className="text-sm font-semibold">Network not found</h1><Link href="/networks" className="mt-4 inline-block text-sm text-accent hover:underline">Back to networks</Link></div>;
   }
   if (q.isError) return <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />;

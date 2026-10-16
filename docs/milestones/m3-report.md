@@ -1,8 +1,8 @@
 # Milestone 3 report: Minecraft hosting
 
-**Acceptance criterion:** *A Minecraft client can connect to a Lodestar-hosted Paper server and the administrator can manage it entirely through Lodestar.*
+**Acceptance criterion:** *A Minecraft client can connect to a Arcten-hosted Paper server and the administrator can manage it entirely through Arcten.*
 
-**Result: met for everything Lodestar controls. One step was not possible in this environment.** Paper's and Mojang's download servers are blocked from the build sandbox by network policy. So the automated end-to-end test installs the **Lodestar test server jar** as a Custom JAR.
+**Result: met for everything Arcten controls. One step was not possible in this environment.** Paper's and Mojang's download servers are blocked from the build sandbox by network policy. So the automated end-to-end test installs the **Arcten test server jar** as a Custom JAR.
 
 The test jar is a ~150-line Java program (`tests/e2e/fixtures/mc-test-server`). It:
 - runs on a real Java 21 runtime,
@@ -12,7 +12,7 @@ The test jar is a ~150-line Java program (`tests/e2e/fixtures/mc-test-server`). 
 - writes a world, and
 - prints Paper's console lines and answers its stop and save commands.
 
-An independent Minecraft protocol client (`minecraft-protocol`) pinged it successfully through the port Lodestar allocated.
+An independent Minecraft protocol client (`minecraft-protocol`) pinged it successfully through the port Arcten allocated.
 
 **Not yet verified here:**
 - Downloading a real Paper build (the Fill API code is tested against a mock).

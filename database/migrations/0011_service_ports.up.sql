@@ -1,4 +1,4 @@
--- Lodestar migration 0011: user-managed additional ports (spec §17).
+-- Arcten migration 0011: user-managed additional ports (spec §17).
 --
 -- Extends the existing port_allocations table (which already reserves game and
 -- service ports and enforces one owner per node/ip/port/protocol) with the

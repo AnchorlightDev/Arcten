@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#09172C", width: "device-width", initialScale: 1 };
 
 // Applies the saved theme before paint to avoid a flash. Dark is the default.
-const themeScript = `try{var t=localStorage.getItem("lodestar-theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}`;
+const themeScript = `try{var t=localStorage.getItem("arcten-theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

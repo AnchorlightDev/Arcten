@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
 import { JarPicker } from "@/components/jar-picker";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 type Software = "paper" | "purpur" | "vanilla" | "custom" | "upload";
@@ -43,6 +43,7 @@ export default function NewMinecraftServerPage() {
   const [customSha, setCustomSha] = useState("");
   const [jarId, setJarId] = useState("");
   const [memGiB, setMemGiB] = useState("4");
+  const [diskGiB, setDiskGiB] = useState("10");
   const [cpu, setCpu] = useState("2");
   const [port, setPort] = useState("");
   const [motd, setMotd] = useState("");
@@ -93,7 +94,7 @@ export default function NewMinecraftServerPage() {
           body: {
             name,
             ...(useBedCustom ? { customDownload: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : { version: bedVersion }),
-            memoryBytes, cpuMillis, ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
+            memoryBytes, cpuMillis, diskBytes: Math.round(Number(diskGiB) * 1024 ** 3), ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
           } as never,
         }));
       } else {
@@ -105,14 +106,14 @@ export default function NewMinecraftServerPage() {
             name, software: sw === "upload" ? "custom" : sw,
             ...(sw === "upload" ? { jarId } : { version: version.trim() }),
             ...(sw === "custom" ? { customJar: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : {}),
-            memoryBytes, cpuMillis, ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
+            memoryBytes, cpuMillis, diskBytes: Math.round(Number(diskGiB) * 1024 ** 3), ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
           } as never,
         }));
       }
       await qc.invalidateQueries({ queryKey: ["mc-servers", org.id] });
       router.push(`/minecraft/${s.id}/console`);
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
       setBusy(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -223,8 +224,9 @@ export default function NewMinecraftServerPage() {
         )}
 
         <Section n={3} title="Resources" desc="Reserved on the node. The Java heap is set from the memory limit, leaving headroom for the JVM itself.">
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-4">
             <Field label="Memory (GiB)" htmlFor="m-mem" error={fe("memoryBytes")}><input id="m-mem" className="input" inputMode="decimal" value={memGiB} onChange={(e) => setMemGiB(e.target.value)} /></Field>
+            <Field label="Disk reservation (GiB)" htmlFor="m-disk" error={fe("diskBytes")} hint="Reserved against node free space."><input id="m-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
             <Field label="CPU (vCPU)" htmlFor="m-cpu" error={fe("cpuMillis")}><input id="m-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
             <Field label="Port" htmlFor="m-port" error={fe("port")} hint="Leave blank to pick the next free one."><input id="m-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder="Auto" /></Field>
           </div>

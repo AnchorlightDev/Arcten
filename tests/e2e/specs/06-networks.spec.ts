@@ -3,7 +3,7 @@
  * stay private; the proxy reaches every backend over the private network; diagnostics catch and
  * Apply fixes a broken backend; backends can be reordered (live reload), added and detached.
  *
- * Proxy and backends are the Lodestar test server jar (Velocity/Paper downloads are blocked in the
+ * Proxy and backends are the Arcten test server jar (Velocity/Paper downloads are blocked in the
  * sandbox). In proxy mode it reads the generated velocity.toml and probes each backend at startup and
  * on reload. It does not forward players — a real Velocity login is in the M4 report's manual check.
  */
@@ -21,16 +21,16 @@ import { expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
-const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/lodestar-agent.mjs", import.meta.url));
-const JAR = fileURLToPath(new URL("../fixtures/mc-test-server/lodestar-test-server.jar", import.meta.url));
+const AGENT = fileURLToPath(new URL("../../../apps/agent/dist/arcten-agent.mjs", import.meta.url));
+const JAR = fileURLToPath(new URL("../fixtures/mc-test-server/arcten-test-server.jar", import.meta.url));
 const API = process.env.E2E_API_URL ?? "http://localhost:8080";
 const JAVA_IMAGE = process.env.E2E_JAVA_IMAGE ?? "eclipse-temurin:21-jre";
 const RUN = Date.now().toString(36);
 const NODE = `e2e-net-${RUN}`;
 const NAME = `Net ${RUN}`;
-const H = { "x-lodestar-csrf": "1" };
+const H = { "x-arcten-csrf": "1" };
 
-const stateDir = mkdtempSync(path.join(tmpdir(), "lodestar-e2e-net-agent-"));
+const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-net-agent-"));
 let agent: ChildProcess | null = null;
 let jarServer: http.Server;
 let jarUrl = "", jarSha = "";
@@ -44,7 +44,7 @@ async function ping() {
 }
 const network = async (page: Page) => (await (await page.request.get(`/api/v1/organizations/${orgId}/minecraft/networks/${netUrl.split("/networks/")[1]}`)).json());
 const hostPorts = (name: string) => execFileSync("docker", ["inspect", "-f", "{{json .HostConfig.PortBindings}}", name]).toString().trim();
-const containerOf = (serverId: string) => execFileSync("docker", ["ps", "-a", "--filter", `label=lodestar.minecraft=${serverId}`, "--format", "{{.Names}}"]).toString().trim();
+const containerOf = (serverId: string) => execFileSync("docker", ["ps", "-a", "--filter", `label=arcten.minecraft=${serverId}`, "--format", "{{.Names}}"]).toString().trim();
 
 test.beforeAll(async ({ browser }) => {
   const bytes = readFileSync(JAR);
@@ -59,7 +59,7 @@ test.beforeAll(async ({ browser }) => {
   expect((await page.request.put("/api/v1/settings/minecraft", { headers: H, data: { javaImages: { "21": JAVA_IMAGE }, portRangeStart: 25800, portRangeEnd: 25820 } })).status()).toBe(200);
   const tok = await (await page.request.post("/api/v1/nodes/enrollment-tokens", { headers: H, data: { name: NODE, roles: ["minecraft"], publicIp: "127.0.0.1" } })).json();
   execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", stateDir]);
-  agent = spawn(process.execPath, [AGENT, "run", "--state-dir", stateDir], { stdio: "ignore", env: { ...process.env, LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS: "1" } });
+  agent = spawn(process.execPath, [AGENT, "run", "--state-dir", stateDir], { stdio: "ignore", env: { ...process.env, ARCTEN_AGENT_ALLOW_HTTP_DOWNLOADS: "1" } });
   await expect.poll(async () => (await (await page.request.get("/api/v1/nodes")).json()).items.find((n: { name: string }) => n.name === NODE)?.status, { timeout: 20_000 }).toBe("online");
   // Other online nodes from earlier specs would compete for placement; keep only ours eligible.
   for (const n of (await (await page.request.get("/api/v1/nodes")).json()).items as { id: string; name: string; status: string; resourceVersion: number }[]) {

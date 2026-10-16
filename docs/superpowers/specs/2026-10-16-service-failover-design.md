@@ -5,7 +5,7 @@
 
 ## Behavior
 
-When an eligible service's node has remained disconnected for its configured confirmation window, the worker can place the last healthy revision on another node. This is cold recovery: detection, image pull, startup, health checks, and route reconciliation all add outage time. Lodestar does not automatically fail back when the original node returns.
+When an eligible service's node has remained disconnected for its configured confirmation window, the worker can place the last healthy revision on another node. This is cold recovery: detection, image pull, startup, health checks, and route reconciliation all add outage time. Arcten does not automatically fail back when the original node returns.
 
 The control plane uses one Traefik ingress for the panel and service domains. It reads service placement from PostgreSQL and writes its dynamic route file atomically. A service keeps its existing route while the recovery deployment starts; successful deployment updates the authoritative service node, after which ingress reconciliation points traffic at the new node.
 
@@ -13,7 +13,7 @@ The control plane uses one Traefik ingress for the panel and service domains. It
 
 - The service is a `web_application` or `static_site`, is desired running, and has a previously deployed immutable OCI image digest.
 - Every public domain is verified and resolves to exactly the configured shared ingress IPv4 address, with no AAAA records.
-- The source and recovery nodes are attested as allowing web traffic only from the configured ingress source IPv4. The attestation is an operator assertion; Lodestar cannot inspect or enforce a provider firewall.
+- The source and recovery nodes are attested as allowing web traffic only from the configured ingress source IPv4. The attestation is an operator assertion; Arcten cannot inspect or enforce a provider firewall.
 - The recovery node is connected, not in maintenance or draining, has the web/general role, has a public IP, and has sufficient reserved CPU and memory.
 - The source is still disconnected after the delay, and there is no active deployment or service operation. The worker rechecks these conditions and the source firewall attestation in a transaction while locking the node, before reserving capacity.
 
@@ -28,6 +28,6 @@ The Service Settings page exposes eligibility reasons, the delay, recent attempt
 ## Remaining limits
 
 - The control-plane host, PostgreSQL database, and shared ingress are still a single failure domain. Workload failover cannot restore these components.
-- Firewall attestation is not remote verification. Operators must apply and maintain the firewall rule; Lodestar binds the attestation to the configured ingress source IP and invalidates it when that IP changes.
+- Firewall attestation is not remote verification. Operators must apply and maintain the firewall rule; Arcten binds the attestation to the configured ingress source IP and invalidates it when that IP changes.
 - Route changes happen on the worker's reconciliation interval, and this release has no automatic failback or active-active routing.
 - Deployment health checks and recovery behavior still need validation against real multi-node infrastructure and provider firewalls before production use.

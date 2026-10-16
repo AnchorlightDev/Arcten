@@ -1,4 +1,4 @@
--- Lodestar migration 0003: services, immutable revisions, deployments, logs,
+-- Arcten migration 0003: services, immutable revisions, deployments, logs,
 -- environment variables, domains, git sources and the GitHub App integration.
 
 -- One row per GitHub App installation (an org/user that installed our App).

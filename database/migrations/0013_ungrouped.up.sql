@@ -1,4 +1,4 @@
--- Lodestar migration 0013: an "Ungrouped" default project per organisation, so
+-- Arcten migration 0013: an "Ungrouped" default project per organisation, so
 -- services, Minecraft servers and networks can be created without first making a
 -- project. It's a real project underneath (keeping RBAC, slugs and listing
 -- intact) but is hidden from the Projects list and labelled "Ungrouped".

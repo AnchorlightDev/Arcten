@@ -95,7 +95,7 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.spli
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y nodejs
 fi
-curl -fsSL __URL__/api/v1/agent/install.sh | LODESTAR_URL=__URL__ LODESTAR_ENROLL_TOKEN=__TOKEN__ bash
+curl -fsSL __URL__/api/v1/agent/install.sh | ARCTEN_URL=__URL__ ARCTEN_ENROLL_TOKEN=__TOKEN__ bash
 '@
   $bash = $template.Replace('__URL__', $PanelUrl).Replace('__TOKEN__', $EnrollToken)
   Info "Installing Node.js 22 and the Arcten agent inside $Distro ..."

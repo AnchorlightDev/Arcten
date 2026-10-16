@@ -1,19 +1,19 @@
-# Lodestar control plane — production-style single-host install.
+# Arcten control plane — production-style single-host install.
 # 1. cp deploy/docker/.env.example deploy/docker/.env and fill in every value.
 # 2. docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env up -d --build
 # 3. docker compose -f deploy/docker/compose.yml logs api | grep lsb_   (one-time setup token)
 # The shared Traefik ingress publishes ports 80/443. `web` stays bound to loopback for direct local access.
-name: lodestar
+name: arcten
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: lodestar
+      POSTGRES_USER: arcten
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-      POSTGRES_DB: lodestar
+      POSTGRES_DB: arcten
     volumes: [pgdata:/var/lib/postgresql/data]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U lodestar"], interval: 5s, retries: 20 }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U arcten"], interval: 5s, retries: 20 }
     networks: [internal]
 
   redis:
@@ -25,57 +25,57 @@ services:
 
   api:
     build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: api }
-    image: lodestar/api:0.1.0
+    image: arcten/api:0.1.0
     restart: unless-stopped
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
     environment:
-      LODESTAR_ENV: ${LODESTAR_ENV:-production}
-      LODESTAR_DATABASE_URL: postgres://lodestar:${POSTGRES_PASSWORD}@postgres:5432/lodestar
-      LODESTAR_REDIS_URL: redis://redis:6379/0
-      LODESTAR_PUBLIC_URL: ${LODESTAR_PUBLIC_URL:?set LODESTAR_PUBLIC_URL}
-      LODESTAR_COOKIE_SECURE: ${LODESTAR_COOKIE_SECURE:-true}
-      LODESTAR_MASTER_KEY: ${LODESTAR_MASTER_KEY:?set LODESTAR_MASTER_KEY}
-      LODESTAR_AGENT_GATEWAY_ADDRESS: ${LODESTAR_AGENT_GATEWAY_ADDRESS:?set LODESTAR_AGENT_GATEWAY_ADDRESS}
-      LODESTAR_SHARED_INGRESS_IP: ${LODESTAR_SHARED_INGRESS_IP:?set LODESTAR_SHARED_INGRESS_IP}
-      LODESTAR_INGRESS_SOURCE_IP: ${LODESTAR_INGRESS_SOURCE_IP:?set LODESTAR_INGRESS_SOURCE_IP}
-      LODESTAR_IMAGE_REGISTRY: ${LODESTAR_IMAGE_REGISTRY:-}
-      LODESTAR_IMAGE_REGISTRY_NAMESPACE: ${LODESTAR_IMAGE_REGISTRY_NAMESPACE:-lodestar}
-      LODESTAR_IMAGE_REGISTRY_USERNAME: ${LODESTAR_IMAGE_REGISTRY_USERNAME:-}
-      LODESTAR_IMAGE_REGISTRY_PASSWORD: ${LODESTAR_IMAGE_REGISTRY_PASSWORD:-}
-      LODESTAR_SENTRY_DSN: ${LODESTAR_SENTRY_DSN:-}
+      ARCTEN_ENV: ${ARCTEN_ENV:-production}
+      ARCTEN_DATABASE_URL: postgres://arcten:${POSTGRES_PASSWORD}@postgres:5432/arcten
+      ARCTEN_REDIS_URL: redis://redis:6379/0
+      ARCTEN_PUBLIC_URL: ${ARCTEN_PUBLIC_URL:?set ARCTEN_PUBLIC_URL}
+      ARCTEN_COOKIE_SECURE: ${ARCTEN_COOKIE_SECURE:-true}
+      ARCTEN_MASTER_KEY: ${ARCTEN_MASTER_KEY:?set ARCTEN_MASTER_KEY}
+      ARCTEN_AGENT_GATEWAY_ADDRESS: ${ARCTEN_AGENT_GATEWAY_ADDRESS:?set ARCTEN_AGENT_GATEWAY_ADDRESS}
+      ARCTEN_SHARED_INGRESS_IP: ${ARCTEN_SHARED_INGRESS_IP:?set ARCTEN_SHARED_INGRESS_IP}
+      ARCTEN_INGRESS_SOURCE_IP: ${ARCTEN_INGRESS_SOURCE_IP:?set ARCTEN_INGRESS_SOURCE_IP}
+      ARCTEN_IMAGE_REGISTRY: ${ARCTEN_IMAGE_REGISTRY:-}
+      ARCTEN_IMAGE_REGISTRY_NAMESPACE: ${ARCTEN_IMAGE_REGISTRY_NAMESPACE:-arcten}
+      ARCTEN_IMAGE_REGISTRY_USERNAME: ${ARCTEN_IMAGE_REGISTRY_USERNAME:-}
+      ARCTEN_IMAGE_REGISTRY_PASSWORD: ${ARCTEN_IMAGE_REGISTRY_PASSWORD:-}
+      ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
     # Agents dial this port with mutual TLS. Must be reachable from every node.
-    ports: ["${LODESTAR_GATEWAY_BIND:-0.0.0.0:8443}:8443"]
+    ports: ["${ARCTEN_GATEWAY_BIND:-0.0.0.0:8443}:8443"]
     networks: [internal]
 
   worker:
     build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: worker }
-    image: lodestar/worker:0.1.0
+    image: arcten/worker:0.1.0
     restart: unless-stopped
     depends_on: { api: { condition: service_healthy } }
     environment:
-      LODESTAR_DATABASE_URL: postgres://lodestar:${POSTGRES_PASSWORD}@postgres:5432/lodestar
-      LODESTAR_REDIS_URL: redis://redis:6379/0
-      LODESTAR_MASTER_KEY: ${LODESTAR_MASTER_KEY:?set LODESTAR_MASTER_KEY}
-      LODESTAR_SHARED_INGRESS_IP: ${LODESTAR_SHARED_INGRESS_IP:?set LODESTAR_SHARED_INGRESS_IP}
-      LODESTAR_INGRESS_SOURCE_IP: ${LODESTAR_INGRESS_SOURCE_IP:?set LODESTAR_INGRESS_SOURCE_IP}
-      LODESTAR_PUBLIC_URL: ${LODESTAR_PUBLIC_URL:?set LODESTAR_PUBLIC_URL}
-      LODESTAR_INGRESS_CONFIG_DIR: /var/lib/lodestar/ingress
-      LODESTAR_INGRESS_ACME_EMAIL: ${LODESTAR_INGRESS_ACME_EMAIL:?set LODESTAR_INGRESS_ACME_EMAIL}
-      LODESTAR_SMTP_HOST: ${LODESTAR_SMTP_HOST:-}
-      LODESTAR_SMTP_PORT: ${LODESTAR_SMTP_PORT:-465}
-      LODESTAR_SMTP_USER: ${LODESTAR_SMTP_USER:-}
-      LODESTAR_SMTP_PASSWORD: ${LODESTAR_SMTP_PASSWORD:-}
-      LODESTAR_SMTP_FROM: ${LODESTAR_SMTP_FROM:-}
-      LODESTAR_SENTRY_DSN: ${LODESTAR_SENTRY_DSN:-}
-    volumes: [ingressdata:/var/lib/lodestar/ingress]
+      ARCTEN_DATABASE_URL: postgres://arcten:${POSTGRES_PASSWORD}@postgres:5432/arcten
+      ARCTEN_REDIS_URL: redis://redis:6379/0
+      ARCTEN_MASTER_KEY: ${ARCTEN_MASTER_KEY:?set ARCTEN_MASTER_KEY}
+      ARCTEN_SHARED_INGRESS_IP: ${ARCTEN_SHARED_INGRESS_IP:?set ARCTEN_SHARED_INGRESS_IP}
+      ARCTEN_INGRESS_SOURCE_IP: ${ARCTEN_INGRESS_SOURCE_IP:?set ARCTEN_INGRESS_SOURCE_IP}
+      ARCTEN_PUBLIC_URL: ${ARCTEN_PUBLIC_URL:?set ARCTEN_PUBLIC_URL}
+      ARCTEN_INGRESS_CONFIG_DIR: /var/lib/arcten/ingress
+      ARCTEN_INGRESS_ACME_EMAIL: ${ARCTEN_INGRESS_ACME_EMAIL:?set ARCTEN_INGRESS_ACME_EMAIL}
+      ARCTEN_SMTP_HOST: ${ARCTEN_SMTP_HOST:-}
+      ARCTEN_SMTP_PORT: ${ARCTEN_SMTP_PORT:-465}
+      ARCTEN_SMTP_USER: ${ARCTEN_SMTP_USER:-}
+      ARCTEN_SMTP_PASSWORD: ${ARCTEN_SMTP_PASSWORD:-}
+      ARCTEN_SMTP_FROM: ${ARCTEN_SMTP_FROM:-}
+      ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
+    volumes: [ingressdata:/var/lib/arcten/ingress]
     networks: [internal]
 
   web:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { LODESTAR_API_ORIGIN: "http://api:8080" } }
-    image: lodestar/web:0.1.0
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080" } }
+    image: arcten/web:0.1.0
     restart: unless-stopped
     depends_on: { api: { condition: service_healthy } }
-    ports: ["${LODESTAR_WEB_BIND:-127.0.0.1:3000}:3000"]
+    ports: ["${ARCTEN_WEB_BIND:-127.0.0.1:3000}:3000"]
     networks: [internal]
 
   ingress:
@@ -87,7 +87,7 @@ services:
       - --providers.file.watch=true
       - --entryPoints.web.address=:80
       - --entryPoints.websecure.address=:443
-      - --certificatesResolvers.le.acme.email=${LODESTAR_INGRESS_ACME_EMAIL:?set LODESTAR_INGRESS_ACME_EMAIL}
+      - --certificatesResolvers.le.acme.email=${ARCTEN_INGRESS_ACME_EMAIL:?set ARCTEN_INGRESS_ACME_EMAIL}
       - --certificatesResolvers.le.acme.storage=/var/lib/traefik/acme.json
       - --certificatesResolvers.le.acme.httpChallenge.entryPoint=web
       - --ping=true
@@ -96,8 +96,8 @@ services:
       - --global.sendAnonymousUsage=false
       - --global.checkNewVersion=false
     ports:
-      - "${LODESTAR_INGRESS_HTTP_BIND:-0.0.0.0:80}:80"
-      - "${LODESTAR_INGRESS_HTTPS_BIND:-0.0.0.0:443}:443"
+      - "${ARCTEN_INGRESS_HTTP_BIND:-0.0.0.0:80}:80"
+      - "${ARCTEN_INGRESS_HTTPS_BIND:-0.0.0.0:443}:443"
     volumes:
       - ingressdata:/etc/traefik/dynamic:ro
       - ingressacme:/var/lib/traefik

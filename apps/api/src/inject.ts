@@ -115,20 +115,20 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
     out.gitToken = await installationToken(cfg, inj.gitToken.installationId, inj.gitToken.repoFullName);
   }
   if (inj.registry) {
-    const configuredHost = process.env.LODESTAR_IMAGE_REGISTRY?.trim().toLowerCase();
+    const configuredHost = process.env.ARCTEN_IMAGE_REGISTRY?.trim().toLowerCase();
     const host = typeof inj.registry === "object" ? inj.registry.host.trim().toLowerCase() : configuredHost;
-    const namespace = (process.env.LODESTAR_IMAGE_REGISTRY_NAMESPACE ?? "lodestar").trim().replace(/^\/+|\/+$/g, "");
-    const username = process.env.LODESTAR_IMAGE_REGISTRY_USERNAME;
-    const password = process.env.LODESTAR_IMAGE_REGISTRY_PASSWORD;
+    const namespace = (process.env.ARCTEN_IMAGE_REGISTRY_NAMESPACE ?? "arcten").trim().replace(/^\/+|\/+$/g, "");
+    const username = process.env.ARCTEN_IMAGE_REGISTRY_USERNAME;
+    const password = process.env.ARCTEN_IMAGE_REGISTRY_PASSWORD;
     if (host) {
       if (!/^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[0-9]{1,5})?$/.test(host)) throw new Error("The image registry must be a host, without a URL scheme or path.");
       const matchingConfiguredRegistry = configuredHost === host;
       const resolvedNamespace = typeof inj.registry === "object" && !matchingConfiguredRegistry ? "" : namespace;
-      if (resolvedNamespace && !/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(resolvedNamespace)) throw new Error("LODESTAR_IMAGE_REGISTRY_NAMESPACE must contain lowercase OCI path components.");
-      if (matchingConfiguredRegistry && !!username !== !!password) throw new Error("Both LODESTAR_IMAGE_REGISTRY_USERNAME and LODESTAR_IMAGE_REGISTRY_PASSWORD must be configured together.");
+      if (resolvedNamespace && !/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(resolvedNamespace)) throw new Error("ARCTEN_IMAGE_REGISTRY_NAMESPACE must contain lowercase OCI path components.");
+      if (matchingConfiguredRegistry && !!username !== !!password) throw new Error("Both ARCTEN_IMAGE_REGISTRY_USERNAME and ARCTEN_IMAGE_REGISTRY_PASSWORD must be configured together.");
       out.registry = { host, namespace: resolvedNamespace, ...(matchingConfiguredRegistry && username && password ? { username, password } : {}) };
     } else if (username || password) {
-      throw new Error("Set LODESTAR_IMAGE_REGISTRY when configuring registry credentials.");
+      throw new Error("Set ARCTEN_IMAGE_REGISTRY when configuring registry credentials.");
     }
   }
   return out;

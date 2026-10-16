@@ -40,7 +40,7 @@ const body = (over: Record<string, unknown> = {}) => ({
 
 beforeAll(async () => {
   await startUpstream();
-  process.env.LODESTAR_PAPER_API = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/paper`;
+  process.env.ARCTEN_PAPER_API = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/paper`;
   t = await setupTestApp();
   owner = client(t.app);
   orgId = (await owner.post("/api/v1/setup", { ...OWNER, bootstrapToken: t.bootstrapToken })).body.organizationId;
@@ -178,7 +178,7 @@ describe("changing a network", () => {
 });
 
 describe("diagnostics", () => {
-  it("runs the node's checks and adds what only Lodestar knows", async () => {
+  it("runs the node's checks and adds what only Arcten knows", async () => {
     let stop = false;
     void (async () => {
       while (!stop) {
@@ -191,7 +191,7 @@ describe("diagnostics", () => {
       const r = await owner.post(`${base()}/minecraft/networks/${networkId}/diagnose`, {});
       expect(r.status).toBe(200);
       expect(r.body.checks.find((c: { id: string }) => c.id === "proxy.running").detail).toBe("sha 64, 1 backend(s)"); // a hash, never the secret
-      expect(r.body.checks[0]).toMatchObject({ id: "lodestar.pending", status: "warn" }); // members not applied yet
+      expect(r.body.checks[0]).toMatchObject({ id: "arcten.pending", status: "warn" }); // members not applied yet
     } finally {
       stop = true;
     }

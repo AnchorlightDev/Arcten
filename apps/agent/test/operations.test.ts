@@ -69,11 +69,11 @@ describe("operation executor", () => {
     expect(log).toEqual(["stop aaaa"]);
   });
 
-  it("refuses containers Lodestar doesn't manage, even if asked", async () => {
+  it("refuses containers Arcten doesn't manage, even if asked", async () => {
     const { rt, log } = fakeRuntime();
     const r = await new Executor(rt, state(), noRotate).execute(op("u", "container.stop", { containerId: UNMANAGED }));
     expect(r?.success).toBe(false);
-    expect(r?.message).toMatch(/not managed by Lodestar/);
+    expect(r?.message).toMatch(/not managed by Arcten/);
     expect(log).toEqual([]);
   });
 

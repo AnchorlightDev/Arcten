@@ -19,9 +19,18 @@ const RelPath = z.string().trim().min(1).max(200).refine((p) => !p.startsWith("/
 const EnvKey = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "Letters, digits and underscores; can't start with a digit");
 const RESERVED_ENV = new Set(["PORT", "HOSTNAME", "PATH", "HOME"]);
 
+function validatePersistentMountPath(value?: string | null) {
+  if (value == null) return;
+  const parts = value.split("/").slice(1);
+  const protectedRoot = /^\/(proc|sys|dev|run|etc|usr|bin|sbin|lib|lib64)(\/|$)/;
+  if (value.length < 2 || !/^\/[A-Za-z0-9._/-]+$/.test(value) || value === "/" || parts.some((part) => !part || part === "." || part === "..") || protectedRoot.test(value)) {
+    throw new ApiError(400, "invalid_persistent_mount_path", "Use a clean absolute container path outside operating-system directories, for example /app/data.");
+  }
+}
+
 const Source = z.discriminatedUnion("type", [
   z.object({ type: z.literal("github"), installationId: z.number().int().positive(), repoFullName: z.string().regex(/^[\w.-]+\/[\w.-]+$/), branch: z.string().min(1).max(200) }),
-  z.object({ type: z.literal("git"), repoUrl: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_LOCAL_GIT === "1", "Use an https:// URL"), branch: z.string().min(1).max(200) }),
+  z.object({ type: z.literal("git"), repoUrl: z.string().url().refine((u) => u.startsWith("https://") || process.env.ARCTEN_ALLOW_LOCAL_GIT === "1", "Use an https:// URL"), branch: z.string().min(1).max(200) }),
   z.object({ type: z.literal("image"), imageRef: z.string().max(512).regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/, "Use a fully qualified image pinned by sha256 digest") }),
 ]);
 
@@ -32,7 +41,7 @@ const ServiceOut = z.object({
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
   source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
-  port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(),
+  port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
   lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable() }).nullable(),
@@ -69,7 +78,7 @@ type SvcRow = {
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; port: number | null; start_command: string | null;
   image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
-  cpu_millis: number; memory_bytes: string; health_path: string; health_timeout_s: number; resource_version: string;
+  cpu_millis: number; memory_bytes: string; disk_bytes: string; health_path: string; health_timeout_s: number; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
   dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null;
@@ -92,7 +101,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
     source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
-    port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
+    port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.disk_bytes), healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
     currentRevision: r.current_revision_id && r.rev_number != null
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
       : null,
@@ -112,6 +121,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       r.number AS rev_number, r.image_digest AS rev_digest, r.commit_sha AS rev_commit, r.commit_message AS rev_message, r.created_at AS rev_created,
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
+      coalesce((SELECT disk_bytes FROM resource_reservations WHERE owner_type = 'service' AND owner_id = s.id), 0) AS disk_bytes,
       (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed
     FROM services s
     JOIN projects p ON p.id = s.project_id
@@ -178,7 +188,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     // Newer queued deployments supersede older queued ones (only the latest intent runs).
     await sql`UPDATE deployments SET status = 'superseded', finished_at = now(), stage = 'Superseded by a newer deployment'
               WHERE service_id = ${serviceId} AND status = 'queued' AND id <> ${id}`;
-    await app.deps.redis?.publish("lodestar:deployments", id).catch(() => {});
+    await app.deps.redis?.publish("arcten:deployments", id).catch(() => {});
     return { id, number: d!.number };
   }
 
@@ -292,13 +302,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Services"],
-        summary: "Create a web application or background worker, place it on a node and start its first deployment",
+        summary: "Create a web application, background worker or scheduled workload, place it on a node and start its first deployment",
         params: z.object({ orgId: Id, projectId: Id }),
         body: z.object({
           name: z.string().trim().min(2).max(60),
           slug: ServiceSlug.optional(),
           source: Source,
-          kind: z.enum(["web_application", "background_worker"]).optional(),
+          kind: z.enum(["web_application", "background_worker", "scheduled_job"]).optional(),
           dockerfilePath: RelPath.default("Dockerfile"),
           buildContext: z.string().trim().max(200).default("."),
           builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java"]).default("auto"),
@@ -311,6 +321,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           healthTimeoutSeconds: z.number().int().min(5).max(900).default(60),
           cpuMillis: z.number().int().min(50).max(64000).default(500),
           memoryBytes: z.number().int().min(32 * 1024 * 1024).default(512 * 1024 * 1024),
+          diskBytes: z.number().int().min(256 * 1024 * 1024).max(2 * 1024 * 1024 * 1024 * 1024).default(2 * 1024 * 1024 * 1024),
           nodeId: Id.nullable().default(null),
           autoDeploy: z.boolean().default(true),
           domains: z.array(Hostname).max(10).default([]),
@@ -339,7 +350,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       if (b.source.type === "image" && b.builder !== "dockerfile") throw new ApiError(400, "image_builder_conflict", "Prebuilt images don't use a source builder. Select the Dockerfile option.");
       if (b.kind === "background_worker" && b.builder === "static") throw new ApiError(400, "worker_builder_conflict", "Background workers require a long-running application image; static-site builds are not supported.");
-      if (b.kind === "background_worker" && b.domains.length) throw new ApiError(400, "worker_domains_unsupported", "Background workers do not accept public domains.");
+      if (b.kind === "scheduled_job" && b.builder === "static") throw new ApiError(400, "job_builder_conflict", "Scheduled jobs require a command-capable container image; static-site builds are not supported.");
+      if (b.kind !== "web_application" && b.domains.length) throw new ApiError(400, "workload_domains_unsupported", "Only web applications can be assigned public domains.");
 
       // Placement: explicit node, or the scheduler picks (web role preferred).
       const nodes = (await sql`
@@ -349,7 +361,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
           (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
         FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
-      const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: [], preferredRoles: b.kind === "background_worker" ? ["general", "build", "web"] : ["web", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, nodes);
+      const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes, ports: [], preferredRoles: b.kind === "web_application" ? ["web", "general"] : ["general", "build", "web"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, nodes);
       if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
 
       const id = newId();
@@ -358,13 +370,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name, image_ref,
                      github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
                      health_path, health_timeout_s, created_by)
-                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
+                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.kind === "scheduled_job" ? "scheduled_job" : b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
                      ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : b.source.type === "github" ? `https://github.com/${b.source.repoFullName}.git` : null},
                      ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "image" ? b.source.imageRef : null}, ${b.source.type === "github" ? b.source.installationId : null},
                      ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
                      ${b.memoryBytes}, ${b.healthPath}, ${b.healthTimeoutSeconds}, ${auth.userId})`;
-          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
-                   VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;
+          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+                   VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes}, ${b.diskBytes})`;
           for (const e of b.env) {
             const sealed = sealValue(mk, e.value, `env:${id}:${e.key}`);
             await tx`INSERT INTO service_env_vars (service_id, key, value_cipher, key_version, is_secret, build_time, updated_by)
@@ -384,7 +396,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       await audit(sql, req, {
         organizationId: req.params.orgId, action: "service.create", targetType: "service", targetId: id, outcome: "success",
-        metadata: { name: b.name, node: placement.chosen.nodeName, source: b.source.type, repo: b.source.type === "github" ? b.source.repoFullName : b.source.type === "git" ? b.source.repoUrl : b.source.imageRef, envKeys: b.env.map((e) => e.key) },
+        metadata: { name: b.name, kind: b.kind ?? (b.builder === "static" ? "static_site" : "web_application"), node: placement.chosen.nodeName, source: b.source.type, repo: b.source.type === "github" ? b.source.repoFullName : b.source.type === "git" ? b.source.repoUrl : b.source.imageRef, envKeys: b.env.map((e) => e.key) },
       });
       if (b.deploy) await createDeployment(id, "manual", auth.userId);
       return reply.code(201).send(toService(await load(req.params.orgId, id)));
@@ -412,6 +424,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           healthTimeoutSeconds: z.number().int().min(5).max(900).optional(),
           cpuMillis: z.number().int().min(50).max(64000).optional(),
           memoryBytes: z.number().int().min(32 * 1024 * 1024).optional(),
+          diskBytes: z.number().int().min(256 * 1024 * 1024).max(2 * 1024 * 1024 * 1024 * 1024).optional(),
         }),
         response: { 200: ServiceOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
@@ -424,14 +437,14 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await assertServiceNotRecovering(s.id);
       const b = req.body;
       // Resource changes must still fit on the service's node.
-      if ((b.cpuMillis ?? s.cpu_millis) !== s.cpu_millis || (b.memoryBytes ?? Number(s.memory_bytes)) !== Number(s.memory_bytes)) {
+      if ((b.cpuMillis ?? s.cpu_millis) !== s.cpu_millis || (b.memoryBytes ?? Number(s.memory_bytes)) !== Number(s.memory_bytes) || (b.diskBytes ?? Number(s.disk_bytes)) !== Number(s.disk_bytes)) {
         const [n] = await sql`
           SELECT n.*, host(n.public_ip) AS public_ip,
             coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_cpu,
             coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_mem,
-            0 AS reserved_disk, null AS ports
+            coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_disk, null AS ports
           FROM nodes n WHERE n.id = ${s.node_id}`;
-        const r = place({ cpuMillis: b.cpuMillis ?? s.cpu_millis, memoryBytes: b.memoryBytes ?? Number(s.memory_bytes), diskBytes: 0, ports: [] }, [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
+        const r = place({ cpuMillis: b.cpuMillis ?? s.cpu_millis, memoryBytes: b.memoryBytes ?? Number(s.memory_bytes), diskBytes: b.diskBytes ?? Number(s.disk_bytes), ports: [] }, [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
         if (!r.chosen) throw new ApiError(409, "no_capacity", `The node can't fit that: ${r.candidates[0]?.reasons.join("; ")}`);
       }
       const upd = await sql`
@@ -445,8 +458,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           resource_version = resource_version + 1, updated_at = now()
         WHERE id = ${s.id} AND resource_version = ${b.resourceVersion} RETURNING id`;
       if (!upd.length) throw new ApiError(409, "conflict", "This service was changed by someone else. Reload and try again.");
-      if (b.cpuMillis || b.memoryBytes) {
-        await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes)
+      if (b.cpuMillis || b.memoryBytes || b.diskBytes) {
+        await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), disk_bytes = coalesce(${b.diskBytes ?? null}, disk_bytes)
                   WHERE owner_type = 'service' AND owner_id = ${s.id}`;
       }
       const { resourceVersion: _rv, ...changes } = b;
@@ -670,6 +683,38 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await assertServiceNotRecovering(s.id);
       if (!s.node_id || !s.current_revision_id) throw new ApiError(409, "not_deployed", "Deploy this service before starting or stopping it.");
       const action = req.body.action;
+      if (s.kind === "scheduled_job") {
+        if (action === "restart") throw new ApiError(409, "scheduled_job_restart_unsupported", "Scheduled workloads have no persistent process to restart. Start or stop the schedule instead.");
+        const operationId = newId();
+        await sql.begin(async (tx) => {
+          // Serialize start/stop with the scheduler's global due-job claim so
+          // a stop cannot race with a new operation being queued.
+          await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-jobs'))`;
+          const [active] = await tx`SELECT 1 FROM service_schedule_runs WHERE service_id = ${s.id} AND status IN ('queued','running') LIMIT 1`;
+          if (action === "stop") {
+            const queued = await tx<{ id: string; operation_id: string }[]>`
+              SELECT r.id, r.operation_id FROM service_schedule_runs r JOIN operations o ON o.id = r.operation_id
+              WHERE r.service_id = ${s.id} AND r.status = 'queued' AND o.status = 'queued' FOR UPDATE OF r, o`;
+            if (queued.length) {
+              const runIds = queued.map((run) => run.id), opIds = queued.map((run) => run.operation_id);
+              await tx`UPDATE operations SET status = 'cancelled', finished_at = now(), error = 'Scheduled workload was stopped before dispatch.'
+                       WHERE id = ANY(${opIds}::uuid[]) AND status = 'queued'`;
+              await tx`UPDATE service_schedule_runs SET status = 'failed', finished_at = now(), error = 'Scheduled workload was stopped before dispatch.'
+                       WHERE id = ANY(${runIds}::uuid[]) AND status = 'queued'`;
+              await tx`DELETE FROM resource_reservations WHERE owner_type = 'scheduled_job_run' AND owner_id = ANY(${runIds}::uuid[])`;
+            }
+          }
+          await tx`UPDATE services SET desired_state = ${action === "stop" ? "stopped" : "running"},
+                    observed_state = ${action === "start" ? "running" : active ? "running" : "stopped"}, observed_at = now(), updated_at = now()
+                    WHERE id = ${s.id}`;
+          // This is an immediate control-plane state change, recorded in the same
+          // durable operation history as agent-backed lifecycle actions.
+          await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, status, finished_at, deadline_at, result)
+                    VALUES (${operationId}, ${s.node_id}, 'service.schedule-control', ${tx.json({ serviceId: s.id, action })}, ${auth.userId}, 'succeeded', now(), now(), ${tx.json({ desiredState: action === "stop" ? "stopped" : "running" })})`;
+          await audit(tx, req, { organizationId: req.params.orgId, action: `service.${action}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name, scheduledWorkload: true } });
+        });
+        return reply.code(202).send({ operationId });
+      }
       await sql`UPDATE services SET desired_state = ${action === "stop" ? "stopped" : "running"}, observed_state = ${action === "stop" ? "stopping" : "starting"},
                 updated_at = now() WHERE id = ${s.id}`;
       const operationId = await queueOp(s.node_id, `service.${action}`, { serviceId: s.id }, auth.userId);
@@ -682,7 +727,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     "/organizations/:orgId/services/:serviceId/logs",
     {
       schema: {
-        tags: ["Services"], summary: "Recent runtime logs from the running container (fetched live from the node)",
+        tags: ["Services"], summary: "Recent runtime logs or scheduled job output",
         params: SvcParams,
         querystring: z.object({ tail: z.coerce.number().int().min(1).max(2000).default(200) }),
         response: {
@@ -697,6 +742,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       demand(subj, "service.operate");
       const s = await load(req.params.orgId, req.params.serviceId);
       await assertServiceNotRecovering(s.id);
+      if (s.kind === "scheduled_job") {
+        const lines = await sql<{ at: Date; stream: string; text: string }[]>`
+          SELECT l.at, l.stream, left(l.line, 1500) AS text
+          FROM service_schedule_runs r JOIN operation_logs l ON l.operation_id = r.operation_id
+          WHERE r.service_id = ${s.id} ORDER BY l.at DESC, l.seq DESC LIMIT ${req.query.tail}`;
+        return { container: "Recent scheduled job runs", lines: lines.reverse().map((line) => ({ ...line, at: isoReq(line.at) })) };
+      }
       if (!s.node_id) throw new ApiError(409, "not_deployed", "This service hasn't been deployed.");
       if (!s.node_connected) throw new ApiError(409, "node_offline", "The node is offline, so live logs aren't available right now.");
       const opId = await queueOp(s.node_id, "service.logs", { serviceId: s.id, tail: req.query.tail }, auth.userId, 30);
@@ -815,7 +867,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Scheduled application commands ─────────────────────────────────────────
 
   const TimeZone = z.string().trim().min(1).max(100).refine(isValidTimeZone, "Choose a valid IANA time zone.");
-  const ScheduleOut = z.object({ id: Id, serviceId: Id, name: z.string(), cron: z.string(), timeZone: z.string(), command: z.string(), enabled: z.boolean(), timeoutSeconds: z.number(), nextRunAt: z.string(), createdAt: z.string() });
+  const ScheduleOut = z.object({ id: Id, serviceId: Id, name: z.string(), cron: z.string(), timeZone: z.string(), command: z.string(), enabled: z.boolean(), timeoutSeconds: z.number(), persistentMountPath: z.string().nullable(), nextRunAt: z.string(), createdAt: z.string() });
   app.get("/organizations/:orgId/services/:serviceId/scheduled-jobs", {
     schema: { tags: ["Scheduled jobs"], summary: "List scheduled commands and recent execution history", params: SvcParams,
       response: { 200: z.object({ items: z.array(ScheduleOut.extend({
@@ -839,7 +891,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           logs: lines.reverse().map((line) => ({ at: isoReq(line.at), stream: line.stream, line: line.line })) });
       }
       items.push({ id: j.id, serviceId: j.service_id, name: j.name, cron: j.cron, timeZone: j.time_zone, command: j.command, enabled: j.enabled,
-        timeoutSeconds: j.timeout_seconds, nextRunAt: isoReq(j.next_run_at), createdAt: isoReq(j.created_at),
+        timeoutSeconds: j.timeout_seconds, persistentMountPath: j.persistent_mount_path, nextRunAt: isoReq(j.next_run_at), createdAt: isoReq(j.created_at),
         runs: runItems });
     }
     return { items };
@@ -847,26 +899,27 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post("/organizations/:orgId/services/:serviceId/scheduled-jobs", {
     schema: { tags: ["Scheduled jobs"], summary: "Schedule a command against the service's current immutable image using a local time zone", params: SvcParams,
-      body: z.object({ name: z.string().trim().min(2).max(80), cron: z.string().trim().min(9).max(100), timeZone: TimeZone.default("UTC"), command: z.string().trim().min(1).max(1000), timeoutSeconds: z.number().int().min(10).max(3600).default(600), enabled: z.boolean().default(true) }),
+      body: z.object({ name: z.string().trim().min(2).max(80), cron: z.string().trim().min(9).max(100), timeZone: TimeZone.default("UTC"), command: z.string().trim().min(1).max(1000), timeoutSeconds: z.number().int().min(10).max(3600).default(600), persistentMountPath: z.string().trim().max(240).nullable().optional(), enabled: z.boolean().default(true) }),
       response: { 201: ScheduleOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req, reply) => {
     const auth = requireAuth(req);
     const subj = await orgSubject(sql, auth, req.params.orgId);
     demand(subj, "project.update");
     const s = await load(req.params.orgId, req.params.serviceId);
-    if (!["web_application", "static_site", "background_worker"].includes(s.kind)) throw new ApiError(409, "unsupported_schedule_target", "Scheduled commands can be attached to deployed application services only.");
+    if (!["web_application", "static_site", "background_worker", "scheduled_job"].includes(s.kind)) throw new ApiError(409, "unsupported_schedule_target", "Scheduled commands can only target deployable application workloads.");
     if (!s.current_revision_id || !s.node_id) throw new ApiError(409, "service_not_deployed", "Deploy the service before adding scheduled commands.");
+    validatePersistentMountPath(req.body.persistentMountPath);
     let nextRunAt: Date;
     try { nextRunAt = nextCronRun(req.body.cron, new Date(), req.body.timeZone); }
     catch (err) { throw new ApiError(400, "invalid_cron", (err as Error).message); }
     const id = newId();
     try {
       await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-service-schedules:${s.id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-schedules:${s.id}`}))`;
         const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_schedules WHERE service_id = ${s.id}`;
         if ((count?.count ?? 0) >= 10) throw new ApiError(409, "schedule_limit", "A service can have at most 10 scheduled commands.");
-        await tx`INSERT INTO service_schedules (id, service_id, name, cron, time_zone, command, timeout_seconds, enabled, next_run_at, created_by)
-          VALUES (${id}, ${s.id}, ${req.body.name}, ${req.body.cron}, ${req.body.timeZone}, ${req.body.command}, ${req.body.timeoutSeconds}, ${req.body.enabled}, ${nextRunAt}, ${auth.userId})`;
+        await tx`INSERT INTO service_schedules (id, service_id, name, cron, time_zone, command, timeout_seconds, persistent_mount_path, enabled, next_run_at, created_by)
+          VALUES (${id}, ${s.id}, ${req.body.name}, ${req.body.cron}, ${req.body.timeZone}, ${req.body.command}, ${req.body.timeoutSeconds}, ${req.body.persistentMountPath ?? null}, ${req.body.enabled}, ${nextRunAt}, ${auth.userId})`;
       });
     } catch (err) {
       if ((err as { code?: string }).code === "23505") throw new ApiError(409, "schedule_name_taken", "A scheduled job with that name already exists for this service.");
@@ -874,12 +927,12 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.create", targetType: "service", targetId: s.id, outcome: "success", metadata: { name: req.body.name, cron: req.body.cron } });
     const [j] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${id}`;
-    return reply.code(201).send({ id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) });
+    return reply.code(201).send({ id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, persistentMountPath: j!.persistent_mount_path, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) });
   });
 
   app.patch("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId", {
     schema: { tags: ["Scheduled jobs"], summary: "Update a scheduled command", params: SvcParams.extend({ scheduleId: Id }),
-      body: z.object({ name: z.string().trim().min(2).max(80).optional(), cron: z.string().trim().min(9).max(100).optional(), timeZone: TimeZone.optional(), command: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(10).max(3600).optional(), enabled: z.boolean().optional() }),
+      body: z.object({ name: z.string().trim().min(2).max(80).optional(), cron: z.string().trim().min(9).max(100).optional(), timeZone: TimeZone.optional(), command: z.string().trim().min(1).max(1000).optional(), timeoutSeconds: z.number().int().min(10).max(3600).optional(), persistentMountPath: z.string().trim().max(240).nullable().optional(), enabled: z.boolean().optional() }),
       response: { 200: ScheduleOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
@@ -889,6 +942,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const [prior] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${req.params.scheduleId} AND service_id = ${s.id}`;
     if (!prior) throw notFound("Scheduled job");
     const b = req.body;
+    validatePersistentMountPath(b.persistentMountPath);
     let nextRunAt = prior.next_run_at;
     if (b.cron !== undefined || b.timeZone !== undefined || (b.enabled === true && !prior.enabled)) {
       try { nextRunAt = nextCronRun(b.cron ?? prior.cron, new Date(), b.timeZone ?? prior.time_zone); }
@@ -896,7 +950,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     try {
       await sql`UPDATE service_schedules SET name = coalesce(${b.name ?? null}, name), cron = coalesce(${b.cron ?? null}, cron), time_zone = coalesce(${b.timeZone ?? null}, time_zone), command = coalesce(${b.command ?? null}, command),
-        timeout_seconds = coalesce(${b.timeoutSeconds ?? null}, timeout_seconds), enabled = coalesce(${b.enabled ?? null}, enabled), next_run_at = ${nextRunAt}, updated_at = now()
+        timeout_seconds = coalesce(${b.timeoutSeconds ?? null}, timeout_seconds), persistent_mount_path = CASE WHEN ${b.persistentMountPath !== undefined} THEN ${b.persistentMountPath ?? null} ELSE persistent_mount_path END,
+        enabled = coalesce(${b.enabled ?? null}, enabled), next_run_at = ${nextRunAt}, updated_at = now()
         WHERE id = ${prior.id}`;
     } catch (err) {
       if ((err as { code?: string }).code === "23505") throw new ApiError(409, "schedule_name_taken", "A scheduled job with that name already exists for this service.");
@@ -904,7 +959,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.schedule.update", targetType: "service", targetId: s.id, outcome: "success", metadata: { scheduleId: prior.id } });
     const [j] = await sql<schedulesRow[]>`SELECT * FROM service_schedules WHERE id = ${prior.id}`;
-    return { id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) };
+    return { id: j!.id, serviceId: j!.service_id, name: j!.name, cron: j!.cron, timeZone: j!.time_zone, command: j!.command, enabled: j!.enabled, timeoutSeconds: j!.timeout_seconds, persistentMountPath: j!.persistent_mount_path, nextRunAt: isoReq(j!.next_run_at), createdAt: isoReq(j!.created_at) };
   });
 
   app.delete("/organizations/:orgId/services/:serviceId/scheduled-jobs/:scheduleId", {
@@ -927,7 +982,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
 
   // ── Domains ─────────────────────────────────────────────────────────────────
 
-  type schedulesRow = { id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; next_run_at: Date; created_at: Date };
+  type schedulesRow = { id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; persistent_mount_path: string | null; next_run_at: Date; created_at: Date };
   type DomRow = { id: string; hostname: string; https: boolean; redirect_to: string | null; dns_status: "pending" | "verified" | "mismatch"; dns_detail: string | null; dns_checked_at: Date | null; created_at: Date };
   const toDomain = (d: DomRow, ip: string | null): z.infer<typeof DomainOut> => ({
     id: d.id, hostname: d.hostname, https: d.https, redirectTo: d.redirect_to, dnsStatus: d.dns_status, dnsDetail: d.dns_detail,

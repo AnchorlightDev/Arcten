@@ -1,5 +1,5 @@
 {
-  "name": "@lodestar/api",
+  "name": "@arcten/api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@lodestar/observability": "workspace:*",
+    "@arcten/observability": "workspace:*",
     "@fastify/cookie": "11",
     "@fastify/helmet": "13",
     "@fastify/swagger": "9",

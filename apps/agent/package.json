@@ -1,15 +1,14 @@
 {
-  "name": "@lodestar/agent",
+  "name": "@arcten/agent",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Arcten Agent — runs on each hosting node and dials out to the control plane over mutual TLS.",
   "bin": {
-    "arcten-agent": "./dist/lodestar-agent.mjs",
-    "lodestar-agent": "./dist/lodestar-agent.mjs"
+    "arcten-agent": "./dist/arcten-agent.mjs"
   },
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/lodestar-agent.mjs --external:cpu-features --external:*.node --banner:js=\"#!/usr/bin/env node\nimport { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);\" && cp ../../packages/contracts/agent.proto dist/agent.proto",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/arcten-agent.mjs --external:cpu-features --external:*.node --banner:js=\"#!/usr/bin/env node\nimport { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);\" && cp ../../packages/contracts/agent.proto dist/agent.proto",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "tsx src/main.ts"

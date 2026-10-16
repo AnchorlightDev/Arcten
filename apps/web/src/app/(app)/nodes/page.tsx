@@ -7,7 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CapacityBar, fmtBytes, fmtCpu, fmtPct } from "@/components/charts";
 import { NodeStatusBadge, ROLE_LABEL } from "@/components/node-status";
 import { Badge, Button, cx, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton, timeAgo } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 const ROLES = ["general", "web", "minecraft", "proxy", "database", "build"] as const;
@@ -207,8 +207,8 @@ function AddNode({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bool
       setIssued({ ...r, name });
       qc.invalidateQueries({ queryKey: ["enrollments"] });
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
-      else if (err instanceof LodestarApiError && err.body.code === "name_taken") setErrors({ name: err.message });
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      else if (err instanceof ArctenApiError && err.body.code === "name_taken") setErrors({ name: err.message });
       else setError(errorMessage(err));
     } finally {
       setBusy(false);

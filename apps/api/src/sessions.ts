@@ -40,7 +40,7 @@ export function clearSessionCookie(reply: FastifyReply, config: Config) {
  */
 export async function rateLimit(redis: Redis | null, req: FastifyRequest, bucket: string, limit: number) {
   if (!redis) return;
-  const key = `lodestar:rl:${bucket}:${req.ip}:${Math.floor(Date.now() / 60000)}`;
+  const key = `arcten:rl:${bucket}:${req.ip}:${Math.floor(Date.now() / 60000)}`;
   try {
     const n = await redis.incr(key);
     if (n === 1) await redis.expire(key, 70);

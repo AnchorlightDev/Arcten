@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily Lodestar control-plane backup
+Description=Daily Arcten control-plane backup
 
 [Timer]
 OnCalendar=daily

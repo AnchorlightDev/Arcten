@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Install the Lodestar control plane on a clean host, with Caddy for HTTPS on 80/443.
-# Usage: sudo DOMAIN=lodestar.example.com bash install-standalone.sh   (run from anywhere; code in $DIR)
+# Install the Arcten control plane on a clean host, with Caddy for HTTPS on 80/443.
+# Usage: sudo DOMAIN=arcten.example.com bash install-standalone.sh   (run from anywhere; code in $DIR)
 set -euo pipefail
-DOMAIN="${DOMAIN:?set DOMAIN=lodestar.your.domain}"
+DOMAIN="${DOMAIN:?set DOMAIN=arcten.your.domain}"
 case "$DOMAIN" in *example.com|*yourdomain*) echo "Use your real domain"; exit 1;; esac
-DIR="${DIR:-/opt/lodestar}"
+DIR="${DIR:-/opt/arcten}"
 GATEWAY_HOST="${GATEWAY_HOST:-$DOMAIN}"   # must be DNS-only (not proxied/tunnelled): agents use mTLS on 8443
 PROXY="${PROXY:-caddy}"                   # caddy | none (e.g. Cloudflare Tunnel -> http://localhost:3100)
 PORTS="3100|8443"; [ "$PROXY" = caddy ] && PORTS="80|443|$PORTS"
@@ -16,16 +16,16 @@ ENV=deploy/docker/.env
 if [ ! -f "$ENV" ]; then
   cat > "$ENV" <<EOV
 POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '/+=')
-LODESTAR_PUBLIC_URL=https://$DOMAIN
-LODESTAR_ENV=production
-LODESTAR_COOKIE_SECURE=true
-LODESTAR_WEB_BIND=127.0.0.1:3100
-LODESTAR_MASTER_KEY=$(openssl rand -base64 32)
-LODESTAR_AGENT_GATEWAY_ADDRESS=$GATEWAY_HOST:8443
-LODESTAR_GATEWAY_BIND=0.0.0.0:8443
+ARCTEN_PUBLIC_URL=https://$DOMAIN
+ARCTEN_ENV=production
+ARCTEN_COOKIE_SECURE=true
+ARCTEN_WEB_BIND=127.0.0.1:3100
+ARCTEN_MASTER_KEY=$(openssl rand -base64 32)
+ARCTEN_AGENT_GATEWAY_ADDRESS=$GATEWAY_HOST:8443
+ARCTEN_GATEWAY_BIND=0.0.0.0:8443
 EOV
   chmod 600 "$ENV"
-  echo ">>> Created $ENV — copy LODESTAR_MASTER_KEY into your password manager now."
+  echo ">>> Created $ENV — copy ARCTEN_MASTER_KEY into your password manager now."
 fi
 
 if [ "$PROXY" = caddy ]; then

@@ -50,11 +50,12 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
           version: z.string().trim().min(1).max(32).optional(),
           customDownload: z
             .object({
-              url: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
+              url: z.string().url().refine((u) => u.startsWith("https://") || process.env.ARCTEN_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
               sha256: z.string().regex(/^[0-9a-fA-F]{64}$/, "64 hex characters"),
             })
             .optional(),
           memoryBytes: z.number().int().min(512 * MiB).max(64 * 1024 * MiB),
+          diskBytes: z.number().int().min(256 * MiB).max(2048 * 1024 * MiB).default(10 * 1024 * MiB),
           cpuMillis: z.number().int().min(250).max(32_000),
           port: z.number().int().min(1024).max(65535).optional(),
           nodeId: Id.optional(),
@@ -84,7 +85,7 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
           (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
         FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
       const placement = place(
-        { cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: b.port ? [{ port: b.port, protocol: "udp" }] : [], preferredRoles: ["minecraft", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined },
+        { cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes, ports: b.port ? [{ port: b.port, protocol: "udp" }] : [], preferredRoles: ["minecraft", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined },
         nodes,
       );
       if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
@@ -100,11 +101,11 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
             if (!port) throw new ApiError(409, "no_port", `No free UDP port between ${bs.portRangeStart} and ${bs.portRangeEnd} on that node.`);
           }
           await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, edition, software, mc_version, build,
-                     jar_url, jar_checksum, java_version, memory_bytes, cpu_millis, port, jvm_preset, jvm_extra_args, properties, eula_accepted_at, eula_accepted_by, created_by)
+                     jar_url, jar_checksum, java_version, memory_bytes, cpu_millis, disk_bytes, port, jvm_preset, jvm_extra_args, properties, eula_accepted_at, eula_accepted_by, created_by)
                    VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, 'bedrock', 'bedrock', ${resolved.version}, NULL,
-                     ${resolved.url}, ${resolved.checksum}, NULL, ${b.memoryBytes}, ${b.cpuMillis}, ${port}, 'none', '', ${sql.json(b.properties)}, now(), ${auth.userId}, ${auth.userId})`;
-          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
-                   VALUES (${newId()}, ${nodeId}, 'minecraft_server', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;
+                     ${resolved.url}, ${resolved.checksum}, NULL, ${b.memoryBytes}, ${b.cpuMillis}, ${b.diskBytes}, ${port}, 'none', '', ${sql.json(b.properties)}, now(), ${auth.userId}, ${auth.userId})`;
+          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+                   VALUES (${newId()}, ${nodeId}, 'minecraft_server', ${id}, ${b.cpuMillis}, ${b.memoryBytes}, ${b.diskBytes})`;
           await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${port}, 'udp', 'minecraft_server', ${id})`;
           await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.create", targetType: "minecraft_server", targetId: id, outcome: "success", metadata: { name: b.name, edition: "bedrock", version: resolved.version, node: placement.chosen!.nodeName, port, eulaAccepted: true } });
         });

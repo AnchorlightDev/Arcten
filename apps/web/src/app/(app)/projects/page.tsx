@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { Avatar, Button, cx, EmptyState, EnvBadge, ErrorBanner, Field, Modal, PageHeader, Skeleton, timeAgo } from "@/components/ui";
-import { api, ENV_LABEL, errorMessage, LodestarApiError, unwrap, type Environment } from "@/lib/api";
+import { api, ENV_LABEL, errorMessage, ArctenApiError, unwrap, type Environment } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 const PAGE = 20;
@@ -47,8 +47,8 @@ function CreateProject({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       onOpenChange(false);
       router.push(`/projects/${p.id}`);
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
-      else if (err instanceof LodestarApiError && err.body.code === "slug_taken") setErrors({ name: err.message });
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      else if (err instanceof ArctenApiError && err.body.code === "slug_taken") setErrors({ name: err.message });
       else setError(errorMessage(err));
     } finally {
       setBusy(false);

@@ -1,4 +1,4 @@
--- Lodestar migration 0012: native Bedrock servers (spec §12).
+-- Arcten migration 0012: native Bedrock servers (spec §12).
 --
 -- Bedrock is a first-class edition alongside Java, sharing the minecraft_servers
 -- table (and its lifecycle, console, files, backups and ports). Bedrock runs

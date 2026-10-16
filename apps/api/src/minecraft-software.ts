@@ -35,9 +35,9 @@ export interface Resolved {
 }
 
 const bases = () => ({
-  paper: (process.env.LODESTAR_PAPER_API ?? "https://fill.papermc.io").replace(/\/$/, ""),
-  purpur: (process.env.LODESTAR_PURPUR_API ?? "https://api.purpurmc.org").replace(/\/$/, ""),
-  mojang: process.env.LODESTAR_MOJANG_MANIFEST ?? "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+  paper: (process.env.ARCTEN_PAPER_API ?? "https://fill.papermc.io").replace(/\/$/, ""),
+  purpur: (process.env.ARCTEN_PURPUR_API ?? "https://api.purpurmc.org").replace(/\/$/, ""),
+  mojang: process.env.ARCTEN_MOJANG_MANIFEST ?? "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
 });
 
 const UA = { "user-agent": "Arcten/0.6 (https://anchorlight.dev; self-hosted control plane)" };
@@ -61,6 +61,9 @@ async function getJson<T>(url: string): Promise<T> {
 
 /** Java major version a Minecraft release needs (Mojang's own requirements). */
 export function javaFor(version: string): number {
+  // Minecraft 26.x moved to calendar versioning and Paper 26.1+ requires Java 25.
+  const calendar = /^(\d{2})\.(\d+)(?:\.(\d+))?/.exec(version);
+  if (calendar && Number(calendar[1]) >= 26) return 25;
   const m = /^1\.(\d+)(?:\.(\d+))?/.exec(version);
   if (!m) return 21; // post-1.x numbering or unknown: newest supported
   const minor = Number(m[1]);

@@ -21,7 +21,7 @@ export async function saveCloudflareConfig(sql: Sql, mk: MasterKey, cfg: Cloudfl
   await putSecret(sql, mk, "cloudflare.config", Buffer.from(JSON.stringify(cfg)));
 }
 
-const BASE = () => (process.env.LODESTAR_CLOUDFLARE_API ?? "https://api.cloudflare.com/client/v4").replace(/\/$/, "");
+const BASE = () => (process.env.ARCTEN_CLOUDFLARE_API ?? "https://api.cloudflare.com/client/v4").replace(/\/$/, "");
 
 /** The zone that owns a hostname: the longest zone the hostname falls under. */
 export function zoneForDomain(domain: string, zoneNames: string[]): string | null {

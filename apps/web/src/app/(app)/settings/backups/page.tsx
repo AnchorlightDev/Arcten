@@ -11,7 +11,7 @@ export default function BackupStorageSettings() {
   const { user } = useOrg();
   const qc = useQueryClient();
   const storage = useQuery({ queryKey: ["backup-storage"], queryFn: () => unwrap(api.GET("/api/v1/settings/backup-storage")), enabled: user.platformRole !== "none" });
-  const [form, setForm] = useState({ endpoint: "", bucket: "", region: "us-east-1", prefix: "lodestar-backups", accessKeyId: "", secretAccessKey: "" });
+  const [form, setForm] = useState({ endpoint: "", bucket: "", region: "us-east-1", prefix: "arcten-backups", accessKeyId: "", secretAccessKey: "" });
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -34,7 +34,7 @@ export default function BackupStorageSettings() {
     setBusy(true); setError(null); setSaved(false);
     try {
       await unwrap(api.DELETE("/api/v1/settings/backup-storage"));
-      setForm({ endpoint: "", bucket: "", region: "us-east-1", prefix: "lodestar-backups", accessKeyId: "", secretAccessKey: "" });
+      setForm({ endpoint: "", bucket: "", region: "us-east-1", prefix: "arcten-backups", accessKeyId: "", secretAccessKey: "" });
       setSaved(true); await qc.invalidateQueries({ queryKey: ["backup-storage"] });
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
   }

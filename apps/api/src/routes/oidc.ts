@@ -8,7 +8,7 @@ import { hashPassword, newId } from "../security.js";
 import { openValue, sealValue } from "../secrets.js";
 import { startSession } from "../sessions.js";
 
-const FLOW_COOKIE = "lodestar_oidc";
+const FLOW_COOKIE = "arcten_oidc";
 const safeNext = (n: string | undefined) => (n && n.startsWith("/") && !n.startsWith("//") ? n : "/overview");
 
 export const oidcRoutes: FastifyPluginAsyncZod = async (app) => {

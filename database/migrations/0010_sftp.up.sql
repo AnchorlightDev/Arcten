@@ -1,4 +1,4 @@
--- Lodestar migration 0010: managed SFTP credentials (spec §16).
+-- Arcten migration 0010: managed SFTP credentials (spec §16).
 --
 -- Credentials belong to a Minecraft server (its storage root on the node). The
 -- node's SFTP gateway is told the current credential set via the `sftp.sync`

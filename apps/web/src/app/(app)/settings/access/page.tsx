@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus, Shield, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, Skeleton } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 const SCOPE_LABEL: Record<string, string> = {
@@ -101,7 +101,7 @@ function RoleModal({ orgId, open, onOpenChange, permissions, onDone }: { orgId: 
       await unwrap(api.POST("/api/v1/organizations/{orgId}/access/roles", { params: { path: { orgId } }, body: { key: roleKey, name, description: "", permissions: [...picked] } }));
       onDone(); onOpenChange(false);
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
     } finally { setBusy(false); }
   }

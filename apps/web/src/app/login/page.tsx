@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { AuthFrame } from "@/components/auth-frame";
 import { Button, ErrorBanner, Field } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap, useMe, useSetupStatus } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap, useMe, useSetupStatus } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -42,7 +42,7 @@ export default function LoginPage() {
       const next = new URLSearchParams(window.location.search).get("next");
       router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/overview");
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "mfa_required") {
+      if (err instanceof ArctenApiError && err.body.code === "mfa_required") {
         setMfaRequired(true);
         setError(null);
       } else {

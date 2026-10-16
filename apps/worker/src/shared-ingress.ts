@@ -15,8 +15,8 @@ function serverUrl(ip: string, port: number) {
 
 /** Keeps the control-plane Traefik config in sync with the authoritative service placements. */
 export function sharedIngressReconciler(sql: Sql, log: (msg: string, extra?: Record<string, unknown>) => void) {
-  const directory = process.env.LODESTAR_INGRESS_CONFIG_DIR;
-  const panelHost = process.env.LODESTAR_PUBLIC_URL ? new URL(process.env.LODESTAR_PUBLIC_URL).hostname : null;
+  const directory = process.env.ARCTEN_INGRESS_CONFIG_DIR;
+  const panelHost = process.env.ARCTEN_PUBLIC_URL ? new URL(process.env.ARCTEN_PUBLIC_URL).hostname : null;
   return async function tick() {
     if (!directory) return { skipped: 1 };
     const [edge] = await sql<{ value: { httpPort: number } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
@@ -30,16 +30,16 @@ export function sharedIngressReconciler(sql: Sql, log: (msg: string, extra?: Rec
     const httpsRouters: Record<string, unknown> = {};
     const middlewares: Record<string, unknown> = {};
     const services: Record<string, unknown> = {};
-    const certEmail = process.env.LODESTAR_INGRESS_ACME_EMAIL;
+    const certEmail = process.env.ARCTEN_INGRESS_ACME_EMAIL;
     let routed = 0;
 
     if (panelHost) {
-      httpRouters["lodestar-panel-http"] = { rule: hostRule(panelHost), entryPoints: ["web"], middlewares: certEmail ? ["lodestar-panel-https"] : [], service: "lodestar-panel" };
+      httpRouters["arcten-panel-http"] = { rule: hostRule(panelHost), entryPoints: ["web"], middlewares: certEmail ? ["arcten-panel-https"] : [], service: "arcten-panel" };
       if (certEmail) {
-        middlewares["lodestar-panel-https"] = { redirectScheme: { scheme: "https", permanent: true } };
-        httpsRouters["lodestar-panel"] = { rule: hostRule(panelHost), entryPoints: ["websecure"], service: "lodestar-panel", tls: { certResolver: "le" } };
+        middlewares["arcten-panel-https"] = { redirectScheme: { scheme: "https", permanent: true } };
+        httpsRouters["arcten-panel"] = { rule: hostRule(panelHost), entryPoints: ["websecure"], service: "arcten-panel", tls: { certResolver: "le" } };
       }
-      services["lodestar-panel"] = { loadBalancer: { servers: [{ url: "http://web:3000" }] } };
+      services["arcten-panel"] = { loadBalancer: { servers: [{ url: "http://web:3000" }] } };
     }
 
     for (const s of rows) {
@@ -72,7 +72,7 @@ export function sharedIngressReconciler(sql: Sql, log: (msg: string, extra?: Rec
 
     const config = JSON.stringify({ http: { routers: { ...httpRouters, ...httpsRouters }, ...(Object.keys(middlewares).length ? { middlewares } : {}), services } }, null, 2) + "\n";
     mkdirSync(directory, { recursive: true });
-    const file = path.join(directory, "lodestar-routes.json");
+    const file = path.join(directory, "arcten-routes.json");
     try { if (readFileSync(file, "utf8") === config) return { routes: routed, changed: 0 }; } catch { /* initial write */ }
     const temp = `${file}.${process.pid}.tmp`;
     writeFileSync(temp, config, { mode: 0o640 });

@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { place } from "../scheduler.js";
@@ -24,6 +25,11 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
 
   const { select, load, settings, queueOp, runOp, provision, reloadProxy, uploadedJar } = mcHelpers(app);
+
+  async function requireServerAccess(userId: string, platformRole: import("../rbac.js").PlatformRole, orgId: string, serverId: string, permission: string) {
+    if (await hasAccess(sql, { userId, platformRole, orgId, target: { type: "minecraft_server", id: serverId }, permission })) return;
+    throw new ApiError(403, "forbidden", `Missing permission: ${permission}.`);
+  }
 
   app.get("/organizations/:orgId/minecraft-backups", {
     schema: { tags: ["Minecraft backups"], summary: "List off-node Minecraft backups available for recovery", params: OrgParams,
@@ -81,11 +87,12 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         /** Use a jar from the organisation's uploaded jars (software must be "custom"; version comes from the jar). */
         jarId: Id.optional(),
         customJar: z.object({
-          url: z.string().url().refine((u) => u.startsWith("https://") || process.env.LODESTAR_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
+          url: z.string().url().refine((u) => u.startsWith("https://") || process.env.ARCTEN_ALLOW_HTTP_DOWNLOADS === "1", "Use an https:// URL"),
           sha256: z.string().regex(/^[0-9a-fA-F]{64}$/, "64 hex characters"),
         }).optional(),
         javaVersion: z.number().int().optional(),
         memoryBytes: z.number().int().min(512 * MiB).max(256 * 1024 * MiB),
+        diskBytes: z.number().int().min(256 * MiB).max(2048 * 1024 * MiB).default(10 * 1024 * MiB),
         cpuMillis: z.number().int().min(250).max(64_000),
         port: z.number().int().min(1024).max(65535).optional(),
         nodeId: Id.optional(),
@@ -124,7 +131,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
       FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
     const placement = place({
-      cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: b.port ? [{ port: b.port, protocol: "tcp" }] : [],
+      cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes, ports: b.port ? [{ port: b.port, protocol: "tcp" }] : [],
       preferredRoles: ["minecraft", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined,
     }, nodes);
     if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
@@ -140,12 +147,12 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
           if (!port) throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
         }
         await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, software, mc_version, build, jar_url, jar_checksum, jar_id,
-                   java_version, memory_bytes, cpu_millis, port, jvm_preset, jvm_extra_args, properties, eula_accepted_at, eula_accepted_by, created_by)
+                   java_version, memory_bytes, cpu_millis, disk_bytes, port, jvm_preset, jvm_extra_args, properties, eula_accepted_at, eula_accepted_by, created_by)
                  VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, ${b.software}, ${version}, ${resolved.build},
-                   ${resolved.url}, ${resolved.checksum}, ${resolved.jarId}, ${java}, ${b.memoryBytes}, ${b.cpuMillis}, ${port}, ${b.jvmPreset}, ${b.jvmExtraArgs.trim()},
+                   ${resolved.url}, ${resolved.checksum}, ${resolved.jarId}, ${java}, ${b.memoryBytes}, ${b.cpuMillis}, ${b.diskBytes}, ${port}, ${b.jvmPreset}, ${b.jvmExtraArgs.trim()},
                    ${sql.json(b.properties)}, now(), ${auth.userId}, ${auth.userId})`;
-        await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes)
-                 VALUES (${newId()}, ${nodeId}, 'minecraft_server', ${id}, ${b.cpuMillis}, ${b.memoryBytes})`;
+        await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+                 VALUES (${newId()}, ${nodeId}, 'minecraft_server', ${id}, ${b.cpuMillis}, ${b.memoryBytes}, ${b.diskBytes})`;
         await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${port}, 'tcp', 'minecraft_server', ${id})`;
         await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.create", targetType: "minecraft_server", targetId: id, outcome: "success",
           metadata: { name: b.name, software: b.software, version, build: resolved.build, jar: resolved.jarId, node: placement.chosen!.nodeName, port, eulaAccepted: true } });
@@ -178,6 +185,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         resourceVersion: z.number().int(),
         name: z.string().trim().min(1).max(60).optional(),
         memoryBytes: z.number().int().min(512 * MiB).max(256 * 1024 * MiB).optional(),
+        diskBytes: z.number().int().min(256 * MiB).max(2048 * 1024 * MiB).optional(),
         cpuMillis: z.number().int().min(250).max(64_000).optional(),
         jvmPreset: z.enum(["aikar", "none"]).optional(),
         jvmExtraArgs: JvmArgs.optional(),
@@ -206,14 +214,14 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     const java = b.javaVersion ?? jar?.java ?? r.java_version;
     if (!(await settings()).javaImages[String(java)]) throw new ApiError(400, "no_java_image", `No Java ${java} image is configured.`);
-    if (b.cpuMillis || b.memoryBytes) {
+    if (b.cpuMillis || b.memoryBytes || b.diskBytes) {
       const [n] = await sql`
         SELECT n.*, host(n.public_ip) AS public_ip,
           coalesce((SELECT sum(cpu_millis) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_cpu,
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_mem,
-          0 AS reserved_disk, null AS ports
+          coalesce((SELECT sum(disk_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_disk, null AS ports
         FROM nodes n WHERE n.id = ${r.node_id}`;
-      const fit = place({ cpuMillis: b.cpuMillis ?? r.cpu_millis, memoryBytes: b.memoryBytes ?? Number(r.memory_bytes), diskBytes: 0, ports: [] },
+      const fit = place({ cpuMillis: b.cpuMillis ?? r.cpu_millis, memoryBytes: b.memoryBytes ?? Number(r.memory_bytes), diskBytes: b.diskBytes ?? Number(r.disk_bytes), ports: [] },
         [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
       if (!fit.chosen) throw new ApiError(409, "no_capacity", `The node can't fit that: ${fit.candidates[0]?.reasons.join("; ")}`);
     }
@@ -221,6 +229,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       UPDATE minecraft_servers SET
         name = coalesce(${b.name ?? null}, name),
         memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis),
+        disk_bytes = coalesce(${b.diskBytes ?? null}, disk_bytes),
         jvm_preset = coalesce(${b.jvmPreset ?? null}, jvm_preset), jvm_extra_args = coalesce(${b.jvmExtraArgs?.trim() ?? null}, jvm_extra_args),
         properties = coalesce(${b.properties ? sql.json(b.properties) : null}, properties),
         mc_version = coalesce(${jar ? jar.version ?? b.version! : null}, mc_version), build = ${jar ? jar.build : sql`build`},
@@ -230,8 +239,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         resource_version = resource_version + 1, updated_at = now()
       WHERE id = ${r.id} AND resource_version = ${b.resourceVersion} RETURNING id`;
     if (!upd.length) throw new ApiError(409, "conflict", "This server was changed by someone else. Reload and try again.");
-    if (b.cpuMillis || b.memoryBytes) {
-      await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes)
+    if (b.cpuMillis || b.memoryBytes || b.diskBytes) {
+      await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), disk_bytes = coalesce(${b.diskBytes ?? null}, disk_bytes)
                 WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id}`;
     }
     const changes: Record<string, unknown> = { ...b };
@@ -248,9 +257,9 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    const subj = await orgSubject(sql, auth, req.params.orgId);
-    demand(subj, req.params.action === "apply" ? "service.deploy" : "service.operate");
     const r = await load(req.params.orgId, req.params.serverId);
+    const permission = req.params.action === "apply" ? "service.deploy" : req.params.action === "restart" ? "service.restart" : req.params.action === "start" ? "service.start" : "service.stop";
+    await requireServerAccess(auth.userId, auth.platformRole, req.params.orgId, r.id, permission);
     if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
     const [restorePending] = await sql`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
     if (restorePending) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before changing server state.");
@@ -280,7 +289,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
       const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
       if (!active) throw notFound("Server");
       const [restorePending] = await tx`SELECT 1 FROM minecraft_restores WHERE server_id = ${r.id} AND status = 'pending' LIMIT 1`;
@@ -314,7 +323,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 200: z.object({ lines: z.array(Line), nextSeq: z.number() }) },
     },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "service.operate");
+    const auth = requireAuth(req);
+    await requireServerAccess(auth.userId, auth.platformRole, req.params.orgId, req.params.serverId, "service.logs.view");
     const r = await load(req.params.orgId, req.params.serverId);
     const rows = req.query.after === undefined
       // First load: the most recent lines.
@@ -334,7 +344,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "service.operate");
+    await requireServerAccess(auth.userId, auth.platformRole, req.params.orgId, req.params.serverId, "service.console");
     const r = await load(req.params.orgId, req.params.serverId);
     const cmd = req.body.command.replace(/^\//, "");
     try {
@@ -507,7 +517,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
       const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
       if (!active) throw notFound("Server");
       const [busy] = await tx`SELECT 1 FROM minecraft_backups WHERE server_id = ${r.id} AND status IN ('pending', 'running', 'deleting') LIMIT 1`;
@@ -539,7 +549,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
       const [liveTarget] = await tx<{ node_id: string | null; node_connected: boolean | null; desired_state: string; observed_state: string; pending_action: string | null; deleted_at: Date | null }[]>`
         SELECT m.node_id, n.connection_state = 'connected' AS node_connected, m.desired_state, m.observed_state, m.pending_action, m.deleted_at
         FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id WHERE m.id = ${r.id} FOR UPDATE OF m`;
@@ -598,7 +608,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const opId = newId();
     await sql.begin(async (tx) => {
       for (const serverId of [...new Set([target.id, source.server_id])].sort()) {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${serverId}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${serverId}`}))`;
       }
       const [liveTarget] = await tx<{ node_id: string | null; node_connected: boolean | null; observed_state: string; desired_state: string; pending_action: string | null; deleted_at: Date | null }[]>`
         SELECT m.node_id, n.connection_state = 'connected' AS node_connected, m.observed_state, m.desired_state, m.pending_action, m.deleted_at
@@ -647,7 +657,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The server node must be connected to remove its backup.");
     const operationId = newId();
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-minecraft-restore:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
       const [b] = await tx<{ id: string; status: string; storage_key: string | null }[]>`
         SELECT id, status, storage_key FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id} FOR UPDATE`;
       if (!b || b.status === "deleted") throw notFound("Backup");

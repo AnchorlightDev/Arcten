@@ -4092,13 +4092,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Agent bundle files (checksum in x-lodestar-sha256) */
+        /** Agent bundle files (checksum in x-arcten-sha256) */
         get: {
             parameters: {
                 query?: never;
                 header?: never;
                 path: {
-                    file: "lodestar-agent.mjs" | "agent.proto" | "lodestar-agent-launcher.sh";
+                    file: "arcten-agent.mjs" | "agent.proto" | "arcten-agent-launcher.sh";
                 };
                 cookie?: never;
             };
@@ -4466,6 +4466,7 @@ export interface paths {
                                 startCommand: string | null;
                                 cpuMillis: number;
                                 memoryBytes: number;
+                                diskBytes: number;
                                 healthPath: string;
                                 healthTimeoutSeconds: number;
                                 currentRevision: {
@@ -4589,6 +4590,7 @@ export interface paths {
                             startCommand: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
+                            diskBytes: number;
                             healthPath: string;
                             healthTimeoutSeconds: number;
                             currentRevision: {
@@ -4759,6 +4761,7 @@ export interface paths {
                         healthTimeoutSeconds?: number;
                         cpuMillis?: number;
                         memoryBytes?: number;
+                        diskBytes?: number;
                     };
                 };
             };
@@ -4811,6 +4814,7 @@ export interface paths {
                             startCommand: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
+                            diskBytes: number;
                             healthPath: string;
                             healthTimeoutSeconds: number;
                             currentRevision: {
@@ -4900,7 +4904,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a web application or background worker, place it on a node and start its first deployment */
+        /** Create a web application, background worker or scheduled workload, place it on a node and start its first deployment */
         post: {
             parameters: {
                 query?: never;
@@ -4934,7 +4938,7 @@ export interface paths {
                             imageRef: string;
                         };
                         /** @enum {string} */
-                        kind?: "web_application" | "background_worker";
+                        kind?: "web_application" | "background_worker" | "scheduled_job";
                         /** @default Dockerfile */
                         dockerfilePath?: string;
                         /** @default . */
@@ -4962,6 +4966,8 @@ export interface paths {
                         cpuMillis?: number;
                         /** @default 536870912 */
                         memoryBytes?: number;
+                        /** @default 2147483648 */
+                        diskBytes?: number;
                         /**
                          * Format: uuid
                          * @default null
@@ -5034,6 +5040,7 @@ export interface paths {
                             startCommand: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
+                            diskBytes: number;
                             healthPath: string;
                             healthTimeoutSeconds: number;
                             currentRevision: {
@@ -5732,7 +5739,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent runtime logs from the running container (fetched live from the node) */
+        /** Recent runtime logs or scheduled job output */
         get: {
             parameters: {
                 query?: {
@@ -7428,6 +7435,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -7494,6 +7502,8 @@ export interface paths {
                         };
                         javaVersion?: number;
                         memoryBytes: number;
+                        /** @default 10737418240 */
+                        diskBytes?: number;
                         cpuMillis: number;
                         port?: number;
                         /** Format: uuid */
@@ -7567,6 +7577,7 @@ export interface paths {
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
+                            diskBytes: number;
                             /** @enum {string} */
                             jvmPreset: "aikar" | "none";
                             jvmExtraArgs: string;
@@ -7730,6 +7741,7 @@ export interface paths {
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
+                            diskBytes: number;
                             /** @enum {string} */
                             jvmPreset: "aikar" | "none";
                             jvmExtraArgs: string;
@@ -7866,6 +7878,7 @@ export interface paths {
                         resourceVersion: number;
                         name?: string;
                         memoryBytes?: number;
+                        diskBytes?: number;
                         cpuMillis?: number;
                         /** @enum {string} */
                         jvmPreset?: "aikar" | "none";
@@ -7933,6 +7946,7 @@ export interface paths {
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
+                            diskBytes: number;
                             /** @enum {string} */
                             jvmPreset: "aikar" | "none";
                             jvmExtraArgs: string;
@@ -8095,6 +8109,7 @@ export interface paths {
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
+                            diskBytes: number;
                             /** @enum {string} */
                             jvmPreset: "aikar" | "none";
                             jvmExtraArgs: string;
@@ -9629,7 +9644,7 @@ export interface paths {
                     "application/json": {
                         package: {
                             /** @enum {string} */
-                            format: "lodestar-release/1";
+                            format: "arcten-release/1";
                             manifest: string;
                             signature: string;
                             keyId: string;
@@ -10416,6 +10431,7 @@ export interface paths {
                                     address: string | null;
                                     memoryBytes: number;
                                     cpuMillis: number;
+                                    diskBytes: number;
                                     /** @enum {string} */
                                     jvmPreset: "aikar" | "none";
                                     jvmExtraArgs: string;
@@ -10479,6 +10495,7 @@ export interface paths {
                                     address: string | null;
                                     memoryBytes: number;
                                     cpuMillis: number;
+                                    diskBytes: number;
                                     /** @enum {string} */
                                     jvmPreset: "aikar" | "none";
                                     jvmExtraArgs: string;
@@ -10605,6 +10622,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -10668,6 +10686,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -10870,6 +10889,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -10933,6 +10953,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -11047,6 +11068,8 @@ export interface paths {
                             memoryBytes?: number;
                             /** @default 1000 */
                             cpuMillis?: number;
+                            /** @default 1073741824 */
+                            diskBytes?: number;
                             port?: number;
                             /** @default An Arcten network */
                             motd?: string;
@@ -11068,6 +11091,8 @@ export interface paths {
                             };
                             memoryBytes: number;
                             cpuMillis: number;
+                            /** @default 10737418240 */
+                            diskBytes?: number;
                             /** @default {} */
                             properties?: {
                                 [key: string]: string;
@@ -11152,6 +11177,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -11215,6 +11241,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -11347,6 +11374,8 @@ export interface paths {
                         };
                         memoryBytes: number;
                         cpuMillis: number;
+                        /** @default 10737418240 */
+                        diskBytes?: number;
                         /** @default {} */
                         properties?: {
                             [key: string]: string;
@@ -11433,6 +11462,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -11496,6 +11526,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -11687,6 +11718,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -11750,6 +11782,7 @@ export interface paths {
                                 address: string | null;
                                 memoryBytes: number;
                                 cpuMillis: number;
+                                diskBytes: number;
                                 /** @enum {string} */
                                 jvmPreset: "aikar" | "none";
                                 jvmExtraArgs: string;
@@ -14029,6 +14062,8 @@ export interface paths {
                             sha256: string;
                         };
                         memoryBytes: number;
+                        /** @default 10737418240 */
+                        diskBytes?: number;
                         cpuMillis: number;
                         port?: number;
                         /** Format: uuid */
@@ -14095,6 +14130,7 @@ export interface paths {
                             address: string | null;
                             memoryBytes: number;
                             cpuMillis: number;
+                            diskBytes: number;
                             /** @enum {string} */
                             jvmPreset: "aikar" | "none";
                             jvmExtraArgs: string;
@@ -14900,6 +14936,7 @@ export interface paths {
                                 keyPrefix: string | null;
                                 cpuMillis: number;
                                 memoryBytes: number;
+                                diskBytes: number;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -14994,6 +15031,7 @@ export interface paths {
                             keyPrefix: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
+                            diskBytes: number;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -15154,6 +15192,8 @@ export interface paths {
                         cpuMillis?: number;
                         /** @default 536870912 */
                         memoryBytes?: number;
+                        /** @default 5368709120 */
+                        diskBytes?: number;
                         /** Format: uuid */
                         nodeId?: string;
                     };
@@ -15201,6 +15241,7 @@ export interface paths {
                             keyPrefix: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
+                            diskBytes: number;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -15361,7 +15402,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Reveal connection details (audited) */
+        /** Reveal private connection details (audited) */
         get: {
             parameters: {
                 query?: never;
@@ -15409,6 +15450,22 @@ export interface paths {
                 };
                 /** @description Default Response */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -17280,7 +17337,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create an A + SRV record for a Minecraft server via Cloudflare */
+        /** Create an A record and, for Java servers, an SRV record via Cloudflare */
         post: {
             parameters: {
                 query?: never;
@@ -17308,8 +17365,8 @@ export interface paths {
                         "application/json": {
                             /** @enum {string} */
                             host: "created" | "updated" | "unchanged";
-                            /** @enum {string} */
-                            srv: "created" | "updated" | "unchanged";
+                            /** @enum {string|null} */
+                            srv: "created" | "updated" | "unchanged" | null;
                         };
                     };
                 };

@@ -13,7 +13,7 @@ import { createPackage, generateSigningKey, RELEASE_FILES, type Channel } from "
 const VERSION = "0.1.0";
 const argv = process.argv.slice(2);
 const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-const configDir = path.join(homedir(), ".lodestar");
+const configDir = path.join(homedir(), ".arcten");
 const configFile = path.join(configDir, "config.json");
 
 interface CliConfig { url?: string; token?: string; tokenId?: string }
@@ -31,14 +31,14 @@ function writeConfig(value: CliConfig) {
   renameSync(temp, configFile);
 }
 function baseUrl() {
-  return (flag("url") ?? process.env.LODESTAR_URL ?? readConfig().url ?? "http://localhost:3000").replace(/\/$/, "");
+  return (flag("url") ?? process.env.ARCTEN_URL ?? readConfig().url ?? "http://localhost:3000").replace(/\/$/, "");
 }
 function assertSecureUrl(url: string) {
   const parsed = new URL(url);
   const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
   if (parsed.protocol !== "https:" && !loopback) throw new Error("Use HTTPS for remote Arcten URLs so passwords and API tokens are not sent in clear text.");
 }
-function bearerToken() { return process.env.LODESTAR_TOKEN ?? readConfig().token; }
+function bearerToken() { return process.env.ARCTEN_TOKEN ?? readConfig().token; }
 
 async function readJson<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({})) as T & { error?: { code?: string; message?: string } };
@@ -67,7 +67,7 @@ async function promptLine(label: string) {
 
 async function promptSecret(label: string) {
   if (!stdin.isTTY || typeof stdin.setRawMode !== "function") {
-    throw new Error("Set LODESTAR_PASSWORD for non-interactive login; passwords are not read from piped input.");
+    throw new Error("Set ARCTEN_PASSWORD for non-interactive login; passwords are not read from piped input.");
   }
   stdout.write(label);
   stdin.setRawMode(true);
@@ -96,14 +96,14 @@ async function promptSecret(label: string) {
 async function login() {
   const url = baseUrl();
   assertSecureUrl(url);
-  const email = flag("email") ?? process.env.LODESTAR_EMAIL ?? await promptLine("Email: ");
-  const password = process.env.LODESTAR_PASSWORD ?? await promptSecret("Password: ");
+  const email = flag("email") ?? process.env.ARCTEN_EMAIL ?? await promptLine("Email: ");
+  const password = process.env.ARCTEN_PASSWORD ?? await promptSecret("Password: ");
   const name = flag("name") ?? "Arcten CLI";
-  let totp = process.env.LODESTAR_TOTP;
+  let totp = process.env.ARCTEN_TOTP;
   let body: { id: string; token: string; expiresAt: string };
   for (;;) {
     const res = await fetch(`${url}/api/v1/auth/cli-token`, {
-      method: "POST", headers: { "content-type": "application/json", "x-lodestar-csrf": "1" },
+      method: "POST", headers: { "content-type": "application/json", "x-arcten-csrf": "1" },
       body: JSON.stringify({ email, password, name, ...(totp ? { totp } : {}) }),
     });
     try { body = await readJson<typeof body>(res); break; }
@@ -122,7 +122,7 @@ async function login() {
 async function logout() {
   const saved = readConfig();
   if (!saved.token || !saved.tokenId) {
-    console.log(process.env.LODESTAR_TOKEN ? "LODESTAR_TOKEN is set in the environment. Remove it there and revoke it from an authenticated session." : "No saved CLI login.");
+    console.log(process.env.ARCTEN_TOKEN ? "ARCTEN_TOKEN is set in the environment. Remove it there and revoke it from an authenticated session." : "No saved CLI login.");
     return 0;
   }
   await api(`/auth/api-tokens/${encodeURIComponent(saved.tokenId)}`, { method: "DELETE" });
@@ -155,21 +155,40 @@ async function projects() {
 
 async function services() {
   const subcommand = argv[1];
-  if (subcommand === "deploy" || subcommand === "restart") {
+  if (subcommand && ["deploy", "start", "stop", "restart", "logs", "revisions", "rollback"].includes(subcommand)) {
     const serviceId = argv[2];
-    if (!serviceId) throw new Error(`Usage: arcten services ${subcommand} <service-id> [--org <slug|id>]`);
+    if (!serviceId) throw new Error(`Usage: arcten services ${subcommand} <service-id>${subcommand === "rollback" ? " <revision-number>" : ""} [--org <slug|id>]`);
     const org = await selectedOrganization();
     const path = `/organizations/${org.id}/services/${encodeURIComponent(serviceId)}`;
     if (subcommand === "deploy") {
       const result = await api<{ id: string; number: number; status: string }>(`${path}/deployments`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       console.log(`Deployment ${result.number} queued (${result.id}, ${result.status}).`);
+    } else if (["start", "stop", "restart"].includes(subcommand)) {
+      const result = await api<{ operationId: string }>(`${path}/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: subcommand }) });
+      console.log(`${subcommand[0]!.toUpperCase()}${subcommand.slice(1)} queued (${result.operationId}).`);
+    } else if (subcommand === "logs") {
+      const tail = flag("tail") ?? "200";
+      if (!/^\d+$/.test(tail) || Number(tail) < 1 || Number(tail) > 2000) throw new Error("--tail must be a number from 1 to 2000.");
+      const result = await api<{ container: string | null; lines: { at: string; stream: string; text: string }[] }>(`${path}/logs?tail=${encodeURIComponent(tail)}`);
+      for (const line of result.lines) console.log(`${line.at}\t${line.stream}\t${line.text}`);
+      if (!result.lines.length) console.log(result.container ? `No recent logs from ${result.container}.` : "No running container.");
+    } else if (subcommand === "revisions") {
+      const result = await api<{ items: { id: string; number: number; imageDigest: string; commitSha: string | null; commitMessage: string | null; current: boolean }[] }>(`${path}/revisions`);
+      console.log(`Revisions · ${serviceId}`);
+      for (const revision of result.items) console.log([revision.number, revision.current ? "current" : "", revision.imageDigest, revision.commitSha ?? "", revision.commitMessage ?? ""].join("\t"));
+      if (!result.items.length) console.log("No revisions.");
     } else {
-      const result = await api<{ operationId: string }>(`${path}/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "restart" }) });
-      console.log(`Restart queued (${result.operationId}).`);
+      const revisionNumber = argv[3];
+      if (!revisionNumber || !/^\d+$/.test(revisionNumber)) throw new Error("Usage: arcten services rollback <service-id> <revision-number> [--org <slug|id>]");
+      const revisions = await api<{ items: { id: string; number: number }[] }>(`${path}/revisions`);
+      const revision = revisions.items.find((item) => item.number === Number(revisionNumber));
+      if (!revision) throw new Error(`Revision ${revisionNumber} was not found for service ${serviceId}.`);
+      const deployment = await api<{ id: string; number: number; status: string }>(`${path}/deployments`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ revisionId: revision.id }) });
+      console.log(`Rollback to revision ${revisionNumber} queued as deployment ${deployment.number} (${deployment.id}, ${deployment.status}).`);
     }
     return 0;
   }
-  if (subcommand !== "list") throw new Error("Usage: arcten services <list|deploy|restart> …");
+  if (subcommand !== "list") throw new Error("Usage: arcten services <list|deploy|start|stop|restart|logs|revisions|rollback> …");
   const org = await selectedOrganization();
   const query = new URLSearchParams();
   if (flag("project")) query.set("projectId", flag("project")!);
@@ -182,7 +201,16 @@ async function services() {
 }
 
 async function databases() {
-  if (argv[1] !== "list") throw new Error("Usage: arcten databases list [--org <slug|id>]");
+  const subcommand = argv[1];
+  if (["start", "stop", "restart"].includes(subcommand ?? "")) {
+    const databaseId = argv[2];
+    if (!databaseId) throw new Error(`Usage: arcten databases ${subcommand} <database-id> [--org <slug|id>]`);
+    const org = await selectedOrganization();
+    const result = await api<{ operationId: string }>(`/organizations/${org.id}/databases/${encodeURIComponent(databaseId)}/actions/${subcommand}`, { method: "POST" });
+    console.log(`Database ${subcommand} queued (${result.operationId}).`);
+    return 0;
+  }
+  if (subcommand !== "list") throw new Error("Usage: arcten databases <list|start|stop|restart> …");
   const org = await selectedOrganization();
   const result = await api<{ items: { id: string; name: string; engineName: string; version: string; status: string; node: { name: string } | null; address: string | null }[] }>("/organizations/" + org.id + "/databases");
   console.log("Databases · " + org.name);
@@ -226,11 +254,36 @@ async function backups() {
 }
 
 async function nodes() {
-  if (argv[1] !== "list") throw new Error("Usage: arcten nodes list");
-  const result = await api<{ items: { name: string; status: string; publicIp: string | null; roles: string[]; agentVersion: string | null }[] }>("/nodes");
-  console.log("Nodes");
-  for (const n of result.items) console.log(`${n.name}\t${n.status}\t${n.roles.join(",")}\t${n.publicIp ?? "no public IP"}\t${n.agentVersion ?? "agent pending"}`);
-  if (!result.items.length) console.log("No nodes.");
+  const sub = argv[1];
+  if (sub === "list") {
+    const result = await api<{ items: { name: string; status: string; publicIp: string | null; roles: string[]; agentVersion: string | null }[] }>("/nodes");
+    console.log("Nodes");
+    for (const n of result.items) console.log(`${n.name}\t${n.status}\t${n.roles.join(",")}\t${n.publicIp ?? "no public IP"}\t${n.agentVersion ?? "agent pending"}`);
+    if (!result.items.length) console.log("No nodes.");
+    return 0;
+  }
+  if (!["maintenance", "drain", "undrain", "hold", "channel"].includes(sub ?? "")) {
+    throw new Error("Usage: arcten nodes <list|maintenance|drain|undrain|hold|channel> …");
+  }
+  const nodeId = argv[2];
+  if (!nodeId) throw new Error(`Usage: arcten nodes ${sub} <node-id>${sub === "maintenance" || sub === "hold" ? " <on|off>" : sub === "channel" ? " <stable|beta>" : ""}`);
+  const node = await api<{ name: string; resourceVersion: number }>(`/nodes/${encodeURIComponent(nodeId)}`);
+  let changes: Record<string, unknown>;
+  if (sub === "maintenance" || sub === "hold") {
+    const state = argv[3];
+    if (state !== "on" && state !== "off") throw new Error(`Usage: arcten nodes ${sub} <node-id> <on|off>`);
+    changes = sub === "maintenance" ? { maintenance: state === "on" } : { updateHold: state === "on" };
+  } else if (sub === "channel") {
+    const channel = argv[3];
+    if (channel !== "stable" && channel !== "beta") throw new Error("Usage: arcten nodes channel <node-id> <stable|beta>");
+    changes = { updateChannel: channel };
+  } else {
+    changes = sub === "drain" ? { draining: true } : { maintenance: false };
+  }
+  const updated = await api<{ name: string; status: string; resourceVersion: number }>(`/nodes/${encodeURIComponent(nodeId)}`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceVersion: node.resourceVersion, ...changes }),
+  });
+  console.log(`Node ${updated.name} updated: ${sub} → ${sub === "maintenance" || sub === "hold" ? argv[3] : sub === "channel" ? argv[3] : updated.status}.`);
   return 0;
 }
 
@@ -249,14 +302,14 @@ const commands: Record<string, () => Promise<number>> = {
     if (sub === "keygen") {
       const out = flag("out") ?? ".";
       mkdirSync(out, { recursive: true });
-      const priv = path.join(out, "lodestar-release.key");
+      const priv = path.join(out, "arcten-release.key");
       if (existsSync(priv)) { console.error(`${priv} already exists; refusing to overwrite a signing key.`); return 1; }
       const k = generateSigningKey();
       writeFileSync(priv, k.privateKeyPem, { mode: 0o600 });
-      writeFileSync(path.join(out, "lodestar-release.pub"), k.publicKeyPem);
+      writeFileSync(path.join(out, "arcten-release.pub"), k.publicKeyPem);
       console.log(`Key ID     ${k.keyId}`);
       console.log(`Private    ${priv}  (keep it offline; anyone with it can push code to your nodes)`);
-      console.log(`Public     ${path.join(out, "lodestar-release.pub")}  (add it under Nodes → Agent updates)`);
+      console.log(`Public     ${path.join(out, "arcten-release.pub")}  (add it under Nodes → Agent updates)`);
       return 0;
     }
     if (sub === "pack") {
@@ -271,10 +324,10 @@ const commands: Record<string, () => Promise<number>> = {
         if (!existsSync(p)) { console.error(`Missing ${p}. Build the agent first.`); return 1; }
         files[f] = readFileSync(p);
       }
-      const embedded = /AGENT_VERSION = "([^"]+)"/.exec(files["lodestar-agent.mjs"]!.toString())?.[1];
+      const embedded = /AGENT_VERSION = "([^"]+)"/.exec(files["arcten-agent.mjs"]!.toString())?.[1];
       if (embedded && embedded !== version) { console.error(`The agent bundle reports version ${embedded}, not ${version}. Rebuild it, or pass --version ${embedded}.`); return 1; }
       const pkg = createPackage({ privateKeyPem: readFileSync(keyFile, "utf8"), version, channel, files, notes: flag("notes") });
-      const out = flag("out") ?? `lodestar-agent-${version}.lodestar-release.json`;
+      const out = flag("out") ?? `arcten-agent-${version}.arcten-release.json`;
       writeFileSync(out, JSON.stringify(pkg));
       console.log(`Signed ${version} (${channel}) with key ${pkg.keyId} → ${out}`);
       return 0;
@@ -298,7 +351,7 @@ const commands: Record<string, () => Promise<number>> = {
 
 const cmd = argv[0] ?? "help";
 if (!commands[cmd]) {
-  console.log(`Usage: arcten <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services restart <id>    Restart a service\n  databases list           List managed databases\n  minecraft list           List Minecraft servers\n  networks list            List Minecraft networks\n  backups list             List off-node backups\n  nodes list               List nodes (platform role required)\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet LODESTAR_URL to point at your panel (default ${baseUrl()}). Set LODESTAR_TOKEN to use a token without saving it locally.`);
+  console.log(`Usage: arcten <command>\n\nCommands:\n  login                    Sign in and create a 90-day API token\n  logout                   Revoke the saved API token\n  status                   Check control plane health\n  projects list            List projects\n  services list            List services\n  services deploy <id>     Deploy latest source\n  services start <id>      Start a service\n  services stop <id>       Stop a service\n  services restart <id>    Restart a service\n  services logs <id>       Show recent runtime logs (--tail 1-2000)\n  services revisions <id>  List deployable revisions\n  services rollback <id> <revision>  Roll back to a revision\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  minecraft list           List Minecraft servers\n  networks list            List Minecraft networks\n  backups list             List off-node backups\n  nodes list               List nodes\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nUse --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
 try { process.exit(await commands[cmd]!()); }

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge, Button, ErrorBanner, Field, Modal, Skeleton } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 const TONE: Record<string, "ok" | "warn" | "danger" | "accent" | undefined> = {
@@ -48,7 +48,7 @@ export default function DatabasePage() {
     }
   }, [backups.data, scheduleLoaded]);
 
-  if (q.error instanceof LodestarApiError && q.error.status === 404) {
+  if (q.error instanceof ArctenApiError && q.error.status === 404) {
     return <div className="card px-6 py-14 text-center"><h1 className="text-sm font-semibold">Database not found</h1><Link href="/databases" className="mt-4 inline-block text-sm text-accent hover:underline">Back to databases</Link></div>;
   }
   const d = q.data;
@@ -141,7 +141,7 @@ export default function DatabasePage() {
 
       {d && (
         <dl className="card grid grid-cols-2 gap-x-6 gap-y-2 p-4 text-[13px] sm:grid-cols-4">
-          {[["Engine", `${d.engineName} ${d.version}`], ["Address", d.address ?? "—"], ["Database", d.engine === "redis" ? d.keyPrefix ?? "—" : d.dbName], ["Username", d.username], ["Node", d.node?.name ?? "—"], ["Memory", `${Math.round(d.memoryBytes / 1048576)} MiB`], ["CPU", `${(d.cpuMillis / 1000).toFixed(2)} vCPU`], ["Port", String(d.port)]].map(([k, v]) => (
+          {[["Engine", `${d.engineName} ${d.version}`], ["Address", d.address ?? "—"], ["Database", d.engine === "redis" ? d.keyPrefix ?? "—" : d.dbName], ["Username", d.username], ["Node", d.node?.name ?? "—"], ["Memory", `${Math.round(d.memoryBytes / 1048576)} MiB`], ["CPU", `${(d.cpuMillis / 1000).toFixed(2)} vCPU`], ["Disk reservation", `${(d.diskBytes / 1073741824).toFixed(1)} GiB`], ["Port", String(d.port)]].map(([k, v]) => (
             <div key={k}><dt className="text-2xs uppercase tracking-wide text-subtle">{k}</dt><dd className="mt-0.5 truncate font-mono text-xs">{v}</dd></div>
           ))}
         </dl>

@@ -37,7 +37,7 @@ describe("first-run bootstrap", () => {
     const r = await ownerC.post("/api/v1/setup", { ...OWNER, bootstrapToken: t.bootstrapToken });
     expect(r.status).toBe(201);
     orgId = r.body.organizationId;
-    expect(ownerC.cookie).toMatch(/^lodestar_session=lss_/);
+    expect(ownerC.cookie).toMatch(/^arcten_session=lss_/);
     const cookieHeader = String(r.headers["set-cookie"]);
     expect(cookieHeader).toMatch(/HttpOnly/);
     expect(cookieHeader).toMatch(/SameSite=Lax/);

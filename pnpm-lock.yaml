@@ -56,7 +56,7 @@ importers:
 
   apps/api:
     dependencies:
-      '@lodestar/observability':
+      '@arcten/observability':
         specifier: workspace:*
         version: link:../../packages/observability
       '@fastify/cookie':
@@ -129,7 +129,7 @@ importers:
 
   apps/web:
     dependencies:
-      '@lodestar/api-client':
+      '@arcten/api-client':
         specifier: workspace:^
         version: link:../../packages/api-client
       '@radix-ui/react-dialog':
@@ -187,7 +187,7 @@ importers:
 
   apps/worker:
     dependencies:
-      '@lodestar/observability':
+      '@arcten/observability':
         specifier: workspace:*
         version: link:../../packages/observability
       ioredis:
@@ -221,6 +221,8 @@ importers:
         version: 5.8.3
 
   packages/contracts: {}
+
+  packages/observability: {}
 
   tests/e2e:
     devDependencies:

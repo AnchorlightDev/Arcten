@@ -32,7 +32,7 @@ export const DatabaseOut = z.object({
   desiredState: z.enum(["running", "stopped"]), pendingAction: z.string().nullable(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
   port: z.number(), address: z.string().nullable(), dbName: z.string(), username: z.string(), keyPrefix: z.string().nullable(),
-  cpuMillis: z.number(), memoryBytes: z.number(),
+  cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   resourceVersion: z.number(), createdAt: z.string(), updatedAt: z.string(),
 });
 
@@ -40,9 +40,9 @@ type Row = {
   id: string; project_id: string; project_name: string; organization_id: string; name: string; slug: string;
   engine: Engine; version: string; image: string; db_name: string; username: string; port: number; server_id: string | null; server_mode: "shared" | "dedicated" | null;
   server_port: number | null; server_cpu_millis: number | null; server_memory_bytes: string | null;
-  cpu_millis: number; memory_bytes: string; desired_state: "running" | "stopped"; observed_state: string;
+  cpu_millis: number; memory_bytes: string; disk_bytes: string; desired_state: "running" | "stopped"; observed_state: string;
   pending_action: string | null; last_error: string | null;
-  node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null;
+  node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null; node_facts?: { internalIps?: string[] } | null;
   resource_version: string; created_at: Date; updated_at: Date;
 };
 
@@ -53,14 +53,15 @@ function statusOf(r: Row): z.infer<typeof DatabaseOut>["status"] {
 }
 
 function toOut(r: Row): z.infer<typeof DatabaseOut> {
+  const connectionIp = privateNodeIp(r.node_facts?.internalIps);
   return {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, name: r.name, slug: r.slug,
   engine: r.engine, engineName: ENGINE_INFO[r.engine].name, version: r.version, serverMode: r.server_mode ?? "dedicated",
     status: statusOf(r), desiredState: r.desired_state, pendingAction: r.pending_action,
-    node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
-    port: r.port, address: r.node_ip ? `${r.node_ip}:${r.port}` : null, dbName: r.db_name, username: r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username,
+    node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: connectionIp } : null,
+    port: r.port, address: connectionIp ? `${connectionIp}:${r.port}` : null, dbName: r.db_name, username: r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username,
     keyPrefix: r.engine === "redis" && r.server_mode === "shared" ? `${r.db_name}:` : null,
-    cpuMillis: r.server_cpu_millis ?? r.cpu_millis, memoryBytes: Number(r.server_memory_bytes ?? r.memory_bytes),
+    cpuMillis: r.server_cpu_millis ?? r.cpu_millis, memoryBytes: Number(r.server_memory_bytes ?? r.memory_bytes), diskBytes: Number(r.disk_bytes),
     resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
   };
 }
@@ -72,6 +73,14 @@ function connectionString(engine: Engine, host: string, port: number, user: stri
   return `${scheme}://${encodeURIComponent(user)}:${enc}@${host}:${port}/${db}`;
 }
 
+function privateNodeIp(addresses: string[] | undefined): string | null {
+  return addresses?.find((address) => {
+    const p = address.split(".").map(Number);
+    return p.length === 4 && p.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) &&
+      (p[0] === 10 || p[0] === 192 && p[1] === 168 || p[0] === 172 && p[1]! >= 16 && p[1]! <= 31);
+  }) ?? null;
+}
+
 const OrgParams = z.object({ orgId: Id });
 const DbParams = z.object({ orgId: Id, dbId: Id });
 
@@ -80,7 +89,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
   const bus = () => app.agent.bus;
 
   const select = (where: ReturnType<typeof sql>) => sql<Row[]>`
-    SELECT d.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip,
+    SELECT d.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip, n.facts AS node_facts,
       s.mode AS server_mode, s.port AS server_port, s.cpu_millis AS server_cpu_millis, s.memory_bytes AS server_memory_bytes
     FROM managed_databases d JOIN projects p ON p.id = d.project_id LEFT JOIN nodes n ON n.id = d.node_id
     LEFT JOIN database_servers s ON s.id = d.server_id
@@ -169,6 +178,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
           username: Identifier.default("app"),
           cpuMillis: z.number().int().min(100).max(32000).default(500),
           memoryBytes: z.number().int().min(64 * MiB).max(64 * 1024 * MiB).default(512 * MiB),
+          diskBytes: z.number().int().min(256 * MiB).max(2048 * 1024 * MiB).default(5 * 1024 * MiB),
           nodeId: Id.optional(),
         }),
         response: { 201: DatabaseOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody },
@@ -212,7 +222,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         const incompatible = await sql<{ node_id: string }[]>`SELECT node_id FROM database_servers WHERE engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL`;
         const incompatibleIds = new Set(incompatible.map((row) => row.node_id));
         const candidates = nodes.filter((node) => !incompatibleIds.has(node.id));
-        placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: 0, ports: [], preferredRoles: ["database", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, candidates);
+        placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes + 1024 * MiB, ports: [], preferredRoles: ["database", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, candidates);
         if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
         nodeId = placement.chosen.nodeId;
       }
@@ -224,7 +234,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       let createServer = false;
       const proposedServerId = newId();
       let serverImage = pools[0]?.image ?? image;
-      let adminUsername = pools[0]?.admin_username ?? (b.engine === "postgres" ? "lodestar_admin" : b.engine === "redis" ? "default" : "root");
+      let adminUsername = pools[0]?.admin_username ?? (b.engine === "postgres" ? "arcten_admin" : b.engine === "redis" ? "default" : "root");
       const adminPassword = randomBytes(32).toString("base64url");
       const sealedAdmin = sealValue(mk, adminPassword, `db-server-password:${proposedServerId}`);
       let nodeName = pools[0]?.node_name ?? placement?.chosen?.nodeName ?? "";
@@ -233,7 +243,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         await sql.begin(async (tx) => {
           // A node-wide lock protects both one-pool-per-engine creation and
           // host-port allocation across different engines.
-          await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-server:${nodeId}`}))`;
+          await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-server:${nodeId}`}))`;
           const [pool] = await tx<{ id: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string }[]>`
             SELECT id, version, image, port, cpu_millis, memory_bytes, admin_username FROM database_servers
             WHERE node_id = ${nodeId} AND engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL FOR UPDATE`;
@@ -247,13 +257,22 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
             serverId = proposedServerId; createServer = true;
             await tx`INSERT INTO database_servers (id, node_id, engine, version, image, mode, port, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version)
                      VALUES (${serverId}, ${nodeId}, ${b.engine}, ${version}, ${image}, 'shared', ${serverPort}, ${b.cpuMillis}, ${b.memoryBytes}, ${adminUsername}, ${sealedAdmin.cipher}, ${sealedAdmin.version})`;
-            await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes) VALUES (${newId()}, ${nodeId}, 'database_server', ${serverId}, ${b.cpuMillis}, ${b.memoryBytes})`;
+            await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${newId()}, ${nodeId}, 'database_server', ${serverId}, ${b.cpuMillis}, ${b.memoryBytes}, ${1024 * MiB})`;
             await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${serverPort}, 'tcp', 'database_server', ${serverId})`;
           }
+          const [storage] = await tx<{ free_bytes: string | null; reserved_bytes: string }[]>`
+            SELECT (SELECT disk_free_bytes FROM node_metrics WHERE node_id = ${nodeId} ORDER BY sampled_at DESC LIMIT 1)::text AS free_bytes,
+                   coalesce((SELECT sum(disk_bytes) FROM resource_reservations WHERE node_id = ${nodeId}), 0)::text AS reserved_bytes`;
+          if (storage?.free_bytes == null) throw new ApiError(409, "storage_metrics_unavailable", "Wait for the node to report disk capacity before creating a database.");
+          if (b.diskBytes > Number(storage.free_bytes) - Number(storage.reserved_bytes)) {
+            throw new ApiError(409, "no_storage_capacity", `The node has ${Math.max(0, Number(storage.free_bytes) - Number(storage.reserved_bytes))} bytes of unreserved disk; this database needs ${b.diskBytes}.`);
+          }
           await tx`INSERT INTO managed_databases (id, project_id, organization_id, name, slug, node_id, engine, version, image, db_name, username,
-                     password_cipher, password_key_version, port, cpu_millis, memory_bytes, server_id, observed_state, created_by)
+                     password_cipher, password_key_version, port, cpu_millis, memory_bytes, disk_bytes, server_id, observed_state, created_by)
                    VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.name}, ${slug}, ${nodeId}, ${b.engine}, ${version}, ${image}, ${dbName}, ${username},
-                     ${sealed.cipher}, ${sealed.version}, ${serverPort}, ${serverCpu}, ${serverMemory}, ${serverId}, 'provisioning', ${auth.userId})`;
+                     ${sealed.cipher}, ${sealed.version}, ${serverPort}, ${serverCpu}, ${serverMemory}, ${b.diskBytes}, ${serverId}, 'provisioning', ${auth.userId})`;
+          await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+                   VALUES (${newId()}, ${nodeId}, 'database', ${id}, 0, 0, ${b.diskBytes})`;
           opId = newId();
           const params = {
             databaseId: id, serverId, engine: b.engine, dbName, username,
@@ -289,7 +308,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       if (r.server_mode === "shared") throw new ApiError(409, "shared_server_control", "This database shares its engine server with other app databases. Stop or restart controls are disabled to avoid interrupting them.");
       const opId = newId();
       await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
         const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
         if (!active) throw notFound("Database");
         if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish.`);
@@ -310,18 +329,20 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     "/organizations/:orgId/databases/:dbId/connection",
-    { schema: { tags: ["Databases"], summary: "Reveal connection details (audited)", params: DbParams, response: { 200: z.object({ host: z.string().nullable(), port: z.number(), username: z.string(), password: z.string(), database: z.string(), keyPrefix: z.string().nullable(), connectionString: z.string() }), 403: ErrorBody, 404: ErrorBody } } },
+    { schema: { tags: ["Databases"], summary: "Reveal private connection details (audited)", params: DbParams, response: { 200: z.object({ host: z.string().nullable(), port: z.number(), username: z.string(), password: z.string(), database: z.string(), keyPrefix: z.string().nullable(), connectionString: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       demand(await orgSubject(sql, auth, req.params.orgId), "secret.reveal");
       const r = await load(req.params.orgId, req.params.dbId);
+      const privateIp = privateNodeIp(r.node_facts?.internalIps);
+      if (!privateIp) throw new ApiError(409, "private_address_unavailable", "This node has no reported private IPv4 address. Configure a private database bind address and ensure application nodes can route to it before revealing connection details.");
       const { openValue } = await import("../secrets.js");
       const [row] = await sql<{ password_cipher: Buffer; password_key_version: number }[]>`SELECT password_cipher, password_key_version FROM managed_databases WHERE id = ${r.id}`;
       const password = openValue(mk, row!.password_cipher, row!.password_key_version, `db-password:${r.id}`);
-      const host = r.node_ip ?? "<node-ip>";
+      const host = privateIp;
       await audit(sql, req, { organizationId: req.params.orgId, action: "database.connection.reveal", targetType: "managed_database", targetId: r.id, outcome: "success" });
       const username = r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username;
-      return { host: r.node_ip, port: r.port, username, password, database: r.db_name, keyPrefix: r.engine === "redis" && r.server_mode === "shared" ? `${r.db_name}:` : null, connectionString: connectionString(r.engine, host, r.port, username, password, r.db_name) };
+      return { host: privateIp, port: r.port, username, password, database: r.db_name, keyPrefix: r.engine === "redis" && r.server_mode === "shared" ? `${r.db_name}:` : null, connectionString: connectionString(r.engine, host, r.port, username, password, r.db_name) };
     },
   );
 
@@ -380,7 +401,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
       const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
       if (!active) throw notFound("Database");
       if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before creating a backup.`);
@@ -407,7 +428,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const id = newId();
     const opId = newId();
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
       const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
       if (!active) throw notFound("Database");
       if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before restoring a backup.`);
@@ -453,7 +474,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const opId = newId();
     await sql.begin(async (tx) => {
       for (const databaseId of [...new Set([target.id, source.database_id])].sort()) {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${databaseId}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${databaseId}`}))`;
       }
       const [activeTarget] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${target.id} AND deleted_at IS NULL FOR UPDATE`;
       if (!activeTarget) throw notFound("Database");
@@ -490,7 +511,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const r = await load(req.params.orgId, req.params.dbId);
     let opId: string | null = null;
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
       const [b] = await tx<{ id: string; status: string; storage_key: string | null }[]>`
         SELECT id, status, storage_key FROM database_backups WHERE id = ${req.params.backupId} AND database_id = ${r.id} FOR UPDATE`;
       if (!b || b.status === "deleted") throw notFound("Database backup");
@@ -525,7 +546,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       // Reserve deletion before touching the engine so backup, restore, and
       // lifecycle requests cannot race the destructive logical-database drop.
       await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
         const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
         if (!active) throw notFound("Database");
         if (active.pending_action && active.pending_action !== "delete") throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before deleting this database.`);
@@ -542,7 +563,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         await runOp(r, "db.shared.drop", { serverId: r.server_id, engine: r.engine, dbName: r.db_name, username: r.username }, auth.userId, timeoutSeconds);
       }
       await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${`lodestar-db-backup:${r.id}`}))`;
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
         const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
         if (!active) throw notFound("Database");
         if (active.pending_action !== "delete") throw new ApiError(409, "operation_in_progress", "The database deletion reservation changed; retry the request after reloading.");

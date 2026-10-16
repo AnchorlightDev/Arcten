@@ -1,6 +1,6 @@
 /**
  * Encryption at rest for platform secrets: AES-256-GCM under a master key that
- * lives outside the database (LODESTAR_MASTER_KEY, or a key file in dev).
+ * lives outside the database (ARCTEN_MASTER_KEY, or a key file in dev).
  * Ciphertext layout: [12-byte IV][16-byte tag][ciphertext].
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
@@ -16,11 +16,11 @@ export interface MasterKey {
 export function loadMasterKey(opts: { env: "development" | "production"; value?: string; devKeyFile: string }): MasterKey {
   if (opts.value) {
     const key = Buffer.from(opts.value, "base64");
-    if (key.length !== 32) throw new Error("LODESTAR_MASTER_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32).");
+    if (key.length !== 32) throw new Error("ARCTEN_MASTER_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32).");
     return { version: 1, key };
   }
   if (opts.env === "production") {
-    throw new Error("LODESTAR_MASTER_KEY is required in production. Generate one with: openssl rand -base64 32");
+    throw new Error("ARCTEN_MASTER_KEY is required in production. Generate one with: openssl rand -base64 32");
   }
   // Development only: persist a generated key next to the repo so restarts can decrypt.
   if (!existsSync(opts.devKeyFile)) {
@@ -53,7 +53,7 @@ export async function getSecret(sql: Sql, mk: MasterKey, key: string): Promise<B
   try {
     return decrypt(mk, row.ciphertext, key);
   } catch {
-    throw new Error(`Cannot decrypt platform secret "${key}". Is LODESTAR_MASTER_KEY the key this install was created with?`);
+    throw new Error(`Cannot decrypt platform secret "${key}". Is ARCTEN_MASTER_KEY the key this install was created with?`);
   }
 }
 

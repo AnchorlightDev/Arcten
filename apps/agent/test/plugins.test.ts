@@ -9,7 +9,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function makeMc() {
-  const stateDir = mkdtempSync(path.join(os.tmpdir(), "lodestar-mc-"));
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "arcten-mc-"));
   dirs.push(stateDir);
   const mc = new Minecraft({} as never, stateDir, {});
   const pluginsDir = path.join(stateDir, "minecraft", SERVER, "data", "plugins");

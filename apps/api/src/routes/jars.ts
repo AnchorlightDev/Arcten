@@ -92,7 +92,7 @@ export const jarRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!ok) throw new ApiError(403, "node_removed", "That node is no longer part of this platform.");
     const [j] = await sql<{ content: Buffer; sha256: string; filename: string }[]>`SELECT content, sha256, filename FROM minecraft_jars WHERE id = ${req.params.jarId} AND deleted_at IS NULL`;
     if (!j) throw notFound("Jar");
-    return reply.header("content-type", "application/java-archive").header("x-lodestar-sha256", j.sha256)
+    return reply.header("content-type", "application/java-archive").header("x-arcten-sha256", j.sha256)
       .header("content-disposition", `attachment; filename="${j.filename}"`).send(j.content);
   });
 };

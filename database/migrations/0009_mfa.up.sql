@@ -1,4 +1,4 @@
--- Lodestar migration 0009: MFA recovery codes.
+-- Arcten migration 0009: MFA recovery codes.
 -- The mfa_credentials table (TOTP secret, confirmed_at) already exists from 0001.
 
 CREATE TABLE mfa_recovery_codes (

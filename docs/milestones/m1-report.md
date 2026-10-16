@@ -1,6 +1,6 @@
 # Milestone 1 report: Node management
 
-**Acceptance criterion:** *A real Linux node registers with Lodestar, reports resources and executes authorised lifecycle operations.*
+**Acceptance criterion:** *A real Linux node registers with Arcten, reports resources and executes authorised lifecycle operations.*
 **Result: met.** A real Ubuntu 24.04 host running Docker 29.8 enrolled through the panel's wizard, connected over mutual TLS, reported CPU, memory, disk, network and its containers, and ran stop, start, restart and runtime-check operations against real containers. Automated in `tests/e2e/specs/02-nodes.spec.ts`.
 
 ## Completed
@@ -30,7 +30,7 @@
 
 - Killed the agent with SIGKILL. The node showed **Offline** within 2 s, both containers kept running, and the panel showed last-known values with an explanation.
 - Queued a restart while the node was offline. It ran on reconnect (1 attempt), and the container restarted.
-- A token reused for a second enrollment was refused. Starting a second node as an unprivileged `lodestar-agent` user worked.
+- A token reused for a second enrollment was refused. Starting a second node as an unprivileged `arcten-agent` user worked.
 
 ## Bugs found and fixed
 
@@ -42,7 +42,7 @@
 ## Known issues / limitations
 
 - Nodes need Node.js 22+ on the host. A single-file executable is planned.
-- Drain doesn't move anything yet, because no Lodestar services exist until M2. The panel says so.
+- Drain doesn't move anything yet, because no Arcten services exist until M2. The panel says so.
 - Docker group membership is root-equivalent (documented). Rootless Docker is planned.
 - Reservations and port allocations exist in the schema and scheduler but are only populated from M2.
 - API tokens for the CLI, password reset and panel CSP moved to M2.

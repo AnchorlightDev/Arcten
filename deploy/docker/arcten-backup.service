@@ -1,0 +1,13 @@
+[Unit]
+Description=Create and upload an encrypted Arcten control-plane backup
+
+[Service]
+Type=oneshot
+User=arcten
+Group=arcten
+EnvironmentFile=/etc/arcten/backup.env
+StateDirectory=arcten-backup
+StateDirectoryMode=0700
+ExecStart=/opt/arcten/deploy/docker/backup-control-plane.sh /var/lib/arcten-backup
+Nice=10
+UMask=0077

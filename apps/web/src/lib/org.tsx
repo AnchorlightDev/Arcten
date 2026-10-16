@@ -6,7 +6,7 @@ import type { MeUser, Org } from "./api";
 type Ctx = { user: MeUser; org: Org; orgs: Org[]; setOrgId: (id: string) => void; can: (p: string) => boolean };
 const OrgContext = createContext<Ctx | null>(null);
 
-const KEY = "lodestar-org";
+const KEY = "arcten-org";
 
 export function OrgProvider({ user, orgs, children }: { user: MeUser; orgs: Org[]; children: ReactNode }) {
   const [orgId, setOrgIdState] = useState<string | null>(null);

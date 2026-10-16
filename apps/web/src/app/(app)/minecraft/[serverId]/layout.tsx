@@ -7,7 +7,7 @@ import { useParams, usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { Button, cx, ErrorBanner, Modal, Skeleton } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { McCtx } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
 
@@ -38,7 +38,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["mc-server", org.id, serverId] });
 
-  if (q.error instanceof LodestarApiError && q.error.status === 404) {
+  if (q.error instanceof ArctenApiError && q.error.status === 404) {
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">Server not found</h1>

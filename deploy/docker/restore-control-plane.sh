@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/compose.yml"
-ENV_FILE="${LODESTAR_ENV_FILE:-$SCRIPT_DIR/.env}"
+ENV_FILE="${ARCTEN_ENV_FILE:-$SCRIPT_DIR/.env}"
 MODE="restore"
 BACKUP="${1:-}"
 ENV_OUTPUT=""
@@ -14,8 +14,8 @@ if [[ "${1:-}" == "--extract-env" ]]; then
 fi
 
 if [[ -z "$BACKUP" || ! -f "$BACKUP" ]]; then
-  echo "Usage: $0 /path/to/lodestar-control-plane-*.tar.gz.age" >&2
-  echo "       $0 --extract-env /path/to/lodestar-control-plane-*.tar.gz.age /new/host/deploy/docker/.env" >&2
+  echo "Usage: $0 /path/to/arcten-control-plane-*.tar.gz.age" >&2
+  echo "       $0 --extract-env /path/to/arcten-control-plane-*.tar.gz.age /new/host/deploy/docker/.env" >&2
   exit 2
 fi
 command -v age >/dev/null || { echo "age is required for authenticated decryption (https://age-encryption.org)." >&2; exit 1; }
@@ -34,7 +34,7 @@ trap cleanup EXIT
 
 age -d -o "$TEMP_DIR/control-plane.tar.gz" "$BACKUP"
 archive_contents="$(tar -tzf "$TEMP_DIR/control-plane.tar.gz")"
-if grep -Ev '^(format-version|lodestar.dump|master.key|compose.env)$' <<< "$archive_contents" >/dev/null; then
+if grep -Ev '^(format-version|arcten.dump|master.key|compose.env)$' <<< "$archive_contents" >/dev/null; then
   echo "The backup archive contains unexpected paths; refusing to extract it." >&2
   exit 1
 fi
@@ -44,18 +44,18 @@ while IFS= read -r entry; do
     exit 1
   fi
 done < <(tar -tvzf "$TEMP_DIR/control-plane.tar.gz")
-[[ "$(grep -cx lodestar.dump <<< "$archive_contents")" == "1" ]]
+[[ "$(grep -cx arcten.dump <<< "$archive_contents")" == "1" ]]
 [[ "$(grep -cx master.key <<< "$archive_contents")" == "1" ]]
-grep -Fxq lodestar.dump <<< "$archive_contents"
+grep -Fxq arcten.dump <<< "$archive_contents"
 grep -Fxq master.key <<< "$archive_contents"
 tar -xzf "$TEMP_DIR/control-plane.tar.gz" -C "$TEMP_DIR"
-for member in lodestar.dump master.key; do
+for member in arcten.dump master.key; do
   [[ -f "$TEMP_DIR/$member" && ! -L "$TEMP_DIR/$member" ]] || { echo "The backup member $member is not a regular file." >&2; exit 1; }
 done
 if grep -Fxq compose.env <<< "$archive_contents"; then
   [[ -f "$TEMP_DIR/compose.env" && ! -L "$TEMP_DIR/compose.env" ]] || { echo "The backup environment is not a regular file." >&2; exit 1; }
-  env_key_count="$(grep -c '^LODESTAR_MASTER_KEY=' "$TEMP_DIR/compose.env" || true)"
-  env_master_key="$(sed -n 's/^LODESTAR_MASTER_KEY=//p' "$TEMP_DIR/compose.env" | tail -n 1)"
+  env_key_count="$(grep -c '^ARCTEN_MASTER_KEY=' "$TEMP_DIR/compose.env" || true)"
+  env_master_key="$(sed -n 's/^ARCTEN_MASTER_KEY=//p' "$TEMP_DIR/compose.env" | tail -n 1)"
   archive_master_key="$(tr -d '\r\n' < "$TEMP_DIR/master.key")"
   if [[ "$env_key_count" != "1" || "$env_master_key" != "$archive_master_key" ]]; then
     echo "The archived Compose environment does not contain the matching master key." >&2
@@ -87,37 +87,37 @@ start_services() {
   return 1
 }
 
-if ! cmp -s "$TEMP_DIR/master.key" <("${compose[@]}" exec -T api printenv LODESTAR_MASTER_KEY); then
+if ! cmp -s "$TEMP_DIR/master.key" <("${compose[@]}" exec -T api printenv ARCTEN_MASTER_KEY); then
   echo "The backup master key does not match this installation. Restore the matching key and configuration before continuing." >&2
   exit 1
 fi
 
-echo "This replaces all Lodestar control-plane database data with the selected backup."
+echo "This replaces all Arcten control-plane database data with the selected backup."
 read -r -p "Type RESTORE to continue: " confirmation
 if [[ "$confirmation" != "RESTORE" ]]; then echo "Restore cancelled."; exit 1; fi
 
 "${compose[@]}" stop api worker
 restart_services_on_exit=1
 restore_suffix="$(date -u +%Y%m%d%H%M%S)_$$"
-staging_db="lodestar_restore_${restore_suffix}"
-previous_db="lodestar_previous_${restore_suffix}"
-failed_db="lodestar_failed_${restore_suffix}"
+staging_db="arcten_restore_${restore_suffix}"
+previous_db="arcten_previous_${restore_suffix}"
+failed_db="arcten_failed_${restore_suffix}"
 psql_database() {
-  "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U lodestar -d postgres -c "$1"
+  "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U arcten -d postgres -c "$1"
 }
 drop_database() {
-  "${compose[@]}" exec -T postgres dropdb --if-exists --force -U lodestar "$1"
+  "${compose[@]}" exec -T postgres dropdb --if-exists --force -U arcten "$1"
 }
 
 # Restore into a fresh database first. Newer tables or migrations in the live
 # database cannot leak into the recovered schema, and the live database remains
 # untouched until the archive is fully restored.
-if ! "${compose[@]}" exec -T postgres createdb -U lodestar -O lodestar "$staging_db"; then
+if ! "${compose[@]}" exec -T postgres createdb -U arcten -O arcten "$staging_db"; then
   start_services || true
   echo "Could not create the staging database; the live database was not changed." >&2
   exit 1
 fi
-if ! "${compose[@]}" exec -T postgres pg_restore --single-transaction --no-owner --no-privileges --exit-on-error -U lodestar -d "$staging_db" < "$TEMP_DIR/lodestar.dump"; then
+if ! "${compose[@]}" exec -T postgres pg_restore --single-transaction --no-owner --no-privileges --exit-on-error -U arcten -d "$staging_db" < "$TEMP_DIR/arcten.dump"; then
   drop_database "$staging_db" || true
   start_services || true
   echo "The archive could not be restored into staging; the live database was not changed." >&2
@@ -125,14 +125,14 @@ if ! "${compose[@]}" exec -T postgres pg_restore --single-transaction --no-owner
 fi
 
 restart_services_on_exit=0
-if ! psql_database "ALTER DATABASE lodestar RENAME TO $previous_db"; then
+if ! psql_database "ALTER DATABASE arcten RENAME TO $previous_db"; then
   drop_database "$staging_db" || true
   start_services || true
   echo "Could not prepare the database swap; the live database was not changed." >&2
   exit 1
 fi
-if ! psql_database "ALTER DATABASE $staging_db RENAME TO lodestar"; then
-  if psql_database "ALTER DATABASE $previous_db RENAME TO lodestar"; then
+if ! psql_database "ALTER DATABASE $staging_db RENAME TO arcten"; then
+  if psql_database "ALTER DATABASE $previous_db RENAME TO arcten"; then
     drop_database "$staging_db" || true
     start_services || true
     echo "The database swap failed; the previous live database was restored." >&2
@@ -163,10 +163,10 @@ fi
 
 echo "The restored database did not pass the API health check; reverting to the previous database." >&2
 "${compose[@]}" stop api worker || true
-if psql_database "ALTER DATABASE lodestar RENAME TO $failed_db" && psql_database "ALTER DATABASE $previous_db RENAME TO lodestar"; then
+if psql_database "ALTER DATABASE arcten RENAME TO $failed_db" && psql_database "ALTER DATABASE $previous_db RENAME TO arcten"; then
   start_services
   echo "Previous database restored. The failed restore remains available as $failed_db for inspection." >&2
 else
-  echo "Automatic rollback failed. API and worker remain stopped; preserve databases $previous_db, lodestar, and $failed_db for recovery." >&2
+  echo "Automatic rollback failed. API and worker remain stopped; preserve databases $previous_db, arcten, and $failed_db for recovery." >&2
 fi
 exit 1

@@ -1,4 +1,4 @@
--- Lodestar migration 0016: per-organisation (workspace) branding.
+-- Arcten migration 0016: per-organisation (workspace) branding.
 -- An accent colour and a logo, shown in the panel when the organisation is active.
 
 ALTER TABLE organizations

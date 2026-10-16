@@ -6,7 +6,7 @@ import { connect } from "../db.js";
 import { localBus } from "../bus.js";
 import type { CA } from "../pki.js";
 
-const config = loadConfig({ ...process.env, LODESTAR_DATABASE_URL: process.env.LODESTAR_DATABASE_URL ?? "postgres://unused@localhost/unused", LODESTAR_LOG_LEVEL: "silent" });
+const config = loadConfig({ ...process.env, ARCTEN_DATABASE_URL: process.env.ARCTEN_DATABASE_URL ?? "postgres://unused@localhost/unused", ARCTEN_LOG_LEVEL: "silent" });
 const sql = connect(config.databaseUrl);
 // The contract only needs route schemas; no CA or bus is used while generating it.
 const app = await buildApp({ config, sql, redis: null, agent: { ca: {} as CA, bus: localBus() }, mk: { version: 1, key: Buffer.alloc(32) } });

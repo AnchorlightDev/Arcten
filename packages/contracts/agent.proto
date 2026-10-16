@@ -1,8 +1,8 @@
-// Lodestar agent <-> control plane protocol.
+// Arcten agent <-> control plane protocol.
 // Transport: gRPC over mutual TLS. The agent always dials out; nodes expose no
 // management port. Versioned independently of the HTTP API.
 syntax = "proto3";
-package lodestar.agent.v1;
+package arcten.agent.v1;
 
 service AgentGateway {
   // One long-lived bidirectional stream per node.
@@ -98,11 +98,11 @@ message ContainerState {
   string image = 3;
   string state = 4;     // created | running | paused | restarting | exited | dead
   string status = 5;    // human description from the runtime
-  bool managed = 6;     // carries the lodestar.managed=true label
+  bool managed = 6;     // carries the arcten.managed=true label
   double created_unix = 7;
-  string service_id = 8; // lodestar.service label, if any
-  string revision = 9;   // lodestar.revision label, if any
-  string kind = 10;      // lodestar.kind label, if any
+  string service_id = 8; // arcten.service label, if any
+  string revision = 9;   // arcten.revision label, if any
+  string kind = 10;      // arcten.kind label, if any
 }
 
 message Welcome {

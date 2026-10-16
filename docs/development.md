@@ -14,7 +14,7 @@ Use **WSL2 (Ubuntu)** and clone the repo inside the WSL filesystem (`~/src`, not
 ```bash
 pnpm install
 docker compose -f deploy/docker/compose.dev.yml up -d
-export LODESTAR_DATABASE_URL=postgres://lodestar:lodestar_dev@localhost:5432/lodestar
+export ARCTEN_DATABASE_URL=postgres://arcten:arcten_dev@localhost:5432/arcten
 pnpm dev
 ```
 
@@ -47,9 +47,9 @@ Add `database/migrations/NNNN_name.up.sql` (and a `.down.sql` for reference). Th
 ## Tests
 
 ```bash
-# API: needs a Postgres database it may wipe (default lodestar_test)
-createdb -O lodestar lodestar_test
-pnpm --filter @lodestar/api test
+# API: needs a Postgres database it may wipe (default arcten_test)
+createdb -O arcten arcten_test
+pnpm --filter @arcten/api test
 
 # Browser: needs a fresh stack running (pnpm dev) on an empty database
 tests/e2e/reset-dev.sh

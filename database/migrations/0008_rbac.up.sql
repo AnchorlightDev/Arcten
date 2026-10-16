@@ -1,4 +1,4 @@
--- Lodestar migration 0008: granular access control.
+-- Arcten migration 0008: granular access control.
 --
 -- Layered on top of the coarse organisation roles from 0001 (which stay the
 -- baseline for org-wide checks). This adds, within an organisation:

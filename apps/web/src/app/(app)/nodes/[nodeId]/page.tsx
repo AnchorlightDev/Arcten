@@ -9,7 +9,7 @@ import { OutcomeIcon } from "@/components/activity";
 import { CapacityBar, fmtBytes, fmtCpu, fmtPct, fmtRate, TimeChart } from "@/components/charts";
 import { NodeStatusBadge, ROLE_LABEL } from "@/components/node-status";
 import { Badge, Button, cx, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 
 type OpKind = "runtime.info" | "container.start" | "container.stop" | "container.restart" | "agent.rotate-certificate";
 
@@ -47,7 +47,7 @@ export default function NodePage() {
     refetchInterval: (query) => (query.state.data?.items.some((o) => o.status === "queued" || o.status === "dispatched") ? 1000 : 5000),
   });
 
-  if (q.error instanceof LodestarApiError && (q.error.status === 404 || q.error.status === 403)) {
+  if (q.error instanceof ArctenApiError && (q.error.status === 404 || q.error.status === 403)) {
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">{q.error.status === 404 ? "Node not found" : "Platform administrators only"}</h1>
@@ -195,7 +195,7 @@ export default function NodePage() {
       <section className="mt-6" aria-labelledby="containers">
         <div className="mb-2 flex items-baseline justify-between">
           <h2 id="containers" className="text-[13px] font-semibold">Containers</h2>
-          <span className="text-xs text-subtle">Arcten only operates containers labelled <code className="font-mono">lodestar.managed=true</code></span>
+          <span className="text-xs text-subtle">Arcten only operates containers labelled <code className="font-mono">arcten.managed=true</code></span>
         </div>
         <div className="card overflow-x-auto">
           {!n ? <div className="p-4"><Skeleton className="h-16" /></div> : n.containerList.length === 0 ? (

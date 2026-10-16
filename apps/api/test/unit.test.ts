@@ -112,15 +112,15 @@ describe("RBAC", () => {
 describe("config", () => {
   it("refuses insecure production cookies", () => {
     expect(() =>
-      loadConfig({ LODESTAR_ENV: "production", LODESTAR_DATABASE_URL: "postgres://x:y@db/z", LODESTAR_COOKIE_SECURE: "false" } as NodeJS.ProcessEnv),
+      loadConfig({ ARCTEN_ENV: "production", ARCTEN_DATABASE_URL: "postgres://x:y@db/z", ARCTEN_COOKIE_SECURE: "false" } as NodeJS.ProcessEnv),
     ).toThrow(/COOKIE_SECURE/);
   });
   it("refuses development credentials in production", () => {
     expect(() =>
-      loadConfig({ LODESTAR_ENV: "production", LODESTAR_DATABASE_URL: "postgres://lodestar:lodestar_dev@db/z" } as NodeJS.ProcessEnv),
+      loadConfig({ ARCTEN_ENV: "production", ARCTEN_DATABASE_URL: "postgres://arcten:arcten_dev@db/z" } as NodeJS.ProcessEnv),
     ).toThrow(/development database credentials/);
   });
   it("requires a database URL", () => {
-    expect(() => loadConfig({} as NodeJS.ProcessEnv)).toThrow(/LODESTAR_DATABASE_URL/);
+    expect(() => loadConfig({} as NodeJS.ProcessEnv)).toThrow(/ARCTEN_DATABASE_URL/);
   });
 });

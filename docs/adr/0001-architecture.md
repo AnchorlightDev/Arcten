@@ -1,4 +1,4 @@
-# ADR 0001 — Lodestar architecture
+# ADR 0001 — Arcten architecture
 
 - **Status:** Accepted (Milestone 0)
 - **Date:** 2026-10-15
@@ -6,7 +6,7 @@
 
 ## Context
 
-Lodestar is a self-hosted platform for web apps, Minecraft servers, Velocity networks and databases across many nodes. The original specification proposed Go for the control plane and node agent. Before implementation started, the decision was taken to build **everything in TypeScript on Node.js 22**.
+Arcten is a self-hosted platform for web apps, Minecraft servers, Velocity networks and databases across many nodes. The original specification proposed Go for the control plane and node agent. Before implementation started, the decision was taken to build **everything in TypeScript on Node.js 22**.
 
 ## 1. Language: TypeScript everywhere (supersedes "Go for API and agent")
 
@@ -89,7 +89,7 @@ Minecraft **networks** are a grouping resource (`minecraft_networks` plus member
 
 - Argon2id passwords (m=64 MiB, t=3, p=2), with a minimum length of 12 and no composition rules.
 - Opaque 256-bit session tokens in `HttpOnly; SameSite=Lax` cookies (`Secure` in production). Only SHA-256 hashes are stored.
-- CSRF defence: state-changing requests must carry `x-lodestar-csrf: 1` (forcing a CORS preflight, which is never granted) and a matching `Origin`.
+- CSRF defence: state-changing requests must carry `x-arcten-csrf: 1` (forcing a CORS preflight, which is never granted) and a matching `Origin`.
 - Per-IP login rate limiting in Redis (fails open with a logged warning), plus per-account lockout in PostgreSQL.
 - One-time bootstrap token printed to the API console. There are no default credentials, and production refuses dev credentials and non-secure cookies.
 - Audit log for authentication, project and member changes. Keys that look like secrets are redacted.
@@ -98,7 +98,7 @@ Minecraft **networks** are a grouping resource (`minecraft_networks` plus member
 ## Addendum (M2): web hosting
 
 - **Builds run on the target node** with the docker CLI + BuildKit, from a fresh `git fetch` of the exact ref. No registry is needed for single-node services; multi-node placement (M6) will add one.
-- **Edge:** one Traefik container per node (`lodestar-edge`) with the file provider; the agent writes one JSON route file per service. Chosen over the Docker provider so containers never need extra labels or socket access.
+- **Edge:** one Traefik container per node (`arcten-edge`) with the file provider; the agent writes one JSON route file per service. Chosen over the Docker provider so containers never need extra labels or socket access.
 - **Rollout:** start the new revision → wait for its health check → verify through the edge via a revision-unique probe host → switch the route → drain 2 s → stop the old one. A crash (restart count > 0) or failed check aborts and the old revision keeps serving.
 - **Orchestration** lives in the worker as a state machine over the `deployments` table, one active deployment per service (unique partial index); newer queued deployments supersede older queued ones.
 

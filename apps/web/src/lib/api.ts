@@ -1,10 +1,10 @@
 "use client";
 
-import { createLodestarClient, LodestarApiError, unwrap } from "@lodestar/api-client";
+import { createArctenClient, ArctenApiError, unwrap } from "@arcten/api-client";
 import { useQuery } from "@tanstack/react-query";
 
-export const api = createLodestarClient("");
-export { unwrap, LodestarApiError };
+export const api = createArctenClient("");
+export { unwrap, ArctenApiError };
 
 export type MeUser = { id: string; email: string; displayName: string; platformRole: "owner" | "admin" | "none" };
 export type Org = {
@@ -22,7 +22,7 @@ export function useMe() {
   return useQuery({
     queryKey: ["me"],
     queryFn: () => unwrap(api.GET("/api/v1/auth/me")),
-    retry: (count, err) => !(err instanceof LodestarApiError && err.status === 401) && count < 2,
+    retry: (count, err) => !(err instanceof ArctenApiError && err.status === 401) && count < 2,
     staleTime: 30_000,
   });
 }
@@ -48,7 +48,7 @@ export const ENV_LABEL = { development: "Development", staging: "Staging", produ
 export type Environment = keyof typeof ENV_LABEL;
 
 export function errorMessage(err: unknown): string {
-  if (err instanceof LodestarApiError) return err.message;
+  if (err instanceof ArctenApiError) return err.message;
   if (err instanceof TypeError) return "Can't reach the Arcten API. Check that the control plane is running.";
   return "Something went wrong.";
 }

@@ -15,11 +15,12 @@ import { createGzip, createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
+import os from "node:os";
 import { run, type Log } from "./workloads.js";
 
 export type DbEngine = "postgres" | "mysql" | "mariadb" | "redis";
 const ID = /^[0-9a-f-]{36}$/;
-const DB_LABEL = "lodestar.db";
+const DB_LABEL = "arcten.db";
 
 export interface DbCreds {
   dbName: string;
@@ -106,6 +107,15 @@ export interface DbStatus {
 export class Databases {
   constructor(private runtime: Runtime) {}
 
+  private bindIp(): string {
+    const configured = process.env.ARCTEN_AGENT_DATABASE_BIND_IP?.trim();
+    if (configured) return configured;
+    const privateIp = Object.values(os.networkInterfaces()).flat().find((i) => i && !i.internal && i.family === "IPv4" && isPrivateIpv4(i.address))?.address;
+    // If there is no private interface, fail closed. An operator may configure
+    // a reachable private interface explicitly with ARCTEN_AGENT_DATABASE_BIND_IP.
+    return privateIp ?? "127.0.0.1";
+  }
+
   private async container(databaseId: string) {
     const list = await this.runtime.listByLabel(`${DB_LABEL}=${databaseId}`);
     return list[0] ?? null;
@@ -136,11 +146,11 @@ export class Databases {
       image: p.image,
       cmd: cfg.cmd,
       env: cfg.env,
-      labels: { [DB_LABEL]: p.databaseId, "lodestar.db.engine": p.engine },
+      labels: { [DB_LABEL]: p.databaseId, "arcten.db.engine": p.engine },
       network: "bridge",
       cpuMillis: p.cpuMillis,
       memoryBytes: p.memoryBytes,
-      ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp" }],
+      ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: this.bindIp() }],
       // A named volume lets the image own its data directory (no host-uid mismatch).
       mounts: [{ source: dbVolumeName(p.databaseId), target: cfg.dataDir, readOnly: false }],
       restartPolicy: p.start ? "unless-stopped" : "no",
@@ -160,13 +170,13 @@ export class Databases {
     }
     const existing = await this.sharedContainer(p.serverId);
     if (!existing) {
-      const bootstrapUser = p.engine === "mysql" || p.engine === "mariadb" ? "lodestar_admin" : p.adminUsername;
+      const bootstrapUser = p.engine === "mysql" || p.engine === "mariadb" ? "arcten_admin" : p.adminUsername;
       const cfg = engineConfig(p.engine, { dbName: "postgres", username: bootstrapUser, password: p.adminPassword });
       const containerId = await this.runtime.create({
         name: sharedDbContainerName(p.serverId), image: p.image, cmd: cfg.cmd, env: cfg.env,
-        labels: { "lodestar.db.server": p.serverId, "lodestar.db.engine": p.engine, "lodestar.db.mode": "shared" },
+        labels: { "arcten.db.server": p.serverId, "arcten.db.engine": p.engine, "arcten.db.mode": "shared" },
         network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes,
-        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp" }],
+        ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: this.bindIp() }],
         mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
       });
       await this.runtime.start(containerId);
@@ -228,7 +238,7 @@ export class Databases {
     const container = p.serverId ? await this.sharedContainer(p.serverId) : await this.container(p.databaseId);
     if (!container || container.state !== "running") throw new Error("The database server must be running to take a backup.");
     if (!p.remote.key || !p.remote.uploadUrl) throw new Error("Off-node database backup storage is not configured.");
-    const dir = mkdtempSync(path.join(tmpdir(), "lodestar-db-backup-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "arcten-db-backup-"));
     const file = path.join(dir, `${p.backupId}.sql.gz`);
     try {
       log(`Creating logical ${p.engine} backup`, "system");
@@ -252,7 +262,7 @@ export class Databases {
     const container = p.serverId ? await this.sharedContainer(p.serverId) : await this.container(p.databaseId);
     if (!container || container.state !== "running") throw new Error("The target database server must be running before restore.");
     if (!p.remote.key || !p.remote.downloadUrl) throw new Error("This backup has no reachable off-node copy.");
-    const dir = mkdtempSync(path.join(tmpdir(), "lodestar-db-restore-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "arcten-db-restore-"));
     const file = path.join(dir, `${p.backupId}.sql.gz`);
     try {
       log("Downloading off-node database backup", "system");
@@ -293,7 +303,7 @@ export class Databases {
   }
 
   private async sharedContainer(serverId: string) {
-    const list = await this.runtime.listByLabel(`lodestar.db.server=${serverId}`);
+    const list = await this.runtime.listByLabel(`arcten.db.server=${serverId}`);
     return list[0] ?? null;
   }
 
@@ -391,7 +401,7 @@ const mysqlIdent = (s: string) => `\`${s.replace(/`/g, "``")}\``;
 
 function sharedCreateSql(p: SharedDbInstanceParams): string {
   if (p.engine === "postgres") {
-    return `DO $lodestar$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${sqlLiteral(p.username)}) THEN CREATE ROLE ${pgIdent(p.username)} LOGIN PASSWORD ${sqlLiteral(p.password)}; END IF; END $lodestar$;\nALTER ROLE ${pgIdent(p.username)} WITH LOGIN PASSWORD ${sqlLiteral(p.password)};\nSELECT format('CREATE DATABASE %I OWNER %I', ${sqlLiteral(p.dbName)}, ${sqlLiteral(p.username)}) WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = ${sqlLiteral(p.dbName)}) \\gexec\n`;
+    return `DO $arcten$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ${sqlLiteral(p.username)}) THEN CREATE ROLE ${pgIdent(p.username)} LOGIN PASSWORD ${sqlLiteral(p.password)}; END IF; END $arcten$;\nALTER ROLE ${pgIdent(p.username)} WITH LOGIN PASSWORD ${sqlLiteral(p.password)};\nSELECT format('CREATE DATABASE %I OWNER %I', ${sqlLiteral(p.dbName)}, ${sqlLiteral(p.username)}) WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = ${sqlLiteral(p.dbName)}) \\gexec\n`;
   }
   if (p.engine === "mysql" || p.engine === "mariadb") {
     return `CREATE DATABASE IF NOT EXISTS ${mysqlIdent(p.dbName)};\nCREATE USER IF NOT EXISTS '${p.username}'@'%' IDENTIFIED BY ${sqlLiteral(p.password)};\nALTER USER '${p.username}'@'%' IDENTIFIED BY ${sqlLiteral(p.password)};\nGRANT ALL PRIVILEGES ON ${mysqlIdent(p.dbName)}.* TO '${p.username}'@'%';\nFLUSH PRIVILEGES;\n`;
@@ -467,7 +477,7 @@ async function restoreRedisBackup(containerId: string, p: DatabaseTargetParams, 
   if (sourcePrefix && !sourcePrefix.endsWith(":")) throw new Error("Invalid source Redis key prefix.");
   // Snapshot the target namespace first so an interrupted or malformed import
   // cannot leave the customer's existing keys deleted or partially replaced.
-  const safetyDir = mkdtempSync(path.join(tmpdir(), "lodestar-redis-before-restore-"));
+  const safetyDir = mkdtempSync(path.join(tmpdir(), "arcten-redis-before-restore-"));
   const safetyFile = path.join(safetyDir, "target.jsonl.gz");
   try {
     await createRedisBackup(containerId, { ...p, keyPrefix: prefix }, safetyFile);
@@ -616,4 +626,10 @@ async function deleteRemoteBackup(raw: string) {
     req.on("error", reject);
     req.end();
   });
+}
+
+function isPrivateIpv4(address: string): boolean {
+  const parts = address.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return false;
+  return parts[0] === 10 || parts[0] === 192 && parts[1] === 168 || parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31;
 }

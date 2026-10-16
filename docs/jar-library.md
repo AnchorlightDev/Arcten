@@ -21,7 +21,7 @@ Jars are stored in the database (`minecraft_jars`), so they're covered by your d
 
 ## How nodes get the jar
 
-The operation stored in the database only holds the placeholder `lodestar-jar:<id>`. When the gateway sends the operation to a node, it swaps in a link to `/api/v1/agent/jars/<id>` signed for that node and that jar, valid for 15 minutes. The agent fetches it from the control-plane URL it enrolled with (plain http is allowed only for that exact origin) and verifies the sha256 before using it.
+The operation stored in the database only holds the placeholder `arcten-jar:<id>`. When the gateway sends the operation to a node, it swaps in a link to `/api/v1/agent/jars/<id>` signed for that node and that jar, valid for 15 minutes. The agent fetches it from the control-plane URL it enrolled with (plain http is allowed only for that exact origin) and verifies the sha256 before using it.
 
 The node must be able to reach the control plane's HTTP URL, as it does for enrollment.
 

@@ -15,7 +15,7 @@ let gateway: SftpGateway;
 let port: number;
 
 beforeAll(async () => {
-  dir = mkdtempSync(path.join(os.tmpdir(), "lodestar-sftp-"));
+  dir = mkdtempSync(path.join(os.tmpdir(), "arcten-sftp-"));
   root = path.join(dir, "server-root");
   mkdirSync(path.join(root, "plugins"), { recursive: true });
   writeFileSync(path.join(root, "server.properties"), "motd=Hello\n");

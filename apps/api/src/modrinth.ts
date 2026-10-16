@@ -45,7 +45,7 @@ export function supportsPlugins(software: string): boolean {
   return software !== "vanilla";
 }
 
-const base = () => (process.env.LODESTAR_MODRINTH_API ?? "https://api.modrinth.com").replace(/\/$/, "");
+const base = () => (process.env.ARCTEN_MODRINTH_API ?? "https://api.modrinth.com").replace(/\/$/, "");
 const UA = { "user-agent": "Arcten/0.1 (self-hosted control plane)" };
 
 async function get<T>(path: string): Promise<T> {

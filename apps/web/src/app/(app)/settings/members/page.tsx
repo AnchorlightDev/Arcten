@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, MailPlus, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, Badge, Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
-import { api, errorMessage, LodestarApiError, ROLE_LABEL, unwrap } from "@/lib/api";
+import { api, errorMessage, ArctenApiError, ROLE_LABEL, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 const ROLES = ["org_admin", "operator", "developer", "viewer"] as const;
@@ -120,7 +120,7 @@ function InviteModal({ open, onOpenChange, onDone }: { open: boolean; onOpenChan
       setLink(r.inviteUrl);
       onDone();
     } catch (err) {
-      if (err instanceof LodestarApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
+      if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
     } finally {
       setBusy(false);

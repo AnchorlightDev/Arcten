@@ -7,7 +7,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { ServiceStatusBadge } from "@/components/service-status";
 import { Badge, Button, cx, EnvBadge, ErrorBanner, Field, initials, Modal, Skeleton, timeAgo } from "@/components/ui";
-import { api, ENV_LABEL, errorMessage, LodestarApiError, unwrap, type Environment } from "@/lib/api";
+import { api, ENV_LABEL, errorMessage, ArctenApiError, unwrap, type Environment } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 export default function ProjectPage() {
@@ -19,7 +19,7 @@ export default function ProjectPage() {
   const q = useQuery({
     queryKey: key,
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects/{projectId}", { params: { path: { orgId: org.id, projectId } } })),
-    retry: (n, e) => !(e instanceof LodestarApiError && e.status === 404) && n < 2,
+    retry: (n, e) => !(e instanceof ArctenApiError && e.status === 404) && n < 2,
   });
   const services = useQuery({
     queryKey: ["services", org.id, "project", projectId],
@@ -28,7 +28,7 @@ export default function ProjectPage() {
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
 
-  if (q.error instanceof LodestarApiError && q.error.status === 404) {
+  if (q.error instanceof ArctenApiError && q.error.status === 404) {
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">Project not found</h1>
