@@ -1,6 +1,6 @@
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { pkce, verifyIdToken, type Jwk } from "../src/oidc.js";
+import { issuerMatches, pkce, verifyIdToken, type Jwk } from "../src/oidc.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...(publicKey.export({ format: "jwk" }) as object), kid: "test-1", alg: "RS256", use: "sig" } as Jwk;
@@ -41,6 +41,22 @@ describe("verifyIdToken", () => {
     const { email, ...noEmail } = base;
     void email;
     expect(verifyIdToken(token({ ...noEmail, preferred_username: "upn@anchorlight.dev" }), opts).email).toBe("upn@anchorlight.dev");
+  });
+});
+
+describe("Microsoft Entra multi-tenant issuer", () => {
+  const tmpl = "https://login.microsoftonline.com/{tenantid}/v2.0";
+  const real = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
+  it("matches the real tenant issuer against the {tenantid} template", () => {
+    expect(issuerMatches(tmpl, real)).toBe(true);
+    expect(issuerMatches(tmpl, "https://login.microsoftonline.com/0a1b2c/v2.0")).toBe(true); // any GUID-shaped tenant
+    expect(issuerMatches(tmpl, "https://evil.example.com/x/v2.0")).toBe(false);
+    expect(issuerMatches("https://exact.example/t", "https://exact.example/t")).toBe(true);
+    expect(issuerMatches("https://exact.example/t", "https://exact.example/other")).toBe(false);
+  });
+  it("verifies an Entra token whose iss has the real tenant GUID", () => {
+    const t = token({ ...base, iss: real });
+    expect(verifyIdToken(t, { ...opts, issuer: tmpl }).email).toBe("ben@anchorlight.dev");
   });
 });
 

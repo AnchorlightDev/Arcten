@@ -107,6 +107,19 @@ export async function exchangeCode(d: Discovery, cfg: OidcConfig, opts: { code: 
   return { id_token: json.id_token };
 }
 
+/**
+ * Matches an id_token issuer against the expected one. Microsoft Entra's
+ * multi-tenant discovery issuer contains a `{tenantid}` placeholder that the real
+ * token fills with the tenant GUID, so that segment is matched as a wildcard.
+ */
+export function issuerMatches(expected: string, actual: string): boolean {
+  const e = expected.replace(/\/$/, "");
+  const a = actual.replace(/\/$/, "");
+  if (!e.includes("{tenantid}")) return e === a;
+  const re = new RegExp("^" + e.split("{tenantid}").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[0-9a-fA-F-]+") + "$");
+  return re.test(a);
+}
+
 export interface IdClaims {
   email: string;
   sub: string;
@@ -129,7 +142,7 @@ export function verifyIdToken(idToken: string, opts: { jwks: Jwk[]; issuer: stri
   const claims = JSON.parse(Buffer.from(p, "base64url").toString()) as Record<string, unknown>;
   const now = Math.floor((opts.now ?? Date.now()) / 1000);
   const iss = String(claims.iss ?? "").replace(/\/$/, "");
-  if (iss !== opts.issuer.replace(/\/$/, "")) throw new Error("id_token issuer mismatch.");
+  if (!issuerMatches(opts.issuer, iss)) throw new Error("id_token issuer mismatch.");
   const aud = claims.aud;
   const audOk = Array.isArray(aud) ? aud.includes(opts.clientId) : aud === opts.clientId;
   if (!audOk) throw new Error("id_token audience mismatch.");

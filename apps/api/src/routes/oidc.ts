@@ -108,7 +108,8 @@ export const oidcRoutes: FastifyPluginAsyncZod = async (app) => {
         const d = await discover(cfg.issuer);
         const { id_token } = await exchangeCode(d, cfg, { code: req.query.code, redirectUri, verifier: flow.verifier });
         const jwks = await fetchJwks(d.jwks_uri);
-        const claims = verifyIdToken(id_token, { jwks, issuer: cfg.issuer, clientId: cfg.clientId, nonce: flow.nonce });
+        // Verify against the discovery issuer (Entra's multi-tenant issuer carries a {tenantid} template).
+        const claims = verifyIdToken(id_token, { jwks, issuer: d.issuer, clientId: cfg.clientId, nonce: flow.nonce });
 
         const [existing] = await sql<{ id: string; disabled: boolean }[]>`SELECT id, disabled_at IS NOT NULL AS disabled FROM users WHERE email = ${claims.email}`;
         let userId: string;

@@ -20,14 +20,24 @@ function Integrations() {
   const edge = useQuery({ queryKey: ["edge-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/edge")), enabled: platform });
   const oidcQ = useQuery({ queryKey: ["oidc-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/oidc")), enabled: platform });
   const [oidc, setOidc] = useState({ issuer: "", clientId: "", clientSecret: "", label: "Single sign-on", autoProvision: false });
+  const [oidcProvider, setOidcProvider] = useState<"generic" | "entra">("entra");
+  const [oidcTenant, setOidcTenant] = useState("");
+  const entraIssuer = (tenant: string) => `https://login.microsoftonline.com/${tenant.trim() || "common"}/v2.0`;
   const [oidcErr, setOidcErr] = useState<string | null>(null);
   const [oidcBusy, setOidcBusy] = useState(false);
   const [oidcSaved, setOidcSaved] = useState(false);
-  useEffect(() => { if (oidcQ.data?.configured) setOidc((s) => ({ ...s, issuer: oidcQ.data.issuer ?? "", clientId: oidcQ.data.clientId ?? "", label: oidcQ.data.label ?? "Single sign-on", autoProvision: oidcQ.data.autoProvision })); }, [oidcQ.data]);
+  useEffect(() => {
+    if (!oidcQ.data?.configured) return;
+    const iss = oidcQ.data.issuer ?? "";
+    setOidc((s) => ({ ...s, issuer: iss, clientId: oidcQ.data.clientId ?? "", label: oidcQ.data.label ?? "Single sign-on", autoProvision: oidcQ.data.autoProvision }));
+    const m = /login\.microsoftonline\.com\/([^/]+)\/v2\.0/.exec(iss);
+    if (m) { setOidcProvider("entra"); setOidcTenant(m[1]!); } else setOidcProvider("generic");
+  }, [oidcQ.data]);
   async function saveOidc(ev: FormEvent) {
     ev.preventDefault(); setOidcBusy(true); setOidcErr(null); setOidcSaved(false);
     try {
-      await unwrap(api.PUT("/api/v1/settings/oidc", { body: { issuer: oidc.issuer.trim(), clientId: oidc.clientId.trim(), clientSecret: oidc.clientSecret, label: oidc.label.trim(), autoProvision: oidc.autoProvision } }));
+      const issuer = oidcProvider === "entra" ? entraIssuer(oidcTenant) : oidc.issuer.trim();
+      await unwrap(api.PUT("/api/v1/settings/oidc", { body: { issuer, clientId: oidc.clientId.trim(), clientSecret: oidc.clientSecret, label: oidc.label.trim(), autoProvision: oidc.autoProvision } }));
       setOidc((s) => ({ ...s, clientSecret: "" })); setOidcSaved(true);
       qc.invalidateQueries({ queryKey: ["oidc-settings"] });
     } catch (err) { setOidcErr(errorMessage(err)); } finally { setOidcBusy(false); }
@@ -182,7 +192,18 @@ function Integrations() {
             {oidcErr && <ErrorBanner message={oidcErr} />}
             {oidcSaved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Saved.</div>}
             <p className="text-xs text-muted">Redirect URI (add this to your app): <code className="font-mono text-fg">{oidcQ.data?.redirectUri}</code></p>
-            <Field label="Issuer URL" htmlFor="o-iss" hint="e.g. https://login.microsoftonline.com/<tenant>/v2.0"><input id="o-iss" className="input font-mono text-xs" value={oidc.issuer} onChange={(ev) => setOidc({ ...oidc, issuer: ev.target.value })} /></Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Provider" htmlFor="o-prov">
+                <select id="o-prov" className="input" value={oidcProvider} onChange={(ev) => setOidcProvider(ev.target.value as "entra")}>
+                  <option value="entra">Microsoft Entra ID</option>
+                  <option value="generic">Generic OIDC</option>
+                </select>
+              </Field>
+              {oidcProvider === "entra"
+                ? <Field label="Directory (tenant) ID" htmlFor="o-tenant" hint="Your Entra tenant GUID, or 'common' for any work/school account."><input id="o-tenant" className="input font-mono text-xs" value={oidcTenant} onChange={(ev) => setOidcTenant(ev.target.value)} placeholder="xxxxxxxx-xxxx-…" /></Field>
+                : <Field label="Issuer URL" htmlFor="o-iss"><input id="o-iss" className="input font-mono text-xs" value={oidc.issuer} onChange={(ev) => setOidc({ ...oidc, issuer: ev.target.value })} placeholder="https://issuer.example.com" /></Field>}
+            </div>
+            {oidcProvider === "entra" && <p className="text-2xs text-subtle">Issuer: <code className="font-mono">{entraIssuer(oidcTenant)}</code></p>}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Client ID" htmlFor="o-cid"><input id="o-cid" className="input font-mono text-xs" value={oidc.clientId} onChange={(ev) => setOidc({ ...oidc, clientId: ev.target.value })} /></Field>
               <Field label="Button label" htmlFor="o-lbl"><input id="o-lbl" className="input" value={oidc.label} onChange={(ev) => setOidc({ ...oidc, label: ev.target.value })} /></Field>

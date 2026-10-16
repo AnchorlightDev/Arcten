@@ -6,6 +6,12 @@
 ## 0.1.0 — OIDC / Entra ID sign-in (spec §7)
 
 ### Added
+- **First-class Microsoft Entra ID**: a provider preset in the OIDC settings
+  (enter a Directory/tenant ID → the issuer is filled in, or use `common` for any
+  work/school account), and the verifier now accepts Entra's **multi-tenant
+  issuer** (the `{tenantid}` template in the discovery document is matched against
+  the token's real tenant GUID). Entra's `preferred_username` is already used when
+  no `email` claim is present.
 - **Single sign-on via OpenID Connect**, including Microsoft Entra ID:
   authorization-code flow with **PKCE**, id_token verified against the provider's
   **JWKS** (RS256), issuer, audience, expiry and nonce. A matched (verified-email)
