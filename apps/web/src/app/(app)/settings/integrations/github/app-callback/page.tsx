@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
+import { BrandSpinner } from "@/components/brand";
 import { Button, ErrorBanner } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 
@@ -39,7 +40,7 @@ function Callback() {
         </div>
       ) : (
         <>
-          <div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent" />
+          <BrandSpinner className="mx-auto h-11 w-11" />
           <p className="mt-4 text-sm text-muted">Finishing GitHub App setup…</p>
         </>
       )}

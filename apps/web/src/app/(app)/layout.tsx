@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
-import { LodestarMark } from "@/components/brand";
+import { BrandSpinner } from "@/components/brand";
 import { AppShell } from "@/components/shell";
 import { ErrorBanner } from "@/components/ui";
 import { errorMessage, LodestarApiError, useMe } from "@/lib/api";
@@ -21,7 +21,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   if (me.isLoading || unauth) {
     return (
       <div className="grid min-h-dvh place-items-center">
-        <LodestarMark className="h-8 w-8 animate-pulse" />
+        <BrandSpinner className="h-12 w-12" />
       </div>
     );
   }
