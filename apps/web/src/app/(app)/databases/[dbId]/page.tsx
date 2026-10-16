@@ -250,11 +250,13 @@ export default function DatabasePage() {
 
       {d && (
         <dl className="card grid grid-cols-2 gap-x-6 gap-y-2 p-4 text-[13px] sm:grid-cols-4">
-          {[["Engine", `${d.engineName} ${d.version}`], ["Address", d.address ?? "—"], ["Database", d.engine === "redis" ? d.keyPrefix ?? "—" : d.dbName], ["Username", d.username], ["Node", d.node?.name ?? "—"], ["Memory", `${Math.round(d.memoryBytes / 1048576)} MiB`], ["CPU", `${(d.cpuMillis / 1000).toFixed(2)} vCPU`], ["Disk reservation", `${(d.diskBytes / 1073741824).toFixed(1)} GiB`], ["Port", String(d.port)]].map(([k, v]) => (
+          {[["Engine", `${d.engineName} ${d.version}`], ["Address", d.address ?? "—"], ["Database", d.engine === "redis" ? d.keyPrefix ?? "—" : d.dbName], ["Username", d.username], ["Node", d.node?.name ?? "—"], ["Memory", `${Math.round(d.memoryBytes / 1048576)} MiB`], ["CPU", `${(d.cpuMillis / 1000).toFixed(2)} vCPU`], ["Disk reservation", `${(d.diskBytes / 1073741824).toFixed(1)} GiB`], ["Data quota", d.storageQuotaState === "enforced" ? "Enforced" : d.storageQuotaState === "pending" ? "Applying" : "Unavailable"], ["Port", String(d.port)]].map(([k, v]) => (
             <div key={k}><dt className="text-2xs uppercase tracking-wide text-subtle">{k}</dt><dd className="mt-0.5 truncate font-mono text-xs">{v}</dd></div>
           ))}
         </dl>
       )}
+      {d?.storageQuotaError && <div className="mt-2 rounded border border-danger/30 bg-danger/[.07] px-3 py-2 text-xs text-danger" role="status">Storage quota: {d.storageQuotaError}</div>}
+      {d?.storageQuotaState === "unavailable" && <p className="mt-2 text-2xs text-subtle">Hard database-volume quotas require Docker storage on XFS with project quotas enabled and the updated node installer.</p>}
 
       {d && (canManageBackups || canRestoreBackups) && <section className="card mt-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">

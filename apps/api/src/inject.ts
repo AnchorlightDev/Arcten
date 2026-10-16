@@ -177,7 +177,7 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
     if (!cfg) {
       if (!inj.backupStorage.optional) throw new Error("Off-node backup storage is not configured.");
     } else {
-      const resourceKey = serverId ? `minecraft/${serverId}` : databaseId ? `databases/${databaseId}` : serviceId && scheduleId ? `scheduled-jobs/${serviceId}/${scheduleId}` : null;
+      const resourceKey = serverId ? `minecraft/${serverId}` : databaseId ? `databases/${databaseId}` : serviceId && scheduleId ? `scheduled-jobs/${serviceId}/${scheduleId}` : serviceId ? `service-volumes/${serviceId}` : null;
       if (!storageKey && !resourceKey) throw new Error("Backup storage resource ID is missing.");
       const key = storageKey ?? `${cfg.prefix ? `${cfg.prefix}/` : ""}${resourceKey}/${backupId}.${databaseId ? "dump.gz" : "tar.gz"}`;
       out.backupStorage = {

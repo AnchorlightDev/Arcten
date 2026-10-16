@@ -57,7 +57,7 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           AND m.sampled_at > coalesce((SELECT max(ok.sampled_at) FROM service_metrics ok WHERE ok.service_id = s.id AND ok.revision = r.number AND ok.health_check_ok = true), '-infinity'::timestamptz)
           AND m.sampled_at > now() - interval '30 days'
       ) health ON true
-      WHERE s.failover_enabled AND s.desired_state = 'running' AND s.kind IN ('web_application', 'static_site')
+      WHERE s.failover_enabled AND s.persistent_mount_path IS NULL AND s.desired_state = 'running' AND s.kind IN ('web_application', 'static_site')
         AND ((n.connection_state = 'disconnected' AND n.disconnected_at < now() - (s.failover_delay_minutes || ' minutes')::interval)
           OR (n.connection_state = 'connected' AND s.observed_state = 'unhealthy'
             AND health.unhealthy_since < now() - (s.failover_delay_minutes || ' minutes')::interval

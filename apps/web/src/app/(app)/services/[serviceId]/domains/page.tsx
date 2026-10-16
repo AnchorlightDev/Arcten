@@ -63,9 +63,10 @@ export default function DomainsTab() {
   }
 
   const ip = q.data?.items[0]?.expectedIp;
+  const anyProxyRequested = !!protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested);
   const allProtected = !!protection.data?.endpoints.length && protection.data.endpoints.every((endpoint) => endpoint.status === "protected");
-  const applyingAllowlist = !!protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested && endpoint.originMatches && !endpoint.originFirewallActive);
-  const protectionLabel = protection.isLoading ? "Checking" : protection.isError ? "Unknown" : !protection.data?.configured ? "Not configured" : allProtected ? "Verified" : applyingAllowlist ? "Applying origin allowlist" : "Not verified";
+  const applyingAllowlist = !!protection.data?.cloudflareRangesAvailable && !!protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested && endpoint.originMatches && ((protection.data?.sharedIngressRequired && !endpoint.originFirewallActive) || !endpoint.nodeFirewallActive));
+  const protectionLabel = protection.isLoading ? "Checking" : protection.isError ? "Unknown" : !protection.data?.configured ? "Not configured" : allProtected ? "Verified" : protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested) && !protection.data?.cloudflareRangesAvailable ? "Ranges unavailable · traffic blocked" : applyingAllowlist ? "Applying origin allowlists" : "Not verified";
 
   return (
     <div className="max-w-3xl">
@@ -79,12 +80,12 @@ export default function DomainsTab() {
           <span className="text-xs font-medium">Cloudflare HTTP protection</span>
           <Badge tone={allProtected ? "ok" : "neutral"}>{protectionLabel}</Badge>
           {canManageDns && <Button size="sm" variant="secondary" loading={busy === "cloudflare"} disabled={!q.data?.items.length}
-            onClick={() => void setCloudflareProxy(!allProtected)}>
-            {allProtected ? "Disable proxy" : "Enable Cloudflare proxy"}
+            onClick={() => void setCloudflareProxy(!anyProxyRequested)}>
+            {anyProxyRequested ? "Disable proxy" : "Enable Cloudflare proxy"}
           </Button>}
         </div>
-        <p className="mt-1 text-2xs text-muted">Verified when each Cloudflare A record is proxied to the configured ingress and that ingress allows Cloudflare source ranges only for the hostname. This covers HTTP and HTTPS at shared ingress; it does not protect Minecraft TCP/UDP traffic, node-edge routes, or other DNS records. Restrict direct access to node edge ports with host firewalls.</p>
-        {protection.data?.endpoints.map((endpoint) => <p key={endpoint.hostname} className="mt-1 text-2xs text-subtle">{endpoint.hostname}: {endpoint.status.replaceAll("_", " ")}{endpoint.originMatches === false ? " · origin does not match" : ""}{endpoint.proxyRequested && !endpoint.originFirewallActive ? " · ingress policy pending" : ""}</p>)}
+        <p className="mt-1 text-2xs text-muted">Verified when each Cloudflare A record points at the configured origin and Cloudflare source ranges are enforced at the node edge, plus shared ingress when configured. If the range list expires, Arcten blocks traffic for proxied hostnames until a fresh list is available. This covers proxied HTTP and HTTPS hostnames. It does not protect Minecraft TCP/UDP, other DNS records, or unproxied hostnames.</p>
+        {protection.data?.endpoints.map((endpoint) => <p key={endpoint.hostname} className="mt-1 text-2xs text-subtle">{endpoint.hostname}: {endpoint.status.replaceAll("_", " ")}{endpoint.originMatches === false ? " · origin does not match" : ""}{protection.data?.sharedIngressRequired && endpoint.proxyRequested && !endpoint.originFirewallActive ? " · ingress policy pending" : ""}{endpoint.proxyRequested && !endpoint.nodeFirewallActive ? " · node policy pending" : ""}</p>)}
       </div>
       {err && <div className="mb-3"><ErrorBanner message={err} /></div>}
       {editable && (

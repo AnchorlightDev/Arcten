@@ -20,12 +20,21 @@ async function request(path: string, body: Record<string, unknown>, timeoutMs = 
   });
 }
 
-export async function persistentVolumeQuotaFacts(): Promise<{ persistentVolumeQuotaSupported: boolean; persistentVolumeQuotaReason: string }> {
+export async function persistentVolumeQuotaFacts(): Promise<{
+  persistentVolumeQuotaSupported: boolean; persistentVolumeQuotaReason: string;
+  databaseVolumeQuotaSupported: boolean; databaseVolumeQuotaReason: string;
+}> {
   try {
     const result = await request("/v1/status", {});
-    return { persistentVolumeQuotaSupported: result.supported === true, persistentVolumeQuotaReason: typeof result.reason === "string" ? result.reason : "" };
+    return {
+      persistentVolumeQuotaSupported: result.supported === true,
+      persistentVolumeQuotaReason: typeof result.reason === "string" ? result.reason : "",
+      databaseVolumeQuotaSupported: result.databaseVolumeQuotaSupported === true,
+      databaseVolumeQuotaReason: typeof result.databaseVolumeQuotaReason === "string" ? result.databaseVolumeQuotaReason : "",
+    };
   } catch (error) {
-    return { persistentVolumeQuotaSupported: false, persistentVolumeQuotaReason: `Quota helper unavailable: ${(error as Error).message}` };
+    const reason = `Quota helper unavailable: ${(error as Error).message}`;
+    return { persistentVolumeQuotaSupported: false, persistentVolumeQuotaReason: reason, databaseVolumeQuotaSupported: false, databaseVolumeQuotaReason: reason };
   }
 }
 
@@ -45,6 +54,14 @@ export async function applyMinecraftDataQuota(serverId: string, bytes: number, i
 
 export async function clearMinecraftDataQuota(serverId: string): Promise<void> {
   await request("/v1/minecraft/clear", { serverId }, 40_000);
+}
+
+export async function applyDatabaseVolumeQuota(ownerType: "database" | "database_server", ownerId: string, bytes: number, inodes = 10_000_000): Promise<void> {
+  await request("/v1/database/apply", { ownerType, ownerId, bytes, inodes }, 150_000);
+}
+
+export async function clearDatabaseVolumeQuota(ownerType: "database" | "database_server", ownerId: string): Promise<void> {
+  await request("/v1/database/clear", { ownerType, ownerId }, 40_000);
 }
 
 export async function minecraftDataQuotaUsage(serverId: string): Promise<{ initialized: boolean; usedBytes?: number; inodeCount?: number }> {

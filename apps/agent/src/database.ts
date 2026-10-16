@@ -17,11 +17,13 @@ import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import os from "node:os";
 import { run, writableLayerQuotaSupport, type Log } from "./workloads.js";
+import { applyDatabaseVolumeQuota } from "./volume-quota.js";
 
 export type DbEngine = "postgres" | "mysql" | "mariadb" | "redis";
 const ID = /^[0-9a-f-]{36}$/;
 const DB_LABEL = "arcten.db";
 const DB_WRITABLE_LAYER_LIMIT_BYTES = 1024 * 1024 * 1024;
+const DB_VOLUME_QUOTA_MAX_BYTES = 64 * 1024 * 1024 * 1024 * 1024;
 
 async function databaseWritableLayerLimit(runtime: Runtime, log: Log) {
   const quota = await writableLayerQuotaSupport(runtime);
@@ -94,10 +96,11 @@ export interface DbProvisionParams {
   cpuMillis: number;
   memoryBytes: number;
   start: boolean;
+  volumeQuotaBytes?: number;
 }
 
 export interface SharedDbServerParams {
-  serverId: string; slug: string; engine: DbEngine; version: string; image: string;
+  serverId: string; slug: string; engine: DbEngine; version: string; image: string; volumeQuotaBytes: number;
   adminUsername: string; adminPassword: string; hostPort: number; bindIp?: string; cpuMillis: number; memoryBytes: number;
 }
 export interface SharedDbInstanceParams { serverId: string; databaseId: string; engine: DbEngine; dbName: string; username: string; password: string }
@@ -105,7 +108,7 @@ export interface PostgresPrimaryReplicationParams { serverId: string; adminUsern
 export interface PostgresReplicaParams {
   serverId: string; sourceAddress: string; sourcePort: number; sourceUsername: string;
   replicationUsername: string; replicationPassword: string; slotName: string; image: string; hostPort: number;
-  bindIp: string; cpuMillis: number; memoryBytes: number;
+  bindIp: string; cpuMillis: number; memoryBytes: number; volumeQuotaBytes: number;
 }
 export interface DatabaseBackupParams { databaseId: string; serverId?: string; engine: DbEngine; dbName: string; username: string; password: string; keyPrefix?: string; backupId: string; remote: { key: string; uploadUrl?: string } }
 export type DatabaseRestoreParams = Omit<DatabaseBackupParams, "remote"> & { sourceKeyPrefix?: string; sha256: string; remote: { key: string; downloadUrl?: string } };
@@ -183,6 +186,7 @@ export class Databases {
       stopTimeoutSeconds: 30,
     });
     log(`Created ${p.engine} container (${p.image}, port ${p.hostPort})`, "system");
+    if (p.volumeQuotaBytes != null) await this.applyDedicatedVolumeQuota(p.databaseId, p.volumeQuotaBytes, log);
     if (p.start) await this.runtime.start(id);
     return { containerId: id, bindIp };
   }
@@ -222,10 +226,16 @@ export class Databases {
         ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: bindIp }],
         mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
       });
+      await applyDatabaseVolumeQuota("database_server", p.serverId, p.volumeQuotaBytes);
       await this.runtime.start(containerId);
       log(`Created shared ${p.engine} ${p.version} server`, "system");
     } else if (existing.state !== "running") {
+      await applyDatabaseVolumeQuota("database_server", p.serverId, p.volumeQuotaBytes);
       await this.runtime.start(existing.id);
+    } else {
+      // Growth is safe to apply online; the privileged helper rejects any
+      // attempt to lower an existing hard limit or target a different volume.
+      await applyDatabaseVolumeQuota("database_server", p.serverId, p.volumeQuotaBytes);
     }
     const c = await this.sharedContainer(p.serverId);
     if (!c) throw new Error("Shared database server container was not created.");
@@ -293,6 +303,30 @@ export class Databases {
     const stopped = await this.sharedContainer(serverId);
     if (stopped?.state === "running") throw new Error("The shared database server did not stop.");
     return { serverId, state: stopped?.state ?? "absent" };
+  }
+
+  /** Captures the primary's final WAL position, then stops it for guarded automatic promotion. */
+  async stopPostgresPrimaryAtWalLsn(serverId: string, adminUsername: string, adminPassword: string) {
+    if (!ID.test(serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(adminUsername) || !adminPassword) throw new Error("Invalid PostgreSQL automatic failover request.");
+    const c = await this.sharedContainer(serverId);
+    if (!c || c.state !== "running") throw new Error("The PostgreSQL primary must be running to capture its final WAL position.");
+    const env = { ...(process.env as Record<string, string>), PGPASSWORD: adminPassword };
+    const walLsn = (await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-U", adminUsername, "-d", "postgres", "-c", "SELECT pg_current_wal_lsn()"], () => {}, {
+      capture: true, timeoutMs: 15_000, env,
+    })).trim();
+    if (!/^[0-9A-F]+\/[0-9A-F]+$/i.test(walLsn)) throw new Error("PostgreSQL did not return a valid final WAL position; automatic promotion was not started.");
+    await this.runtime.setRestartPolicy(c.id, "no").catch(() => {});
+    try {
+      await this.runtime.stop(c.id, 60);
+      const stopped = await this.sharedContainer(serverId);
+      if (!stopped || stopped.state === "running" || stopped.state === "restarting") throw new Error("The PostgreSQL primary did not stop after its final WAL position was captured.");
+      return { serverId, state: stopped.state, walLsn };
+    } catch (error) {
+      // A failed acknowledgement must not leave a reachable primary stopped while failover is blocked.
+      await this.runtime.setRestartPolicy(c.id, "unless-stopped").catch(() => {});
+      await this.runtime.start(c.id).catch(() => {});
+      throw new Error(`Could not confirm the PostgreSQL primary stopped at its final WAL checkpoint; a restart was attempted. ${(error as Error).message}`);
+    }
   }
 
   async startSharedServer(serverId: string) {
@@ -398,7 +432,7 @@ export class Databases {
   /** Seeds a fresh standby volume with pg_basebackup, then runs it in hot-standby mode. */
   async provisionPostgresReplica(p: PostgresReplicaParams, log: Log) {
     if (!ID.test(p.serverId) || !isPrivateIpv4(p.sourceAddress) || !isPrivateIpv4(p.bindIp) || !Number.isInteger(p.sourcePort) || p.sourcePort < 1024 || p.sourcePort > 65535 || !Number.isInteger(p.hostPort) || p.hostPort < 1024 || p.hostPort > 65535 || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.sourceUsername) || !/^[a-z_][a-z0-9_]{0,62}$/.test(p.replicationUsername) || !/^[a-z0-9_]{1,63}$/.test(p.slotName) || !/^[\w.\-/:@]+$/.test(p.image)) throw new Error("Invalid PostgreSQL standby settings.");
-    if (!p.replicationPassword || p.memoryBytes < 64 * 1024 * 1024) throw new Error("PostgreSQL standby credentials or resources are invalid.");
+    if (!p.replicationPassword || p.memoryBytes < 64 * 1024 * 1024 || !Number.isSafeInteger(p.volumeQuotaBytes) || p.volumeQuotaBytes < 64 * 1024 * 1024 || p.volumeQuotaBytes > DB_VOLUME_QUOTA_MAX_BYTES) throw new Error("PostgreSQL standby credentials or resources are invalid.");
     const existing = await this.sharedContainer(p.serverId);
     if (existing?.state === "running") {
       await this.waitReplicaStreaming(existing.id, p.sourceUsername, log);
@@ -427,6 +461,7 @@ export class Databases {
       user: "0:0", capAdd: ["CHOWN", "SETUID", "SETGID"], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
     });
     try {
+      await applyDatabaseVolumeQuota("database_server", p.serverId, p.volumeQuotaBytes);
       await this.runtime.start(id);
       await this.waitSharedReady(id, "postgres", log);
       await this.waitReplicaStreaming(id, p.sourceUsername, log);
@@ -468,15 +503,19 @@ export class Databases {
     return { serverId, state: "primary" };
   }
 
-  async checkPostgresReplicaReady(serverId: string, adminUsername: string, adminPassword: string) {
+  async checkPostgresReplicaReady(serverId: string, adminUsername: string, adminPassword: string, expectedWalLsn?: string) {
     if (!ID.test(serverId) || !/^[a-z_][a-z0-9_]{0,62}$/.test(adminUsername) || !adminPassword) throw new Error("Invalid PostgreSQL replica readiness request.");
+    if (expectedWalLsn != null && !/^[0-9A-F]+\/[0-9A-F]+$/i.test(expectedWalLsn)) throw new Error("Invalid PostgreSQL primary WAL checkpoint.");
     const c = await this.sharedContainer(serverId);
     if (!c || c.state !== "running") throw new Error("The PostgreSQL standby server is not running.");
     const env = { ...(process.env as Record<string, string>), PGPASSWORD: adminPassword };
+    const caughtUpExpr = expectedWalLsn
+      ? `coalesce(pg_wal_lsn_diff(pg_last_wal_replay_lsn(), '${expectedWalLsn}') >= 0, false)`
+      : "coalesce(pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn(), false)";
     const raw = await run("docker", ["exec", "-e", "PGPASSWORD", c.id, "psql", "-At", "-F", "|", "-U", adminUsername, "-d", "postgres", "-c",
-      "SELECT pg_is_in_recovery(), coalesce(pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn(), false)"], () => {}, { capture: true, timeoutMs: 15_000, env });
+      `SELECT pg_is_in_recovery(), ${caughtUpExpr}`], () => {}, { capture: true, timeoutMs: 15_000, env });
     const [recovering, caughtUp] = raw.trim().split("|");
-    return { serverId, inRecovery: recovering === "t", caughtUp: caughtUp === "t" };
+    return { serverId, inRecovery: recovering === "t", caughtUp: caughtUp === "t", ...(expectedWalLsn ? { expectedWalLsn } : {}) };
   }
 
   /** Creates a consistent logical dump and uploads only the compressed artifact off-node. */
@@ -574,6 +613,24 @@ export class Databases {
     return { containerId: c.id };
   }
 
+  async applySharedVolumeQuota(serverId: string, volumeQuotaBytes: number, log: Log) {
+    if (!ID.test(serverId) || !Number.isSafeInteger(volumeQuotaBytes) || volumeQuotaBytes < 64 * 1024 * 1024 || volumeQuotaBytes > DB_VOLUME_QUOTA_MAX_BYTES) {
+      throw new Error("Invalid shared database volume quota request.");
+    }
+    await applyDatabaseVolumeQuota("database_server", serverId, volumeQuotaBytes);
+    log(`Applied the shared database-server XFS quota (${volumeQuotaBytes} bytes and 10,000,000 inodes).`, "system");
+    return { serverId, volumeQuotaBytes };
+  }
+
+  async applyDedicatedVolumeQuota(databaseId: string, volumeQuotaBytes: number, log: Log) {
+    if (!ID.test(databaseId) || !Number.isSafeInteger(volumeQuotaBytes) || volumeQuotaBytes < 64 * 1024 * 1024 || volumeQuotaBytes > DB_VOLUME_QUOTA_MAX_BYTES) {
+      throw new Error("Invalid dedicated database volume quota request.");
+    }
+    await applyDatabaseVolumeQuota("database", databaseId, volumeQuotaBytes);
+    log(`Applied the dedicated database XFS quota (${volumeQuotaBytes} bytes and 10,000,000 inodes).`, "system");
+    return { databaseId, volumeQuotaBytes };
+  }
+
   async stop(databaseId: string) {
     const c = await this.container(databaseId);
     if (!c) return { stopped: true };
@@ -623,6 +680,7 @@ function validateSharedServer(p: SharedDbServerParams) {
   if (!/^[\w.\-/:@]+$/.test(p.image)) throw new Error("Invalid database server image.");
   if (!Number.isInteger(p.hostPort) || p.hostPort < 1 || p.hostPort > 65535) throw new Error("Invalid database server port.");
   if (!p.adminUsername || !p.adminPassword) throw new Error("Shared database administrator credentials are missing.");
+  if (!Number.isSafeInteger(p.volumeQuotaBytes) || p.volumeQuotaBytes < 64 * 1024 * 1024 || p.volumeQuotaBytes > DB_VOLUME_QUOTA_MAX_BYTES) throw new Error("Invalid shared database volume quota.");
 }
 
 function validateSharedInstance(p: SharedDbInstanceParams) {

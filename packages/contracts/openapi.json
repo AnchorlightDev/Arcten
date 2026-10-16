@@ -6047,6 +6047,12 @@
                       "dockerVersion": {
                         "type": "string"
                       },
+                      "buildxAvailable": {
+                        "type": "boolean"
+                      },
+                      "buildxVersion": {
+                        "type": "string"
+                      },
                       "internalIps": {
                         "type": "array",
                         "items": {
@@ -6075,6 +6081,12 @@
                         "type": "boolean"
                       },
                       "persistentVolumeQuotaReason": {
+                        "type": "string"
+                      },
+                      "databaseVolumeQuotaSupported": {
+                        "type": "boolean"
+                      },
+                      "databaseVolumeQuotaReason": {
                         "type": "string"
                       },
                       "wireguardEnabled": {
@@ -6413,6 +6425,12 @@
                               "dockerVersion": {
                                 "type": "string"
                               },
+                              "buildxAvailable": {
+                                "type": "boolean"
+                              },
+                              "buildxVersion": {
+                                "type": "string"
+                              },
                               "internalIps": {
                                 "type": "array",
                                 "items": {
@@ -6441,6 +6459,12 @@
                                 "type": "boolean"
                               },
                               "persistentVolumeQuotaReason": {
+                                "type": "string"
+                              },
+                              "databaseVolumeQuotaSupported": {
+                                "type": "boolean"
+                              },
+                              "databaseVolumeQuotaReason": {
                                 "type": "string"
                               },
                               "wireguardEnabled": {
@@ -6879,6 +6903,12 @@
                         "dockerVersion": {
                           "type": "string"
                         },
+                        "buildxAvailable": {
+                          "type": "boolean"
+                        },
+                        "buildxVersion": {
+                          "type": "string"
+                        },
                         "internalIps": {
                           "type": "array",
                           "items": {
@@ -6907,6 +6937,12 @@
                           "type": "boolean"
                         },
                         "persistentVolumeQuotaReason": {
+                          "type": "string"
+                        },
+                        "databaseVolumeQuotaSupported": {
+                          "type": "boolean"
+                        },
+                        "databaseVolumeQuotaReason": {
                           "type": "string"
                         },
                         "wireguardEnabled": {
@@ -7589,6 +7625,12 @@
                         "dockerVersion": {
                           "type": "string"
                         },
+                        "buildxAvailable": {
+                          "type": "boolean"
+                        },
+                        "buildxVersion": {
+                          "type": "string"
+                        },
                         "internalIps": {
                           "type": "array",
                           "items": {
@@ -7617,6 +7659,12 @@
                           "type": "boolean"
                         },
                         "persistentVolumeQuotaReason": {
+                          "type": "string"
+                        },
+                        "databaseVolumeQuotaSupported": {
+                          "type": "boolean"
+                        },
+                        "databaseVolumeQuotaReason": {
                           "type": "string"
                         },
                         "wireguardEnabled": {
@@ -10385,6 +10433,24 @@
                           "diskBytes": {
                             "type": "number"
                           },
+                          "persistentMountPath": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "persistentDataLimitBytes": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "persistentDataLimitInodes": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
                           "healthPath": {
                             "type": "string"
                           },
@@ -10509,6 +10575,9 @@
                           "cpuMillis",
                           "memoryBytes",
                           "diskBytes",
+                          "persistentMountPath",
+                          "persistentDataLimitBytes",
+                          "persistentDataLimitInodes",
                           "healthPath",
                           "healthTimeoutSeconds",
                           "currentRevision",
@@ -10790,6 +10859,24 @@
                     "diskBytes": {
                       "type": "number"
                     },
+                    "persistentMountPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "persistentDataLimitBytes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "persistentDataLimitInodes": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
                     "healthPath": {
                       "type": "string"
                     },
@@ -10914,6 +11001,9 @@
                     "cpuMillis",
                     "memoryBytes",
                     "diskBytes",
+                    "persistentMountPath",
+                    "persistentDataLimitBytes",
+                    "persistentDataLimitInodes",
                     "healthPath",
                     "healthTimeoutSeconds",
                     "currentRevision",
@@ -11041,6 +11131,29 @@
                     "type": "integer",
                     "minimum": 268435456,
                     "maximum": 2199023255552
+                  },
+                  "persistentMountPath": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 240
+                  },
+                  "persistentDataLimitBytes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 67108864,
+                    "maximum": 1099511627776
+                  },
+                  "persistentDataLimitInodes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1000,
+                    "maximum": 10000000
                   }
                 },
                 "required": [
@@ -11264,6 +11377,24 @@
                     "diskBytes": {
                       "type": "number"
                     },
+                    "persistentMountPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "persistentDataLimitBytes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "persistentDataLimitInodes": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
                     "healthPath": {
                       "type": "string"
                     },
@@ -11388,6 +11519,9 @@
                     "cpuMillis",
                     "memoryBytes",
                     "diskBytes",
+                    "persistentMountPath",
+                    "persistentDataLimitBytes",
+                    "persistentDataLimitInodes",
                     "healthPath",
                     "healthTimeoutSeconds",
                     "currentRevision",
@@ -12091,6 +12225,29 @@
                     "maximum": 2199023255552,
                     "default": 2147483648
                   },
+                  "persistentMountPath": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 240
+                  },
+                  "persistentDataLimitBytes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 67108864,
+                    "maximum": 1099511627776
+                  },
+                  "persistentDataLimitInodes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1000,
+                    "maximum": 10000000
+                  },
                   "nodeId": {
                     "type": [
                       "string",
@@ -12370,6 +12527,24 @@
                     "diskBytes": {
                       "type": "number"
                     },
+                    "persistentMountPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "persistentDataLimitBytes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "persistentDataLimitInodes": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
                     "healthPath": {
                       "type": "string"
                     },
@@ -12494,6 +12669,9 @@
                     "cpuMillis",
                     "memoryBytes",
                     "diskBytes",
+                    "persistentMountPath",
+                    "persistentDataLimitBytes",
+                    "persistentDataLimitInodes",
                     "healthPath",
                     "healthTimeoutSeconds",
                     "currentRevision",
@@ -12542,6 +12720,836 @@
                     "error"
                   ],
                   "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups": {
+      "get": {
+        "summary": "List off-node backups of persistent service data",
+        "tags": [
+          "Services"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "succeeded",
+                              "failed",
+                              "deleting",
+                              "deleted"
+                            ]
+                          },
+                          "sizeBytes": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "sha256": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "finishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "sizeBytes",
+                          "sha256",
+                          "error",
+                          "createdAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "restores": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "targetServiceId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "targetServiceName": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "succeeded",
+                              "failed"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "finishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "targetServiceId",
+                          "targetServiceName",
+                          "status",
+                          "error",
+                          "createdAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "restores"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a checksum-verified off-node backup of a stopped service volume",
+        "tags": [
+          "Services"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backup": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "deleting",
+                            "deleted"
+                          ]
+                        },
+                        "sizeBytes": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "sha256": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "finishedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "sizeBytes",
+                        "sha256",
+                        "error",
+                        "createdAt",
+                        "finishedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "backup"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/restore": {
+      "post": {
+        "summary": "Recover off-node service data onto another node into a stopped service with an empty volume",
+        "tags": [
+          "Services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "backupId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "backupId",
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "restoreId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "restoreId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}": {
+      "delete": {
+        "summary": "Delete an off-node persistent service-volume backup",
+        "tags": [
+          "Services"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "backupId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "enum": [
+                    "null"
+                  ]
                 }
               }
             }
@@ -15916,6 +16924,131 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/service-volume-backups": {
+      "get": {
+        "summary": "List completed off-node persistent service-volume backups",
+        "tags": [
+          "Services"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "backupId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "serviceId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "serviceName": {
+                            "type": "string"
+                          },
+                          "nodeId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
+                          "nodeName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "sizeBytes": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "backupId",
+                          "serviceId",
+                          "serviceName",
+                          "nodeId",
+                          "nodeName",
+                          "sizeBytes",
+                          "createdAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -41923,6 +43056,20 @@
                           "diskBytes": {
                             "type": "number"
                           },
+                          "storageQuotaState": {
+                            "type": "string",
+                            "enum": [
+                              "enforced",
+                              "pending",
+                              "unavailable"
+                            ]
+                          },
+                          "storageQuotaError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "resourceVersion": {
                             "type": "number"
                           },
@@ -41956,6 +43103,8 @@
                           "cpuMillis",
                           "memoryBytes",
                           "diskBytes",
+                          "storageQuotaState",
+                          "storageQuotaError",
                           "resourceVersion",
                           "createdAt",
                           "updatedAt"
@@ -42176,6 +43325,20 @@
                     "diskBytes": {
                       "type": "number"
                     },
+                    "storageQuotaState": {
+                      "type": "string",
+                      "enum": [
+                        "enforced",
+                        "pending",
+                        "unavailable"
+                      ]
+                    },
+                    "storageQuotaError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "resourceVersion": {
                       "type": "number"
                     },
@@ -42209,6 +43372,8 @@
                     "cpuMillis",
                     "memoryBytes",
                     "diskBytes",
+                    "storageQuotaState",
+                    "storageQuotaError",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"
@@ -43781,6 +44946,20 @@
                     "diskBytes": {
                       "type": "number"
                     },
+                    "storageQuotaState": {
+                      "type": "string",
+                      "enum": [
+                        "enforced",
+                        "pending",
+                        "unavailable"
+                      ]
+                    },
+                    "storageQuotaError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "resourceVersion": {
                       "type": "number"
                     },
@@ -43814,6 +44993,8 @@
                     "cpuMillis",
                     "memoryBytes",
                     "diskBytes",
+                    "storageQuotaState",
+                    "storageQuotaError",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"
@@ -46258,6 +47439,82 @@
                       ],
                       "additionalProperties": false
                     },
+                    "minecraftPerformance": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "edition": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "sampledAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "tps1m": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "tps5m": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "tps15m": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "msptMean": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "msptMedian": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "msptP95": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "edition",
+                          "state",
+                          "sampledAt",
+                          "tps1m",
+                          "tps5m",
+                          "tps15m",
+                          "msptMean",
+                          "msptMedian",
+                          "msptP95"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "nodes": {
                       "type": "object",
                       "properties": {
@@ -46299,6 +47556,7 @@
                     "services",
                     "minecraft",
                     "databases",
+                    "minecraftPerformance",
                     "nodes",
                     "alerts"
                   ],
@@ -48959,7 +50217,118 @@
               }
             }
           },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "504": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -49001,7 +50370,7 @@
     },
     "/api/v1/organizations/{orgId}/services/{serviceId}/dns-protection": {
       "get": {
-        "summary": "Verify Cloudflare proxy and shared-ingress allowlist state for a service's domains",
+        "summary": "Verify Cloudflare proxy and origin allowlists for a service's domains",
         "tags": [
           "DNS"
         ],
@@ -49036,6 +50405,12 @@
                     "configured": {
                       "type": "boolean"
                     },
+                    "sharedIngressRequired": {
+                      "type": "boolean"
+                    },
+                    "cloudflareRangesAvailable": {
+                      "type": "boolean"
+                    },
                     "endpoints": {
                       "type": "array",
                       "items": {
@@ -49064,6 +50439,9 @@
                           "originFirewallActive": {
                             "type": "boolean"
                           },
+                          "nodeFirewallActive": {
+                            "type": "boolean"
+                          },
                           "protocol": {
                             "type": "string",
                             "enum": [
@@ -49077,6 +50455,7 @@
                           "originMatches",
                           "proxyRequested",
                           "originFirewallActive",
+                          "nodeFirewallActive",
                           "protocol"
                         ],
                         "additionalProperties": false
@@ -49085,6 +50464,8 @@
                   },
                   "required": [
                     "configured",
+                    "sharedIngressRequired",
+                    "cloudflareRangesAvailable",
                     "endpoints"
                   ],
                   "additionalProperties": false

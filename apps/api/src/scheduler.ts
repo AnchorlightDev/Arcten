@@ -21,6 +21,10 @@ export interface PlacementRequest {
   nodeIds?: string[];
   /** Require an XFS project quota for persistent workload data. */
   requiresPersistentVolumeQuota?: boolean;
+  /** Require an XFS project quota on Docker's named-volume data filesystem. */
+  requiresDatabaseVolumeQuota?: boolean;
+  /** Require Docker Buildx for isolated Git builds. */
+  requiresBuildx?: boolean;
 }
 
 export interface NodeCapacity {
@@ -37,6 +41,8 @@ export interface NodeCapacity {
   diskTotalBytes?: number | null;   // from agent facts; optional for older capacity snapshots
   storageQuotaSupported?: boolean;  // required for new container placement when explicitly reported false
   persistentVolumeQuotaSupported?: boolean;
+  databaseVolumeQuotaSupported?: boolean;
+  buildxAvailable?: boolean;
   systemReservedCpuMillis: number;
   systemReservedMemoryBytes: number;
   cpuOvercommit: number;
@@ -98,6 +104,8 @@ export function place(req: PlacementRequest, nodes: NodeCapacity[]): PlacementRe
     if (n.draining) reasons.push("Node is draining");
     if (n.storageQuotaSupported === false) reasons.push("Docker cannot enforce container writable-layer disk limits on this node");
     if (req.requiresPersistentVolumeQuota && n.persistentVolumeQuotaSupported !== true) reasons.push("Node cannot enforce persistent data byte and inode quotas; configure XFS project quotas and update the node agent");
+    if (req.requiresDatabaseVolumeQuota && n.databaseVolumeQuotaSupported !== true) reasons.push("Node cannot enforce database volume byte and inode quotas; configure Docker data storage on XFS with project quotas and update the node installer");
+    if (req.requiresBuildx && n.buildxAvailable !== true) reasons.push("Docker Buildx is unavailable; install or update the Docker Buildx plugin and reconnect the node agent");
     const missing = (req.requiredLabels ?? []).filter((l) => !n.labels.includes(l));
     if (missing.length) reasons.push(`Missing required label${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}`);
 

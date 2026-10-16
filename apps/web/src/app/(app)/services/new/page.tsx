@@ -50,6 +50,10 @@ export default function NewServicePage() {
   const [cpu, setCpu] = useState("0.5");
   const [mem, setMem] = useState("512");
   const [diskGiB, setDiskGiB] = useState("2");
+  const [persistentData, setPersistentData] = useState(false);
+  const [persistentMountPath, setPersistentMountPath] = useState("/app/data");
+  const [persistentDataGiB, setPersistentDataGiB] = useState("10");
+  const [persistentDataInodes, setPersistentDataInodes] = useState("100000");
   const [domain, setDomain] = useState("");
   const [env, setEnv] = useState<EnvRow[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -89,6 +93,9 @@ export default function NewServicePage() {
           cpuMillis: Math.round(Number(cpu) * 1000),
           memoryBytes: Math.round(Number(mem) * 1024 * 1024),
           diskBytes: Math.round(Number(diskGiB) * 1024 ** 3),
+          ...(persistentData && workloadType !== "scheduled_job" && builder !== "static" ? {
+            persistentMountPath, persistentDataLimitBytes: Math.round(Number(persistentDataGiB) * 1024 ** 3), persistentDataLimitInodes: Number(persistentDataInodes),
+          } : {}),
           domains: workloadType === "web_application" && domain.trim() ? [domain.trim().toLowerCase()] : [],
           env: env.filter((x) => x.key),
         } as never,
@@ -243,6 +250,15 @@ export default function NewServicePage() {
             <Field label="Memory (MiB)" htmlFor="s-mem" hint="Hard limit; reserved on the node."><input id="s-mem" className="input" inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
             <Field label="Disk reservation (GiB)" htmlFor="s-disk" hint="Reserved against node free space."><input id="s-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
           </div>
+          {(workloadType === "web_application" || workloadType === "background_worker") && builder !== "static" && <fieldset className="rounded border border-line p-3">
+            <label className="flex items-start gap-2 text-[13px] font-medium"><input type="checkbox" checked={persistentData} onChange={(e) => setPersistentData(e.target.checked)} /><span>Attach persistent data</span></label>
+            <p className="ml-6 mt-1 text-xs text-muted">Mounts a node-local data directory that survives deploys. It is XFS quota-limited and included in the node disk reservation. Cross-node backup and recovery are not available yet.</p>
+            {persistentData && <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <Field label="Container mount path" htmlFor="s-persist-path" hint="For example /app/data."><input id="s-persist-path" className="input font-mono text-xs" value={persistentMountPath} onChange={(e) => setPersistentMountPath(e.target.value)} /></Field>
+              <Field label="Data limit (GiB)" htmlFor="s-persist-size"><input id="s-persist-size" className="input" type="number" min={0.0625} max={1024} step="0.5" value={persistentDataGiB} onChange={(e) => setPersistentDataGiB(e.target.value)} /></Field>
+              <Field label="Inode limit" htmlFor="s-persist-inodes"><input id="s-persist-inodes" className="input" type="number" min={1000} max={10000000} step={1000} value={persistentDataInodes} onChange={(e) => setPersistentDataInodes(e.target.value)} /></Field>
+            </div>}
+          </fieldset>}
         </Section>
 
         {workloadType === "web_application" && <Section n={4} title="Domain" desc="Optional. Point the domain's A record at the node's public IP. You can add more later.">

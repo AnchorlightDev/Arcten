@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
 import type postgres from "postgres";
@@ -6,10 +7,11 @@ import type postgres from "postgres";
 type Sql = postgres.Sql;
 type Domain = { id: string; hostname: string; https: boolean; redirectTo: string | null; cloudflareProxied: boolean };
 type ServiceRoute = { id: string; node_ip: string | null; domains: Domain[] | null; health_path: string };
+type RangeSnapshot = { values: string[]; fetchedAt: number };
 
-let cloudflareRanges: { values: string[]; fetchedAt: number } | null = null;
+let cloudflareRanges: RangeSnapshot | null = null;
 let nextCloudflareFetchAt = 0;
-let cloudflareFetch: Promise<string[] | null> | null = null;
+let cloudflareFetch: Promise<RangeSnapshot | null> | null = null;
 
 function validCidr(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -20,10 +22,10 @@ function validCidr(value: unknown): value is string {
   return Number.isInteger(prefix) && prefix >= 0 && prefix <= max;
 }
 
-async function getCloudflareRanges(now: number): Promise<string[] | null> {
-  if (cloudflareRanges && now - cloudflareRanges.fetchedAt < 6 * 60 * 60_000) return cloudflareRanges.values;
+async function getCloudflareRanges(now: number): Promise<RangeSnapshot | null> {
+  if (cloudflareRanges && now - cloudflareRanges.fetchedAt < 6 * 60 * 60_000) return cloudflareRanges;
   if (cloudflareFetch) return cloudflareFetch;
-  if (now < nextCloudflareFetchAt) return cloudflareRanges && now - cloudflareRanges.fetchedAt < 24 * 60 * 60_000 ? cloudflareRanges.values : null;
+  if (now < nextCloudflareFetchAt) return cloudflareRanges && now - cloudflareRanges.fetchedAt < 24 * 60 * 60_000 ? cloudflareRanges : null;
   nextCloudflareFetchAt = now + 60_000;
   cloudflareFetch = (async () => {
     try {
@@ -40,9 +42,9 @@ async function getCloudflareRanges(now: number): Promise<string[] | null> {
       const values = [...new Set([...v4, ...v6] as string[])].sort();
       cloudflareRanges = { values, fetchedAt: now };
       nextCloudflareFetchAt = now + 6 * 60 * 60_000;
-      return values;
+      return cloudflareRanges;
     } catch {
-      return cloudflareRanges && now - cloudflareRanges.fetchedAt < 24 * 60 * 60_000 ? cloudflareRanges.values : null;
+      return cloudflareRanges && now - cloudflareRanges.fetchedAt < 24 * 60 * 60_000 ? cloudflareRanges : null;
     } finally {
       cloudflareFetch = null;
     }
@@ -58,11 +60,10 @@ function serverUrl(ip: string, port: number) {
 }
 
 /** Keeps the control-plane Traefik config in sync with the authoritative service placements. */
-export function sharedIngressReconciler(sql: Sql, log: (msg: string, extra?: Record<string, unknown>) => void) {
+export function sharedIngressReconciler(sql: Sql, publish: (nodeId: string) => Promise<void>, log: (msg: string, extra?: Record<string, unknown>) => void) {
   const directory = process.env.ARCTEN_INGRESS_CONFIG_DIR;
   const panelHost = process.env.ARCTEN_PUBLIC_URL ? new URL(process.env.ARCTEN_PUBLIC_URL).hostname : null;
   return async function tick() {
-    if (!directory) return { skipped: 1 };
     const [edge] = await sql<{ value: { httpPort: number } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const rows = await sql<ServiceRoute[]>`
       SELECT s.id, host(n.public_ip) AS node_ip, s.health_path,
@@ -76,11 +77,60 @@ export function sharedIngressReconciler(sql: Sql, log: (msg: string, extra?: Rec
     const services: Record<string, unknown> = {};
     const activeProxyDomainIds: string[] = [];
     const proxiedDomains = rows.flatMap((row) => (row.domains ?? []).filter((domain) => domain.cloudflareProxied));
-    const sourceRanges = proxiedDomains.length ? await getCloudflareRanges(Date.now()) : [];
-    if (proxiedDomains.length && !sourceRanges) {
-      await sql`UPDATE domains SET origin_firewall_active = false WHERE cloudflare_proxy_requested = true AND origin_firewall_active = true`;
-      return { routes: 0, changed: 0, skipped: 1 };
+    let rangeSnapshot = await getCloudflareRanges(Date.now());
+    if (!rangeSnapshot) {
+      const [persisted] = await sql<{ value: { ranges?: unknown; fetchedAt?: unknown } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+      const cachedRanges = persisted?.value.ranges;
+      const fetchedAt = persisted?.value.fetchedAt;
+      const now = Date.now();
+      if (Array.isArray(cachedRanges) && cachedRanges.length > 0 && cachedRanges.length <= 256
+        && cachedRanges.every((range) => validCidr(range)) && typeof fetchedAt === "number"
+        && fetchedAt <= now && now - fetchedAt < 24 * 60 * 60_000) {
+        rangeSnapshot = { values: cachedRanges as string[], fetchedAt };
+        cloudflareRanges = rangeSnapshot;
+      }
     }
+    const sourceRanges = rangeSnapshot?.values ?? [];
+    const rangeHash = rangeSnapshot ? createHash("sha256").update(sourceRanges.join("\n")).digest("hex") : "unavailable";
+    if (proxiedDomains.length && !rangeSnapshot) {
+      await sql`UPDATE domains SET origin_firewall_active = false WHERE cloudflare_proxy_requested = true AND origin_firewall_active = true`;
+    }
+    if (rangeSnapshot?.values.length) {
+      const [stored] = await sql<{ value: { hash?: string; ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+      if (stored?.value.hash !== rangeHash || stored?.value.fetchedAt !== rangeSnapshot.fetchedAt) {
+        const value = { hash: rangeHash, ranges: sourceRanges, fetchedAt: rangeSnapshot.fetchedAt };
+        await sql`INSERT INTO platform_settings (key, value) VALUES ('cloudflare_source_ranges', ${sql.json(value as never)})
+                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+        if (stored?.value.hash !== rangeHash) {
+          await sql`UPDATE domains SET node_origin_firewall_active = false WHERE cloudflare_proxy_requested = true AND node_origin_firewall_active = true`;
+        }
+      }
+    }
+    const [edgeSetting] = await sql<{ value: { image: string; httpPort: number; httpsPort: number; acmeEmail: string | null; acmeStaging: boolean } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+    const pending = await sql<{ service_id: string; node_id: string; health_path: string; domains: { id: string; hostname: string; https: boolean; redirectTo: string | null; cloudflareProxied: boolean }[] }[]>`
+      SELECT s.id AS service_id, s.node_id, s.health_path,
+             (SELECT json_agg(json_build_object('id', d.id, 'hostname', d.hostname, 'https', d.https, 'redirectTo', d.redirect_to, 'cloudflareProxied', d.cloudflare_proxy_requested) ORDER BY d.created_at)
+              FROM domains d WHERE d.service_id = s.id) AS domains
+      FROM services s JOIN nodes n ON n.id = s.node_id
+      WHERE s.deleted_at IS NULL AND s.internal_only = false AND s.desired_state = 'running' AND s.current_revision_id IS NOT NULL
+        AND n.removed_at IS NULL AND n.connection_state = 'connected'
+        AND EXISTS (SELECT 1 FROM domains d WHERE d.service_id = s.id AND
+          ((d.cloudflare_proxy_requested AND coalesce(d.node_origin_firewall_hash, '') <> ${rangeHash}) OR
+           (NOT d.cloudflare_proxy_requested AND d.node_origin_firewall_hash IS NOT NULL)))
+        AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.node_id = s.node_id AND o.kind IN ('service.routes','service.deploy')
+          AND o.status IN ('queued','dispatched') AND o.params->>'serviceId' = s.id::text)
+        AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.node_id = s.node_id AND o.kind = 'service.routes'
+          AND o.status IN ('failed','timed_out') AND o.params->>'serviceId' = s.id::text AND o.created_at > now() - interval '1 minute')
+      ORDER BY s.id LIMIT 100`;
+    for (const service of edgeSetting ? pending : []) {
+      const opId = randomUUID();
+      const domains = service.domains.map((domain) => ({ ...domain, cloudflareSourceRanges: domain.cloudflareProxied ? sourceRanges : [] }));
+      const edge = { ...edgeSetting!.value, trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null };
+      await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${opId}, ${service.node_id}, 'service.routes', ${sql.json({ serviceId: service.service_id, healthPath: service.health_path, domains, edge } as never)}, now() + interval '60 seconds')`;
+      await publish(service.node_id);
+    }
+    if (!directory) return { routes: 0, changed: 0, skipped: 1 };
     const certEmail = process.env.ARCTEN_INGRESS_ACME_EMAIL;
     let routed = 0;
 
@@ -106,9 +156,9 @@ export function sharedIngressReconciler(sql: Sql, log: (msg: string, extra?: Rec
         const middlewaresForHost: string[] = [];
         if (d.cloudflareProxied) {
           const allowCloudflare = `${key}-cloudflare`;
-          middlewares[allowCloudflare] = { ipAllowList: { sourceRange: sourceRanges ?? [] } };
+          middlewares[allowCloudflare] = { ipAllowList: { sourceRange: sourceRanges.length ? sourceRanges : ["0.0.0.0/32"] } };
           middlewaresForHost.push(allowCloudflare);
-          activeProxyDomainIds.push(d.id);
+          if (rangeSnapshot) activeProxyDomainIds.push(d.id);
         }
         if (d.redirectTo) {
           const redirect = `${key}-redirect`;

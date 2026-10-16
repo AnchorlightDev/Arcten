@@ -7,7 +7,7 @@ import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { persistentVolumeQuotaFacts } from "./volume-quota.js";
 import { dockerRuntime, type Runtime } from "./docker.js";
-import { Workloads, writableLayerQuotaSupport } from "./workloads.js";
+import { buildxFacts, Workloads, writableLayerQuotaSupport } from "./workloads.js";
 import { Minecraft, type ConsoleLine } from "./minecraft.js";
 import { Executor } from "./operations.js";
 import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
@@ -207,7 +207,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           }
           const storageQuota = await writableLayerQuotaSupport(runtime);
           const persistentQuota = await persistentVolumeQuotaFacts();
-          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), ...await wireguard.facts(), storageQuotaSupported: storageQuota.supported,
+          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), ...await buildxFacts(), ...await wireguard.facts(), storageQuotaSupported: storageQuota.supported,
             storageQuotaReason: storageQuota.reason, ...persistentQuota, autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length,
             lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
           reportedFacts = f;

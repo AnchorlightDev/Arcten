@@ -24,6 +24,7 @@ import { sharedIngressReconciler } from "./shared-ingress.js";
 import { serviceFailoverWorker } from "./service-failover.js";
 import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
 import { scheduledServiceBackupReconciler } from "./scheduled-service-backups.js";
+import { serviceVolumeBackupReconciler } from "./service-volume-backups.js";
 import { databaseBindingRedeployer } from "./database-bindings.js";
 import { captureException } from "@arcten/observability/sentry";
 
@@ -257,13 +258,14 @@ async function main() {
   const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const serviceBackupTick = scheduledServiceBackupReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const serviceVolumeBackupTick = serviceVolumeBackupReconciler(sql, log);
   const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const replicationMonitorTick = databaseReplicationMonitor(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const replicationMonitorJob: Job = { name: "monitor-database-replication", everyMs: 30_000, timeoutMs: 15_000, run: replicationMonitorTick };
   const databaseAutoFailoverTick = databaseAutoFailover(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const databaseAutoFailoverJob: Job = { name: "automatic-database-failover", everyMs: 10_000, timeoutMs: 8_000, run: databaseAutoFailoverTick };
-  const ingressTick = sharedIngressReconciler(sql, log);
+  const ingressTick = sharedIngressReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => reportWorkerError("scheduled backup tick failed", err));
   runBackups();
@@ -277,6 +279,9 @@ async function main() {
   const runServiceBackups = () => void serviceBackupTick().catch((err) => reportWorkerError("scheduled workload data backup reconciliation failed", err));
   runServiceBackups();
   timers.push(setInterval(runServiceBackups, 15_000));
+  const runServiceVolumeBackups = () => void serviceVolumeBackupTick().catch((err) => reportWorkerError("service volume backup reconciliation failed", err));
+  runServiceVolumeBackups();
+  timers.push(setInterval(runServiceVolumeBackups, 15_000));
   void runJob(redisAclJob);
   timers.push(setInterval(() => !stopping && void runJob(redisAclJob), redisAclJob.everyMs));
   void runJob(replicationMonitorJob);

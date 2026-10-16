@@ -5,6 +5,7 @@
  */
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { fileURLToPath } from "node:url";
 import type { Bus } from "./bus.js";
@@ -334,6 +335,22 @@ export class AgentGateway {
           await sql`UPDATE database_servers SET bind_ip = ${bindIp}::inet, updated_at = now()
                     WHERE id = ${databaseId} AND node_id = ${s.nodeId} AND mode = 'dedicated'`;
         }
+      } else if (r.success && (completed?.kind === "service.routes" || completed?.kind === "service.deploy")) {
+        const domains = Array.isArray(completed.params.domains) ? completed.params.domains as { id?: unknown; cloudflareProxied?: unknown; cloudflareSourceRanges?: unknown }[] : [];
+        const routeData = result && typeof result === "object" ? (result as { data?: { target?: unknown } }).data : undefined;
+        const routeReady = completed.kind === "service.deploy" || typeof routeData?.target === "string";
+        const [rangeSetting] = await sql<{ value: { hash?: string } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+        for (const domain of domains) {
+          const id = typeof domain.id === "string" ? domain.id : "";
+          if (!/^[0-9a-f-]{36}$/i.test(id)) continue;
+          const ranges = Array.isArray(domain.cloudflareSourceRanges) ? domain.cloudflareSourceRanges as string[] : [];
+          const currentRangeSet = ranges.length > 0 && rangeSetting?.value.hash === createHash("sha256").update(ranges.join("\n")).digest("hex");
+          const proxied = domain.cloudflareProxied === true;
+          const active = routeReady && proxied && currentRangeSet;
+          const appliedHash = proxied ? (ranges.length > 0 ? createHash("sha256").update(ranges.join("\n")).digest("hex") : "unavailable") : null;
+          await sql`UPDATE domains SET node_origin_firewall_active = ${active}, node_origin_firewall_hash = ${appliedHash}
+                    WHERE id = ${id} AND cloudflare_proxy_requested = ${proxied}`;
+        }
       } else if (completed?.kind === "service.remove" && r.success) {
         const serviceId = String(completed.params.serviceId ?? "");
         if (/^[0-9a-f-]{36}$/.test(serviceId)) {
@@ -364,11 +381,11 @@ export class AgentGateway {
     const [replica] = await sql<{
       id: string; primary_server_id: string; replica_server_id: string; replication_username: string; slot_name: string;
       source_address: string; source_port: number; source_username: string; image: string; host_port: number; bind_ip: string;
-      cpu_millis: number; memory_bytes: string; target_node_id: string;
+      cpu_millis: number; memory_bytes: string; target_node_id: string; reserved_disk_bytes: string;
     }[]>`
       SELECT r.id, r.primary_server_id, r.replica_server_id, r.replication_username, r.slot_name,
              host(p.bind_ip) AS source_address, p.port AS source_port, p.admin_username AS source_username,
-             q.image, q.port AS host_port, host(q.bind_ip) AS bind_ip, q.cpu_millis, q.memory_bytes, q.node_id AS target_node_id
+             q.image, q.port AS host_port, host(q.bind_ip) AS bind_ip, q.cpu_millis, q.memory_bytes, q.node_id AS target_node_id, r.reserved_disk_bytes
       FROM database_server_replications r
       JOIN database_servers p ON p.id = r.primary_server_id
       JOIN database_servers q ON q.id = r.replica_server_id
@@ -386,9 +403,10 @@ export class AgentGateway {
           databaseId: replica.replica_server_id, serverId: replica.replica_server_id, sourceAddress: replica.source_address,
           sourcePort: replica.source_port, sourceUsername: replica.source_username, replicationUsername: replica.replication_username,
           slotName: replica.slot_name, image: replica.image, hostPort: replica.host_port, bindIp: replica.bind_ip,
-          cpuMillis: replica.cpu_millis, memoryBytes: Number(replica.memory_bytes), replicationId,
+          cpuMillis: replica.cpu_millis, memoryBytes: Number(replica.memory_bytes), volumeQuotaBytes: Number(replica.reserved_disk_bytes), replicationId,
           $inject: { dbReplicationSecret: { replicationId } },
         } as never)}, ${requestedBy}, now() + interval '2 hours')`;
+      await tx`UPDATE database_servers SET volume_quota_operation_id = ${operationId}, volume_quota_last_error = NULL, volume_quota_retry_at = NULL, updated_at = now() WHERE id = ${replica.replica_server_id}`;
     });
     await bus.publish(replica.target_node_id, { type: "dispatch" });
   }

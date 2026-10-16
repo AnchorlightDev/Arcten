@@ -5,6 +5,7 @@ import { hasAccess } from "../access.js";
 import { buildSrv, Cloudflare, getCloudflareConfig, saveCloudflareConfig, zoneForDomain } from "../cloudflare.js";
 import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id } from "../schemas.js";
+import { newId } from "../security.js";
 
 const OrgParams = z.object({ orgId: Id });
 
@@ -23,6 +24,43 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!zoneName) throw new ApiError(400, "no_zone", `No Cloudflare zone owns ${hostname}. Add the domain to Cloudflare first.`);
     const zone = zones.find((z) => z.name === zoneName)!;
     return cf.upsert(zone.id, { type, name: hostname, content, proxied });
+  }
+
+  async function applyServiceNodeRoutes(serviceId: string, userId: string | null) {
+    const [service] = await sql<{ node_id: string | null; health_path: string; node_connected: boolean | null }[]>`
+      SELECT s.node_id, s.health_path, (n.connection_state = 'connected') AS node_connected FROM services s LEFT JOIN nodes n ON n.id = s.node_id WHERE s.id = ${serviceId} AND s.deleted_at IS NULL`;
+    if (!service?.node_id || !service.node_connected) throw new ApiError(409, "service_node_offline", "Place this service on a connected node before changing its Cloudflare proxy state.");
+    const domains = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean }[]>`
+      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
+    const [stored] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+    const freshRanges = stored?.value.ranges && stored.value.fetchedAt != null && stored.value.fetchedAt <= Date.now() && Date.now() - stored.value.fetchedAt < 24 * 60 * 60_000 ? stored.value.ranges : [];
+    const [edge] = await sql<{ value: Record<string, unknown> }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+    const params = {
+      serviceId, healthPath: service.health_path,
+      domains: domains.map((domain) => ({ id: domain.id, hostname: domain.hostname, https: domain.https, redirectTo: domain.redirect_to,
+        cloudflareProxied: domain.cloudflare_proxy_requested, cloudflareSourceRanges: domain.cloudflare_proxy_requested ? freshRanges : [] })),
+      edge: { ...(edge?.value ?? {}), trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null },
+    };
+    const operationId = newId();
+    await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+              VALUES (${operationId}, ${service.node_id}, 'service.routes', ${sql.json(params as never)}, ${userId}, now() + interval '60 seconds')`;
+    await app.agent.bus.publish(service.node_id, { type: "dispatch" });
+    const until = Date.now() + 60_000;
+    while (Date.now() < until) {
+      const [operation] = await sql<{ status: string; error: string | null }[]>`SELECT status, error FROM operations WHERE id = ${operationId}`;
+      if (operation?.status === "succeeded") {
+        const [nodePending] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM domains WHERE service_id = ${serviceId} AND cloudflare_proxy_requested <> node_origin_firewall_active`;
+        let ingressPending = 0;
+        if (process.env.ARCTEN_SHARED_INGRESS_IP?.trim()) {
+          const [pending] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM domains WHERE service_id = ${serviceId} AND cloudflare_proxy_requested AND NOT origin_firewall_active`;
+          ingressPending = pending?.count ?? 0;
+        }
+        if (nodePending?.count === 0 && ingressPending === 0) return;
+      }
+      if (operation && ["failed", "timed_out", "cancelled"].includes(operation.status)) throw new ApiError(502, "node_route_failed", operation.error ?? "The node did not apply the Cloudflare origin route.");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new ApiError(504, "node_route_timeout", "The node did not confirm the Cloudflare origin route in time. DNS was not changed; check node connectivity and retry.");
   }
 
   // ── Platform configuration ────────────────────────────────────────────────────
@@ -71,27 +109,47 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post(
     "/organizations/:orgId/services/:serviceId/dns",
-    { schema: { tags: ["DNS"], summary: "Point a service's domains at its node via Cloudflare (A records)", params: z.object({ orgId: Id, serviceId: Id }), body: z.object({ proxied: z.boolean().default(false) }).default({ proxied: false }), response: { 200: z.object({ proxied: z.boolean(), results: z.array(z.object({ hostname: z.string(), outcome: z.enum(["created", "updated", "unchanged"]) })) }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 502: ErrorBody } } },
+    { schema: { tags: ["DNS"], summary: "Point a service's domains at its node via Cloudflare (A records)", params: z.object({ orgId: Id, serviceId: Id }), body: z.object({ proxied: z.boolean().default(false) }).default({ proxied: false }), response: { 200: z.object({ proxied: z.boolean(), results: z.array(z.object({ hostname: z.string(), outcome: z.enum(["created", "updated", "unchanged"]) })) }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody, 504: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
-      const [svc] = await sql<{ id: string; node_ip: string | null; domains: { id: string; hostname: string }[] | null }[]>`
-        SELECT s.id, host(n.public_ip) AS node_ip,
+      const [svc] = await sql<{ id: string; node_ip: string | null; node_connected: boolean | null; domains: { id: string; hostname: string }[] | null }[]>`
+        SELECT s.id, host(n.public_ip) AS node_ip, (n.connection_state = 'connected') AS node_connected,
           (SELECT json_agg(json_build_object('id', id, 'hostname', hostname) ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id
         WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
       const ingressIp = process.env.ARCTEN_SHARED_INGRESS_IP?.trim();
+      const ingressSourceIp = process.env.ARCTEN_INGRESS_SOURCE_IP?.trim();
+      if (req.body.proxied && ingressIp && !ingressSourceIp) throw new ApiError(409, "ingress_source_ip_required", "Set ARCTEN_INGRESS_SOURCE_IP to the shared ingress address seen by node proxies before enabling Cloudflare proxying.");
       const targetIp = ingressIp || svc.node_ip;
       if (!targetIp) throw new ApiError(409, "no_node_ip", "Configure the shared ingress IP or set a public IP on this service's node.");
       const domains = svc.domains ?? [];
       if (!domains.length) throw new ApiError(400, "no_domains", "Add a domain to the service first.");
       const cf = await client();
+      if (req.body.proxied) {
+        const [rangeSetting] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+        if (!rangeSetting?.value.ranges?.length || rangeSetting.value.fetchedAt == null || rangeSetting.value.fetchedAt > Date.now() || Date.now() - rangeSetting.value.fetchedAt >= 24 * 60 * 60_000) {
+          throw new ApiError(503, "cloudflare_ranges_unavailable", "Cloudflare's source ranges have not been refreshed within 24 hours. DNS was not changed; retry after the worker refreshes them.");
+        }
+      }
       const results: { hostname: string; outcome: "created" | "updated" | "unchanged" }[] = [];
-      for (const domain of domains) {
-        const outcome = await pointHost(cf, domain.hostname, "A", targetIp, req.body.proxied);
-        await sql`UPDATE domains SET cloudflare_proxy_requested = ${req.body.proxied}, origin_firewall_active = false WHERE id = ${domain.id} AND service_id = ${svc.id}`;
-        results.push({ hostname: domain.hostname, outcome });
+      if (req.body.proxied) {
+        // Close the node-origin bypass first; only then expose the hostname through Cloudflare.
+        await sql`UPDATE domains SET cloudflare_proxy_requested = true, origin_firewall_active = false, node_origin_firewall_active = false WHERE service_id = ${svc.id}`;
+        await applyServiceNodeRoutes(svc.id, auth.userId);
+        for (const domain of domains) {
+          const outcome = await pointHost(cf, domain.hostname, "A", targetIp, true);
+          results.push({ hostname: domain.hostname, outcome });
+        }
+      } else {
+        // Keep the Cloudflare-only origin policy in place until every DNS record is direct.
+        for (const domain of domains) {
+          const outcome = await pointHost(cf, domain.hostname, "A", targetIp, false);
+          results.push({ hostname: domain.hostname, outcome });
+        }
+        await sql`UPDATE domains SET cloudflare_proxy_requested = false, origin_firewall_active = false WHERE service_id = ${svc.id}`;
+        if (svc.node_connected) await applyServiceNodeRoutes(svc.id, auth.userId);
       }
       await audit(sql, req, { organizationId: req.params.orgId, action: req.body.proxied ? "dns.service.proxy" : "dns.service.point", targetType: "service", targetId: svc.id, outcome: "success", metadata: { domains: domains.map((domain) => domain.hostname), ip: targetIp, sharedIngress: !!ingressIp, cloudflareProxy: req.body.proxied, protocols: req.body.proxied ? ["http", "https"] : [] } });
       return { proxied: req.body.proxied, results };
@@ -100,35 +158,41 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     "/organizations/:orgId/services/:serviceId/dns-protection",
-    { schema: { tags: ["DNS"], summary: "Verify Cloudflare proxy and shared-ingress allowlist state for a service's domains", params: z.object({ orgId: Id, serviceId: Id }), response: { 200: z.object({ configured: z.boolean(), endpoints: z.array(z.object({ hostname: z.string(), status: z.enum(["protected", "not_protected", "unknown"]), originMatches: z.boolean().nullable(), proxyRequested: z.boolean(), originFirewallActive: z.boolean(), protocol: z.literal("http_1_1_and_https") })) }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody } } },
+    { schema: { tags: ["DNS"], summary: "Verify Cloudflare proxy and origin allowlists for a service's domains", params: z.object({ orgId: Id, serviceId: Id }), response: { 200: z.object({ configured: z.boolean(), sharedIngressRequired: z.boolean(), cloudflareRangesAvailable: z.boolean(), endpoints: z.array(z.object({ hostname: z.string(), status: z.enum(["protected", "not_protected", "unknown"]), originMatches: z.boolean().nullable(), proxyRequested: z.boolean(), originFirewallActive: z.boolean(), nodeFirewallActive: z.boolean(), protocol: z.literal("http_1_1_and_https") })) }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       const allowed = await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes,
         tokenOrganizationId: auth.tokenOrganizationId, orgId: req.params.orgId, target: { type: "service", id: req.params.serviceId }, permission: "service.view" });
       if (!allowed) throw new ApiError(403, "forbidden", "You don't have access to this service.");
-      const [svc] = await sql<{ domains: { hostname: string; cloudflare_proxy_requested: boolean; origin_firewall_active: boolean }[] | null; node_ip: string | null }[]>`
-        SELECT (SELECT json_agg(json_build_object('hostname', hostname, 'cloudflare_proxy_requested', cloudflare_proxy_requested, 'origin_firewall_active', origin_firewall_active) ORDER BY hostname) FROM domains WHERE service_id = s.id) AS domains,
+      const [rangeSetting] = await sql<{ value: { hash?: string; ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+      const cloudflareRangesAvailable = !!rangeSetting?.value.ranges?.length && rangeSetting.value.fetchedAt != null
+        && rangeSetting.value.fetchedAt <= Date.now() && Date.now() - rangeSetting.value.fetchedAt < 24 * 60 * 60_000;
+      const currentRangeHash = cloudflareRangesAvailable ? rangeSetting!.value.hash : null;
+      const [svc] = await sql<{ domains: { hostname: string; cloudflare_proxy_requested: boolean; origin_firewall_active: boolean; node_origin_firewall_active: boolean; node_origin_firewall_hash: string | null }[] | null; node_ip: string | null }[]>`
+        SELECT (SELECT json_agg(json_build_object('hostname', hostname, 'cloudflare_proxy_requested', cloudflare_proxy_requested, 'origin_firewall_active', origin_firewall_active, 'node_origin_firewall_active', node_origin_firewall_active, 'node_origin_firewall_hash', node_origin_firewall_hash) ORDER BY hostname) FROM domains WHERE service_id = s.id) AS domains,
           coalesce(${process.env.ARCTEN_SHARED_INGRESS_IP?.trim() || null}::inet, n.public_ip) AS node_ip
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
       const domains = svc.domains ?? [];
+      const sharedIngressRequired = !!process.env.ARCTEN_SHARED_INGRESS_IP?.trim();
       const cfg = await getCloudflareConfig(sql, mk);
-      if (!cfg) return { configured: false, endpoints: domains.map((domain) => ({ hostname: domain.hostname, status: "unknown" as const, originMatches: null, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, protocol: "http_1_1_and_https" as const })) };
+      const endpoints = domains.map((domain) => ({ ...domain, nodeFirewallActive: domain.node_origin_firewall_active && domain.node_origin_firewall_hash === currentRangeHash }));
+      if (!cfg) return { configured: false, sharedIngressRequired, cloudflareRangesAvailable, endpoints: endpoints.map((domain) => ({ hostname: domain.hostname, status: "unknown" as const, originMatches: null, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, nodeFirewallActive: domain.nodeFirewallActive, protocol: "http_1_1_and_https" as const })) };
       const cf = new Cloudflare(cfg.apiToken);
       const zones = await cf.zones();
-      const endpoints = await Promise.all(domains.map(async (domain) => {
+      const verifiedEndpoints = await Promise.all(endpoints.map(async (domain) => {
         const hostname = domain.hostname;
         const zoneName = zoneForDomain(hostname, zones.map((zone) => zone.name));
-        if (!zoneName) return { hostname, status: "not_protected" as const, originMatches: null, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, protocol: "http_1_1_and_https" as const };
+        if (!zoneName) return { hostname, status: "not_protected" as const, originMatches: null, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, nodeFirewallActive: domain.node_origin_firewall_active, protocol: "http_1_1_and_https" as const };
         const zone = zones.find((item) => item.name === zoneName)!;
         const records = await cf.records(zone.id, "A", hostname);
         const record = records.find((item) => item.name.toLowerCase() === hostname.toLowerCase());
-        if (!record) return { hostname, status: "not_protected" as const, originMatches: null, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, protocol: "http_1_1_and_https" as const };
+        if (!record) return { hostname, status: "not_protected" as const, originMatches: null, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, nodeFirewallActive: domain.node_origin_firewall_active, protocol: "http_1_1_and_https" as const };
         const originMatches = !!svc.node_ip && record.content === svc.node_ip;
-        const protectedNow = domain.cloudflare_proxy_requested && record.proxied === true && originMatches && domain.origin_firewall_active;
-        return { hostname, status: protectedNow ? "protected" as const : "not_protected" as const, originMatches, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, protocol: "http_1_1_and_https" as const };
+        const protectedNow = cloudflareRangesAvailable && domain.cloudflare_proxy_requested && record.proxied === true && originMatches && (!sharedIngressRequired || domain.origin_firewall_active) && domain.nodeFirewallActive;
+        return { hostname, status: protectedNow ? "protected" as const : "not_protected" as const, originMatches, proxyRequested: domain.cloudflare_proxy_requested, originFirewallActive: domain.origin_firewall_active, nodeFirewallActive: domain.nodeFirewallActive, protocol: "http_1_1_and_https" as const };
       }));
-      return { configured: true, endpoints };
+      return { configured: true, sharedIngressRequired, cloudflareRangesAvailable, endpoints: verifiedEndpoints };
     },
   );
 

@@ -2,7 +2,7 @@
 // Narrow root helper for XFS project quotas on scheduled-workload data folders.
 // Requests arrive only over a systemd-owned Unix socket restricted to arcten-agent.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -12,6 +12,7 @@ const registryDir = "/var/lib/arcten-volume-quota";
 const registryFile = path.join(registryDir, "projects.json");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BYTES = 2 * 1024 * 1024 * 1024 * 1024;
+const MAX_DATABASE_BYTES = 64 * 1024 * 1024 * 1024 * 1024;
 const MAX_INODES = 10_000_000;
 
 function mountFor(target) {
@@ -36,6 +37,15 @@ function statusFor(target = stateDir) {
   return { supported: true, reason: "" };
 }
 
+function databaseVolumeStatus() {
+  const dockerRoot = process.env.ARCTEN_DOCKER_ROOT;
+  if (typeof dockerRoot !== "string" || !dockerRoot || !/^[A-Za-z0-9_./-]+$/.test(dockerRoot)) {
+    return { databaseVolumeQuotaSupported: false, databaseVolumeQuotaReason: "The configured Docker data root is unavailable or contains unsupported characters." };
+  }
+  const status = statusFor(path.join(path.resolve(dockerRoot), "volumes"));
+  return { databaseVolumeQuotaSupported: status.supported, databaseVolumeQuotaReason: status.reason };
+}
+
 function jsonFile(file, fallback) {
   if (!existsSync(file)) return fallback;
   try { return JSON.parse(readFileSync(file, "utf8")); } catch { throw new Error("The quota registry is unreadable or invalid; refusing to change project assignments."); }
@@ -45,6 +55,15 @@ function atomicWrite(file, value, mode = 0o644) {
   const tmp = `${file}.${randomUUID()}.tmp`;
   writeFileSync(tmp, value, { mode });
   renameSync(tmp, file);
+}
+
+function projectUsage(projectId, mountPath, kind) {
+  const result = spawnSync("xfs_quota", ["-x", "-c", `quota -p -${kind} -n -N ${projectId}`, mountPath], { encoding: "utf8", timeout: 10_000 });
+  if (result.error || result.status !== 0) throw new Error(`Could not read XFS ${kind === "b" ? "byte" : "inode"} quota usage: ${(result.stderr || result.error?.message || "xfs_quota failed").trim()}`);
+  const row = (result.stdout || "").split(/\r?\n/).map((line) => line.trim().split(/\s+/)).find((fields) => fields[0] === String(projectId));
+  const used = Number(row?.[1]);
+  if (!row || !Number.isSafeInteger(used) || used < 0) throw new Error("XFS quota usage output did not contain a valid numeric project row.");
+  return used;
 }
 
 function ensureProjectFiles(name, id, root) {
@@ -80,19 +99,43 @@ function quotaIdentity(input) {
   return { key: `${serviceId}:${scheduleId}`, root, label: "Scheduled data" };
 }
 
+function databaseVolumeIdentity(input) {
+  const { ownerType, ownerId } = input;
+  if (!["database", "database_server"].includes(ownerType) || typeof ownerId !== "string" || !UUID.test(ownerId)) {
+    throw new Error("Invalid database volume identity.");
+  }
+  const dockerRoot = path.resolve(process.env.ARCTEN_DOCKER_ROOT || "");
+  if (!dockerRoot || dockerRoot === path.resolve(".")) throw new Error("The configured Docker data root is unavailable.");
+  const volumeName = `ls-db-vol-${ownerId.slice(0, 12)}`;
+  const inspected = spawnSync("docker", ["volume", "inspect", "--format", "{{json .}}", volumeName], { encoding: "utf8", timeout: 10_000 });
+  if (inspected.error || inspected.status !== 0) throw new Error(`Could not inspect database volume ${volumeName}: ${(inspected.stderr || inspected.error?.message || "docker volume inspect failed").trim()}`);
+  let volume;
+  try { volume = JSON.parse((inspected.stdout || "").trim()); } catch { throw new Error("Docker returned invalid database volume metadata."); }
+  const expectedRoot = path.join(dockerRoot, "volumes");
+  const expectedPath = path.join(expectedRoot, volumeName, "_data");
+  const root = path.resolve(volume.Mountpoint || "");
+  if (volume.Name !== volumeName || volume.Driver !== "local" || root !== expectedPath || !root.startsWith(`${expectedRoot}${path.sep}`)) {
+    throw new Error("The database data volume is not the expected Docker local volume; refusing to change its quota.");
+  }
+  return { key: `${ownerType}:${ownerId}`, root, label: "Database data", baseRoot: expectedRoot };
+}
+
 function quotaApply(input) {
   const { bytes, inodes } = input;
-  if (!Number.isSafeInteger(bytes) || bytes < 64 * 1024 * 1024 || bytes > MAX_BYTES) throw new Error("Byte quota must be between 64 MiB and 2 TiB.");
+  const maxBytes = input.kind === "database" ? MAX_DATABASE_BYTES : MAX_BYTES;
+  if (!Number.isSafeInteger(bytes) || bytes < 64 * 1024 * 1024 || bytes > maxBytes) throw new Error(`Byte quota must be between 64 MiB and ${input.kind === "database" ? "64 TiB" : "2 TiB"}.`);
   if (!Number.isSafeInteger(inodes) || inodes < 1000 || inodes > MAX_INODES) throw new Error("Inode quota must be between 1,000 and 10,000,000.");
-  const { key, root, label } = quotaIdentity(input);
+  const { key, root, label, baseRoot = stateDir } = input.kind === "database" ? databaseVolumeIdentity(input) : quotaIdentity(input);
   const s = statusFor(root);
   if (!s.supported) throw new Error(s.reason);
   const actual = path.resolve(root);
   let cursor = actual;
-  while (cursor.startsWith(stateDir)) {
+  const boundary = path.resolve(baseRoot);
+  if (!actual.startsWith(`${boundary}${path.sep}`)) throw new Error("Quota data path is outside its permitted root.");
+  while (cursor.startsWith(boundary)) {
     const info = lstatSync(cursor);
-    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error("Scheduled data path must contain only real directories, not symbolic links.");
-    if (cursor === stateDir) break;
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error("Quota data path must contain only real directories, not symbolic links.");
+    if (cursor === boundary) break;
     cursor = path.dirname(cursor);
   }
   const { dev, ino } = lstatSync(actual);
@@ -113,6 +156,10 @@ function quotaApply(input) {
     atomicWrite(registryFile, `${JSON.stringify(registry, null, 2)}\n`, 0o600);
   }
   if (project.path !== actual) throw new Error("The saved quota identity points at a different data directory.");
+  // Database-server data is customer data shared by multiple logical databases.
+  // Never shrink its hard limit automatically when a database is removed.
+  const effectiveBytes = key.startsWith("database:") || key.startsWith("database_server:") ? Math.max(bytes, Number(project.bytes) || 0) : bytes;
+  const effectiveInodes = key.startsWith("database:") || key.startsWith("database_server:") ? Math.max(inodes, Number(project.inodes) || 0) : inodes;
   ensureProjectFiles(project.name, project.id, actual);
   if (!project.initialized || String(project.dev) !== String(dev) || String(project.ino) !== String(ino)) {
     const assign = spawnSync("xfs_quota", ["-x", "-c", `project -s -p ${actual} ${project.id}`, mountFor(actual).path], { encoding: "utf8", timeout: 120_000 });
@@ -120,14 +167,21 @@ function quotaApply(input) {
     project.dev = dev; project.ino = ino; project.initialized = true;
     atomicWrite(registryFile, `${JSON.stringify(registry, null, 2)}\n`, 0o600);
   }
-  const limit = spawnSync("xfs_quota", ["-x", "-c", `limit -p bhard=${bytes} ihard=${inodes} ${project.id}`, mountFor(actual).path], { encoding: "utf8", timeout: 30_000 });
+  if (key.startsWith("database:") || key.startsWith("database_server:")) {
+    const usedBytes = projectUsage(project.id, mountFor(actual).path, "b") * 1024;
+    const usedInodes = projectUsage(project.id, mountFor(actual).path, "i");
+    if (usedBytes > effectiveBytes || usedInodes > effectiveInodes) throw new Error("Existing database data exceeds the requested byte or inode quota; refusing to apply a lower cap that could interrupt database writes. Increase the reservation before retrying.");
+  }
+  const limit = spawnSync("xfs_quota", ["-x", "-c", `limit -p bhard=${effectiveBytes} ihard=${effectiveInodes} ${project.id}`, mountFor(actual).path], { encoding: "utf8", timeout: 30_000 });
   if (limit.error || limit.status !== 0) throw new Error(`Could not enforce the XFS byte and inode limits: ${(limit.stderr || limit.error?.message || "xfs_quota failed").trim()}`);
+  project.bytes = effectiveBytes;
+  project.inodes = effectiveInodes;
   atomicWrite(registryFile, `${JSON.stringify(registry, null, 2)}\n`, 0o600);
-  return { supported: true, bytes, inodes, enforcement: "xfs-project-quota", resource: label };
+  return { supported: true, bytes: effectiveBytes, inodes: effectiveInodes, enforcement: "xfs-project-quota", resource: label };
 }
 
 function quotaClear(input) {
-  const { key, root } = quotaIdentity(input);
+  const { key, root } = input.kind === "database" ? databaseVolumeIdentity(input) : quotaIdentity(input);
   const registry = jsonFile(registryFile, { entries: {} });
   const project = registry.entries?.[key];
   if (!project) return { cleared: true, changed: false };
@@ -152,16 +206,8 @@ function quotaUsage(input) {
   const s = statusFor(root);
   if (!s.supported) throw new Error(s.reason);
   const mount = mountFor(root);
-  const readUsed = (kind) => {
-    const result = spawnSync("xfs_quota", ["-x", "-c", `quota -p -${kind} -n -N ${project.id}`, mount.path], { encoding: "utf8", timeout: 10_000 });
-    if (result.error || result.status !== 0) throw new Error(`Could not read XFS ${kind === "b" ? "byte" : "inode"} quota usage: ${(result.stderr || result.error?.message || "xfs_quota failed").trim()}`);
-    const row = (result.stdout || "").split(/\r?\n/).map((line) => line.trim().split(/\s+/)).find((fields) => fields[0] === String(project.id));
-    const used = Number(row?.[1]);
-    if (!row || !Number.isSafeInteger(used) || used < 0) throw new Error("XFS quota usage output did not contain a valid numeric project row.");
-    return used;
-  };
-  const usedBlocks = readUsed("b"); // xfs_quota reports block usage in 1 KiB units.
-  const inodeCount = readUsed("i");
+  const usedBlocks = projectUsage(project.id, mount.path, "b"); // xfs_quota reports block usage in 1 KiB units.
+  const inodeCount = projectUsage(project.id, mount.path, "i");
   const usedBytes = usedBlocks * 1024;
   if (!Number.isSafeInteger(usedBytes)) throw new Error("XFS byte usage exceeds the safe integer range.");
   return { initialized: true, usedBytes, inodeCount };
@@ -174,7 +220,7 @@ function reply(res, status, body) {
 }
 
 const server = http.createServer((req, res) => {
-  if (req.method !== "POST" || !["/v1/status", "/v1/apply", "/v1/clear", "/v1/minecraft/apply", "/v1/minecraft/clear", "/v1/minecraft/usage"].includes(req.url || "")) return reply(res, 404, { error: "not found" });
+  if (req.method !== "POST" || !["/v1/status", "/v1/apply", "/v1/clear", "/v1/minecraft/apply", "/v1/minecraft/clear", "/v1/minecraft/usage", "/v1/database/apply", "/v1/database/clear"].includes(req.url || "")) return reply(res, 404, { error: "not found" });
   const length = Number(req.headers["content-length"] ?? 0);
   if (!Number.isInteger(length) || length < 0 || length > 8192) return reply(res, 413, { error: "request too large" });
   const chunks = []; let size = 0;
@@ -182,11 +228,13 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-      if (req.url === "/v1/status") return reply(res, 200, statusFor());
+      if (req.url === "/v1/status") return reply(res, 200, { ...statusFor(), ...databaseVolumeStatus() });
       if (req.url === "/v1/apply") return reply(res, 200, quotaApply(body));
       if (req.url === "/v1/minecraft/apply") return reply(res, 200, quotaApply({ ...body, kind: "minecraft" }));
       if (req.url === "/v1/minecraft/clear") return reply(res, 200, quotaClear({ ...body, kind: "minecraft" }));
       if (req.url === "/v1/minecraft/usage") return reply(res, 200, quotaUsage(body));
+      if (req.url === "/v1/database/apply") return reply(res, 200, quotaApply({ ...body, kind: "database" }));
+      if (req.url === "/v1/database/clear") return reply(res, 200, quotaClear({ ...body, kind: "database" }));
       return reply(res, 200, quotaClear(body));
     } catch (error) { return reply(res, 409, { error: error.message || "quota request failed" }); }
   });

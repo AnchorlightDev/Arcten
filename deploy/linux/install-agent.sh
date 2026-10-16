@@ -82,6 +82,17 @@ fi
 if ! command -v docker >/dev/null 2>&1; then
   warn "Docker isn't installed. The node will enroll but report its runtime as unavailable."
 fi
+DOCKER_ROOT=""
+if command -v docker >/dev/null 2>&1; then
+  DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+fi
+QUOTA_WRITE_PATHS="/etc/projects /etc/projid /var/lib/arcten-volume-quota"
+if [[ "$DOCKER_ROOT" =~ ^[A-Za-z0-9_./-]+$ ]]; then
+  QUOTA_WRITE_PATHS="$QUOTA_WRITE_PATHS $DOCKER_ROOT/volumes"
+else
+  DOCKER_ROOT=""
+  warn "Docker's data root couldn't be verified; database volume quotas will remain unavailable until the installer is rerun while Docker is running."
+fi
 
 # Customer-supplied workload images are scanned before deployment. Pin Trivy
 # and verify its immutable release checksum manifest before installing it.
@@ -210,7 +221,8 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/etc/projects /etc/projid /var/lib/arcten-volume-quota
+Environment=ARCTEN_DOCKER_ROOT=$DOCKER_ROOT
+ReadWritePaths=$QUOTA_WRITE_PATHS
 EOF
 cat > /etc/systemd/system/arcten-agent.service <<EOF
 [Unit]

@@ -23,7 +23,8 @@ interface DepRow {
   slug: string; kind: "web_application" | "static_site" | "background_worker" | "scheduled_job"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
   builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
-  cpu_millis: number; memory_bytes: string; disk_bytes: string; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
+  cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null;
+  persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
   wireguard_address: string | null;
 }
 
@@ -33,7 +34,9 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
     SELECT d.*, s.slug, s.kind, coalesce(d.node_id, s.node_id) AS target_node_id, s.source_type, s.image_ref, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
            s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
-           s.cpu_millis, s.memory_bytes, s.disk_bytes, s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id,
+           s.cpu_millis, s.memory_bytes, s.writable_layer_bytes, s.persistent_mount_path,
+           s.persistent_data_limit_bytes, s.persistent_data_limit_inodes,
+           s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id,
            host(n.wireguard_address) AS wireguard_address
     FROM deployments d JOIN services s ON s.id = d.service_id LEFT JOIN nodes n ON n.id = coalesce(d.node_id, s.node_id)`;
 
@@ -61,8 +64,11 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
 
   async function startDeploy(d: DepRow, revisionId: string) {
     const [rev] = await sql<{ number: number; image_ref: string; image_digest: string }[]>`SELECT number, image_ref, image_digest FROM service_revisions WHERE id = ${revisionId}`;
-    const domains = await sql<{ hostname: string; https: boolean; redirect_to: string | null }[]>`
-      SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
+    const domains = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean }[]>`
+      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
+    const [cloudflareRangeSetting] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+    const cfRanges = cloudflareRangeSetting?.value.fetchedAt != null && cloudflareRangeSetting.value.fetchedAt <= Date.now() && Date.now() - cloudflareRangeSetting.value.fetchedAt < 24 * 60 * 60_000
+      ? cloudflareRangeSetting.value.ranges ?? [] : [];
     const [edge] = await sql<{ value: unknown }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const portRows = await sql<{ port: number; container_port: number; protocol: "tcp" | "udp"; exposure: "public" | "private" }[]>`
       SELECT port, container_port, protocol, exposure FROM port_allocations
@@ -71,11 +77,16 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       hostIp: p.exposure === "public" ? "0.0.0.0" : d.wireguard_address ?? "127.0.0.1" }));
     const opId = await op(d.target_node_id!, "service.deploy", {
       serviceId: d.service_id, slug: d.slug, kind: d.kind, deploymentId: d.id, revision: rev!.number, image: rev!.image_ref,
-      port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), diskBytes: Number(d.disk_bytes), startCommand: d.start_command,
+      port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), diskBytes: Number(d.writable_layer_bytes),
+      persistentMountPath: d.persistent_mount_path,
+      persistentDataLimitBytes: d.persistent_data_limit_bytes == null ? null : Number(d.persistent_data_limit_bytes),
+      persistentDataLimitInodes: d.persistent_data_limit_inodes,
+      startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       ports,
-      domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
-      edge: edge!.value,
+      domains: domains.map((x) => ({ id: x.id, hostname: x.hostname, https: x.https, redirectTo: x.redirect_to,
+        cloudflareProxied: x.cloudflare_proxy_requested, cloudflareSourceRanges: x.cloudflare_proxy_requested ? cfRanges : [] })),
+      edge: { ...(edge!.value as Record<string, unknown>), trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null },
       $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(d.source_type === "image" && rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]!, serviceId: d.service_id } } : {}) },
     }, d.health_timeout_s + 1500);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
@@ -141,6 +152,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
           const opId = await op(d.target_node_id, "image.build", {
             serviceId: d.service_id, deploymentId: d.id, slug: d.slug, repoUrl: d.repo_url, ref,
             dockerfilePath: d.dockerfile_path, buildContext: d.build_context, buildArgs: {}, timeoutSeconds: BUILD_TIMEOUT_S,
+            cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes),
             builder: d.builder, buildCommand: d.build_command, startCommand: d.start_command, outputDir: d.output_dir, runtimeVersion: d.runtime_version,
             $inject: {
               buildArgs: { serviceId: d.service_id },

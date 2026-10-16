@@ -6,6 +6,8 @@
  * Files are JSON, which is valid YAML, so Traefik's YAML file provider reads them.
  */
 import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import path from "node:path";
 import type { Runtime } from "./docker.js";
 
@@ -22,9 +24,12 @@ export interface EdgeConfig {
 }
 
 export interface RouteDomain {
+  id?: string;
   hostname: string;
   https: boolean;
   redirectTo?: string | null;
+  cloudflareProxied?: boolean;
+  cloudflareSourceRanges?: string[];
 }
 
 export interface RouteSpec {
@@ -40,7 +45,7 @@ export const probeHost = (revisionName: string) => `${revisionName}.probe.arcten
 const HOST_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /** Builds Traefik dynamic configuration for one service. Pure. */
-export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail">): Record<string, unknown> | null {
+export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" | "trustedIngressIp">): Record<string, unknown> | null {
   if (!spec.target || spec.domains.length === 0) return null;
   const id = `svc-${spec.serviceId}`;
   const routers: Record<string, unknown> = {};
@@ -53,6 +58,23 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail">
     const rule = `Host(\`${d.hostname}\`)`;
     const redirect = d.redirectTo && HOST_RE.test(d.redirectTo) ? d.redirectTo : null;
     const mw: string[] = [];
+    if (d.cloudflareProxied) {
+      const sourceRanges = [...(d.cloudflareSourceRanges ?? [])];
+      const trustedIngress = edge.trustedIngressIp;
+      const rangesAvailable = sourceRanges.length > 0;
+      // Preserve a fail-closed route while the official range list is stale or unavailable.
+      if (!rangesAvailable) sourceRanges.push("0.0.0.0/32");
+      if (sourceRanges.length > 256 || sourceRanges.some((range) => {
+        const [address, prefix, ...extra] = range.split("/");
+        const version = isIP(address ?? "");
+        return !address || extra.length !== 0 || version === 0 || !/^\d+$/.test(prefix ?? "") || Number(prefix) > (version === 4 ? 32 : 128);
+      })) throw new Error(`Cloudflare source ranges are invalid for ${d.hostname}; refusing to publish the origin route.`);
+      if (rangesAvailable && trustedIngress && isIP(trustedIngress) !== 4) throw new Error("The trusted shared-ingress source must be an IPv4 address.");
+      if (rangesAvailable && trustedIngress && !sourceRanges.includes(`${trustedIngress}/32`) && !sourceRanges.includes(trustedIngress)) sourceRanges.push(`${trustedIngress}/32`);
+      const allowlist = `${key}-cloudflare`;
+      middlewares[allowlist] = { ipAllowList: { sourceRange: [...new Set(sourceRanges)] } };
+      mw.push(allowlist);
+    }
     if (redirect) {
       middlewares[`${key}-redirect`] = {
         redirectRegex: { regex: `^https?://${d.hostname.replace(/\./g, "\\.")}/(.*)`, replacement: `${tlsEnabled && d.https ? "https" : "http"}://${redirect}/\${1}`, permanent: true },
@@ -176,7 +198,7 @@ export class Edge {
   }
 
   /** Atomically writes (or removes) a service's routes. */
-  writeRoutes(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail">) {
+  writeRoutes(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" | "trustedIngressIp">) {
     mkdirSync(this.dynamicDir, { recursive: true });
     const file = path.join(this.dynamicDir, `svc-${spec.serviceId}.yml`);
     const cfg = routeConfig(spec, edge);
@@ -184,7 +206,7 @@ export class Edge {
       rmSync(file, { force: true });
       return;
     }
-    const tmp = path.join(this.dynamicDir, `.svc-${spec.serviceId}.tmp`);
+    const tmp = path.join(this.dynamicDir, `.svc-${spec.serviceId}.${randomUUID()}.tmp`);
     writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode: 0o644 });
     renameSync(tmp, file); // Traefik never sees a half-written file
   }

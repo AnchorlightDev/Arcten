@@ -50,6 +50,7 @@ const ServiceOut = z.object({
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
   source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
+  persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
   lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable() }).nullable(),
@@ -86,7 +87,8 @@ type SvcRow = {
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; port: number | null; start_command: string | null;
   image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
-  cpu_millis: number; memory_bytes: string; disk_bytes: string; health_path: string; health_timeout_s: number; resource_version: string;
+  cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null;
+  persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
   dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null;
@@ -109,7 +111,9 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
     source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
-    port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.disk_bytes), healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
+    port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
+    persistentMountPath: r.persistent_mount_path, persistentDataLimitBytes: r.persistent_data_limit_bytes == null ? null : Number(r.persistent_data_limit_bytes),
+    persistentDataLimitInodes: r.persistent_data_limit_inodes, healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
     currentRevision: r.current_revision_id && r.rev_number != null
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
       : null,
@@ -157,7 +161,6 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       r.number AS rev_number, r.image_digest AS rev_digest, r.commit_sha AS rev_commit, r.commit_message AS rev_message, r.created_at AS rev_created,
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
-      coalesce((SELECT disk_bytes FROM resource_reservations WHERE owner_type = 'service' AND owner_id = s.id), 0) AS disk_bytes,
       (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed,
       (SELECT bool_or(needs_redeploy) FROM service_database_bindings WHERE service_id = s.id) AS database_binding_pending
     FROM services s
@@ -190,8 +193,14 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   }
 
   async function domainsFor(serviceId: string) {
-    return sql<{ hostname: string; https: boolean; redirect_to: string | null }[]>`
-      SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
+    const rows = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean }[]>`
+      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
+    if (!rows.some((row) => row.cloudflare_proxy_requested)) return rows.map((row) => ({ id: row.id, hostname: row.hostname, https: row.https, redirectTo: row.redirect_to, cloudflareProxied: false, cloudflareSourceRanges: [] as string[] }));
+    const [stored] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+    const ranges = stored?.value.ranges ?? [];
+    const fresh = stored?.value.fetchedAt != null && stored.value.fetchedAt <= Date.now() && Date.now() - stored.value.fetchedAt < 24 * 60 * 60_000;
+    return rows.map((row) => ({ id: row.id, hostname: row.hostname, https: row.https, redirectTo: row.redirect_to, cloudflareProxied: row.cloudflare_proxy_requested,
+      cloudflareSourceRanges: row.cloudflare_proxy_requested && fresh ? ranges : [] }));
   }
 
   async function pushRoutes(s: SvcRow, userId: string) {
@@ -199,7 +208,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const d = await domainsFor(s.id);
     return queueOp(s.node_id, "service.routes", {
       serviceId: s.id, healthPath: s.health_path, edge: await edgeSettings(),
-      domains: d.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
+      domains: d,
     }, userId, 60);
   }
 
@@ -236,8 +245,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const s = await load(req.params.orgId, req.params.serviceId);
     await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
-    const [details] = await sql<{ failover_enabled: boolean; failover_delay_minutes: number; kind: string; internal_only: boolean; placement_node_id: string | null; image_ref: string | null; node_fenced: boolean | null; attested_ingress_ip: string | null; domain_count: number; verified_domain_count: number; active_deployment: boolean }[]>`
-      SELECT s.failover_enabled, s.failover_delay_minutes, s.kind, s.internal_only, s.placement_node_id, r.image_ref, n.ingress_fenced AS node_fenced, host(n.ingress_fenced_source_ip) AS attested_ingress_ip,
+    const [details] = await sql<{ failover_enabled: boolean; failover_delay_minutes: number; kind: string; internal_only: boolean; placement_node_id: string | null; persistent_mount_path: string | null; image_ref: string | null; node_fenced: boolean | null; attested_ingress_ip: string | null; domain_count: number; verified_domain_count: number; active_deployment: boolean }[]>`
+      SELECT s.failover_enabled, s.failover_delay_minutes, s.kind, s.internal_only, s.placement_node_id, s.persistent_mount_path, r.image_ref, n.ingress_fenced AS node_fenced, host(n.ingress_fenced_source_ip) AS attested_ingress_ip,
         (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id) AS domain_count,
         (SELECT count(*)::int FROM domains d WHERE d.service_id = s.id AND d.dns_status = 'verified') AS verified_domain_count,
         EXISTS (SELECT 1 FROM deployments d WHERE d.service_id = s.id AND d.status IN ('queued', 'building', 'deploying')) AS active_deployment
@@ -246,6 +255,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const reasons: string[] = [];
     if (!config.sharedIngressIp || !config.ingressSourceIp) reasons.push("Configure the shared ingress public IP and source IP on the control plane.");
     if (!details || !["web_application", "static_site"].includes(details.kind)) reasons.push("Only web applications and static sites can fail over.");
+    if (details?.persistent_mount_path) reasons.push("Disable persistent service data before enabling cold failover; persistent-volume recovery is not available yet.");
     if (details?.internal_only || !details?.domain_count) reasons.push("Add at least one public domain to this service.");
     else if (details.verified_domain_count < details.domain_count) reasons.push("Point every domain at the shared ingress and verify its DNS.");
     else if (!(await domainsResolveToIngress(s.id))) reasons.push("Every domain must resolve only to the configured shared ingress IPv4 address.");
@@ -271,11 +281,11 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     if (req.body.enabled) {
       if (!config.sharedIngressIp || !config.ingressSourceIp) throw new ApiError(409, "ingress_not_configured", "Configure both shared ingress IPs before enabling failover.");
       if (!["web_application", "static_site"].includes(s.kind)) throw new ApiError(409, "unsupported_service", "Only stateless web applications and static sites are eligible.");
-      const [check] = await sql<{ fenced: boolean | null; ingress_source_ip: string | null; image_ref: string | null; domain_count: number; verified_domain_count: number; internal_only: boolean; placement_node_id: string | null }[]>`
-        SELECT n.ingress_fenced AS fenced, host(n.ingress_fenced_source_ip) AS ingress_source_ip, r.image_ref, s.internal_only, s.placement_node_id, (SELECT count(*)::int FROM domains WHERE service_id = s.id) AS domain_count,
+      const [check] = await sql<{ fenced: boolean | null; ingress_source_ip: string | null; image_ref: string | null; domain_count: number; verified_domain_count: number; internal_only: boolean; placement_node_id: string | null; persistent_mount_path: string | null }[]>`
+        SELECT n.ingress_fenced AS fenced, host(n.ingress_fenced_source_ip) AS ingress_source_ip, r.image_ref, s.internal_only, s.placement_node_id, s.persistent_mount_path, (SELECT count(*)::int FROM domains WHERE service_id = s.id) AS domain_count,
           (SELECT count(*)::int FROM domains WHERE service_id = s.id AND dns_status = 'verified') AS verified_domain_count
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id LEFT JOIN service_revisions r ON r.id = s.current_revision_id WHERE s.id = ${s.id}`;
-      if (!check?.fenced || check.ingress_source_ip !== config.ingressSourceIp || check.internal_only || check.placement_node_id || !check.domain_count || check.verified_domain_count < check.domain_count || !check.image_ref?.includes("@sha256:") || !(await domainsResolveToIngress(s.id))) {
+      if (!check?.fenced || check.ingress_source_ip !== config.ingressSourceIp || check.internal_only || check.placement_node_id || check.persistent_mount_path || !check.domain_count || check.verified_domain_count < check.domain_count || !check.image_ref?.includes("@sha256:") || !(await domainsResolveToIngress(s.id))) {
         throw new ApiError(409, "service_not_failover_ready", "Failover requires an unpinned service, a fenced source node, verified shared-ingress domains, a deployed revision, and an immutable image in a registry reachable from recovery nodes.");
       }
     }
@@ -381,6 +391,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           cpuMillis: z.number().int().min(50).max(64000).default(500),
           memoryBytes: z.number().int().min(32 * 1024 * 1024).default(512 * 1024 * 1024),
           diskBytes: z.number().int().min(256 * 1024 * 1024).max(2 * 1024 * 1024 * 1024 * 1024).default(2 * 1024 * 1024 * 1024),
+          persistentMountPath: z.string().trim().max(240).nullable().optional(),
+          persistentDataLimitBytes: z.number().int().min(67108864).max(1099511627776).nullable().optional(),
+          persistentDataLimitInodes: z.number().int().min(1000).max(10000000).nullable().optional(),
           nodeId: Id.nullable().default(null),
           autoDeploy: z.boolean().default(true),
           domains: z.array(Hostname).max(10).default([]),
@@ -410,6 +423,16 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       if (b.kind === "background_worker" && b.builder === "static") throw new ApiError(400, "worker_builder_conflict", "Background workers require a long-running application image; static-site builds are not supported.");
       if (b.kind === "scheduled_job" && b.builder === "static") throw new ApiError(400, "job_builder_conflict", "Scheduled jobs require a command-capable container image; static-site builds are not supported.");
       if (b.kind !== "web_application" && b.domains.length) throw new ApiError(400, "workload_domains_unsupported", "Only web applications can be assigned public domains.");
+      const serviceKind = b.kind === "scheduled_job" ? "scheduled_job" : b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application";
+      validatePersistentMountPath(b.persistentMountPath);
+      const persistentBytes = b.persistentMountPath ? b.persistentDataLimitBytes ?? 10 * 1024 * 1024 * 1024 : null;
+      const persistentInodes = b.persistentMountPath ? b.persistentDataLimitInodes ?? 100_000 : null;
+      if ((persistentBytes == null) !== (persistentInodes == null) || (!b.persistentMountPath && (b.persistentDataLimitBytes != null || b.persistentDataLimitInodes != null))) {
+        throw new ApiError(400, "invalid_persistent_quota", "A persistent data path requires both byte and inode limits.");
+      }
+      if (b.persistentMountPath && !["web_application", "background_worker"].includes(serviceKind)) {
+        throw new ApiError(409, "persistent_storage_unsupported", "Persistent service volumes are available for web applications and background workers, not static sites or scheduled workloads.");
+      }
 
       // Placement: explicit node, or the scheduler picks (web role preferred).
       const nodes = (await sql`
@@ -419,22 +442,23 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
           (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
         FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
-      const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes, ports: [], preferredRoles: b.kind === "web_application" ? ["web", "general"] : ["general", "build", "web"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, nodes);
+      const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes + (persistentBytes ?? 0), ports: [], preferredRoles: serviceKind === "web_application" ? ["web", "general"] : ["general", "build", "web"], nodeIds: b.nodeId ? [b.nodeId] : undefined, requiresBuildx: b.source.type !== "image", ...(b.persistentMountPath ? { requiresPersistentVolumeQuota: true } : {}) }, nodes);
       if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
+      if (b.persistentMountPath) await ensurePersistentQuotaSupport(placement.chosen.nodeId);
 
       const id = newId();
       try {
         await sql.begin(async (tx) => {
           await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name, image_ref,
                      github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
-                     health_path, health_timeout_s, created_by)
-                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${b.kind === "scheduled_job" ? "scheduled_job" : b.kind === "background_worker" ? "background_worker" : b.builder === "static" ? "static_site" : "web_application"}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
+                     writable_layer_bytes, persistent_mount_path, persistent_data_limit_bytes, persistent_data_limit_inodes, health_path, health_timeout_s, created_by)
+                   VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${serviceKind}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
                      ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : b.source.type === "github" ? `https://github.com/${b.source.repoFullName}.git` : null},
                      ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "image" ? b.source.imageRef : null}, ${b.source.type === "github" ? b.source.installationId : null},
                      ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
-                     ${b.memoryBytes}, ${b.healthPath}, ${b.healthTimeoutSeconds}, ${auth.userId})`;
+                     ${b.memoryBytes}, ${b.diskBytes}, ${b.persistentMountPath ?? null}, ${persistentBytes}, ${persistentInodes}, ${b.healthPath}, ${b.healthTimeoutSeconds}, ${auth.userId})`;
           await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
-                   VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes}, ${b.diskBytes})`;
+                   VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes}, ${b.diskBytes + (persistentBytes ?? 0)})`;
           for (const e of b.env) {
             const sealed = sealValue(mk, e.value, `env:${id}:${e.key}`);
             await tx`INSERT INTO service_env_vars (service_id, key, value_cipher, key_version, is_secret, build_time, updated_by)
@@ -483,6 +507,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           cpuMillis: z.number().int().min(50).max(64000).optional(),
           memoryBytes: z.number().int().min(32 * 1024 * 1024).optional(),
           diskBytes: z.number().int().min(256 * 1024 * 1024).max(2 * 1024 * 1024 * 1024 * 1024).optional(),
+          persistentMountPath: z.string().trim().max(240).nullable().optional(),
+          persistentDataLimitBytes: z.number().int().min(67108864).max(1099511627776).nullable().optional(),
+          persistentDataLimitInodes: z.number().int().min(1000).max(10000000).nullable().optional(),
         }),
         response: { 200: ServiceOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
@@ -493,16 +520,41 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
       await assertServiceNotRecovering(s.id);
       const b = req.body;
+      const persistentMountPath = b.persistentMountPath !== undefined ? b.persistentMountPath : s.persistent_mount_path;
+      if (s.persistent_mount_path && !persistentMountPath) throw new ApiError(409, "persistent_data_attached", "A configured persistent volume cannot yet be detached through service settings. Off-node backups preserve recovery options but do not remove the source volume.");
+      if (persistentMountPath && s.failover_enabled) throw new ApiError(409, "persistent_volume_failover_conflict", "Disable cold failover before adding persistent data; cross-node volume recovery is not available yet.");
+      validatePersistentMountPath(persistentMountPath);
+      if (persistentMountPath && !["web_application", "background_worker"].includes(s.kind)) throw new ApiError(409, "persistent_storage_unsupported", "Persistent service volumes are available for web applications and background workers, not static sites or scheduled workloads.");
+      const persistentBytes = persistentMountPath
+        ? b.persistentDataLimitBytes ?? (s.persistent_data_limit_bytes == null ? 10 * 1024 * 1024 * 1024 : Number(s.persistent_data_limit_bytes))
+        : null;
+      const persistentInodes = persistentMountPath
+        ? b.persistentDataLimitInodes ?? s.persistent_data_limit_inodes ?? 100_000
+        : null;
+      if ((persistentBytes == null) !== (persistentInodes == null) || (!persistentMountPath && (b.persistentDataLimitBytes != null || b.persistentDataLimitInodes != null))) {
+        throw new ApiError(400, "invalid_persistent_quota", "A persistent data path requires both byte and inode limits.");
+      }
+      if (persistentBytes != null && s.persistent_data_limit_bytes != null && persistentBytes < Number(s.persistent_data_limit_bytes)) {
+        throw new ApiError(409, "persistent_quota_shrink_unsupported", "Persistent data limits can only grow automatically; reducing them could interrupt customer writes.");
+      }
+      if (persistentInodes != null && s.persistent_data_limit_inodes != null && persistentInodes < s.persistent_data_limit_inodes) {
+        throw new ApiError(409, "persistent_quota_shrink_unsupported", "Persistent data limits can only grow automatically; reducing them could interrupt customer writes.");
+      }
       // Resource changes must still fit on the service's node.
-      if ((b.cpuMillis ?? s.cpu_millis) !== s.cpu_millis || (b.memoryBytes ?? Number(s.memory_bytes)) !== Number(s.memory_bytes) || (b.diskBytes ?? Number(s.disk_bytes)) !== Number(s.disk_bytes)) {
+      const writableLayerBytes = b.diskBytes ?? Number(s.writable_layer_bytes);
+      const reservedDiskBytes = writableLayerBytes + (persistentBytes ?? 0);
+      if ((b.cpuMillis ?? s.cpu_millis) !== s.cpu_millis || (b.memoryBytes ?? Number(s.memory_bytes)) !== Number(s.memory_bytes)
+        || writableLayerBytes !== Number(s.writable_layer_bytes) || reservedDiskBytes !== Number(s.writable_layer_bytes) + Number(s.persistent_data_limit_bytes ?? 0)
+        || persistentMountPath !== s.persistent_mount_path) {
         const [n] = await sql`
           SELECT n.*, host(n.public_ip) AS public_ip,
             coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_cpu,
             coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_mem,
             coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_disk, null AS ports
           FROM nodes n WHERE n.id = ${s.node_id}`;
-        const r = place({ cpuMillis: b.cpuMillis ?? s.cpu_millis, memoryBytes: b.memoryBytes ?? Number(s.memory_bytes), diskBytes: b.diskBytes ?? Number(s.disk_bytes), ports: [] }, [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
+        const r = place({ cpuMillis: b.cpuMillis ?? s.cpu_millis, memoryBytes: b.memoryBytes ?? Number(s.memory_bytes), diskBytes: reservedDiskBytes, ports: [], ...(persistentMountPath ? { requiresPersistentVolumeQuota: true } : {}) }, [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
         if (!r.chosen) throw new ApiError(409, "no_capacity", `The node can't fit that: ${r.candidates[0]?.reasons.join("; ")}`);
+        if (persistentMountPath) await ensurePersistentQuotaSupport(s.node_id!);
       }
       const upd = await sql`
         UPDATE services SET
@@ -512,11 +564,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           start_command = ${b.startCommand !== undefined ? sql`${b.startCommand}` : sql`start_command`},
           health_path = coalesce(${b.healthPath ?? null}, health_path), health_timeout_s = coalesce(${b.healthTimeoutSeconds ?? null}, health_timeout_s),
           cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes),
+          writable_layer_bytes = ${writableLayerBytes}, persistent_mount_path = ${persistentMountPath},
+          persistent_data_limit_bytes = ${persistentBytes}, persistent_data_limit_inodes = ${persistentInodes},
           resource_version = resource_version + 1, updated_at = now()
         WHERE id = ${s.id} AND resource_version = ${b.resourceVersion} RETURNING id`;
       if (!upd.length) throw new ApiError(409, "conflict", "This service was changed by someone else. Reload and try again.");
-      if (b.cpuMillis || b.memoryBytes || b.diskBytes) {
-        await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), disk_bytes = coalesce(${b.diskBytes ?? null}, disk_bytes)
+      if (b.cpuMillis || b.memoryBytes || b.diskBytes || b.persistentMountPath !== undefined || b.persistentDataLimitBytes !== undefined || b.persistentDataLimitInodes !== undefined) {
+        await sql`UPDATE resource_reservations SET cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes), disk_bytes = ${reservedDiskBytes}
                   WHERE owner_type = 'service' AND owner_id = ${s.id}`;
       }
       const { resourceVersion: _rv, ...changes } = b;
@@ -538,6 +592,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.delete");
+      if (s.persistent_mount_path) throw new ApiError(409, "persistent_data_attached", "This service still has attached persistent data. Service deletion and explicit volume erasure are not yet supported, so no files were removed.");
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
       await sql.begin(async (tx) => {
         const [locked] = await tx`SELECT id FROM services WHERE id = ${s.id} AND deleted_at IS NULL FOR UPDATE`;
@@ -558,6 +613,136 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       return noContent(reply);
     },
   );
+
+  const ServiceVolumeBackupOut = z.object({ id: Id, status: z.enum(["running", "succeeded", "failed", "deleting", "deleted"]), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
+  app.get("/organizations/:orgId/services/:serviceId/volume/backups", {
+    schema: { tags: ["Services"], summary: "List off-node backups of persistent service data", params: SvcParams,
+      response: { 200: z.object({ items: z.array(ServiceVolumeBackupOut), restores: z.array(z.object({ id: Id, targetServiceId: Id, targetServiceName: z.string(), status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.view");
+    if (!service.persistent_mount_path) throw new ApiError(409, "service_has_no_data", "This service has no persistent data volume.");
+    const rows = await sql<{ id: string; status: "running" | "succeeded" | "failed" | "deleting" | "deleted"; size_bytes: string | null; sha256: string | null; error: string | null; created_at: Date; finished_at: Date | null }[]>`
+      SELECT id, status, size_bytes, sha256, error, created_at, finished_at FROM service_volume_backups
+      WHERE service_id = ${service.id} ORDER BY created_at DESC LIMIT 20`;
+    const restores = await sql<{ id: string; target_service_id: string; target_service_name: string; status: "pending" | "succeeded" | "failed"; error: string | null; created_at: Date; finished_at: Date | null }[]>`
+      SELECT r.id, r.target_service_id, s.name AS target_service_name, r.status, r.error, r.created_at, r.finished_at
+      FROM service_volume_restores r JOIN service_volume_backups b ON b.id = r.backup_id JOIN services s ON s.id = r.target_service_id
+      WHERE b.service_id = ${service.id} ORDER BY r.created_at DESC LIMIT 20`;
+    const visibleRestores = (await Promise.all(restores.map(async (row) => await serviceAccessAllowed(auth, req.params.orgId, row.target_service_id, "service.view") ? row : null)))
+      .filter((row): row is (typeof restores)[number] => row !== null);
+    return {
+      items: rows.map((row) => ({ id: row.id, status: row.status, sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), sha256: row.sha256, error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })),
+      restores: visibleRestores.map((row) => ({ id: row.id, targetServiceId: row.target_service_id, targetServiceName: row.target_service_name, status: row.status, error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })),
+    };
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/volume/backups", {
+    schema: { tags: ["Services"], summary: "Create a checksum-verified off-node backup of a stopped service volume", params: SvcParams,
+      response: { 202: z.object({ backup: ServiceVolumeBackupOut }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    if (!service.persistent_mount_path) throw new ApiError(409, "service_has_no_data", "This service has no persistent data volume.");
+    if (service.desired_state !== "stopped" || service.observed_state !== "stopped") throw new ApiError(409, "service_must_be_stopped", "Stop the service and wait for its node to report it stopped before backing up persistent data.");
+    if (!service.node_id || !service.node_connected) throw new ApiError(409, "node_offline", "The service node must be connected to back up its persistent data.");
+    const backupConfig = await getBackupStorage(sql, mk);
+    if (!backupConfig) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
+    const backupId = newId();
+    const operationId = newId();
+    const storageKey = `${backupConfig.prefix ? `${backupConfig.prefix}/` : ""}service-volumes/${service.id}/${backupId}.tar.gz`;
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${service.id}`}))`;
+      const [locked] = await tx<{ desired_state: string; observed_state: string; persistent_mount_path: string | null }[]>`
+        SELECT desired_state, observed_state, persistent_mount_path FROM services WHERE id = ${service.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!locked?.persistent_mount_path) throw new ApiError(409, "service_has_no_data", "This service no longer has a persistent volume.");
+      if (locked.desired_state !== "stopped" || locked.observed_state !== "stopped") throw new ApiError(409, "service_must_be_stopped", "Stop the service before backing up persistent data.");
+      const [active] = await tx`SELECT 1 FROM deployments WHERE service_id = ${service.id} AND status IN ('queued','building','deploying') LIMIT 1`;
+      const [busy] = await tx`SELECT 1 FROM service_volume_backups WHERE service_id = ${service.id} AND status IN ('running','deleting')
+        UNION ALL SELECT 1 FROM service_volume_restores WHERE target_service_id = ${service.id} AND status = 'pending' LIMIT 1`;
+      if (active || busy) throw new ApiError(409, "service_volume_busy", "Wait for deployments, backups, and restores to finish before creating a backup.");
+      const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_volume_backups WHERE service_id = ${service.id} AND status <> 'deleted'`;
+      if ((count?.count ?? 0) >= 20) throw new ApiError(409, "service_volume_backup_limit", "Delete an older backup before creating another; up to 20 backup records are retained.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${service.node_id!}, 'service.volume.backup', ${tx.json({ serviceId: service.id, backupId,
+          $inject: { backupStorage: { serviceId: service.id, backupId, action: "upload", storageKey } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+      await tx`INSERT INTO service_volume_backups (id, service_id, operation_id, status, storage_key, requested_by)
+        VALUES (${backupId}, ${service.id}, ${operationId}, 'running', ${storageKey}, ${auth.userId})`;
+    });
+    await bus().publish(service.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.volume.backup", targetType: "service", targetId: service.id, outcome: "success", metadata: { backupId } });
+    return reply.code(202).send({ backup: { id: backupId, status: "running", sizeBytes: null, sha256: null, error: null, createdAt: new Date().toISOString(), finishedAt: null } });
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/volume/restore", {
+    schema: { tags: ["Services"], summary: "Recover off-node service data onto another node into a stopped service with an empty volume", params: SvcParams,
+      body: z.object({ backupId: Id, confirm: z.literal(true) }), response: { 202: z.object({ restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const target = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, target.id, "backups.restore");
+    if (!target.persistent_mount_path || target.persistent_data_limit_bytes == null || target.persistent_data_limit_inodes == null) throw new ApiError(409, "target_has_no_data", "Configure a persistent volume on the target service before restoring data.");
+    if (target.desired_state !== "stopped" || target.observed_state !== "stopped") throw new ApiError(409, "target_must_be_stopped", "Stop the target service before restoring persistent data.");
+    if (!target.node_id || !target.node_connected) throw new ApiError(409, "target_node_offline", "The target service node must be connected.");
+    const [source] = await sql<{ id: string; service_id: string; source_node_id: string | null; size_bytes: string | null; sha256: string | null; storage_key: string | null }[]>`
+      SELECT b.id, b.service_id, s.node_id AS source_node_id, b.size_bytes::text, b.sha256, b.storage_key FROM service_volume_backups b JOIN services s ON s.id = b.service_id
+      WHERE b.id = ${req.body.backupId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL AND b.status = 'succeeded'`;
+    if (!source?.sha256 || !source.storage_key) throw notFound("Completed off-node service-volume backup");
+    await requireServiceAccess(auth, req.params.orgId, source.service_id, "backups.restore");
+    if (source.service_id === target.id) throw new ApiError(409, "recovery_target_same_service", "Restore into a separate stopped service so the source volume remains intact.");
+    if (source.source_node_id === target.node_id) throw new ApiError(409, "recovery_target_same_node", "Choose a target service on a different node for cross-node recovery.");
+    const restoreId = newId();
+    const operationId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${target.id}`}))`;
+      const [locked] = await tx<{ desired_state: string; observed_state: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; node_id: string | null }[]>`
+        SELECT desired_state, observed_state, persistent_mount_path, persistent_data_limit_bytes::text, persistent_data_limit_inodes, node_id FROM services WHERE id = ${target.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!locked?.persistent_mount_path || locked.persistent_data_limit_bytes == null || locked.persistent_data_limit_inodes == null) throw new ApiError(409, "target_has_no_data", "The target service no longer has a configured persistent volume.");
+      if (locked.desired_state !== "stopped" || locked.observed_state !== "stopped" || locked.node_id !== target.node_id) throw new ApiError(409, "target_must_be_stopped", "Keep the target stopped on the same connected node for the restore.");
+      const [busy] = await tx`SELECT 1 FROM service_volume_backups WHERE service_id = ${target.id} AND status IN ('running','deleting')
+        UNION ALL SELECT 1 FROM service_volume_restores WHERE target_service_id = ${target.id} AND status = 'pending' LIMIT 1`;
+      if (busy) throw new ApiError(409, "service_volume_busy", "Wait for the target's active backup or restore to finish.");
+      const [liveBackup] = await tx<{ size_bytes: string; sha256: string; storage_key: string }[]>`SELECT size_bytes::text, sha256, storage_key FROM service_volume_backups WHERE id = ${source.id} AND status = 'succeeded' FOR UPDATE`;
+      if (!liveBackup?.size_bytes || !liveBackup.sha256 || !liveBackup.storage_key) throw new ApiError(409, "backup_changed", "The source backup changed while restore was being prepared.");
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${target.node_id!}, 'service.volume.restore', ${tx.json({ serviceId: target.id, backupId: source.id, sha256: liveBackup.sha256, sizeBytes: Number(liveBackup.size_bytes),
+          persistentDataLimitBytes: Number(locked.persistent_data_limit_bytes), persistentDataLimitInodes: locked.persistent_data_limit_inodes,
+          $inject: { backupStorage: { serviceId: source.service_id, backupId: source.id, action: "download", storageKey: liveBackup.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+      await tx`INSERT INTO service_volume_restores (id, target_service_id, backup_id, operation_id) VALUES (${restoreId}, ${target.id}, ${source.id}, ${operationId})`;
+    });
+    await bus().publish(target.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.volume.restore", targetType: "service", targetId: target.id, outcome: "success", metadata: { restoreId, sourceServiceId: source.service_id, backupId: source.id, targetNodeId: target.node_id } });
+    return reply.code(202).send({ restoreId });
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/volume/backups/:backupId", {
+    schema: { tags: ["Services"], summary: "Delete an off-node persistent service-volume backup", params: SvcParams.extend({ backupId: Id }),
+      response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    if (!service.node_id || !service.node_connected) throw new ApiError(409, "node_offline", "The service node must be connected to delete its remote backup object.");
+    const operationId = newId();
+    const [backup] = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${service.id}`}))`;
+      const [row] = await tx<{ id: string; status: string; storage_key: string | null }[]>`SELECT id, status, storage_key FROM service_volume_backups WHERE id = ${req.params.backupId} AND service_id = ${service.id} FOR UPDATE`;
+      if (!row || row.status === "deleted") throw notFound("Backup");
+      if (row.status !== "succeeded" || !row.storage_key) throw new ApiError(409, "backup_not_deletable", "Only completed backups with a known remote object can be deleted.");
+      const [restore] = await tx`SELECT 1 FROM service_volume_restores WHERE backup_id = ${row.id} AND status = 'pending' LIMIT 1`;
+      if (restore) throw new ApiError(409, "restore_in_progress", "This backup is currently being restored.");
+      await tx`UPDATE service_volume_backups SET status = 'deleting', cleanup_operation_id = ${operationId} WHERE id = ${row.id}`;
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${operationId}, ${service.node_id!}, 'service.volume.backup.delete', ${tx.json({ serviceId: service.id, backupId: row.id,
+          $inject: { backupStorage: { serviceId: service.id, backupId: row.id, action: "delete", storageKey: row.storage_key } } } as never)}, ${auth.userId}, now() + interval '1 hour')`;
+      return [row];
+    });
+    await bus().publish(service.node_id, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.volume.backup.delete", targetType: "service", targetId: service.id, outcome: "success", metadata: { backupId: backup!.id } });
+    return noContent(reply);
+  });
 
   // ── Deployments ─────────────────────────────────────────────────────────────
 
@@ -1065,6 +1250,22 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   const ScheduleOut = z.object({ id: Id, serviceId: Id, name: z.string(), cron: z.string(), timeZone: z.string(), command: z.string(), enabled: z.boolean(), timeoutSeconds: z.number(), maxConcurrentRuns: z.number().int(), activeRuns: z.number().int(), persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(), persistentDataUsage: z.object({ initialized: z.boolean(), allocatedBytes: z.number().int().nonnegative(), inodeCount: z.number().int().nonnegative(), sampledAt: z.string() }).nullable().optional(), nextRunAt: z.string(), runRequestedAt: z.string().nullable(), createdAt: z.string(), backupSchedule: ScheduleBackupScheduleOut.nullable().optional() });
   const ScheduleBackupOut = z.object({ id: Id, status: z.enum(["running", "succeeded", "failed", "deleting", "deleted"]), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), protectedAt: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
   const ScheduleRestoreOut = z.object({ id: Id, backupId: Id, status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
+  app.get("/organizations/:orgId/service-volume-backups", {
+    schema: { tags: ["Services"], summary: "List completed off-node persistent service-volume backups", params: OrgParams,
+      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serviceId: Id, serviceName: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }), 403: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    const rows = await sql<{ backup_id: string; service_id: string; service_name: string; node_id: string | null; node_name: string | null; size_bytes: string | null; created_at: Date }[]>`
+      SELECT b.id AS backup_id, s.id AS service_id, s.name AS service_name, s.node_id, n.name AS node_name, b.size_bytes::text, b.created_at
+      FROM service_volume_backups b JOIN services s ON s.id = b.service_id LEFT JOIN nodes n ON n.id = s.node_id
+      WHERE s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
+      ORDER BY b.created_at DESC LIMIT 200`;
+    const visible = (await Promise.all(rows.map(async (row) => await serviceAccessAllowed(auth, req.params.orgId, row.service_id, "service.view", subject) ? row : null)))
+      .filter((row): row is (typeof rows)[number] => row !== null);
+    return { items: visible.map((row) => ({ backupId: row.backup_id, serviceId: row.service_id, serviceName: row.service_name,
+      nodeId: row.node_id, nodeName: row.node_name, sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), createdAt: isoReq(row.created_at) })) };
+  });
   app.get("/organizations/:orgId/scheduled-job-backups", {
     schema: { tags: ["Scheduled jobs"], summary: "List off-node backups for persistent scheduled-workload data", params: z.object({ orgId: Id }),
       response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serviceId: Id, serviceName: z.string(), scheduleId: Id, scheduleName: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), sizeBytes: z.number().nullable(), protectedAt: z.string().nullable(), createdAt: z.string() })) }), 403: ErrorBody } },

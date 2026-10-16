@@ -213,6 +213,36 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'service_volume_backup_failed', 'warning', 'service', latest.service_id, latest.name,
+           'The latest off-node persistent-volume backup for ' || latest.name || ' failed. Keep the service stopped and review its backup status.',
+           'service_volume_backup_failed:' || latest.service_id, now()
+    FROM (
+      SELECT DISTINCT ON (s.id) s.id AS service_id, s.organization_id, s.name, b.status, b.created_at
+      FROM service_volume_backups b JOIN services s ON s.id = b.service_id
+      WHERE s.deleted_at IS NULL AND b.status <> 'deleted'
+      ORDER BY s.id, b.created_at DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), latest.organization_id, 'service_volume_restore_failed', 'critical', 'service', latest.service_id, latest.name,
+           'A persistent-volume recovery for ' || latest.name || ' failed. Keep the target stopped and inspect it before retrying.',
+           'service_volume_restore_failed:' || latest.service_id, now()
+    FROM (
+      SELECT DISTINCT ON (s.id) s.id AS service_id, s.organization_id, s.name, r.status, r.created_at
+      FROM service_volume_restores r JOIN services s ON s.id = r.target_service_id
+      WHERE s.deleted_at IS NULL
+      ORDER BY s.id, r.created_at DESC
+    ) latest
+    WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), latest.organization_id, 'scheduled_data_restore_failed', 'critical', 'service', latest.service_id, latest.name,
            'A persistent data restore for ' || latest.name || ' failed or timed out. Keep the schedule paused and inspect the data directory before retrying.',
            'scheduled_data_restore_failed:' || latest.schedule_id, now()

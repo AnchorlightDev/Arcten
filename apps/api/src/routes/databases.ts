@@ -34,6 +34,7 @@ export const DatabaseOut = z.object({
   node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
   port: z.number(), address: z.string().nullable(), dbName: z.string(), username: z.string(), keyPrefix: z.string().nullable(),
   cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
+  storageQuotaState: z.enum(["enforced", "pending", "unavailable"]), storageQuotaError: z.string().nullable(),
   resourceVersion: z.number(), createdAt: z.string(), updatedAt: z.string(),
 });
 
@@ -45,6 +46,9 @@ type Row = {
   pending_action: string | null; last_error: string | null;
   node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null;
   resource_version: string; created_at: Date; updated_at: Date;
+  volume_quota_applied_at: Date | null; volume_quota_last_error: string | null;
+  server_volume_quota_applied_at: Date | null; server_volume_quota_last_error: string | null;
+  node_facts: { databaseVolumeQuotaSupported?: boolean } | null;
 };
 
 function statusOf(r: Row): z.infer<typeof DatabaseOut>["status"] {
@@ -55,6 +59,8 @@ function statusOf(r: Row): z.infer<typeof DatabaseOut>["status"] {
 
 function toOut(r: Row): z.infer<typeof DatabaseOut> {
   const connectionIp = r.server_bind_ip ? privateNodeIp([r.server_bind_ip]) : null;
+  const quotaAppliedAt = r.server_mode === "shared" ? r.server_volume_quota_applied_at : r.volume_quota_applied_at;
+  const quotaError = r.server_mode === "shared" ? r.server_volume_quota_last_error : r.volume_quota_last_error;
   return {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, name: r.name, slug: r.slug,
   engine: r.engine, engineName: ENGINE_INFO[r.engine].name, version: r.version, serverMode: r.server_mode ?? "dedicated",
@@ -63,6 +69,8 @@ function toOut(r: Row): z.infer<typeof DatabaseOut> {
     port: r.port, address: connectionIp ? `${connectionIp}:${r.port}` : null, dbName: r.db_name, username: r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username,
     keyPrefix: r.engine === "redis" && r.server_mode === "shared" ? `${r.db_name}:` : null,
     cpuMillis: r.server_cpu_millis ?? r.cpu_millis, memoryBytes: Number(r.server_memory_bytes ?? r.memory_bytes), diskBytes: Number(r.disk_bytes),
+    storageQuotaState: quotaAppliedAt ? "enforced" : r.node_facts?.databaseVolumeQuotaSupported === true ? "pending" : "unavailable",
+    storageQuotaError: quotaError,
     resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
   };
 }
@@ -90,8 +98,9 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
   const bus = () => app.agent.bus;
 
   const select = (where: ReturnType<typeof sql>) => sql<Row[]>`
-    SELECT d.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip,
-      s.mode AS server_mode, s.port AS server_port, s.cpu_millis AS server_cpu_millis, s.memory_bytes AS server_memory_bytes, host(s.bind_ip) AS server_bind_ip
+    SELECT d.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected, host(n.public_ip) AS node_ip, n.facts AS node_facts,
+      s.mode AS server_mode, s.port AS server_port, s.cpu_millis AS server_cpu_millis, s.memory_bytes AS server_memory_bytes, host(s.bind_ip) AS server_bind_ip,
+      s.volume_quota_applied_at AS server_volume_quota_applied_at, s.volume_quota_last_error AS server_volume_quota_last_error
     FROM managed_databases d JOIN projects p ON p.id = d.project_id LEFT JOIN nodes n ON n.id = d.node_id
     LEFT JOIN database_servers s ON s.id = d.server_id
     WHERE d.deleted_at IS NULL AND ${where} ORDER BY p.name, d.name`;
@@ -219,7 +228,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!Number.isSafeInteger(size.sizeBytes) || size.sizeBytes < 0) throw new ApiError(409, "replication_size_unavailable", "Couldn't measure PostgreSQL data size before reserving standby capacity.");
 
     const [target] = await sql<{
-      name: string; connected: boolean; address: string | null; configured: boolean; routing: boolean; facts: { cpuCores?: number; memoryTotalBytes?: number; diskTotalBytes?: number } | null;
+      name: string; connected: boolean; address: string | null; configured: boolean; routing: boolean; facts: { cpuCores?: number; memoryTotalBytes?: number; diskTotalBytes?: number; databaseVolumeQuotaSupported?: boolean } | null;
       free_bytes: string | null; reserved_cpu: string; reserved_memory: string; reserved_disk: string;
     }[]>`
       SELECT n.name, n.connection_state = 'connected' AS connected, host(n.wireguard_address) AS address,
@@ -232,6 +241,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM nodes n WHERE n.id = ${req.body.targetNodeId} AND n.removed_at IS NULL`;
     if (!target || req.body.targetNodeId === source.node_id) throw new ApiError(409, "replication_target_invalid", "Choose a different active node for the standby.");
     if (!target.connected || !target.configured || !target.routing || !target.address) throw new ApiError(409, "replication_target_overlay_required", "The standby node must be connected with WireGuard workload routing active.");
+    if (target.facts?.databaseVolumeQuotaSupported !== true) throw new ApiError(409, "replication_target_storage_quota", "The standby node must support database-volume byte and inode quotas. Configure Docker data storage on XFS with project quotas and update the node installer.");
     const [targetPool] = await sql`SELECT 1 FROM database_servers WHERE node_id = ${req.body.targetNodeId} AND engine = 'postgres' AND mode = 'shared' AND deleted_at IS NULL`;
     if (targetPool) throw new ApiError(409, "replication_target_pool_exists", "The target node already has a shared PostgreSQL server. Use a node reserved for this standby.");
 
@@ -440,9 +450,10 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!database.server_id) throw new ApiError(409, "replication_not_found", "This database isn't attached to a shared PostgreSQL server.");
     const [replica] = await sql<{
       id: string; status: string; primary_server_id: string; primary_node_id: string; primary_connected: boolean;
-      replica_server_id: string; replica_node_id: string; replica_connected: boolean; admin_username: string; status_operation_id: string | null; auto_failover_state: string;
+      primary_admin_username: string; replica_server_id: string; replica_node_id: string; replica_connected: boolean; admin_username: string; status_operation_id: string | null; auto_failover_state: string;
     }[]>`
-      SELECT r.id, r.status, r.status_operation_id, r.auto_failover_state, ps.id AS primary_server_id, ps.node_id AS primary_node_id, pn.connection_state = 'connected' AS primary_connected,
+      SELECT r.id, r.status, r.status_operation_id, r.auto_failover_state, ps.id AS primary_server_id, ps.node_id AS primary_node_id, ps.admin_username AS primary_admin_username,
+             pn.connection_state = 'connected' AS primary_connected,
              rs.id AS replica_server_id, rs.node_id AS replica_node_id, rn.connection_state = 'connected' AS replica_connected, rs.admin_username
       FROM database_server_replications r JOIN database_servers ps ON ps.id = r.primary_server_id JOIN nodes pn ON pn.id = ps.node_id
       JOIN database_servers rs ON rs.id = r.replica_server_id JOIN nodes rn ON rn.id = rs.node_id
@@ -452,15 +463,18 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     if (["stopping_primary", "checking_standby", "restarting_primary", "promoting"].includes(replica.auto_failover_state)) throw new ApiError(409, "failover_in_progress", "Automatic failover is already in progress.");
     if (!replica.replica_connected) throw new ApiError(409, "replica_node_offline", "The standby node must be connected to promote it.");
     if (replica.primary_connected) {
-      const stopped = await runOp<{ serverId: string; state: string }>(database, "db.shared.stop-server", { serverId: replica.primary_server_id }, auth.userId, 75);
+      const stopped = await runOp<{ serverId: string; state: string; walLsn: string }>(database, "db.shared.replication.stop-primary", {
+        serverId: replica.primary_server_id, adminUsername: replica.primary_admin_username,
+        $inject: { dbServerSecret: { serverId: replica.primary_server_id } },
+      }, auth.userId, 75);
       if (stopped.state !== "exited" && stopped.state !== "absent" && stopped.state !== "stopped") throw new ApiError(409, "primary_not_fenced", "The primary server did not confirm that it stopped; promotion was cancelled.");
       try {
         const replicaControl = { ...database, node_id: replica.replica_node_id, node_connected: true };
         const ready = await runOp<{ inRecovery: boolean; caughtUp: boolean }>(replicaControl, "db.shared.replication.check-ready", {
-          serverId: replica.replica_server_id, adminUsername: replica.admin_username,
+          serverId: replica.replica_server_id, adminUsername: replica.admin_username, expectedWalLsn: stopped.walLsn,
           $inject: { dbServerSecret: { serverId: replica.replica_server_id } },
         }, auth.userId, 20);
-        if (!ready.inRecovery || !ready.caughtUp) throw new ApiError(409, "replica_not_caught_up", "The standby has not replayed all received WAL. The primary was stopped; retry promotion after the standby catches up or restart the primary.");
+        if (!ready.inRecovery || !ready.caughtUp) throw new ApiError(409, "replica_not_caught_up", "The standby has not replayed the primary's final WAL checkpoint. The primary was stopped; retry promotion after the standby catches up or restart the primary.");
       } catch (error) {
         await runOp(database, "db.shared.start-server", { serverId: replica.primary_server_id }, auth.userId, 30).catch(() => {});
         throw error;
@@ -530,6 +544,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         FROM database_servers s JOIN nodes n ON n.id = s.node_id
         WHERE s.engine = ${b.engine} AND s.mode = 'shared' AND s.replication_role = 'primary' AND s.deleted_at IS NULL AND s.version = ${version}
           AND n.removed_at IS NULL AND n.connection_state = 'connected'
+          AND coalesce((n.facts->>'databaseVolumeQuotaSupported')::boolean, false)
           AND (${b.nodeId ?? null}::uuid IS NULL OR s.node_id = ${b.nodeId ?? null}::uuid)
         ORDER BY s.created_at, s.id LIMIT 1`;
       let nodeId = pools[0]?.node_id ?? "";
@@ -545,7 +560,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         const incompatible = await sql<{ node_id: string }[]>`SELECT node_id FROM database_servers WHERE engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL`;
         const incompatibleIds = new Set(incompatible.map((row) => row.node_id));
         const candidates = nodes.filter((node) => !incompatibleIds.has(node.id));
-        placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes + 1024 * MiB, ports: [], preferredRoles: ["database", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined }, candidates);
+        placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes + 1024 * MiB, ports: [], preferredRoles: ["database", "general"], nodeIds: b.nodeId ? [b.nodeId] : undefined, requiresDatabaseVolumeQuota: true }, candidates);
         if (!placement.chosen) throw new ApiError(409, "no_capacity", placement.summary, { candidates: placement.candidates.map((c) => ({ node: c.nodeName, reasons: c.reasons })) });
         nodeId = placement.chosen.nodeId;
       }
@@ -602,16 +617,23 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
                      ${sealed.cipher}, ${sealed.version}, ${serverPort}, ${serverCpu}, ${serverMemory}, ${b.diskBytes}, ${serverId}, 'provisioning', ${auth.userId})`;
           await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
                    VALUES (${newId()}, ${nodeId}, 'database', ${id}, 0, 0, ${b.diskBytes})`;
+          const [volumeQuota] = await tx<{ bytes: string }[]>`
+            SELECT (coalesce((SELECT disk_bytes FROM resource_reservations WHERE owner_type = 'database_server' AND owner_id = ${serverId}), 0)
+              + coalesce((SELECT sum(r.disk_bytes) FROM resource_reservations r
+                          JOIN managed_databases d ON d.id = r.owner_id
+                          WHERE r.owner_type = 'database' AND d.server_id = ${serverId} AND d.deleted_at IS NULL), 0))::text AS bytes`;
           opId = newId();
           const params = {
             databaseId: id, serverId, engine: b.engine, dbName, username,
             serverSlug: `db-${b.engine}`, version, image: serverImage, adminUsername, hostPort: serverPort, cpuMillis: serverCpu, memoryBytes: serverMemory,
+            volumeQuotaBytes: Number(volumeQuota?.bytes ?? 0),
             ...(serverBindIp ? { bindIp: serverBindIp } : {}),
             ...(b.engine === "redis" ? { sharedRedisAclVersion: 1 } : {}),
             $inject: { dbSecret: { databaseId: id }, dbServerSecret: { serverId } },
           };
           await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
                    VALUES (${opId}, ${nodeId}, 'db.shared.provision', ${tx.json(params as never)}, ${auth.userId}, now() + interval '900 seconds')`;
+          await tx`UPDATE database_servers SET volume_quota_operation_id = ${opId}, volume_quota_last_error = NULL, volume_quota_retry_at = NULL, updated_at = now() WHERE id = ${serverId}`;
           await tx`UPDATE managed_databases SET pending_operation_id = ${opId}, pending_action = 'provision' WHERE id = ${id}`;
           nodeName ||= (await tx<{ name: string }[]>`SELECT name FROM nodes WHERE id = ${nodeId}`).at(0)?.name ?? "";
           await audit(tx, req, { organizationId: req.params.orgId, action: "database.create", targetType: "managed_database", targetId: id, outcome: "success", metadata: { name: b.name, engine: b.engine, version, node: nodeName, port: serverPort, serverMode: "shared", serverId } });

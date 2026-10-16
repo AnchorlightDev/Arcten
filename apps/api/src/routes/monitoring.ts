@@ -82,6 +82,11 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         response: {
           200: z.object({
             services: Count, minecraft: Count, databases: Count,
+            minecraftPerformance: z.array(z.object({
+              id: z.string(), name: z.string(), edition: z.string(), state: z.string(),
+              sampledAt: z.string().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(),
+              msptMean: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(),
+            })),
             nodes: z.object({ total: z.number(), online: z.number(), offline: z.number() }),
             alerts: z.object({ active: z.number(), critical: z.number() }),
           }),
@@ -99,6 +104,21 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const [mc] = await sql<{ total: number; unhealthy: number }[]>`
         SELECT count(*)::int AS total, count(*) FILTER (WHERE observed_state IN ('crashed', 'failed'))::int AS unhealthy
         FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL`;
+      const minecraftPerformance = await sql<{
+        id: string; name: string; edition: string; state: string; sampled_at: Date | null;
+        tps_1m: number | null; tps_5m: number | null; tps_15m: number | null;
+        mspt_mean: number | null; mspt_median: number | null; mspt_p95: number | null;
+      }[]>`
+        SELECT s.id, s.name, s.edition, s.observed_state AS state, m.tick_sampled_at AS sampled_at,
+               m.tps_1m, m.tps_5m, m.tps_15m, m.mspt_mean, m.mspt_median, m.mspt_p95
+        FROM minecraft_servers s LEFT JOIN LATERAL (
+          SELECT tick_sampled_at, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95
+          FROM minecraft_metrics
+          WHERE server_id = s.id AND tick_sampled_at > now() - interval '5 minutes'
+          ORDER BY tick_sampled_at DESC LIMIT 1
+        ) m ON true
+        WHERE s.organization_id = ${org} AND s.deleted_at IS NULL
+        ORDER BY s.name, s.id`;
       const [db] = await sql<{ total: number; unhealthy: number }[]>`
         SELECT count(*)::int AS total, count(*) FILTER (WHERE observed_state = 'failed')::int AS unhealthy
         FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL`;
@@ -112,7 +132,14 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
                count(*) FILTER (WHERE status <> 'resolved' AND severity = 'critical')::int AS critical
         FROM alerts WHERE organization_id = ${org} OR organization_id IS NULL`;
       return {
-        services: svc!, minecraft: mc!, databases: db!,
+        services: svc!, minecraft: mc!,
+        minecraftPerformance: minecraftPerformance.map((row) => ({
+          id: row.id, name: row.name, edition: row.edition, state: row.state,
+          sampledAt: row.sampled_at?.toISOString() ?? null,
+          tps1m: row.tps_1m, tps5m: row.tps_5m, tps15m: row.tps_15m,
+          msptMean: row.mspt_mean, msptMedian: row.mspt_median, msptP95: row.mspt_p95,
+        })),
+        databases: db!,
         nodes: nodes!, alerts: al!,
       };
     },

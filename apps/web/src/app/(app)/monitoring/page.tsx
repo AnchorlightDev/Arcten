@@ -90,6 +90,37 @@ export default function MonitoringPage() {
         ))}
       </div>
 
+      {!!o?.minecraftPerformance.length && (
+        <section className="mt-8">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-[13px] font-semibold"><Pickaxe className="h-4 w-4 text-muted" /> Minecraft tick performance</h2>
+            <span className="text-2xs text-subtle">Spark readings, when available</span>
+          </div>
+          <div className="card overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-xs">
+              <thead className="border-b border-line text-muted">
+                <tr>{["Server", "State", "TPS 1m", "TPS 5m", "TPS 15m", "Mean MSPT", "Median MSPT", "P95 MSPT", "Sample"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {o.minecraftPerformance.map((server) => (
+                  <tr key={server.id}>
+                    <td className="px-3 py-2"><a className="font-medium text-accent hover:underline" href={`/minecraft/${server.id}`}>{server.name}</a><span className="ml-1.5 text-subtle">{server.edition}</span></td>
+                    <td className="px-3 py-2 capitalize">{server.state.replaceAll("_", " ")}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.tps1m?.toFixed(1) ?? "—"}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.tps5m?.toFixed(1) ?? "—"}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.tps15m?.toFixed(1) ?? "—"}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.msptMean == null ? "—" : `${server.msptMean.toFixed(1)} ms`}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.msptMedian == null ? "—" : `${server.msptMedian.toFixed(1)} ms`}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.msptP95 == null ? "—" : `${server.msptP95.toFixed(1)} ms`}</td>
+                    <td className="px-3 py-2 text-subtle">{server.sampledAt ? timeAgo(server.sampledAt) : "No recent sample"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <section className="mt-8">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-[13px] font-semibold"><AlertTriangle className="h-4 w-4 text-muted" /> {alertStatus === "active" ? "Open alerts" : alertStatus === "resolved" ? "Resolved alerts" : "Alert history"}{alertStatus === "active" && o && o.alerts.active > 0 && <Badge tone="danger">{o.alerts.active}</Badge>}</h2>
@@ -120,7 +151,7 @@ export default function MonitoringPage() {
             </div>}
       </section>
 
-      <p className="mt-6 text-2xs text-subtle">Metrics time-series live on each node and server page. Paper and Purpur report TPS and MSPT; custom Java servers can report Spark metrics when their console supports Spark commands. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support browser push, email, Discord, and signed webhooks.</p>
+      <p className="mt-6 text-2xs text-subtle">Minecraft tick readings appear here when sampled within five minutes and in detail on each server page. Paper and Purpur report TPS and MSPT; Spark adds longer TPS windows and MSPT distribution metrics when available. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support browser push, email, Discord, and signed webhooks.</p>
     </>
   );
 }

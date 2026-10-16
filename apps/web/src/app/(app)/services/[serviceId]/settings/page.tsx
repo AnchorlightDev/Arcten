@@ -75,6 +75,103 @@ function RegistryCredentialsCard({ orgId, serviceId }: { orgId: string; serviceI
   );
 }
 
+function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath, status }: { orgId: string; serviceId: string; nodeId: string | null; persistentMountPath: string | null; status: string }) {
+  const qc = useQueryClient();
+  const access = useResourceAccess("service", serviceId);
+  const [targetId, setTargetId] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const backups = useQuery({
+    queryKey: ["service-volume-backups", orgId, serviceId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups", { params: { path: { orgId, serviceId } } })),
+    enabled: !!persistentMountPath && access.has("backups.view"),
+    refetchInterval: (query) => query.state.data?.items.some((backup) => backup.status === "running" || backup.status === "deleting") || query.state.data?.restores.some((restore) => restore.status === "pending") ? 5000 : false,
+  });
+  const services = useQuery({
+    queryKey: ["services", orgId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services", { params: { path: { orgId }, query: {} } })),
+    enabled: !!persistentMountPath && access.has("backups.restore"),
+  });
+  const targets = (services.data?.items ?? []).filter((target) => target.id !== serviceId && !!target.persistentMountPath && target.status === "stopped" && !!target.node?.connected && target.node.id !== nodeId);
+
+  async function createBackup() {
+    setBusyId("create"); setError(null); setNotice(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups", { params: { path: { orgId, serviceId } } }));
+      setNotice("Backup queued. It will appear here when the node finishes uploading it.");
+      await qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] });
+    } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
+  }
+
+  async function deleteBackup(backupId: string) {
+    setBusyId(backupId); setError(null); setNotice(null);
+    try {
+      await unwrap(api.DELETE("/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}", { params: { path: { orgId, serviceId, backupId } } }));
+      await qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] });
+    } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
+  }
+
+  async function restoreBackup(backupId: string) {
+    const target = targets.find((item) => item.id === targetId);
+    if (!target || !window.confirm(`Restore this backup into ${target.name}? The target must be stopped and its persistent volume must be empty.`)) return;
+    setBusyId(backupId); setError(null); setNotice(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/volume/restore", { params: { path: { orgId, serviceId: target.id } }, body: { backupId, confirm: true } }));
+      setNotice(`Recovery queued for ${target.name}. Keep it stopped until the operation succeeds and you have checked the restored data.`);
+      await qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] });
+    } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
+  }
+
+  if (!persistentMountPath) return null;
+  return (
+    <section className="card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-[13px] font-semibold">Persistent data backups</h2><p className="mt-1 max-w-2xl text-xs text-muted">Create a checksum-verified off-node copy while this service is stopped, then recover it to an empty persistent volume on another node. Recovery leaves the source volume untouched.</p></div>
+        {access.has("backups.manage") && <Button size="sm" variant="secondary" loading={busyId === "create"} disabled={status !== "stopped" || backups.isLoading || backups.isError} onClick={() => void createBackup()}>Back up data</Button>}
+      </div>
+      {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
+      {notice && <p className="mt-3 text-xs text-ok">{notice}</p>}
+      {backups.isError && <div className="mt-3"><ErrorBanner message={errorMessage(backups.error)} /></div>}
+      <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+        <Field label="Recovery target service" htmlFor="volume-recovery-target" hint="Choose a stopped service with persistent storage on another connected node. Its volume must be empty.">
+          <select id="volume-recovery-target" className="input" value={targetId} onChange={(event) => setTargetId(event.target.value)} disabled={!access.has("backups.restore") || services.isLoading || targets.length === 0}>
+            <option value="">Select a recovery target</option>
+            {targets.map((target) => <option key={target.id} value={target.id}>{target.name} · {target.node?.name}</option>)}
+          </select>
+        </Field>
+        {services.isError && <p className="text-xs text-danger">{errorMessage(services.error)}</p>}
+      </div>
+      <div className="mt-3 divide-y divide-line rounded border border-line">
+        {!access.has("backups.view") ? <p className="px-3 py-4 text-center text-xs text-muted">You need backup view access to see recovery points.</p>
+          : !backups.data ? <p className="px-3 py-4 text-center text-xs text-muted">Loading backups…</p>
+            : backups.data.items.length === 0 ? <p className="px-3 py-4 text-center text-xs text-muted">No off-node backups yet.</p>
+          : backups.data.items.map((backup) => (
+            <div key={backup.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-xs">
+              <Badge tone={backup.status === "succeeded" ? "ok" : backup.status === "failed" ? "danger" : "neutral"}>{backup.status}</Badge>
+              <span className="text-subtle">{timeAgo(backup.createdAt)}</span>
+              <span className="font-mono text-subtle">{backup.sha256 ? `${backup.sha256.slice(0, 12)}…` : "checksum pending"}</span>
+              {backup.sizeBytes != null && <span className="text-subtle">{(backup.sizeBytes / 1024 / 1024).toFixed(1)} MiB</span>}
+              {backup.error && <span className="basis-full text-danger">{backup.error}</span>}
+              <span className="flex-1" />
+              {backup.status === "succeeded" && access.has("backups.restore") && <Button size="sm" variant="secondary" disabled={!targetId || busyId === backup.id} loading={busyId === backup.id} onClick={() => void restoreBackup(backup.id)}>Recover</Button>}
+              {backup.status === "succeeded" && access.has("backups.manage") && <Button size="sm" variant="ghost" disabled={busyId === backup.id} loading={busyId === backup.id} onClick={() => void deleteBackup(backup.id)}>Delete</Button>}
+            </div>
+          ))}
+      </div>
+      {!!backups.data?.restores.length && <div className="mt-4 space-y-2">
+        <h3 className="text-xs font-medium">Recovery history</h3>
+        {backups.data.restores.map((restore) => <div key={restore.id} className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge tone={restore.status === "succeeded" ? "ok" : restore.status === "failed" ? "danger" : "neutral"}>{restore.status}</Badge>
+          <span>to {restore.targetServiceName}</span><span className="text-subtle">{timeAgo(restore.createdAt)}</span>
+          {restore.error && <span className="basis-full text-danger">{restore.error}</span>}
+        </div>)}
+      </div>}
+      <p className="mt-3 text-2xs text-subtle">Backup and recovery storage must be configured in Settings → Backup storage. Recovery refuses to write into a target volume that already contains files.</p>
+    </section>
+  );
+}
+
 export default function SettingsTab() {
   const { service: s, refresh } = useService();
   const { org } = useOrg();
@@ -94,6 +191,7 @@ export default function SettingsTab() {
   const init = () => ({
     name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000),
     healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
+    persistentMountPath: s.persistentMountPath ?? "", persistentDataGiB: String((s.persistentDataLimitBytes ?? 10 * 1024 ** 3) / 1024 ** 3), persistentDataInodes: String(s.persistentDataLimitInodes ?? 100000),
     startCommand: s.startCommand ?? "", autoDeploy: s.source.autoDeploy,
   });
   const [f, setF] = useState(init);
@@ -118,6 +216,8 @@ export default function SettingsTab() {
           healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), cpuMillis: Math.round(Number(f.cpu) * 1000),
           memoryBytes: Math.round(Number(f.mem) * 1048576), startCommand: f.startCommand.trim() || null, autoDeploy: f.autoDeploy,
           diskBytes: Math.round(Number(f.diskGiB) * 1024 ** 3),
+          persistentMountPath: f.persistentMountPath.trim() || null,
+          ...(f.persistentMountPath.trim() ? { persistentDataLimitBytes: Math.round(Number(f.persistentDataGiB) * 1024 ** 3), persistentDataLimitInodes: Number(f.persistentDataInodes) } : {}),
         },
       }));
       refresh();
@@ -180,6 +280,7 @@ export default function SettingsTab() {
         </>}
       </section>}
       {s.source.type === "image" && <RegistryCredentialsCard orgId={org.id} serviceId={s.id} />}
+      <PersistentVolumeBackups orgId={org.id} serviceId={s.id} nodeId={s.node?.id ?? null} persistentMountPath={s.persistentMountPath} status={s.status} />
       <form onSubmit={save} className="card divide-y divide-line">
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>
           <legend className="sr-only">General</legend>
@@ -199,7 +300,16 @@ export default function SettingsTab() {
           <div />
           <Field label="CPU (vCPU)" htmlFor="st-cpu" error={errors.cpuMillis}><input id="st-cpu" className="input" inputMode="decimal" value={f.cpu} onChange={set("cpu")} /></Field>
           <Field label="Memory (MiB)" htmlFor="st-mem" error={errors.memoryBytes} hint="Must fit on the node."><input id="st-mem" className="input" inputMode="numeric" value={f.mem} onChange={set("mem")} /></Field>
-          <Field label="Disk reservation (GiB)" htmlFor="st-disk" error={errors.diskBytes} hint="Reserved against node free space. Docker also enforces a writable-layer limit on supported storage drivers; mounted persistent data is not capped."><input id="st-disk" className="input" inputMode="decimal" value={f.diskGiB} onChange={set("diskGiB")} /></Field>
+          <Field label="Disk reservation (GiB)" htmlFor="st-disk" error={errors.diskBytes} hint="Reserved against node free space and used as the Docker writable-layer limit where supported. A configured persistent mount has its own separately reserved XFS quota."><input id="st-disk" className="input" inputMode="decimal" value={f.diskGiB} onChange={set("diskGiB")} /></Field>
+          {(s.kind === "web_application" || s.kind === "background_worker") && <div className="rounded border border-line p-3 sm:col-span-2">
+            <h3 className="text-[13px] font-medium">Persistent data</h3>
+            <p className="mt-1 text-xs text-muted">A node-local directory that survives deploys. The hard XFS quota and full limit are reserved against node disk. Use Persistent data backups on this page for stopped-service backups and recovery onto an empty volume on another node. Once attached, this volume cannot be detached through the panel.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <Field label="Container mount path" htmlFor="st-persist-path" error={errors.persistentMountPath} hint="Leave blank to keep this service ephemeral; an attached path cannot be removed."><input id="st-persist-path" className="input font-mono text-xs" value={f.persistentMountPath} onChange={set("persistentMountPath")} placeholder="/app/data" /></Field>
+              <Field label="Data limit (GiB)" htmlFor="st-persist-size" error={errors.persistentDataLimitBytes} hint="Only increases are supported; larger limits reserve more node disk."><input id="st-persist-size" className="input" type="number" min={0.0625} max={1024} step="0.5" value={f.persistentDataGiB} onChange={set("persistentDataGiB")} disabled={!f.persistentMountPath} /></Field>
+              <Field label="Inode limit" htmlFor="st-persist-inodes" error={errors.persistentDataLimitInodes}><input id="st-persist-inodes" className="input" type="number" min={1000} max={10000000} step={1000} value={f.persistentDataInodes} onChange={set("persistentDataInodes")} disabled={!f.persistentMountPath} /></Field>
+            </div>
+          </div>}
         </fieldset>
         {editable && <div className="flex justify-end p-3"><Button variant="primary" type="submit" loading={busy}>Save settings</Button></div>}
       </form>

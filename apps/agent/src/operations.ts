@@ -7,7 +7,7 @@
  * (e.g. after a reconnect) returns the stored result instead of running again.
  */
 import type { Runtime } from "./docker.js";
-import type { Workloads, Log, ScheduledDataBackupDeleteParams, ScheduledDataBackupParams, ScheduledDataRestoreParams, ScheduledDataUsageParams } from "./workloads.js";
+import type { Workloads, Log, ScheduledDataBackupDeleteParams, ScheduledDataBackupParams, ScheduledDataRestoreParams, ScheduledDataUsageParams, ServiceVolumeBackupParams, ServiceVolumeRestoreParams } from "./workloads.js";
 import type { State } from "./state.js";
 import type { Minecraft } from "./minecraft.js";
 import type { ReleasePackage } from "./release-format.js";
@@ -167,6 +167,21 @@ export class Executor {
         const r = await w!.deleteScheduledDataBackup(p as unknown as ScheduledDataBackupDeleteParams);
         return { message: "Scheduled workload data backup deleted", data: r };
       }
+      case "service.volume.backup": {
+        sid();
+        const r = await w!.backupServiceVolume(p as unknown as ServiceVolumeBackupParams, log);
+        return { message: "Service persistent-volume backup complete", data: r };
+      }
+      case "service.volume.restore": {
+        sid();
+        const r = await w!.restoreServiceVolume(p as unknown as ServiceVolumeRestoreParams, log);
+        return { message: "Service persistent-volume restore complete", data: r };
+      }
+      case "service.volume.backup.delete": {
+        sid();
+        const r = await w!.deleteServiceVolumeBackup(p as unknown as ScheduledDataBackupDeleteParams);
+        return { message: "Service persistent-volume backup deleted", data: r };
+      }
       case "service.schedule.data-usage": {
         sid();
         const r = w!.scheduledDataUsage(p as unknown as ScheduledDataUsageParams);
@@ -274,7 +289,11 @@ export class Executor {
           databaseId: id, slug: String(p.slug ?? ""), engine: p.engine as DbEngine, image: String(p.image ?? ""),
           dbName: String(p.dbName ?? "app"), username: String(p.username ?? "app"), password: String(p.password ?? ""),
           hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 500), memoryBytes: Number(p.memoryBytes ?? 0), start: p.start !== false,
+          ...(Number.isSafeInteger(p.volumeQuotaBytes) ? { volumeQuotaBytes: Number(p.volumeQuotaBytes) } : {}),
         }, log) };
+      case "db.apply-storage-quota": return { message: "Dedicated database volume quota applied", data: await db.applyDedicatedVolumeQuota(
+        id, Number(p.volumeQuotaBytes ?? 0), log,
+      ) };
       case "db.binding.inspect":
         return { message: "Database private endpoint verified", data: await db.inspectBindAddress({
           databaseId: id, ...(typeof p.serverId === "string" ? { serverId: p.serverId } : {}), engine: p.engine as DbEngine, hostPort: Number(p.hostPort ?? 0),
@@ -284,6 +303,7 @@ export class Executor {
         const engine = p.engine as DbEngine;
         const server = await db.provisionSharedServer({
           serverId, slug: String(p.serverSlug ?? ""), engine, version: String(p.version ?? ""), image: String(p.image ?? ""),
+          volumeQuotaBytes: Number(p.volumeQuotaBytes ?? 0),
           adminUsername: String(p.adminUsername ?? "arcten_admin"), adminPassword: String(p.adminPassword ?? ""),
           hostPort: Number(p.hostPort ?? 0), ...(typeof p.bindIp === "string" ? { bindIp: p.bindIp } : {}), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
         }, log);
@@ -297,6 +317,9 @@ export class Executor {
           serverId: String(p.serverId ?? ""), databaseId: id, engine: p.engine as DbEngine,
           dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""),
         }, log) };
+      case "db.shared.apply-storage-quota": return { message: "Shared database volume quota applied", data: await db.applySharedVolumeQuota(
+        String(p.serverId ?? ""), Number(p.volumeQuotaBytes ?? 0), log,
+      ) };
       case "db.shared.drop":
         return { message: "Logical database removed", data: await db.dropSharedInstance({
           serverId: String(p.serverId ?? ""), databaseId: id, engine: p.engine as DbEngine,
@@ -307,6 +330,7 @@ export class Executor {
       case "db.shared.start-server": return { message: "Shared database server started", data: await db.startSharedServer(String(p.serverId ?? "")) };
       case "db.shared.size": return { message: "Shared PostgreSQL data size", data: await db.sharedPostgresSize(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
       case "db.shared.replication.primary-status": return { message: "PostgreSQL replication status", data: await db.postgresPrimaryReplicationStatus(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? ""), String(p.slotName ?? "")) };
+      case "db.shared.replication.stop-primary": return { message: "PostgreSQL primary stopped at its final WAL checkpoint", data: await db.stopPostgresPrimaryAtWalLsn(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
       case "db.shared.replication.prepare-primary": return { message: "PostgreSQL primary prepared for replication", data: await db.configurePostgresPrimaryReplication({
         serverId: String(p.serverId ?? ""), adminUsername: String(p.adminUsername ?? ""), adminPassword: String(p.adminPassword ?? ""),
         targetAddress: String(p.targetAddress ?? ""), replicationUsername: String(p.replicationUsername ?? ""),
@@ -322,9 +346,10 @@ export class Executor {
         sourceUsername: String(p.sourceUsername ?? ""), replicationUsername: String(p.replicationUsername ?? ""),
         replicationPassword: String(p.replicationPassword ?? ""), slotName: String(p.slotName ?? ""), image: String(p.image ?? ""),
         hostPort: Number(p.hostPort ?? 0), bindIp: String(p.bindIp ?? ""), cpuMillis: Number(p.cpuMillis ?? 1000), memoryBytes: Number(p.memoryBytes ?? 0),
+        volumeQuotaBytes: Number(p.volumeQuotaBytes ?? 0),
       }, log) };
       case "db.shared.replication.promote": return { message: "PostgreSQL standby promoted", data: await db.promotePostgresReplica(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
-      case "db.shared.replication.check-ready": return { message: "PostgreSQL standby promotion readiness checked", data: await db.checkPostgresReplicaReady(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
+      case "db.shared.replication.check-ready": return { message: "PostgreSQL standby promotion readiness checked", data: await db.checkPostgresReplicaReady(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? ""), typeof p.expectedWalLsn === "string" ? p.expectedWalLsn : undefined) };
       case "db.backup": return { message: "Database backup complete", data: await db.backup({
         databaseId: id, serverId: typeof p.serverId === "string" ? p.serverId : undefined, engine: p.engine as DbEngine,
         dbName: String(p.dbName ?? ""), username: String(p.username ?? ""), password: String(p.password ?? ""), keyPrefix: typeof p.keyPrefix === "string" ? p.keyPrefix : undefined,
@@ -370,6 +395,7 @@ export class Executor {
       case "mc.restore": return { message: "Restore complete", data: await mc.restore(id, str("backupId"), str("sha256"), p.backupStorage as { key: string; downloadUrl?: string } | undefined, log) };
       case "mc.proxy.reload": return { message: "Proxy configuration updated", data: await mc.reloadProxy(id, p.proxy as never, str("forwardingSecret"), log) };
       case "mc.network.diagnose": return { message: "Checks complete", data: await mc.diagnose({ ...(p as Record<string, unknown>), proxyId: id } as never) };
+      case "mc.network.backend-diagnose": return { message: "Backend checks complete", data: await mc.diagnoseNetworkBackend({ ...(p as Record<string, unknown>), serverId: id } as never) };
       case "mc.network.remove": return { message: "Network removed", data: await mc.removeNetwork(str("dockerNetwork")) };
       case "mc.backup.delete": return { message: "Backup deleted", data: await mc.deleteBackup(id, str("backupId"), p.backupStorage as { key: string; deleteUrl?: string } | undefined) };
       case "mc.plugins.list": return { message: "Listed", data: mc.listPlugins(id, str("dir")) };

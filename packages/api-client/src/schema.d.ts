@@ -3183,6 +3183,8 @@ export interface paths {
                             diskTotalBytes?: number;
                             diskPath?: string;
                             dockerVersion?: string;
+                            buildxAvailable?: boolean;
+                            buildxVersion?: string;
                             internalIps?: string[];
                             runtimeError?: string;
                             autoUpdate?: boolean;
@@ -3192,6 +3194,8 @@ export interface paths {
                             storageQuotaReason?: string;
                             persistentVolumeQuotaSupported?: boolean;
                             persistentVolumeQuotaReason?: string;
+                            databaseVolumeQuotaSupported?: boolean;
+                            databaseVolumeQuotaReason?: string;
                             wireguardEnabled?: boolean;
                             wireguardAvailable?: boolean;
                             wireguardConfigured?: boolean;
@@ -3332,6 +3336,8 @@ export interface paths {
                                     diskTotalBytes?: number;
                                     diskPath?: string;
                                     dockerVersion?: string;
+                                    buildxAvailable?: boolean;
+                                    buildxVersion?: string;
                                     internalIps?: string[];
                                     runtimeError?: string;
                                     autoUpdate?: boolean;
@@ -3341,6 +3347,8 @@ export interface paths {
                                     storageQuotaReason?: string;
                                     persistentVolumeQuotaSupported?: boolean;
                                     persistentVolumeQuotaReason?: string;
+                                    databaseVolumeQuotaSupported?: boolean;
+                                    databaseVolumeQuotaReason?: string;
                                     wireguardEnabled?: boolean;
                                     wireguardAvailable?: boolean;
                                     wireguardConfigured?: boolean;
@@ -3479,6 +3487,8 @@ export interface paths {
                                 diskTotalBytes?: number;
                                 diskPath?: string;
                                 dockerVersion?: string;
+                                buildxAvailable?: boolean;
+                                buildxVersion?: string;
                                 internalIps?: string[];
                                 runtimeError?: string;
                                 autoUpdate?: boolean;
@@ -3488,6 +3498,8 @@ export interface paths {
                                 storageQuotaReason?: string;
                                 persistentVolumeQuotaSupported?: boolean;
                                 persistentVolumeQuotaReason?: string;
+                                databaseVolumeQuotaSupported?: boolean;
+                                databaseVolumeQuotaReason?: string;
                                 wireguardEnabled?: boolean;
                                 wireguardAvailable?: boolean;
                                 wireguardConfigured?: boolean;
@@ -3768,6 +3780,8 @@ export interface paths {
                                 diskTotalBytes?: number;
                                 diskPath?: string;
                                 dockerVersion?: string;
+                                buildxAvailable?: boolean;
+                                buildxVersion?: string;
                                 internalIps?: string[];
                                 runtimeError?: string;
                                 autoUpdate?: boolean;
@@ -3777,6 +3791,8 @@ export interface paths {
                                 storageQuotaReason?: string;
                                 persistentVolumeQuotaSupported?: boolean;
                                 persistentVolumeQuotaReason?: string;
+                                databaseVolumeQuotaSupported?: boolean;
+                                databaseVolumeQuotaReason?: string;
                                 wireguardEnabled?: boolean;
                                 wireguardAvailable?: boolean;
                                 wireguardConfigured?: boolean;
@@ -4881,6 +4897,9 @@ export interface paths {
                                 cpuMillis: number;
                                 memoryBytes: number;
                                 diskBytes: number;
+                                persistentMountPath: string | null;
+                                persistentDataLimitBytes: number | null;
+                                persistentDataLimitInodes: number | null;
                                 healthPath: string;
                                 healthTimeoutSeconds: number;
                                 currentRevision: {
@@ -5005,6 +5024,9 @@ export interface paths {
                             cpuMillis: number;
                             memoryBytes: number;
                             diskBytes: number;
+                            persistentMountPath: string | null;
+                            persistentDataLimitBytes: number | null;
+                            persistentDataLimitInodes: number | null;
                             healthPath: string;
                             healthTimeoutSeconds: number;
                             currentRevision: {
@@ -5176,6 +5198,9 @@ export interface paths {
                         cpuMillis?: number;
                         memoryBytes?: number;
                         diskBytes?: number;
+                        persistentMountPath?: string | null;
+                        persistentDataLimitBytes?: number | null;
+                        persistentDataLimitInodes?: number | null;
                     };
                 };
             };
@@ -5229,6 +5254,9 @@ export interface paths {
                             cpuMillis: number;
                             memoryBytes: number;
                             diskBytes: number;
+                            persistentMountPath: string | null;
+                            persistentDataLimitBytes: number | null;
+                            persistentDataLimitInodes: number | null;
                             healthPath: string;
                             healthTimeoutSeconds: number;
                             currentRevision: {
@@ -5462,6 +5490,9 @@ export interface paths {
                         memoryBytes?: number;
                         /** @default 2147483648 */
                         diskBytes?: number;
+                        persistentMountPath?: string | null;
+                        persistentDataLimitBytes?: number | null;
+                        persistentDataLimitInodes?: number | null;
                         /**
                          * Format: uuid
                          * @default null
@@ -5535,6 +5566,9 @@ export interface paths {
                             cpuMillis: number;
                             memoryBytes: number;
                             diskBytes: number;
+                            persistentMountPath: string | null;
+                            persistentDataLimitBytes: number | null;
+                            persistentDataLimitInodes: number | null;
                             healthPath: string;
                             healthTimeoutSeconds: number;
                             currentRevision: {
@@ -5630,6 +5664,387 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List off-node backups of persistent service data */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                status: "running" | "succeeded" | "failed" | "deleting" | "deleted";
+                                sizeBytes: number | null;
+                                sha256: string | null;
+                                error: string | null;
+                                createdAt: string;
+                                finishedAt: string | null;
+                            }[];
+                            restores: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                targetServiceId: string;
+                                targetServiceName: string;
+                                /** @enum {string} */
+                                status: "pending" | "succeeded" | "failed";
+                                error: string | null;
+                                createdAt: string;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a checksum-verified off-node backup of a stopped service volume */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            backup: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                status: "running" | "succeeded" | "failed" | "deleting" | "deleted";
+                                sizeBytes: number | null;
+                                sha256: string | null;
+                                error: string | null;
+                                createdAt: string;
+                                finishedAt: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recover off-node service data onto another node into a stopped service with an empty volume */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        backupId: string;
+                        /** @enum {boolean} */
+                        confirm: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            restoreId: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an off-node persistent service-volume backup */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                    backupId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -7032,6 +7447,73 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/service-volume-backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List completed off-node persistent service-volume backups */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                backupId: string;
+                                /** Format: uuid */
+                                serviceId: string;
+                                serviceName: string;
+                                /** Format: uuid */
+                                nodeId: string | null;
+                                nodeName: string | null;
+                                sizeBytes: number | null;
+                                createdAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -18053,6 +18535,9 @@ export interface paths {
                                 cpuMillis: number;
                                 memoryBytes: number;
                                 diskBytes: number;
+                                /** @enum {string} */
+                                storageQuotaState: "enforced" | "pending" | "unavailable";
+                                storageQuotaError: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -18148,6 +18633,9 @@ export interface paths {
                             cpuMillis: number;
                             memoryBytes: number;
                             diskBytes: number;
+                            /** @enum {string} */
+                            storageQuotaState: "enforced" | "pending" | "unavailable";
+                            storageQuotaError: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -18894,6 +19382,9 @@ export interface paths {
                             cpuMillis: number;
                             memoryBytes: number;
                             diskBytes: number;
+                            /** @enum {string} */
+                            storageQuotaState: "enforced" | "pending" | "unavailable";
+                            storageQuotaError: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -20046,6 +20537,19 @@ export interface paths {
                                 total: number;
                                 unhealthy: number;
                             };
+                            minecraftPerformance: {
+                                id: string;
+                                name: string;
+                                edition: string;
+                                state: string;
+                                sampledAt: string | null;
+                                tps1m: number | null;
+                                tps5m: number | null;
+                                tps15m: number | null;
+                                msptMean: number | null;
+                                msptMedian: number | null;
+                                msptP95: number | null;
+                            }[];
                             nodes: {
                                 total: number;
                                 online: number;
@@ -21497,7 +22001,55 @@ export interface paths {
                     };
                 };
                 /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
                 502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                504: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -21527,7 +22079,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Verify Cloudflare proxy and shared-ingress allowlist state for a service's domains */
+        /** Verify Cloudflare proxy and origin allowlists for a service's domains */
         get: {
             parameters: {
                 query?: never;
@@ -21548,6 +22100,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             configured: boolean;
+                            sharedIngressRequired: boolean;
+                            cloudflareRangesAvailable: boolean;
                             endpoints: {
                                 hostname: string;
                                 /** @enum {string} */
@@ -21555,6 +22109,7 @@ export interface paths {
                                 originMatches: boolean | null;
                                 proxyRequested: boolean;
                                 originFirewallActive: boolean;
+                                nodeFirewallActive: boolean;
                                 /** @enum {string} */
                                 protocol: "http_1_1_and_https";
                             }[];

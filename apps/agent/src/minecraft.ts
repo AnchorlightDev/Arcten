@@ -507,6 +507,54 @@ export class Minecraft {
     return { checks, checkedAt: new Date().toISOString() };
   }
 
+  /** Inspects a cross-node network backend locally so the proxy node never guesses its bind or forwarding state. */
+  async diagnoseNetworkBackend(p: { serverId: string; name: string; dockerNetwork: string; expectedBindIp: string; expectedPort: number; secretSha256: string }) {
+    type Check = { id: string; target: string; label: string; status: "ok" | "warn" | "fail"; detail: string; fix?: string };
+    const target = `backend:${p.name}`;
+    const checks: Check[] = [];
+    const add = (c: Omit<Check, "target">) => checks.push({ ...c, target });
+    const container = await this.container(p.serverId);
+    const inspected = container ? await this.runtime.inspect(container.id) : null;
+    if (!inspected) {
+      add({ id: "backend.container", label: `${p.name}: container exists on its node`, status: "fail", detail: "The backend container is not present on its assigned node.", fix: `Start or re-apply ${p.name} on its assigned node.` });
+      add({ id: "backend.private", label: `${p.name}: private overlay binding`, status: "fail", detail: "The backend binding cannot be verified because its container is missing.", fix: `Start or re-apply ${p.name} on its assigned node.` });
+      add({ id: "backend.network", label: `${p.name}: on its private network`, status: "fail", detail: "The backend container is not present on its assigned node.", fix: `Start or re-apply ${p.name} on its assigned node.` });
+      add({ id: "backend.online-mode", label: `${p.name}: online-mode off`, status: "fail", detail: "The backend configuration cannot be verified because its files are unavailable.", fix: `Apply the network to ${p.name}.` });
+      add({ id: "backend.forwarding", label: `${p.name}: forwarding configuration`, status: "fail", detail: "The backend configuration cannot be verified because its files are unavailable.", fix: `Apply the network to ${p.name}.` });
+      return { checks, checkedAt: new Date().toISOString() };
+    }
+
+    const bindings = Object.values(inspected.hostPortBindings).flat();
+    const expected = bindings.filter((binding) => binding.hostPort === p.expectedPort && binding.hostIp === p.expectedBindIp);
+    const other = bindings.filter((binding) => binding.hostIp !== p.expectedBindIp && binding.hostIp !== "127.0.0.1" && binding.hostIp !== "::1");
+    const privateOk = expected.length > 0 && other.length === 0;
+    add({ id: "backend.private", label: `${p.name}: port bound only to WireGuard`, status: privateOk ? "ok" : "fail",
+      detail: privateOk ? `Port ${p.expectedPort} is bound only to ${p.expectedBindIp}.` : other.length
+        ? `Published port bindings include an address other than ${p.expectedBindIp}.`
+        : `No published binding for port ${p.expectedPort} was found on ${p.expectedBindIp}.`,
+      fix: privateOk ? undefined : `Re-apply the network so ${p.name} is published only on its WireGuard address.` });
+
+    const networkIp = inspected.networks[p.dockerNetwork];
+    add({ id: "backend.network", label: `${p.name}: on its private network`, status: networkIp ? "ok" : "fail",
+      detail: networkIp ? `Attached to ${p.dockerNetwork} as ${networkIp}.` : `Not attached to ${p.dockerNetwork}.`,
+      fix: networkIp ? undefined : `Re-apply the network to recreate ${p.name} on its private bridge.` });
+
+    const dataDir = this.dataDir(p.serverId);
+    const properties = existsSync(path.join(dataDir, "server.properties")) ? readFileSync(path.join(dataDir, "server.properties"), "utf8") : "";
+    const offline = /^online-mode=false$/m.test(properties);
+    add({ id: "backend.online-mode", label: `${p.name}: online-mode off`, status: offline ? "ok" : "fail",
+      detail: offline ? "The proxy authenticates players." : "online-mode is on or server.properties is missing.",
+      fix: offline ? undefined : `Apply the network, or set online-mode=false in ${p.name}'s server.properties.` });
+
+    const velocity = readPaperVelocity(existsSync(path.join(dataDir, "config", "paper-global.yml")) ? readFileSync(path.join(dataDir, "config", "paper-global.yml"), "utf8") : null);
+    const secretMatches = velocity.secret != null && createHash("sha256").update(velocity.secret.trim()).digest("hex") === p.secretSha256;
+    const forwardingOk = velocity.enabled && secretMatches;
+    add({ id: "backend.forwarding", label: `${p.name}: accepts the proxy's forwarding`, status: forwardingOk ? "ok" : "fail",
+      detail: !velocity.enabled ? "Paper Velocity support is off or missing in config/paper-global.yml." : forwardingOk ? "Velocity forwarding is enabled and the secret matches." : "The configured forwarding secret differs from the network secret.",
+      fix: forwardingOk ? undefined : `Apply the network (restarts ${p.name}).` });
+    return { checks, checkedAt: new Date().toISOString() };
+  }
+
   async removeNetwork(dockerNetwork: string) {
     if (!DOCKER_NET.test(dockerNetwork)) throw new Error("Invalid network name.");
     // Members may still be stopping; Docker refuses to remove a network with attached containers.

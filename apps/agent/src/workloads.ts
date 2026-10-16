@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -22,6 +22,17 @@ import type { Runtime } from "./docker.js";
 import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
 
 export type Log = (text: string, stream?: "stdout" | "stderr" | "system") => void;
+
+/** Report Buildx availability so Git workloads can be rejected before dispatch. */
+export async function buildxFacts() {
+  try {
+    const versionOutput = await run("docker", ["buildx", "version"], () => {}, { capture: true, timeoutMs: 5_000 });
+    const version = versionOutput.match(/\bv?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?)/)?.[1] ?? "unknown";
+    return { buildxAvailable: true, buildxVersion: version };
+  } catch {
+    return { buildxAvailable: false, buildxVersion: "" };
+  }
+}
 
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -41,6 +52,9 @@ export interface BuildParams {
   gitToken?: string;            // injected at dispatch; never persisted
   registry?: { host: string; namespace: string; username?: string; password?: string };
   timeoutSeconds: number;
+  /** BuildKit container resource ceilings, normally copied from the service reservation. */
+  cpuMillis?: number;
+  memoryBytes?: number;
   /** "dockerfile" (default) uses dockerfilePath; "node"/"static" generate one. */
   builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
   buildCommand?: string | null;
@@ -61,6 +75,9 @@ export interface DeployParams {
   cpuMillis: number;
   memoryBytes: number;
   diskBytes: number;
+  persistentMountPath?: string | null;
+  persistentDataLimitBytes?: number | null;
+  persistentDataLimitInodes?: number | null;
   env: Record<string, string>;  // injected at dispatch; never persisted
   startCommand?: string | null;
   healthPath: string;
@@ -104,6 +121,20 @@ export interface ScheduledDataUsageParams { serviceId: string; scheduleId: strin
 
 export interface ScheduledDataBackupDeleteParams {
   backupStorage: { key: string; deleteUrl: string };
+}
+
+export interface ServiceVolumeBackupParams {
+  serviceId: string;
+  backupId: string;
+  backupStorage: { key: string; uploadUrl: string };
+}
+
+export interface ServiceVolumeRestoreParams extends Omit<ServiceVolumeBackupParams, "backupStorage"> {
+  sha256: string;
+  sizeBytes: number;
+  persistentDataLimitBytes: number;
+  persistentDataLimitInodes: number;
+  backupStorage: { key: string; downloadUrl: string };
 }
 
 export class Workloads {
@@ -174,15 +205,37 @@ export class Workloads {
       }
       const tag = `arcten/${p.slug}:${p.deploymentId.slice(0, 8)}`;
       const iid = path.join(dir, ".arcten-iid");
+      const cpuMillis = p.cpuMillis ?? 1000;
+      const memoryBytes = p.memoryBytes ?? 1024 * 1024 * 1024;
+      if (!Number.isSafeInteger(cpuMillis) || cpuMillis < 50 || cpuMillis > 128_000) throw new Error("Invalid build CPU limit.");
+      if (!Number.isSafeInteger(memoryBytes) || memoryBytes < 32 * 1024 * 1024 || memoryBytes > 1024 * 1024 * 1024 * 1024) throw new Error("Invalid build memory limit.");
+      const builderName = `arcten-b${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+      const builderDir = mkdtempSync(path.join(this.stateDir, "builds", ".builder-"));
+      const buildkitConfig = path.join(builderDir, "buildkitd.toml");
+      writeFileSync(buildkitConfig, "[worker.oci]\n  max-parallelism = 1\n", { mode: 0o600 });
       const args = [
-        "build", "--progress=plain", "--pull=false",
+        "build", "--builder", builderName, "--progress=plain", "--pull=false", "--load",
+        "--resource", `memory=${memoryBytes},cpu-quota=${cpuMillis * 100},cpu-period=100000`,
         "-f", dockerfile, "-t", tag, "--iidfile", iid,
         "--label", "arcten.managed=true", "--label", `arcten.service=${p.serviceId}`, "--label", `arcten.commit=${commitSha}`,
         ...Object.entries(p.buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
         context,
       ];
-      safeLog(`Building image ${tag}`, "system");
-      await run("docker", args, safeLog, { signal, timeoutMs: p.timeoutSeconds * 1000, env: { DOCKER_BUILDKIT: "1" } });
+      try {
+        safeLog(`Creating isolated BuildKit builder with ${cpuMillis}m CPU and ${Math.floor(memoryBytes / 1024 / 1024)} MiB memory ceiling`, "system");
+        await run("docker", ["buildx", "create", "--name", builderName, "--driver", "docker-container",
+          "--driver-opt", `memory=${memoryBytes}`, "--driver-opt", `cpu-quota=${cpuMillis * 100}`, "--driver-opt", "cpu-period=100000",
+          "--buildkitd-config", buildkitConfig, "--bootstrap"], safeLog,
+        { signal, timeoutMs: Math.min(p.timeoutSeconds * 1000, 10 * 60_000), env: { BUILDX_DEFAULT_POLICY: "1" } });
+        safeLog(`Building image ${tag}`, "system");
+        await run("docker", args, safeLog, { signal, timeoutMs: p.timeoutSeconds * 1000, env: { BUILDX_DEFAULT_POLICY: "1" } });
+      } finally {
+        // Cleanup must run even when the operation was cancelled, so do not reuse its aborted signal.
+        await run("docker", ["buildx", "rm", "--force", builderName], () => {}, { timeoutMs: 30_000 }).catch((err) => {
+          safeLog(`Couldn't remove temporary BuildKit builder ${builderName}: ${err instanceof Error ? err.message : String(err)}`, "system");
+        });
+        rmSync(builderDir, { recursive: true, force: true });
+      }
       const digest = readFileSync(iid, "utf8").trim();
       if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error("Build finished without an image ID");
       let imageRef = tag;
@@ -227,9 +280,19 @@ export class Workloads {
     if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
     const isWorker = p.kind === "background_worker";
     const isScheduledJob = p.kind === "scheduled_job";
+    const isStaticSite = p.kind === "static_site";
     if (isWorker && p.domains.length) throw new Error("Background workers cannot be assigned public domains.");
     if (isScheduledJob && p.domains.length) throw new Error("Scheduled jobs cannot be assigned public domains.");
     if (isScheduledJob && p.ports?.length) throw new Error("Scheduled jobs cannot publish host ports.");
+    if (p.persistentMountPath != null && !validPersistentMountPath(p.persistentMountPath)) throw new Error("Invalid persistent service mount path.");
+    if (p.persistentMountPath && (isScheduledJob || isStaticSite)) throw new Error("Persistent service volumes are supported only for web applications and background workers.");
+    if ((p.persistentDataLimitBytes == null) !== (p.persistentDataLimitInodes == null)) throw new Error("Persistent service byte and inode quotas must be configured together.");
+    if (p.persistentMountPath && (!Number.isSafeInteger(p.persistentDataLimitBytes) || p.persistentDataLimitBytes! < 64 * 1024 * 1024
+      || p.persistentDataLimitBytes! > 1024 * 1024 * 1024 * 1024 || !Number.isSafeInteger(p.persistentDataLimitInodes)
+      || p.persistentDataLimitInodes! < 1000 || p.persistentDataLimitInodes! > 10_000_000)) {
+      throw new Error("Persistent service volumes require valid byte and inode quotas.");
+    }
+    if (!p.persistentMountPath && (p.persistentDataLimitBytes != null || p.persistentDataLimitInodes != null)) throw new Error("Persistent service quotas require a persistent mount path.");
     if ((p.ports?.length ?? 0) > 10) throw new Error("A service may publish at most 10 additional ports.");
     if (!Number.isSafeInteger(p.diskBytes) || p.diskBytes < 256 * 1024 * 1024) throw new Error("Invalid service writable-layer disk limit.");
     const portKeys = new Set<string>();
@@ -271,6 +334,20 @@ export class Workloads {
     const quota = await writableLayerQuotaSupport(this.runtime);
     if (!quota.supported) throw new Error(`Deployment stopped because this node cannot enforce the configured ${p.diskBytes}-byte Docker writable-layer limit: ${quota.reason}`);
     log(`Docker writable-layer limit enabled: ${p.diskBytes} bytes`, "system");
+    const persistentMounts = p.persistentMountPath ? [{
+      source: scheduledDataPath(this.stateDir, p.serviceId, p.serviceId), target: p.persistentMountPath, readOnly: false,
+    }] : [];
+    if (persistentMounts.length) {
+      const volumesRoot = path.join(this.stateDir, "volumes");
+      const serviceRoot = path.join(volumesRoot, p.serviceId);
+      mkdirSync(serviceRoot, { recursive: true, mode: 0o700 });
+      if (!lstatSync(volumesRoot).isDirectory() || lstatSync(volumesRoot).isSymbolicLink()
+        || !lstatSync(serviceRoot).isDirectory() || lstatSync(serviceRoot).isSymbolicLink()) throw new Error("The persistent service data root is unsafe.");
+      mkdirSync(persistentMounts[0]!.source, { recursive: true, mode: 0o700 });
+      if (!lstatSync(persistentMounts[0]!.source).isDirectory() || lstatSync(persistentMounts[0]!.source).isSymbolicLink()) throw new Error("The persistent service volume is unsafe.");
+      await applyPersistentVolumeQuota(p.serviceId, p.serviceId, p.persistentDataLimitBytes!, p.persistentDataLimitInodes!);
+      log(`Persistent service volume quotas enforced: ${p.persistentDataLimitBytes} bytes and ${p.persistentDataLimitInodes} inodes`, "system");
+    }
     const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
     const previous = (await this.runtime.listByLabel(`arcten.service=${p.serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job" && c.name !== name);
     const previousRunning = previous.filter((c) => c.state === "running");
@@ -296,6 +373,7 @@ export class Workloads {
           "arcten.health_path": p.healthPath,
         },
         network: EDGE_NETWORK,
+        mounts: persistentMounts,
         cpuMillis: p.cpuMillis,
         memoryBytes: p.memoryBytes,
         ...(quota.supported ? { storageBytes: p.diskBytes } : {}),
@@ -690,6 +768,108 @@ export class Workloads {
     return { deleted: true };
   }
 
+  async backupServiceVolume(p: ServiceVolumeBackupParams, log: Log) {
+    if (!UUID.test(p.serviceId) || !UUID.test(p.backupId)) throw new Error("Invalid service-volume backup identity.");
+    const volume = scheduledDataPath(this.stateDir, p.serviceId, p.serviceId);
+    if (!p.backupStorage?.key || !p.backupStorage.uploadUrl) throw new Error("Off-node service-volume backup instructions are incomplete.");
+    const root = lstatSync(volume);
+    if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("The service persistent volume is missing or unsafe.");
+    const volumeBytes = directorySize(volume, true);
+    const disk = statfsSync(tmpdir());
+    const availableBytes = Number(disk.bavail) * Number(disk.bsize);
+    const totalBytes = Number(disk.blocks) * Number(disk.bsize);
+    const reserve = Math.max(512 * 1024 * 1024, Math.min(4 * 1024 * 1024 * 1024, Math.floor(totalBytes * 0.05)));
+    if (volumeBytes * 1.02 + reserve > availableBytes) throw new Error("There isn't enough temporary disk space to archive this service data while preserving node recovery headroom.");
+    const temp = mkdtempSync(path.join(tmpdir(), "arcten-service-backup-"));
+    const archive = path.join(temp, `${p.backupId}.tar.gz`);
+    try {
+      log("Creating a checksum-verified archive of stopped service data", "system");
+      await run("tar", ["-czf", archive, "-C", volume, "."], log, { timeoutMs: 3_600_000 });
+      const sizeBytes = statSync(archive).size;
+      if (!sizeBytes) throw new Error("The service-volume archive is empty.");
+      const sha256 = await hashFile(archive);
+      await putWorkloadBackup(p.backupStorage.uploadUrl, archive, sizeBytes);
+      log("Service data copied to off-node backup storage", "system");
+      return { sizeBytes, sha256, storageKey: p.backupStorage.key };
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }
+
+  async restoreServiceVolume(p: ServiceVolumeRestoreParams, log: Log) {
+    if (!UUID.test(p.serviceId) || !UUID.test(p.backupId)) throw new Error("Invalid service-volume restore identity.");
+    if (!Number.isSafeInteger(p.persistentDataLimitBytes) || p.persistentDataLimitBytes < 64 * 1024 * 1024
+      || !Number.isSafeInteger(p.persistentDataLimitInodes) || p.persistentDataLimitInodes < 1000) throw new Error("Invalid target service-volume quota.");
+    const volume = scheduledDataPath(this.stateDir, p.serviceId, p.serviceId);
+    if (!p.backupStorage?.key || !p.backupStorage.downloadUrl || !/^[0-9a-f]{64}$/.test(p.sha256)) throw new Error("Off-node service-volume restore instructions are incomplete.");
+    if (!Number.isSafeInteger(p.sizeBytes) || p.sizeBytes < 1) throw new Error("Invalid service-volume backup size.");
+    const disk = statfsSync(tmpdir());
+    const availableBytes = Number(disk.bavail) * Number(disk.bsize);
+    const totalBytes = Number(disk.blocks) * Number(disk.bsize);
+    const reserve = Math.max(512 * 1024 * 1024, Math.min(4 * 1024 * 1024 * 1024, Math.floor(totalBytes * 0.05)));
+    if (p.sizeBytes * 1.02 + reserve > availableBytes) throw new Error("There isn't enough temporary disk space to download this backup while preserving node recovery headroom.");
+    const parent = path.dirname(volume);
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    let createdVolume = false;
+    if (existsSync(volume)) {
+      const root = lstatSync(volume);
+      if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("The target service volume is unsafe; refusing to restore.");
+      if (directoryUsage(volume).inodeCount > 1) throw new Error("The target service volume is not empty; current data was left untouched.");
+    } else {
+      mkdirSync(volume, { mode: 0o700 });
+      createdVolume = true;
+    }
+    await applyPersistentVolumeQuota(p.serviceId, p.serviceId, p.persistentDataLimitBytes, p.persistentDataLimitInodes);
+    const temp = mkdtempSync(path.join(tmpdir(), "arcten-service-restore-"));
+    const archive = path.join(temp, `${p.backupId}.tar.gz`);
+    const stageInside = mkdtempSync(path.join(volume, `.arcten-restore-${p.backupId.slice(0, 8)}-`));
+    const stage = `${volume}.arcten-restore-${p.backupId}`;
+    const previous = `${volume}.arcten-empty-${p.backupId}`;
+    let movedEmptyVolume = false;
+    let movedStage = false;
+    try {
+      log("Downloading service-volume backup", "system");
+      await getWorkloadBackup(p.backupStorage.downloadUrl, archive);
+      if (await hashFile(archive) !== p.sha256) throw new Error("Service-volume backup checksum mismatch; target data was left untouched.");
+      const members = (await run("tar", ["-tzf", archive], log, { timeoutMs: 120_000, capture: true })).split(/\r?\n/).filter(Boolean);
+      if (members.length > 2_000_000 || members.some((name) => name.startsWith("/") || /^[a-z]:/i.test(name) || name.includes("\\") || name.split("/").includes(".."))) {
+        throw new Error("The backup contains an unsafe or oversized file listing; target data was left untouched.");
+      }
+      const verboseMembers = (await run("tar", ["-tvzf", archive], log, { timeoutMs: 120_000, capture: true })).split(/\r?\n/).filter(Boolean);
+      if (verboseMembers.length !== members.length || verboseMembers.some((line) => /^[lh]/.test(line))) throw new Error("The backup contains links or an invalid archive listing; target data was left untouched.");
+      log("Extracting backup into a staging directory", "system");
+      await run("tar", ["-xzf", archive, "-C", stageInside, "--no-same-owner", "--no-same-permissions", "--no-overwrite-dir"], log, { timeoutMs: 3_600_000 });
+      const restoredUsage = directoryUsage(stageInside);
+      if (restoredUsage.allocatedBytes > p.persistentDataLimitBytes || restoredUsage.inodeCount > p.persistentDataLimitInodes) throw new Error("The backup contents exceed the target service volume's byte or inode quota; the target was left untouched.");
+      if (existsSync(previous) || existsSync(stage)) throw new Error("A previous restore staging directory already exists; refusing to overwrite it.");
+      renameSync(stageInside, stage);
+      renameSync(volume, previous);
+      movedEmptyVolume = true;
+      try {
+        renameSync(stage, volume);
+        movedStage = true;
+        await applyPersistentVolumeQuota(p.serviceId, p.serviceId, p.persistentDataLimitBytes, p.persistentDataLimitInodes);
+      } catch (error) {
+        if (movedStage && existsSync(volume)) renameSync(volume, stage);
+        if (movedEmptyVolume && existsSync(previous)) renameSync(previous, volume);
+        throw error;
+      }
+      if (movedEmptyVolume) rmSync(previous, { recursive: true, force: true });
+      log("Service data restored onto the empty target volume", "system");
+      return { restored: true, storageKey: p.backupStorage.key };
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+      rmSync(stage, { recursive: true, force: true });
+      rmSync(stageInside, { recursive: true, force: true });
+      if (createdVolume && !movedStage && existsSync(volume) && directoryUsage(volume).inodeCount <= 1) rmSync(volume, { recursive: true, force: true });
+    }
+  }
+
+  async deleteServiceVolumeBackup(p: ScheduledDataBackupDeleteParams) {
+    await deleteWorkloadBackup(p.backupStorage.deleteUrl);
+    return { deleted: true };
+  }
+
   scheduledDataUsage(p: ScheduledDataUsageParams) {
     if (!UUID.test(p.serviceId) || !UUID.test(p.scheduleId)) throw new Error("Invalid scheduled workload identity.");
     const volume = scheduledDataPath(this.stateDir, p.serviceId, p.scheduleId);
@@ -764,7 +944,7 @@ function scheduledDataPath(stateDir: string, serviceId: string, scheduleId: stri
   return resolved;
 }
 
-function directorySize(root: string) {
+function directorySize(root: string, rejectLinks = false) {
   let bytes = 0;
   let entries = 0;
   const pending = [root];
@@ -775,7 +955,11 @@ function directorySize(root: string) {
       const file = path.join(current, entry.name);
       const info = lstatSync(file);
       if (info.isDirectory()) pending.push(file);
-      else if (info.isFile()) bytes += info.size;
+      else if (info.isFile()) {
+        if (rejectLinks && info.nlink > 1) throw new Error("The data directory contains a hard link that cannot be backed up safely.");
+        bytes += info.size;
+      }
+      else if (info.isSymbolicLink() && rejectLinks) throw new Error("The data directory contains a symbolic link that cannot be backed up safely.");
       else if (!info.isSymbolicLink()) throw new Error("The scheduled data directory contains a special file that cannot be backed up safely.");
     }
   }

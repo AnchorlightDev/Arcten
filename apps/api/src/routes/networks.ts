@@ -508,6 +508,28 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
         remote: m.node_id !== n.node_id,
       })),
     }, auth.userId, { timeoutS: 45 });
+    const remoteBackends = members.filter((m) => m.kind === "server" && m.node_id !== proxy.node_id);
+    const remoteResults = await Promise.all(remoteBackends.map(async (backend) => {
+      try {
+        if (!backend.backend_name || !backend.node_wg_address || !backend.port) throw new Error("The backend is missing its WireGuard address or allocated port.");
+        const result = await h.runOp<{ checks: z.infer<typeof Check>[]; checkedAt: string }>(backend, "mc.network.backend-diagnose", {
+          name: backend.backend_name, dockerNetwork: dockerNetworkName(n.id), expectedBindIp: backend.node_wg_address,
+          expectedPort: backend.port, secretSha256,
+        }, auth.userId, { timeoutS: 20 });
+        return { serverId: backend.id, checks: result.checks };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "The backend node couldn't complete its local checks.";
+        return { serverId: backend.id, checks: [{ id: "backend.node-check", target: `backend:${backend.backend_name ?? backend.name}`,
+          label: `${backend.name}: local security checks`, status: backend.node_connected ? "fail" as const : "warn" as const,
+          detail, fix: "Reconnect the backend node and run network diagnostics again." }] };
+      }
+    }));
+    for (const result of remoteResults) {
+      const targets = new Set(result.checks.map((check) => check.id));
+      const target = result.checks[0]?.target;
+      r.checks = r.checks.filter((check) => !(target && check.target === target && targets.has(check.id)));
+      r.checks.push(...result.checks);
+    }
     // Arcten-side checks the node can't see.
     const pending = members.filter((m) => !m.applied_at || (m.config_changed_at && m.config_changed_at > m.applied_at));
     if (pending.length) r.checks.unshift({ id: "arcten.pending", target: "network", label: "Configuration applied", status: "warn", detail: `${pending.map((m) => m.name).join(", ")} ha${pending.length === 1 ? "s" : "ve"} changes that aren't applied yet.`, fix: "Apply the network." });
