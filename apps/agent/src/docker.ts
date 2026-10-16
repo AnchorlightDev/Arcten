@@ -214,10 +214,13 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     },
     async create(spec) {
       const exposed: Record<string, object> = {};
-      const bindings: Record<string, { HostPort: string }[]> = {};
+      const bindings: Record<string, { HostPort: string; HostIp?: string }[]> = {};
+      // Optional: bind every published port to one host interface (e.g. a LAN IP)
+      // so workloads aren't exposed on every interface. Default = all interfaces.
+      const bindIp = process.env.LODESTAR_AGENT_BIND_IP?.trim();
       for (const p of spec.ports ?? []) {
         exposed[`${p.container}/${p.protocol}`] = {};
-        bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host) }];
+        bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host), ...(bindIp ? { HostIp: bindIp } : {}) }];
       }
       const res = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(spec.name)}`, {
         Image: spec.image,

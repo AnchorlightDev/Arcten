@@ -33,7 +33,8 @@
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Managed databases (§9): PostgreSQL/MySQL/MariaDB/Redis, persistent volume, connection reveal | ✅ |
 | Platform backups, alerts, monitoring | ⏳ Milestone 5 |
-| WireGuard multi-node networking | ⏳ Milestone 6 |
+| Per-node port bind address (`LODESTAR_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
+| WireGuard multi-node networking | ⏳ Deferred — only needed for private cross-node traffic (single/LAN installs don't) |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | MFA (TOTP + recovery codes) | ✅ |
 | Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft servers) |

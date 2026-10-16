@@ -52,6 +52,8 @@ Edge proxy settings (image, HTTP/HTTPS ports, Let's Encrypt email, staging) live
 | `--disk-path` / `LODESTAR_AGENT_DISK_PATH` | `/` | Filesystem reported as the node's disk |
 | `LODESTAR_AGENT_ALLOW_LOCAL_GIT` | off | Tests only: allow building from local repositories |
 | `LODESTAR_AGENT_ALLOW_HTTP_DOWNLOADS` | off | Tests only: allow downloading server jars over plain http |
+| `LODESTAR_AGENT_SFTP_PORT` / `LODESTAR_AGENT_SFTP` | `2022` / on | SFTP gateway port; set `LODESTAR_AGENT_SFTP=0` to disable it |
+| `LODESTAR_AGENT_BIND_IP` | all interfaces | Bind every published port to one host IP (e.g. a LAN address) so workloads aren't exposed on other interfaces |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine API socket |
 | `--gateway` (enroll) | from control plane | Override the gateway address this node dials |
 

@@ -3,6 +3,19 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Port bind address; WireGuard deferred
+
+### Added
+- `LODESTAR_AGENT_BIND_IP`: bind every published port on a node to one host
+  interface (e.g. a LAN address), so a database or other workload isn't exposed on
+  every interface. Default is unchanged (all interfaces).
+
+### Notes
+- WireGuard multi-node private networking (§18.5) is **deferred**: it's only needed
+  for private traffic *between different nodes*. Single-node and same-node
+  dependencies use Docker's bridge; cross-node reach uses the node address, and
+  `LODESTAR_AGENT_BIND_IP` plus a firewall covers LAN exposure.
+
 ## 0.1.0 — Managed databases (spec §9)
 
 ### Added
