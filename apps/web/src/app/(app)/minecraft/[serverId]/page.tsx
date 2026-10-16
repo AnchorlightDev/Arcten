@@ -72,9 +72,10 @@ export default function MinecraftOverview() {
               <TimeChart title="Memory" points={pts.map((p) => ({ t: p.at, v: p.memoryUsedBytes }))} format={fmtBytes} max={s.memoryBytes} />
               {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
               {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, 1 minute)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
             </div>
           )}
-          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report one-minute TPS and mean MSPT through their built-in console commands. Other server software does not report tick metrics here.</p>
+          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report TPS and mean MSPT, with Spark providing one-minute p95 tick duration when available. Other server software does not report tick metrics here.</p>
         </section>
       </div>
 

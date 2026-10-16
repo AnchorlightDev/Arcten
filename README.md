@@ -38,7 +38,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Managed databases (§9): shared per-engine server on each node with per-app logical databases; legacy dedicated instances preserved | ✅ (automatic replication/failover remains planned) |
-| Monitoring & alerts (M5): health overview, Prometheus scrape, Minecraft TPS/MSPT for Paper/Purpur, auto-resolving alerts (node/workload failures, sustained node CPU/memory pressure, low disk, low Minecraft TPS/high MSPT, deployment/backup failure) | ✅ (90% CPU/memory, 10% free-disk, 18 TPS and 50 ms MSPT defaults; optional privacy-minimized Sentry error reporting) |
+| Monitoring & alerts (M5): health overview, Prometheus scrape, Minecraft TPS/MSPT and Spark p95 tick duration for Paper/Purpur, auto-resolving alerts (node/workload failures, sustained node CPU/memory pressure, low disk, low Minecraft TPS/high MSPT, deployment/backup failure) | ✅ (90% CPU/memory, 10% free-disk, 18 TPS and 50 ms MSPT defaults; optional privacy-minimized Sentry error reporting) |
 | Alert notifications: signed webhooks, Discord and email (encrypted destinations, durable retries) | ✅ (platform-wide; email requires worker SMTP settings) |
 | Off-node Minecraft backups (S3-compatible copies, checksum-verified restore) | ✅ (cross-node restore targets stay stopped for operator-fenced cutover) |
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |

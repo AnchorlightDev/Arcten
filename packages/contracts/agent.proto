@@ -76,6 +76,8 @@ message MinecraftState {
   double tps_one_minute = 11; // -1 when unavailable (unsupported software or no response)
   double mspt_mean = 12;    // -1 when unavailable
   bool tick_metrics_available = 13; // protects older agents whose unset numeric fields decode as zero
+  double mspt_p95 = 14;     // Spark 1-minute 95th percentile; -1 when unavailable
+  bool mspt_p95_available = 15; // protects older agents whose unset numeric field decodes as zero
 }
 
 // Console output from a Minecraft server (batched).

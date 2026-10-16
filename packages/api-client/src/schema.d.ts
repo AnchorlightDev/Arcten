@@ -9253,6 +9253,7 @@ export interface paths {
                                 memoryUsedBytes: number | null;
                                 tps1m: number | null;
                                 msptMean: number | null;
+                                msptP95: number | null;
                             }[];
                         };
                     };

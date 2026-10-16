@@ -20992,6 +20992,12 @@
                               "number",
                               "null"
                             ]
+                          },
+                          "msptP95": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -21000,7 +21006,8 @@
                           "cpuPercent",
                           "memoryUsedBytes",
                           "tps1m",
-                          "msptMean"
+                          "msptMean",
+                          "msptP95"
                         ],
                         "additionalProperties": false
                       }

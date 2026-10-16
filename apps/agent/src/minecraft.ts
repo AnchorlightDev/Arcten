@@ -85,6 +85,8 @@ export interface MinecraftStatus {
   restartCount: number;
   tpsOneMinute: number;
   msptMean: number;
+  msptP95: number;
+  msptP95Available: boolean;
   tickMetricsAvailable: boolean;
 }
 
@@ -98,7 +100,7 @@ export class Minecraft {
   private recent = new Map<string, ConsoleLine[]>();     // small ring for wait-for-line
   private waiters = new Set<{ serverId: string; re: RegExp; resolve: () => void }>();
   private tickQueryAt = new Map<string, number>();
-  private tickMetrics = new Map<string, { tps1m: number; msptMean: number; sampledAt: number }>();
+  private tickMetrics = new Map<string, { tps1m: number; msptMean: number; msptP95: number; sampledAt: number }>();
 
   constructor(
     private runtime: Runtime,
@@ -609,7 +611,8 @@ export class Minecraft {
       ring.push(line);
       if (ring.length > 200) ring.shift();
       this.recent.set(serverId, ring);
-      for (const w of this.waiters) if (w.serverId === serverId && w.re.test(l.text)) { this.waiters.delete(w); w.resolve(); }
+      const plainText = stripConsoleFormatting(l.text);
+      for (const w of this.waiters) if (w.serverId === serverId && w.re.test(plainText)) { this.waiters.delete(w); w.resolve(); }
       batch.push(line);
       if (batch.length >= 200) flush();
       else timer ??= setTimeout(flush, 250);
@@ -635,23 +638,62 @@ export class Minecraft {
     const fresh = cached && now - cached.sampledAt <= 90_000 ? cached : undefined;
     if (now - (this.tickQueryAt.get(serverId) ?? 0) < 60_000) return fresh;
     this.tickQueryAt.set(serverId, now);
-    // Register the waiters before writing so a fast server response cannot race them.
-    const tpsResponse = this.waitForLine(serverId, /TPS from last/i, 4_000);
+    // Spark is Paper/Purpur's richer tick reporter. Its command prints the TPS
+    // header and values on separate lines on current versions, so watch for both.
+    // Register waiters before writing so a fast server response cannot race them.
+    const tpsHeaderResponse = this.waitForLine(serverId, /TPS from last/i, 4_000);
+    const tpsValuesResponse = this.waitForLine(serverId, /\*?\d+(?:\.\d+)?(?:\s*,\s*\*?\d+(?:\.\d+)?){2,}/, 4_000);
+    const tickDurationHeaderResponse = this.waitForLine(serverId, /Tick durations.*95%ile/i, 4_000);
+    const tickDurationValuesResponse = this.waitForLine(serverId, /\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?/, 4_000);
     const msptResponse = this.waitForLine(serverId, /(?:Average|Mean):\s*[\d.]+\s*ms/i, 4_000);
     try {
-      await this.runtime.writeStdin(containerId, "tps\nmspt\n");
+      await this.runtime.writeStdin(containerId, "spark tps\nmspt\n");
     } catch {
       return fresh;
     }
-    const [gotTps, gotMspt] = await Promise.all([tpsResponse, msptResponse]);
-    if (!gotTps && !gotMspt) return fresh;
+    const [gotTpsHeader, gotTpsValues, gotDurationHeader, gotDurationValues, gotMspt] = await Promise.all([
+      tpsHeaderResponse, tpsValuesResponse, tickDurationHeaderResponse, tickDurationValuesResponse, msptResponse,
+    ]);
     const recent = this.recent.get(serverId) ?? [];
-    const tpsLine = gotTps ? [...recent].reverse().find((entry) => /TPS from last/i.test(entry.text))?.text : undefined;
-    const msptLine = gotMspt ? [...recent].reverse().find((entry) => /(?:Average|Mean):\s*[\d.]+\s*ms/i.test(entry.text))?.text : undefined;
-    const tps1m = tpsLine ? parsePaperTps1m(tpsLine) : null;
+    const tpsHeadingIndex = gotTpsHeader ? [...recent].reverse().findIndex((entry) => /TPS from last/i.test(stripConsoleFormatting(entry.text))) : -1;
+    const tpsLine = tpsHeadingIndex >= 0
+      ? recent.slice(Math.max(0, recent.length - 1 - tpsHeadingIndex), Math.min(recent.length, recent.length + 1 - tpsHeadingIndex))
+        .map((entry) => entry.text).join(" ")
+      : undefined;
+    const msptLine = gotMspt ? [...recent].reverse().find((entry) => /(?:Average|Mean):\s*[\d.]+\s*ms/i.test(stripConsoleFormatting(entry.text)))?.text : undefined;
+    let tps1m = tpsLine && (gotTpsHeader || gotTpsValues) ? parsePaperTps1m(tpsLine) : null;
+    const durationHeaderIndex = gotDurationHeader ? [...recent].reverse().findIndex((entry) => /Tick durations.*95%ile/i.test(stripConsoleFormatting(entry.text))) : -1;
+    const durationLine = durationHeaderIndex >= 0 && gotDurationValues
+      ? recent.slice(Math.max(0, recent.length - 1 - durationHeaderIndex), Math.min(recent.length, recent.length + 1 - durationHeaderIndex))
+        .map((entry) => entry.text).join(" ")
+      : undefined;
+    const msptP95 = durationLine ? parseSparkMsptP95(durationLine) : null;
     const msptMean = msptLine ? parsePaperMsptMean(msptLine) : null;
-    if (tps1m == null && msptMean == null) return fresh;
-    const result = { tps1m: tps1m ?? fresh?.tps1m ?? -1, msptMean: msptMean ?? fresh?.msptMean ?? -1, sampledAt: now };
+    // Older Paper/Purpur builds may not bundle Spark. Keep their native command
+    // as a compatibility fallback, while preferring Spark wherever available.
+    if (tps1m == null) {
+      const fallbackHeader = this.waitForLine(serverId, /TPS from last/i, 4_000);
+      const fallbackValues = this.waitForLine(serverId, /\*?\d+(?:\.\d+)?(?:\s*,\s*\*?\d+(?:\.\d+)?){2,}/, 4_000);
+      try {
+        await this.runtime.writeStdin(containerId, "tps\n");
+        const [gotHeader, gotValues] = await Promise.all([fallbackHeader, fallbackValues]);
+        const lines = this.recent.get(serverId) ?? [];
+        const headerIndex = gotHeader ? [...lines].reverse().findIndex((entry) => /TPS from last/i.test(stripConsoleFormatting(entry.text))) : -1;
+        if (headerIndex >= 0 && gotValues) {
+          const header = lines.length - 1 - headerIndex;
+          tps1m = parsePaperTps1m(lines.slice(header, header + 2).map((entry) => entry.text).join(" "));
+        }
+      } catch {
+        // Keep the last fresh sample if the legacy command cannot be written.
+      }
+    }
+    if (tps1m == null && msptMean == null && msptP95 == null) return fresh;
+    const result = {
+      tps1m: tps1m ?? fresh?.tps1m ?? -1,
+      msptMean: msptMean ?? fresh?.msptMean ?? -1,
+      msptP95: msptP95 ?? fresh?.msptP95 ?? -1,
+      sampledAt: now,
+    };
     this.tickMetrics.set(serverId, result);
     return result;
   }
@@ -709,7 +751,9 @@ export class Minecraft {
         restartCount: ins?.state.restartCount ?? 0,
         tpsOneMinute: tick?.tps1m ?? -1,
         msptMean: tick?.msptMean ?? -1,
-        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.msptMean >= 0),
+        msptP95: tick?.msptP95 ?? -1,
+        msptP95Available: !!tick && tick.msptP95 >= 0,
+        tickMetricsAvailable: !!tick && (tick.tps1m >= 0 || tick.msptMean >= 0 || tick.msptP95 >= 0),
       };
     })).then((r) => r.filter((s) => ID.test(s.serverId)));
   }
@@ -953,7 +997,7 @@ function escapeProp(v: string) {
 }
 
 function parsePaperTps1m(text: string): number | null {
-  const clean = text.replace(/\u001b\[[0-9;]*m/g, "").replace(/§[0-9A-FK-OR]/gi, "");
+  const clean = stripConsoleFormatting(text);
   const match = /TPS from last\s+([^:]+):\s*([^|]+)/i.exec(clean);
   if (!match) return null;
   const periods = match[1]!.match(/\b\d+\s*[smh]\b/gi)?.map((period) => period.replace(/\s+/g, "").toLowerCase()) ?? [];
@@ -963,10 +1007,26 @@ function parsePaperTps1m(text: string): number | null {
 }
 
 function parsePaperMsptMean(text: string): number | null {
-  const clean = text.replace(/\u001b\[[0-9;]*m/g, "").replace(/§[0-9A-FK-OR]/gi, "");
+  const clean = stripConsoleFormatting(text);
   const value = /\b(?:Average|Mean):\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(clean)?.[1];
   const number = value == null ? NaN : Number(value);
   return Number.isFinite(number) && number >= 0 && number <= 360000 ? number : null;
+}
+
+function parseSparkMsptP95(text: string): number | null {
+  const clean = stripConsoleFormatting(text);
+  const header = /Tick durations\s*\(min\/med\/95%ile\/max ms\)\s*from last\s+([^:]+):/i.exec(clean);
+  const values = header ? clean.slice(header.index + header[0].length).match(/[\d.]+(?:\s*\/\s*[\d.]+){3}/g) : null;
+  if (!header || !values) return null;
+  const periods = header[1]!.match(/\b\d+\s*[smh]\b/gi)?.map((period) => period.replace(/\s+/g, "").toLowerCase()) ?? [];
+  const oneMinute = values[periods.indexOf("1m")];
+  if (!oneMinute) return null;
+  const p95 = Number(oneMinute.split("/")[2]?.trim());
+  return Number.isFinite(p95) && p95 >= 0 && p95 <= 360000 ? p95 : null;
+}
+
+function stripConsoleFormatting(text: string): string {
+  return text.replace(/\u001b\[[0-9;]*m/g, "").replace(/§[0-9A-FK-OR]/gi, "");
 }
 
 async function hashFile(file: string, algo: string): Promise<string> {

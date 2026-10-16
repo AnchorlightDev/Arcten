@@ -93,10 +93,10 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         sql<{ kind: string; state: string; count: number }[]>`
           SELECT kind, observed_state AS state, count(*)::int AS count FROM services
           WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY kind, observed_state`,
-        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; tps: number | null; mspt: number | null }[]>`
-          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, m.tps_1m AS tps, m.mspt_mean AS mspt
+        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; tps: number | null; mspt: number | null; msptP95: number | null }[]>`
+          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, m.tps_1m AS tps, m.mspt_mean AS mspt, m.mspt_p95 AS "msptP95"
           FROM minecraft_servers s LEFT JOIN LATERAL (
-            SELECT players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean FROM minecraft_metrics WHERE server_id = s.id ORDER BY sampled_at DESC LIMIT 1
+            SELECT players_online, cpu_percent, memory_used_bytes, tps_1m, mspt_mean, mspt_p95 FROM minecraft_metrics WHERE server_id = s.id ORDER BY sampled_at DESC LIMIT 1
           ) m ON true WHERE s.organization_id = ${org} AND s.deleted_at IS NULL`,
         sql<{ engine: string; state: string; count: number }[]>`
           SELECT engine, observed_state AS state, count(*)::int AS count FROM managed_databases
@@ -125,6 +125,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_minecraft_players_online", "Players reported online on a Minecraft server.", "gauge", game.filter((r) => r.players != null).map((r) => promSample("arcten_minecraft_players_online", { server_id: r.id, edition: r.edition }, r.players!))),
         promFamily("arcten_minecraft_tps_1m", "One-minute ticks per second reported by Paper or Purpur.", "gauge", game.filter((r) => r.tps != null).map((r) => promSample("arcten_minecraft_tps_1m", { server_id: r.id }, r.tps!))),
         promFamily("arcten_minecraft_mspt_mean", "Mean milliseconds per tick reported by Paper or Purpur.", "gauge", game.filter((r) => r.mspt != null).map((r) => promSample("arcten_minecraft_mspt_mean", { server_id: r.id }, r.mspt!))),
+        promFamily("arcten_minecraft_mspt_p95", "One-minute 95th percentile milliseconds per tick reported by Spark.", "gauge", game.filter((r) => r.msptP95 != null).map((r) => promSample("arcten_minecraft_mspt_p95", { server_id: r.id }, r.msptP95!))),
         promFamily("arcten_minecraft_cpu_percent", "CPU percentage reported for a Minecraft server.", "gauge", game.filter((r) => r.cpu != null).map((r) => promSample("arcten_minecraft_cpu_percent", { server_id: r.id }, r.cpu!))),
         promFamily("arcten_minecraft_memory_used_bytes", "Memory used by a Minecraft server.", "gauge", game.filter((r) => r.memory != null).map((r) => promSample("arcten_minecraft_memory_used_bytes", { server_id: r.id }, r.memory!))),
         promFamily("arcten_node_cpu_percent", "Most recently sampled node CPU utilization percentage.", "gauge", nodes.filter((r) => r.cpu != null).map((r) => promSample("arcten_node_cpu_percent", { node_id: r.id }, r.cpu!))),
