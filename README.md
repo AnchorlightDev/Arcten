@@ -31,7 +31,8 @@
 | Minecraft plugins & mods (§11.6): Modrinth search/install, upload, list, remove | ✅ |
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
-| Databases, backups, alerts, monitoring | ⏳ Milestone 5 |
+| Managed databases (§9): PostgreSQL/MySQL/MariaDB/Redis, persistent volume, connection reveal | ✅ |
+| Platform backups, alerts, monitoring | ⏳ Milestone 5 |
 | WireGuard multi-node networking | ⏳ Milestone 6 |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | MFA (TOTP + recovery codes) | ✅ |

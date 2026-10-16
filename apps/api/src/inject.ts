@@ -22,6 +22,8 @@ export interface Inject {
   forwardingSecret?: { networkId: string; at: "network" | "root" };
   /** Uploaded jar: a short-lived signed download link for this node (relative to its control plane URL). */
   jarDownload?: { jarId: string; nodeId: string };
+  /** A managed database's password, decrypted into params.password. */
+  dbSecret?: { databaseId: string };
 }
 
 export async function networkSecret(sql: Sql, mk: MasterKey, networkId: string): Promise<string> {
@@ -69,6 +71,13 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
   }
 
   if (inj.jarDownload) out.jarUrl = `cp:${signedJarPath(mk, inj.jarDownload.jarId, inj.jarDownload.nodeId)}`;
+
+  if (inj.dbSecret) {
+    const [d] = await sql<{ password_cipher: Buffer; password_key_version: number }[]>`
+      SELECT password_cipher, password_key_version FROM managed_databases WHERE id = ${inj.dbSecret.databaseId}`;
+    if (!d) throw new Error("Database not found for password injection");
+    out.password = openValue(mk, d.password_cipher, d.password_key_version, `db-password:${inj.dbSecret.databaseId}`);
+  }
 
   if (inj.gitToken) {
     const cfg = await getAppConfig(sql, mk);

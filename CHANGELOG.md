@@ -3,6 +3,34 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Managed databases (spec §9)
+
+### Added
+- A new first-class workload: **managed databases** — PostgreSQL, MySQL, MariaDB
+  and Redis, each run in a container on a node with a **persistent named volume**,
+  a reserved port, and a generated password **encrypted at rest and injected at
+  dispatch** (never stored in the operations table, via a new `dbSecret` inject).
+- Migration `0015_databases`: `managed_databases` with engine/version/image,
+  credentials, placement, lifecycle and resource reservation.
+- Agent `database.ts`: a pure `engineConfig` (per-engine port, data dir, env,
+  command) plus a `Databases` controller (`db.provision` / `start` / `stop` /
+  `restart` / `remove` / `status`), on its own operation lane.
+- API `routes/databases.ts`: engine catalogue, list/get (live state refreshed from
+  the node when online), create (places, reserves a port, provisions, starts),
+  start/stop/restart, a **reveal-connection** endpoint (audited; builds the
+  engine's connection string) and delete (removes the container and its volume).
+  Create/operate need `service.deploy`, reveal needs `secret.reveal`, delete needs
+  `database.delete`.
+- Panel: a **Databases** section — list, a create wizard (engine/version/resources,
+  Ungrouped-aware) and a detail page with status, start/stop/restart, a connection
+  reveal (copyable connection string) and confirmed delete.
+- Tests: 4 agent unit (engine config, container/volume naming) and 6 API
+  integration (create with encrypted password + reserved port, connection reveal
+  for Postgres and Redis, RBAC for create/reveal, lifecycle + confirmed delete).
+
+### Notes
+- Engine-specific backup/restore (pg_dump, mysqldump, Redis save) is a follow-up.
+
 ## 0.1.0 — Minecraft plugins & mods via Modrinth (spec §11.6)
 
 ### Added

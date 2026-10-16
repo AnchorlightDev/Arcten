@@ -12,6 +12,7 @@ import type { State } from "./state.js";
 import type { Minecraft } from "./minecraft.js";
 import type { ReleasePackage } from "./release-format.js";
 import type { SftpCredential, SftpGateway } from "./sftp.js";
+import type { Databases, DbEngine } from "./database.js";
 
 export interface OpRequest {
   id: string;
@@ -44,6 +45,7 @@ export class Executor {
     private workloads?: Workloads,
     private minecraft?: Minecraft,
     private sftp?: SftpGateway,
+    private databases?: Databases,
   ) {
     const raw = state.read(JOURNAL);
     this.journal = new Map(raw ? (JSON.parse(raw) as [string, OpResult][]) : []);
@@ -73,6 +75,7 @@ export class Executor {
       if (typeof prm.serviceId === "string") lane = `service:${prm.serviceId}`;
       // Console commands and file reads shouldn't queue behind a long backup; everything else on a server is ordered.
       else if (typeof prm.serverId === "string") lane = op.kind === "mc.command" || op.kind.startsWith("mc.files.") || op.kind.startsWith("mc.plugins.") ? `mcfast:${prm.serverId}` : `mc:${prm.serverId}`;
+      else if (typeof prm.databaseId === "string") lane = `db:${prm.databaseId}`;
       else if (typeof prm.containerId === "string") lane = `container:${prm.containerId.slice(0, 12)}`;
     } catch {
       /* validated below */
@@ -113,6 +116,7 @@ export class Executor {
       if (!w) throw new Error("Workload support is not enabled on this agent.");
     }
     if (kind.startsWith("mc.")) return this.runMinecraft(kind, p, log);
+    if (kind.startsWith("db.")) return this.runDatabase(kind, p, log);
     if (kind.startsWith("sftp.")) return this.runSftp(kind, p);
     switch (kind) {
       case "image.build": {
@@ -201,6 +205,27 @@ export class Executor {
       }
       default:
         throw new Error(`Unsupported operation "${kind}"`);
+    }
+  }
+
+  private async runDatabase(kind: string, p: Record<string, unknown>, log: Log): Promise<{ message: string; data?: unknown }> {
+    const db = this.databases;
+    if (!db) throw new Error("Database support is not enabled on this agent.");
+    const id = String(p.databaseId ?? "");
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid database ID.");
+    switch (kind) {
+      case "db.provision":
+        return { message: "Database set up", data: await db.provision({
+          databaseId: id, slug: String(p.slug ?? ""), engine: p.engine as DbEngine, image: String(p.image ?? ""),
+          dbName: String(p.dbName ?? "app"), username: String(p.username ?? "app"), password: String(p.password ?? ""),
+          hostPort: Number(p.hostPort ?? 0), cpuMillis: Number(p.cpuMillis ?? 500), memoryBytes: Number(p.memoryBytes ?? 0), start: p.start !== false,
+        }, log) };
+      case "db.start": return { message: "Started", data: await db.start(id) };
+      case "db.stop": return { message: "Stopped", data: await db.stop(id) };
+      case "db.restart": return { message: "Restarted", data: await db.restart(id) };
+      case "db.remove": return { message: "Removed from node", data: await db.remove(id, p.deleteData === true, log) };
+      case "db.status": return { message: "Status", data: await db.status(id) };
+      default: throw new Error(`Unsupported operation "${kind}"`);
     }
   }
 

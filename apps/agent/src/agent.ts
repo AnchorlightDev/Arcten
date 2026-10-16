@@ -13,6 +13,7 @@ import { newKeyAndCsr, shouldRotate, State, certValidity } from "./state.js";
 import { facts, metricsSampler } from "./system.js";
 import { RESTART_EXIT_CODE, Updater } from "./updates.js";
 import { generateHostKey, SftpGateway } from "./sftp.js";
+import { Databases } from "./database.js";
 
 export const AGENT_VERSION = "0.1.0";
 
@@ -103,7 +104,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     }
   }
 
-  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp);
+  const databases = new Databases(runtime);
+  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases);
   const sample = metricsSampler(o.diskPath);
   let backoff = 1000;
 
