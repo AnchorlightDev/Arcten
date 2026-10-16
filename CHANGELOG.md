@@ -3,6 +3,35 @@
 > The project version stays pinned at **0.1.0**; entries below the first heading
 > are the original milestone history and keep their old version labels.
 
+## 0.1.0 — Usability: ungrouped resources, GitHub auto-setup, auto public IP, motion
+
+### Added
+- **Ungrouped resources**: services, Minecraft servers and networks can be created
+  without first making a project. Each organisation gets a hidden default
+  "Ungrouped" project (created on first use via `POST …/projects/ensure-ungrouped`,
+  a real project so RBAC/slugs/listing are unchanged); it's excluded from the
+  Projects list and the create wizards offer "Ungrouped (no project)". Migration
+  `0013_ungrouped`.
+- **One-click GitHub App setup** (manifest flow): instead of registering an app
+  and pasting an App ID, slug, webhook secret and private key, a platform admin
+  clicks "Set up GitHub App automatically" — Lodestar hands GitHub a manifest,
+  GitHub creates the app and redirects back, and Lodestar exchanges the code for
+  the credentials and stores them encrypted. Manual entry stays as a fallback.
+  (`POST /settings/github/manifest` + `…/exchange`, callback page in the panel.)
+- **Automatic node public IP**: the address is detected from where the agent
+  connects — the enrollment request's source IP, refreshed from the gRPC peer on
+  each connect — so the Add-node field is now optional (set it only to override).
+  Loopback/unspecified addresses are ignored; a manually set IP is never
+  overwritten.
+- **Motion**: page content fades up on navigation, modals pop, cards transition
+  their borders, buttons give press feedback, with a staggered-list utility — all
+  under `prefers-reduced-motion`.
+
+### Tests
+- 6 API/unit: Ungrouped project (idempotent, hidden from the list), GitHub
+  manifest (builder, platform-only, bad-state exchange), and public-IP detection
+  (routable vs loopback, gRPC peer parsing).
+
 ## 0.1.0 — Native Bedrock hosting (spec §12)
 
 ### Added

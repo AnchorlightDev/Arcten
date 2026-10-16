@@ -54,14 +54,19 @@ export default function NewServicePage() {
     enabled: sourceType === "github" && !!installationId,
   });
 
-  const pid = projectId || projects.data?.items[0]?.id || "";
+  const pid = projectId || projects.data?.items[0]?.id || "__ungrouped__";
+  async function resolveProjectId(): Promise<string> {
+    if (pid && pid !== "__ungrouped__") return pid;
+    return (await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/ensure-ungrouped", { params: { path: { orgId: org.id } } }))).id;
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setError(null); setErrors({});
     try {
+      const projectId = await resolveProjectId();
       const s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/services", {
-        params: { path: { orgId: org.id, projectId: pid } },
+        params: { path: { orgId: org.id, projectId } },
         body: {
           name,
           source: sourceType === "github" ? { type: "github", installationId: installationId!, repoFullName, branch } : { type: "git", repoUrl, branch },
@@ -102,6 +107,7 @@ export default function NewServicePage() {
             </Field>
             <Field label="Project" htmlFor="s-project">
               <select id="s-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}>
+                <option value="__ungrouped__">Ungrouped (no project)</option>
                 {projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </Field>

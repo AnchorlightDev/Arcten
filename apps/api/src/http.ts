@@ -74,6 +74,29 @@ export function clientIp(req: FastifyRequest): string | null {
   return req.ip || null;
 }
 
+/**
+ * Normalises an observed address into a usable node public IP, or null when it
+ * isn't routable (loopback / unspecified). Private LAN addresses are kept — a
+ * node on the same network is reached at exactly that address.
+ */
+export function reachableIp(ip: string | null | undefined): string | null {
+  if (!ip) return null;
+  let s = ip.trim();
+  if (s.startsWith("::ffff:")) s = s.slice(7); // IPv4-mapped IPv6
+  s = s.replace(/^\[|\]$/g, "");
+  if (!s || s === "::1" || s === "::" || s === "0.0.0.0" || s.startsWith("127.")) return null;
+  return s;
+}
+
+/** Extracts the IP from a gRPC peer string like "ipv4:203.0.113.10:54321" or "ipv6:[::1]:443". */
+export function parsePeerIp(peer: string | undefined): string | null {
+  if (!peer) return null;
+  const raw = peer.replace(/^ipv[46]:/, "");
+  const lastColon = raw.lastIndexOf(":");
+  const host = lastColon > 0 && !raw.endsWith("]") ? raw.slice(0, lastColon) : raw;
+  return reachableIp(host);
+}
+
 export function noContent(reply: FastifyReply) {
   return reply.code(204).send();
 }

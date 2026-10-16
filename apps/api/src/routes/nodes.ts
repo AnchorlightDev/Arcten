@@ -3,7 +3,7 @@ import { trustedReleaseKeys } from "../updates.js";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { ApiError, ErrorBody, forbidden, noContent, notFound, requireAuth, type AuthContext } from "../http.js";
+import { ApiError, clientIp, ErrorBody, forbidden, noContent, notFound, reachableIp, requireAuth, type AuthContext } from "../http.js";
 import { signNodeCsr } from "../pki.js";
 import { allocatable, NODE_ROLES, place, type NodeCapacity, type NodeRole } from "../scheduler.js";
 import { Id, iso, isoReq, Slug } from "../schemas.js";
@@ -281,8 +281,10 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
         } catch (err) {
           throw new ApiError(400, "bad_csr", (err as Error).message);
         }
+        // Auto-detect the public IP from where the agent enrolled, unless the operator set one.
+        const publicIp = t.public_ip ?? reachableIp(clientIp(req));
         await tx`INSERT INTO nodes (id, name, labels, roles, public_ip, facts, created_by)
-                 VALUES (${nodeId}, ${t.node_name}, ${t.labels}, ${t.roles}, ${t.public_ip}, ${facts ? tx.json(facts as never) : null}, ${t.created_by})`;
+                 VALUES (${nodeId}, ${t.node_name}, ${t.labels}, ${t.roles}, ${publicIp}, ${facts ? tx.json(facts as never) : null}, ${t.created_by})`;
         await tx`INSERT INTO node_certificates (id, node_id, serial, fingerprint_sha256, not_before, not_after, issued_reason)
                  VALUES (${newId()}, ${nodeId}, ${issued.serial}, ${issued.fingerprint}, ${issued.notBefore}, ${issued.notAfter}, 'enrollment')`;
         await tx`UPDATE node_enrollment_tokens SET node_id = ${nodeId} WHERE id = ${t.id}`;

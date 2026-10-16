@@ -42,6 +42,43 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
     return row;
   }
 
+  /** The organisation's hidden "Ungrouped" project, created on first use. */
+  async function ensureUngrouped(orgId: string, userId: string): Promise<Row> {
+    const find = () => sql<Row[]>`${select} WHERE p.organization_id = ${orgId} AND p.is_default AND p.archived_at IS NULL`;
+    const [existing] = await find();
+    if (existing) return existing;
+    const id = newId();
+    const slug = (await sql`SELECT 1 FROM projects WHERE organization_id = ${orgId} AND slug = 'ungrouped'`).length ? `ungrouped-${id.slice(0, 8)}` : "ungrouped";
+    try {
+      await sql`INSERT INTO projects (id, organization_id, slug, name, description, is_default, created_by)
+                VALUES (${id}, ${orgId}, ${slug}, 'Ungrouped', 'Resources not grouped into a project.', true, ${userId})`;
+    } catch (err) {
+      if ((err as { code?: string }).code === "23505") {
+        const [again] = await find(); // created concurrently
+        if (again) return again;
+      }
+      throw err;
+    }
+    return (await sql<Row[]>`${select} WHERE p.id = ${id}`)[0]!;
+  }
+
+  app.post(
+    "/organizations/:orgId/projects/ensure-ungrouped",
+    {
+      schema: {
+        tags: ["Projects"],
+        summary: "Get (creating on first use) the organisation's Ungrouped project, for resources without a project",
+        params: OrgParams,
+        response: { 200: Project, 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
+      return toProject(await ensureUngrouped(req.params.orgId, auth.userId));
+    },
+  );
+
   app.get(
     "/organizations/:orgId/projects",
     {
@@ -62,7 +99,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       const s = await orgSubject(sql, auth, req.params.orgId);
       demand(s, "project.read");
       const { limit, offset, q, environment, sort } = req.query;
-      const where = sql`p.organization_id = ${req.params.orgId} AND p.archived_at IS NULL
+      const where = sql`p.organization_id = ${req.params.orgId} AND p.archived_at IS NULL AND NOT p.is_default
         ${q ? sql`AND (p.name ILIKE ${"%" + q + "%"} OR p.slug ILIKE ${"%" + q + "%"})` : sql``}
         ${environment ? sql`AND p.environment = ${environment}` : sql``}`;
       const [rows, [count]] = await Promise.all([

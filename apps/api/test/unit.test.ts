@@ -1,7 +1,26 @@
 import { describe, expect, it } from "vitest";
+import { parsePeerIp, reachableIp } from "../src/http.js";
 import { can, canAssignRole, permissionsOf } from "../src/rbac.js";
 import { hashPassword, hashToken, newToken, slugify, verifyPassword, SLUG_RE } from "../src/security.js";
 import { loadConfig } from "../src/config.js";
+
+describe("public IP detection", () => {
+  it("keeps routable addresses (incl. LAN) and drops loopback/unspecified", () => {
+    expect(reachableIp("203.0.113.10")).toBe("203.0.113.10");
+    expect(reachableIp("192.168.1.50")).toBe("192.168.1.50");
+    expect(reachableIp("::ffff:203.0.113.10")).toBe("203.0.113.10");
+    expect(reachableIp("127.0.0.1")).toBeNull();
+    expect(reachableIp("::1")).toBeNull();
+    expect(reachableIp("0.0.0.0")).toBeNull();
+    expect(reachableIp(null)).toBeNull();
+  });
+  it("parses gRPC peer strings", () => {
+    expect(parsePeerIp("ipv4:203.0.113.10:54321")).toBe("203.0.113.10");
+    expect(parsePeerIp("ipv6:[2001:db8::1]:443")).toBe("2001:db8::1");
+    expect(parsePeerIp("ipv6:[::1]:443")).toBeNull();
+    expect(parsePeerIp(undefined)).toBeNull();
+  });
+});
 
 describe("password hashing", () => {
   it("produces Argon2id hashes that verify", async () => {

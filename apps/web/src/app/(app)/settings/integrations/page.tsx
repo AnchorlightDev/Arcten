@@ -22,7 +22,24 @@ function Integrations() {
   const [app, setApp] = useState({ appId: "", slug: "", privateKeyPem: "", webhookSecret: "" });
   const [ghErr, setGhErr] = useState<string | null>(null);
   const [ghBusy, setGhBusy] = useState(false);
+  const [ghOrg, setGhOrg] = useState("");
   const [connectErr, setConnectErr] = useState<string | null>(null);
+  const ghApp = params.get("ghapp");
+
+  // One-click setup: ask the control plane for a GitHub App manifest, then POST it
+  // to GitHub. GitHub creates the app and redirects back to the callback page,
+  // which exchanges the code for the credentials automatically.
+  async function setupAutomatically() {
+    setGhBusy(true); setGhErr(null);
+    try {
+      const r = await unwrap(api.POST("/api/v1/settings/github/manifest", { body: ghOrg.trim() ? { organization: ghOrg.trim() } : {} }));
+      const f = document.createElement("form");
+      f.method = "POST"; f.action = r.postUrl;
+      const input = document.createElement("input");
+      input.type = "hidden"; input.name = "manifest"; input.value = r.manifest;
+      f.appendChild(input); document.body.appendChild(f); f.submit();
+    } catch (err) { setGhErr(errorMessage(err)); setGhBusy(false); }
+  }
 
   const [e, setE] = useState({ image: "", httpPort: "80", httpsPort: "443", acmeEmail: "", acmeStaging: false });
   useEffect(() => {
@@ -78,6 +95,7 @@ function Integrations() {
   return (
     <div className="max-w-3xl space-y-6">
       {connected && <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]"><CheckCircle2 className="h-4 w-4 text-ok" /> Connected GitHub account <span className="font-medium">{connected}</span>.</div>}
+      {ghApp && <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]"><CheckCircle2 className="h-4 w-4 text-ok" /> GitHub App <span className="font-medium">{ghApp}</span> created and configured. Now connect an account below.</div>}
 
       <section className="card">
         <div className="flex items-start gap-3 border-b border-line px-4 py-3">
@@ -99,8 +117,23 @@ function Integrations() {
         </div>
 
         {platform && !gh.data?.configured && (
-          <form onSubmit={saveApp} className="space-y-3 border-t border-line p-4">
-            <div className="text-xs font-medium text-muted">Platform setup: register a GitHub App, then paste its details</div>
+          <div className="space-y-3 border-t border-line p-4">
+            <div className="text-xs font-medium text-muted">Platform setup</div>
+            <p className="text-xs text-muted">Create the GitHub App automatically — Lodestar hands GitHub a ready-made manifest, GitHub creates the app, and the credentials flow straight back. No copying App IDs or private keys.</p>
+            {ghErr && <ErrorBanner message={ghErr} />}
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="GitHub organisation (optional)" htmlFor="gh-org" hint="Leave blank to create it under your personal account.">
+                <input id="gh-org" className="input" value={ghOrg} onChange={(ev) => setGhOrg(ev.target.value)} placeholder="anchorlight" />
+              </Field>
+              <Button variant="primary" icon={<ExternalLink className="h-3.5 w-3.5" />} loading={ghBusy} onClick={setupAutomatically}>Set up GitHub App automatically</Button>
+            </div>
+          </div>
+        )}
+
+        {platform && !gh.data?.configured && (
+          <details className="border-t border-line p-4">
+            <summary className="cursor-pointer text-xs font-medium text-muted">Or register the app manually and paste its details</summary>
+            <form onSubmit={saveApp} className="mt-3 space-y-3">
             <ol className="list-decimal space-y-1 pl-5 text-xs text-muted">
               <li>On GitHub, go to Settings → Developer settings → GitHub Apps → New GitHub App.</li>
               <li>Webhook URL: <code className="font-mono text-fg">{gh.data?.webhookUrl}</code>. Generate a random webhook secret.</li>
@@ -116,7 +149,8 @@ function Integrations() {
             <Field label="Webhook secret" htmlFor="gh-sec"><input id="gh-sec" type="password" className="input" value={app.webhookSecret} onChange={(ev) => setApp({ ...app, webhookSecret: ev.target.value })} /></Field>
             <Field label="Private key (.pem)" htmlFor="gh-pem"><textarea id="gh-pem" rows={4} className="input h-auto py-2 font-mono text-[11px]" value={app.privateKeyPem} onChange={(ev) => setApp({ ...app, privateKeyPem: ev.target.value })} /></Field>
             <div className="flex justify-end"><Button variant="primary" type="submit" loading={ghBusy}>Save GitHub App</Button></div>
-          </form>
+            </form>
+          </details>
         )}
       </section>
 

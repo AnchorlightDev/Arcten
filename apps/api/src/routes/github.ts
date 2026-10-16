@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { getAppConfig, getInstallation, listInstallationRepos, saveAppConfig, signState, verifyState, verifyWebhookSignature } from "../github.js";
+import { exchangeManifest, getAppConfig, getInstallation, githubManifest, listInstallationRepos, saveAppConfig, signState, verifyState, verifyWebhookSignature } from "../github.js";
 import { ApiError, demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
 import { Id, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
@@ -69,6 +69,57 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
       await saveAppConfig(sql, mk, req.body);
       await audit(sql, req, { action: "github.app.configure", targetType: "platform", outcome: "success", metadata: { appId: req.body.appId, slug: req.body.slug } });
       return reply.code(204).send(null);
+    },
+  );
+
+  // ── Automatic setup via a GitHub App manifest ───────────────────────────────
+
+  app.post(
+    "/settings/github/manifest",
+    {
+      schema: {
+        tags: ["GitHub"],
+        summary: "Begin automatic GitHub App setup; returns a manifest to POST to GitHub",
+        body: z.object({
+          name: z.string().trim().min(1).max(34).optional(),
+          organization: z.string().regex(/^[a-zA-Z0-9-]+$/, "A GitHub org login").optional(),
+        }),
+        response: { 200: z.object({ manifest: z.string(), postUrl: z.string() }), 403: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      const state = signState(stateKey(), { orgId: "platform", userId: auth.userId });
+      const manifest = JSON.stringify(githubManifest(config.publicUrl, req.body.name ?? "Lodestar"));
+      const base = req.body.organization ? `https://github.com/organizations/${req.body.organization}/settings/apps/new` : "https://github.com/settings/apps/new";
+      return { manifest, postUrl: `${base}?state=${encodeURIComponent(state)}` };
+    },
+  );
+
+  app.post(
+    "/settings/github/manifest/exchange",
+    {
+      schema: {
+        tags: ["GitHub"],
+        summary: "Finish automatic setup: exchange GitHub's code for the app credentials and save them",
+        body: z.object({ code: z.string().min(1).max(200), state: z.string().min(10).max(2000) }),
+        response: { 200: z.object({ appId: z.string(), slug: z.string() }), 400: ErrorBody, 403: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      if (!verifyState(stateKey(), req.body.state)) throw new ApiError(400, "bad_state", "This setup link has expired. Start again from Settings → Integrations.");
+      let cfg;
+      try {
+        cfg = await exchangeManifest(req.body.code);
+      } catch (err) {
+        throw new ApiError(400, "manifest_failed", (err as Error).message);
+      }
+      await saveAppConfig(sql, mk, cfg);
+      await audit(sql, req, { action: "github.app.configure", targetType: "platform", outcome: "success", metadata: { appId: cfg.appId, slug: cfg.slug, via: "manifest" } });
+      return { appId: cfg.appId, slug: cfg.slug };
     },
   );
 

@@ -66,8 +66,14 @@ export default function NewMinecraftServerPage() {
     else if (versions.data?.latest) setVersion(versions.data.latest);
   }, [sw, versions.data?.latest]);
 
-  const pid = projectId || projects.data?.items[0]?.id || "";
+  const pid = projectId || projects.data?.items[0]?.id || "__ungrouped__";
   const java = versions.data?.versions.find((v) => v.id === version)?.java;
+
+  // Resolves the chosen project, creating the org's "Ungrouped" project on demand.
+  async function resolveProjectId(): Promise<string> {
+    if (pid && pid !== "__ungrouped__") return pid;
+    return (await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/ensure-ungrouped", { params: { path: { orgId: org.id } } }))).id;
+  }
   const bedVersions = bedrock.data?.versions ?? [];
   const useBedCustom = bedCustom || bedVersions.length === 0;
   useEffect(() => { if (edition === "bedrock" && !bedCustom && bedVersions[0]) setBedVersion(bedVersions[0]); }, [edition, bedCustom, bedVersions]);
@@ -78,11 +84,12 @@ export default function NewMinecraftServerPage() {
     const memoryBytes = Math.round(Number(memGiB) * 1024) * 1024 * 1024;
     const cpuMillis = Math.round(Number(cpu) * 1000);
     try {
+      const projectId = await resolveProjectId();
       let s: { id: string };
       if (edition === "bedrock") {
         const properties: Record<string, string> = { "server-name": motd.trim() || name, "max-players": maxPlayers, difficulty, gamemode };
         s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/bedrock", {
-          params: { path: { orgId: org.id, projectId: pid } },
+          params: { path: { orgId: org.id, projectId } },
           body: {
             name,
             ...(useBedCustom ? { customDownload: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : { version: bedVersion }),
@@ -93,7 +100,7 @@ export default function NewMinecraftServerPage() {
         const properties: Record<string, string> = { "max-players": maxPlayers, difficulty, gamemode, "online-mode": String(onlineMode) };
         if (motd.trim()) properties.motd = motd.trim();
         s = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/servers", {
-          params: { path: { orgId: org.id, projectId: pid } },
+          params: { path: { orgId: org.id, projectId } },
           body: {
             name, software: sw === "upload" ? "custom" : sw,
             ...(sw === "upload" ? { jarId } : { version: version.trim() }),
@@ -129,6 +136,7 @@ export default function NewMinecraftServerPage() {
             </Field>
             <Field label="Project" htmlFor="m-project">
               <select id="m-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}>
+                <option value="__ungrouped__">Ungrouped (no project)</option>
                 {projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </Field>

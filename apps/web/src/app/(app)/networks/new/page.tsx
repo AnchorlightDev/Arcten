@@ -52,7 +52,11 @@ export default function NewNetworkPage() {
   // Velocity unreachable from the control plane: fall back to a custom jar.
   useEffect(() => { if (velocity.isError) setProxySource((s) => (s === "papermc" ? "upload" : s)); }, [velocity.isError]);
 
-  const pid = projectId || projects.data?.items[0]?.id || "";
+  const pid = projectId || projects.data?.items[0]?.id || "__ungrouped__";
+  async function resolveProjectId(): Promise<string> {
+    if (pid && pid !== "__ungrouped__") return pid;
+    return (await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/ensure-ungrouped", { params: { path: { orgId: org.id } } }))).id;
+  }
   const nameOk = (s: string) => /^[a-z0-9][a-z0-9_-]{0,31}$/.test(s);
   const stepValid = [
     !!name.trim() && !!pid,
@@ -66,8 +70,9 @@ export default function NewNetworkPage() {
   async function create() {
     setBusy(true); setError(null);
     try {
+      const projectId = await resolveProjectId();
       const n = await unwrap(api.POST("/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/networks", {
-        params: { path: { orgId: org.id, projectId: pid } },
+        params: { path: { orgId: org.id, projectId } },
         body: {
           name: name.trim(),
           proxy: {
@@ -116,7 +121,7 @@ export default function NewNetworkPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Network name" htmlFor="n-name"><input id="n-name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="CFC Network" autoFocus /></Field>
             <Field label="Project" htmlFor="n-project">
-              <select id="n-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}>{projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              <select id="n-project" className="input" value={pid} onChange={(e) => setProjectId(e.target.value)}><option value="__ungrouped__">Ungrouped (no project)</option>{projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
             </Field>
           </div>
           <p className="text-xs text-muted">The proxy and all backends run on one node, chosen automatically to fit them all. Spreading a network across nodes comes with multi-node networking (Milestone 6).</p>

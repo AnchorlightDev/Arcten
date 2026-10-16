@@ -76,6 +76,48 @@ body {
   .kbd {
     @apply rounded border border-line-strong bg-raised px-1.5 py-px font-mono text-2xs text-muted;
   }
+  /* Cards animate their border on hover/interaction. */
+  .card {
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  }
+}
+
+/* ── Motion ──────────────────────────────────────────────────────────────── */
+@keyframes anim-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes anim-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes anim-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes anim-slide-right {
+  from { transform: translateX(-100%); }
+  to { transform: none; }
+}
+
+@layer utilities {
+  /* Page content fades up on navigation. */
+  .anim-in { animation: anim-fade-up 0.22s ease both; }
+  .anim-fade { animation: anim-fade-in 0.2s ease both; }
+  .anim-pop { animation: anim-pop 0.18s cubic-bezier(0.16, 1, 0.3, 1) both; }
+  .anim-slide { animation: anim-slide-right 0.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
+  /* Staggered list entrance (apply to a container; children animate in sequence). */
+  .anim-stagger > * { animation: anim-fade-up 0.26s ease both; }
+  .anim-stagger > *:nth-child(2) { animation-delay: 0.03s; }
+  .anim-stagger > *:nth-child(3) { animation-delay: 0.06s; }
+  .anim-stagger > *:nth-child(4) { animation-delay: 0.09s; }
+  .anim-stagger > *:nth-child(5) { animation-delay: 0.12s; }
+  .anim-stagger > *:nth-child(n + 6) { animation-delay: 0.15s; }
+}
+
+/* Gentle press feedback on buttons. */
+button:not(:disabled):active {
+  transform: translateY(0.5px);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -26,6 +26,41 @@ export async function saveAppConfig(sql: Sql, mk: MasterKey, cfg: GitHubAppConfi
   await putSecret(sql, mk, "github.app", Buffer.from(JSON.stringify(cfg)));
 }
 
+/**
+ * The GitHub App manifest (https://docs.github.com/apps/creating-github-apps/registering-a-github-app-from-a-manifest).
+ * The admin POSTs this to GitHub, clicks "Create", and GitHub redirects back with
+ * a code Lodestar exchanges for the app's id, slug, webhook secret and private key —
+ * so nothing is pasted by hand.
+ */
+export function githubManifest(publicUrl: string, name = "Lodestar") {
+  const base = publicUrl.replace(/\/$/, "");
+  const redirect = `${base}/settings/integrations/github/app-callback`;
+  return {
+    name,
+    url: base,
+    hook_attributes: { url: `${base}/api/v1/github/webhook`, active: true },
+    redirect_url: redirect,
+    callback_urls: [redirect],
+    setup_url: redirect,
+    public: false,
+    default_permissions: { contents: "read", metadata: "read" },
+    default_events: ["push"],
+  };
+}
+
+/** Exchanges a one-time manifest code for the created app's credentials. */
+export async function exchangeManifest(code: string): Promise<GitHubAppConfig> {
+  const res = await fetch(`${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`, {
+    method: "POST",
+    headers: { accept: "application/vnd.github+json", "user-agent": "Lodestar", "x-github-api-version": "2022-11-28" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`GitHub couldn't finish creating the app (HTTP ${res.status}). The one-time code may have expired; try again.`);
+  const d = (await res.json()) as { id: number; slug: string; pem: string; webhook_secret: string };
+  if (!d.id || !d.slug || !d.pem || !d.webhook_secret) throw new Error("GitHub's response was missing the app credentials.");
+  return { appId: String(d.id), slug: d.slug, privateKeyPem: d.pem, webhookSecret: d.webhook_secret };
+}
+
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 
 /** App JWT (RS256), valid 9 minutes, backdated 60 s for clock skew. */

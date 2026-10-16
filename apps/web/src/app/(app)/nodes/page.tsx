@@ -262,8 +262,8 @@ function AddNode({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bool
           <Field label="Labels" htmlFor="n-labels" error={errors.labels} hint="Optional, comma-separated: ssd, region-orange">
             <input id="n-labels" className="input" value={labels} onChange={(e) => setLabels(e.target.value)} />
           </Field>
-          <Field label="Public IP" htmlFor="n-ip" error={errors.publicIp} hint="Optional. Used later for Minecraft and TCP connection addresses.">
-            <input id="n-ip" className="input font-mono" value={publicIp} onChange={(e) => setPublicIp(e.target.value)} placeholder="203.0.113.10" />
+          <Field label="Public IP" htmlFor="n-ip" error={errors.publicIp} hint="Leave blank to detect it automatically from where the agent connects. Set it only to override (e.g. a separate public address).">
+            <input id="n-ip" className="input font-mono" value={publicIp} onChange={(e) => setPublicIp(e.target.value)} placeholder="Auto-detected" />
           </Field>
         </form>
       )}

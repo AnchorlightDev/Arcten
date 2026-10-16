@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { Bus } from "./bus.js";
 import type { Config } from "./config.js";
 import type { Sql } from "./db.js";
+import { parsePeerIp } from "./http.js";
 import { issueServerCert, signNodeCsr, type CA } from "./pki.js";
 import { newId } from "./security.js";
 import { expand } from "./inject.js";
@@ -145,7 +146,11 @@ export class AgentGateway {
       else this.close(session, msg.reason, msg.reenroll);
     });
 
-    await sql`UPDATE nodes SET connection_state = 'connected', connected_at = now(), updated_at = now() WHERE id = ${nodeId}`;
+    // Keep the public IP in step with where the agent connects from, without
+    // overwriting an address the operator set by hand.
+    const peerIp = parsePeerIp(call.getPeer());
+    await sql`UPDATE nodes SET connection_state = 'connected', connected_at = now(), updated_at = now(),
+              public_ip = coalesce(public_ip, ${peerIp}) WHERE id = ${nodeId}`;
     log.info({ nodeId }, "agent connected");
     call.write({ welcome: { nodeId, heartbeatIntervalSeconds: this.deps.config.heartbeatIntervalS, releasePublicKeys: await trustedReleaseKeys(sql).catch(() => []) } });
 
