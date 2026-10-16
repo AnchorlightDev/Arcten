@@ -13,6 +13,7 @@ import { minecraftReconciler, pruneMinecraft } from "./minecraft.js";
 import { evaluateAlerts } from "./alerts.js";
 import { rolloutDriver } from "./rollouts.js";
 import { deploymentOrchestrator } from "./deployments.js";
+import { scheduledMinecraftBackups } from "./scheduled-backups.js";
 
 const DATABASE_URL = process.env.LODESTAR_DATABASE_URL;
 if (!DATABASE_URL) {
@@ -174,6 +175,10 @@ async function main() {
   const deployTick = tick;
   const mcTick = minecraftReconciler(sql, log);
   const rolloutTick = rolloutDriver(sql, async (nodeId) => void (await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {})), log);
+  const backupTick = scheduledMinecraftBackups(sql, async (nodeId) => { await redis.publish(`lodestar:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const runBackups = () => void backupTick().catch((err) => log("scheduled backup tick failed", { error: err.message }));
+  runBackups();
+  timers.push(setInterval(runBackups, 60_000));
   const both = async () => { await deployTick(); await mcTick(); await rolloutTick(); };
   const sub = redis.duplicate({ lazyConnect: false, enableOfflineQueue: true, maxRetriesPerRequest: null });
   sub.on("error", () => {});

@@ -25,6 +25,9 @@
 | `LODESTAR_NODE_CERT_TTL_MS` | 30 days | Node certificate lifetime; agents rotate at 2/3 |
 | `LODESTAR_ENROLL_TTL_MS` | 1 hour | Enrollment token lifetime |
 | `LODESTAR_HEARTBEAT_INTERVAL_S` | `10` | Agent heartbeat period; nodes silent for 45 s are marked offline |
+| `LODESTAR_IMAGE_REGISTRY` | — | Optional OCI registry host (for example `registry.example.com:5000`), without scheme or path. Enables pushes of newly built service images and pulls by immutable digest on any node. |
+| `LODESTAR_IMAGE_REGISTRY_NAMESPACE` | `lodestar` | Optional lowercase repository path prefix in the registry. |
+| `LODESTAR_IMAGE_REGISTRY_USERNAME` / `LODESTAR_IMAGE_REGISTRY_PASSWORD` | — | Optional registry credentials. Set both or neither. Credentials are read by the API and injected only into build/deploy operations over agent mutual TLS; they are not written to PostgreSQL. |
 | `LODESTAR_PROTO_PATH`, `LODESTAR_AGENT_DIST_DIR`, `LODESTAR_AGENT_INSTALLER` | repo paths | Set by the Docker image |
 
 | `LODESTAR_ALLOW_LOCAL_GIT` | off | Tests only: allow `file://` repositories |
@@ -33,6 +36,8 @@
 | `LODESTAR_GITHUB_API` | `https://api.github.com` | GitHub API base (GitHub Enterprise or tests) |
 
 Edge proxy settings (image, HTTP/HTTPS ports, Let's Encrypt email, staging) live in the database and are edited under **Settings → Integrations** (`PUT /api/v1/settings/edge`). Minecraft Java images (per Java version) and the game port range are set there too (`PUT /api/v1/settings/minecraft`). The GitHub App (ID, slug, private key, webhook secret) is set there too; the key and secret are stored encrypted.
+
+When a registry is configured, Lodestar pushes each successful service build to a unique tag, resolves the registry's immutable `repository@sha256:…` reference, and uses that reference for later deployments. Public registries can omit credentials. Only builds made after registry configuration are available for cross-node pulls; rebuild services to publish existing revisions. Registry support makes images available to other nodes; service routing is still node-local, so this does not enable automatic failover yet.
 
 ## Worker (`apps/worker`)
 

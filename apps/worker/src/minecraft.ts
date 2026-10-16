@@ -46,6 +46,22 @@ export function minecraftReconciler(sql: postgres.Sql, log: Log) {
       }
     }
 
+    const cleanup = await sql<{ id: string; op_status: string; op_error: string | null }[]>`
+      SELECT b.id, o.status AS op_status, o.error AS op_error FROM minecraft_backups b
+      JOIN operations o ON o.id = b.cleanup_operation_id
+      WHERE b.status = 'deleting' AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const b of cleanup) {
+      if (b.op_status === "succeeded") {
+        await sql`UPDATE minecraft_backups SET status = 'deleted', cleanup_operation_id = NULL, error = NULL
+                  WHERE id = ${b.id} AND status = 'deleting'`;
+      } else {
+        await sql`UPDATE minecraft_backups SET status = 'succeeded', cleanup_operation_id = NULL, cleanup_attempted_at = now(),
+                    error = ${`Automatic retention cleanup failed: ${(b.op_error ?? "The node didn't report back in time.").slice(0, 1500)}`}
+                  WHERE id = ${b.id} AND status = 'deleting'`;
+        log("scheduled backup retention cleanup failed", { backup: b.id, error: b.op_error });
+      }
+    }
+
     // Restores.
     const restores = await sql<{ id: string; server_id: string; op_status: string; error: string | null }[]>`
       SELECT r.id, r.server_id, o.status AS op_status, o.error FROM minecraft_restores r JOIN operations o ON o.id = r.operation_id

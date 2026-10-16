@@ -6,6 +6,10 @@
 ## 0.1.0 — OIDC / Entra ID sign-in (spec §7)
 
 ### Added
+- **OCI image registry support (foundation)**: service builds can push immutable image references and agents can pull them on any node. Configure an operator-managed registry in the API environment; this enables image availability, not failover routing.
+- **Scheduled Minecraft backups**: per-server daily or weekly schedules, configurable
+  retention for scheduled archives, and automatic cleanup on the source node. Manual
+  backups are never pruned by schedule retention. Off-node storage remains planned.
 - **GitHub agent releases**: successful `main` CI runs publish versioned, signed
   agent packages as GitHub Releases when agent code or its protocol changes. A
   platform administrator can preview and import a public release from Nodes →

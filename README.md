@@ -25,10 +25,12 @@
 | Linux installer + systemd unit | ✅ |
 | Web app hosting from Git, zero-downtime deploys, rollback, logs | ✅ |
 | Build engine (§10.2): Node.js & static-site builders (auto-detect, no Dockerfile needed) | ✅ |
+| Optional OCI registry for immutable service images across nodes | ✅ (routing failover still planned) |
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
 | GitHub App: private repos, push-to-deploy | ✅ (needs a real GitHub App to try; see M2 report) |
 | Minecraft servers (Paper/Purpur/Vanilla/custom jar), console, files, backups, metrics | ✅ (Paper download path untested here; see M3 report) |
 | Minecraft plugins & mods (§11.6): Modrinth search/install, upload, list, remove | ✅ |
+| Scheduled Minecraft backups with on-node retention | ✅ |
 | Velocity + Minecraft networks (single node) | ✅ (real player login through Velocity untested here; see M4 report) |
 | Native Bedrock servers (§12): UDP, catalogue/custom download, shared lifecycle | ✅ (native binary run untested on this host) |
 | Managed databases (§9): PostgreSQL/MySQL/MariaDB/Redis, persistent volume, connection reveal | ✅ |

@@ -49,17 +49,17 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   }
 
   async function startDeploy(d: DepRow, revisionId: string) {
-    const [rev] = await sql<{ number: number; image_digest: string }[]>`SELECT number, image_digest FROM service_revisions WHERE id = ${revisionId}`;
+    const [rev] = await sql<{ number: number; image_ref: string; image_digest: string }[]>`SELECT number, image_ref, image_digest FROM service_revisions WHERE id = ${revisionId}`;
     const domains = await sql<{ hostname: string; https: boolean; redirect_to: string | null }[]>`
       SELECT hostname, https, redirect_to FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
     const [edge] = await sql<{ value: unknown }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const opId = await op(d.node_id!, "service.deploy", {
-      serviceId: d.service_id, slug: d.slug, deploymentId: d.id, revision: rev!.number, image: rev!.image_digest,
+      serviceId: d.service_id, slug: d.slug, deploymentId: d.id, revision: rev!.number, image: rev!.image_ref,
       port: d.port, cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes), startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       domains: domains.map((x) => ({ hostname: x.hostname, https: x.https, redirectTo: x.redirect_to })),
       edge: edge!.value,
-      $inject: { env: { serviceId: d.service_id, revisionId } },
+      $inject: { env: { serviceId: d.service_id, revisionId }, ...(rev!.image_ref.includes("@sha256:") ? { registry: true } : {}) },
     }, d.health_timeout_s + 180);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
               stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;
@@ -114,6 +114,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
             builder: d.builder, buildCommand: d.build_command, startCommand: d.start_command, outputDir: d.output_dir, runtimeVersion: d.runtime_version,
             $inject: {
               buildArgs: { serviceId: d.service_id },
+              registry: true,
               ...(d.github_installation_id ? { gitToken: { installationId: Number(d.github_installation_id), repoFullName: d.repo_full_name } } : {}),
             },
           }, BUILD_TIMEOUT_S + 300);

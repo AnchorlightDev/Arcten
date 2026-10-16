@@ -77,7 +77,9 @@ Once a node runs under the launcher (installed by this script since 0.5.0), agen
 
 `git pull && docker compose … up -d --build`. Migrations apply automatically on API start. **Back up PostgreSQL first.** Down-migrations aren't run automatically.
 
-## Backups (until Milestone 5)
+## Control-plane backups
+
+The control plane database and `LODESTAR_MASTER_KEY` still need an operator-managed backup. Minecraft server schedules are configured per server under its **Backups** tab; they keep scheduled archives on that server's node and do not protect against losing the node.
 
 ```bash
 docker compose -f deploy/docker/compose.yml exec postgres pg_dump -U lodestar -Fc lodestar > lodestar-$(date +%F).dump

@@ -30,6 +30,7 @@ export interface BuildParams {
   buildContext: string;
   buildArgs: Record<string, string>;
   gitToken?: string;            // injected at dispatch; never persisted
+  registry?: { host: string; namespace: string; username?: string; password?: string };
   timeoutSeconds: number;
   /** "dockerfile" (default) uses dockerfilePath; "node"/"static" generate one. */
   builder?: "dockerfile" | "node" | "static";
@@ -44,7 +45,8 @@ export interface DeployParams {
   slug: string;
   deploymentId: string;
   revision: number;
-  image: string;                // image ID (sha256:…) — exact, immutable
+  image: string;                // local image ref or registry/repository@sha256:…
+  registry?: { host: string; namespace: string; username?: string; password?: string };
   port: number;
   cpuMillis: number;
   memoryBytes: number;
@@ -73,7 +75,8 @@ export class Workloads {
     if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
     const url = this.checkRepoUrl(p.repoUrl);
     if (!/^[A-Za-z0-9._/-]{1,200}$/.test(p.ref) || p.ref.startsWith("-")) throw new Error("Invalid git ref");
-    const redact = (s: string) => (p.gitToken ? s.split(p.gitToken).join("***") : s);
+    const secrets = [p.gitToken, p.registry?.password].filter((x): x is string => !!x);
+    const redact = (s: string) => secrets.reduce((text, secret) => text.split(secret).join("***"), s);
     // git and BuildKit write normal progress to stderr; only our own messages are 'system'.
     const safeLog: Log = (t, s) => log(redact(t), s === "system" ? "system" : "stdout");
 
@@ -114,8 +117,30 @@ export class Workloads {
       await run("docker", args, safeLog, { signal, timeoutMs: p.timeoutSeconds * 1000, env: { DOCKER_BUILDKIT: "1" } });
       const digest = readFileSync(iid, "utf8").trim();
       if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error("Build finished without an image ID");
-      safeLog(`Built ${digest}`, "system");
-      return { imageRef: tag, imageDigest: digest, commitSha, commitAuthor: meta[1] ?? "", commitMessage: (meta[2] ?? "").slice(0, 300) };
+      let imageRef = tag;
+      let imageDigest = digest;
+      if (p.registry) {
+        validateRegistry(p.registry);
+        const repository = `${p.registry.host}/${[p.registry.namespace, `lodestar-${p.slug}-${p.serviceId.slice(0, 8)}`].filter(Boolean).join("/")}`;
+        const registryTag = `${repository}:${p.deploymentId}`;
+        const dockerConfig = this.dockerConfigDir();
+        try {
+          await this.registryLogin(p.registry, dockerConfig, safeLog, signal);
+          await run("docker", ["tag", tag, registryTag], safeLog, { signal, env: { DOCKER_CONFIG: dockerConfig } });
+          safeLog(`Pushing image to ${repository}`, "system");
+          await run("docker", ["push", registryTag], safeLog, { signal, timeoutMs: p.timeoutSeconds * 1000, env: { DOCKER_CONFIG: dockerConfig } });
+          const repoDigests = (await run("docker", ["image", "inspect", registryTag, "--format", "{{range .RepoDigests}}{{println .}}{{end}}"], () => {}, { capture: true, env: { DOCKER_CONFIG: dockerConfig } }))
+            .split(/\r?\n/).filter(Boolean);
+          const repoDigest = repoDigests.find((value) => new RegExp(`^${escapeRegex(repository)}@sha256:[0-9a-f]{64}$`).test(value));
+          if (!repoDigest) throw new Error("Registry push finished, but Docker didn't return an immutable repository digest.");
+          imageRef = repoDigest;
+          imageDigest = repoDigest.slice(repoDigest.lastIndexOf("@") + 1);
+        } finally {
+          rmSync(dockerConfig, { recursive: true, force: true });
+        }
+      }
+      safeLog(`Built ${imageDigest}`, "system");
+      return { imageRef, imageDigest, commitSha, commitAuthor: meta[1] ?? "", commitMessage: (meta[2] ?? "").slice(0, 300) };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -132,8 +157,23 @@ export class Workloads {
 
   async deploy(p: DeployParams, log: Log) {
     if (!SAFE_NAME.test(p.slug)) throw new Error("Invalid service slug");
-    if (!/^sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference an exact image digest");
+    if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^lodestar\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Deployments must reference a local Lodestar image or an immutable registry digest.");
     await this.edge.ensure(p.edge, (t) => log(t, "system"));
+    const deploySecrets = [p.registry?.password].filter((x): x is string => !!x);
+    const safeLog: Log = (text, stream) => log(deploySecrets.reduce((value, secret) => value.split(secret).join("***"), text), stream);
+
+    if (p.image.includes("@sha256:")) {
+      if (!p.registry || !p.image.startsWith(`${p.registry.host}/`)) throw new Error("Registry credentials or matching registry configuration are missing for this image.");
+      validateRegistry(p.registry);
+      const dockerConfig = this.dockerConfigDir();
+      try {
+        await this.registryLogin(p.registry, dockerConfig, safeLog);
+        safeLog(`Pulling ${p.image}`, "system");
+        await run("docker", ["pull", p.image], safeLog, { timeoutMs: 10 * 60_000, env: { DOCKER_CONFIG: dockerConfig } });
+      } finally {
+        rmSync(dockerConfig, { recursive: true, force: true });
+      }
+    }
 
     const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
     const previous = (await this.runtime.listByLabel(`lodestar.service=${p.serviceId}`)).filter((c) => c.managed && c.name !== name);
@@ -203,6 +243,20 @@ export class Workloads {
     }
     log(`Revision ${p.revision} is live`, "system");
     return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name) };
+  }
+
+  private dockerConfigDir() {
+    const root = path.join(this.stateDir, "builds");
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const dir = mkdtempSync(path.join(root, ".docker-config-"));
+    return dir;
+  }
+
+  private async registryLogin(registry: NonNullable<BuildParams["registry"]>, dockerConfig: string, log: Log, signal?: AbortSignal) {
+    if (!registry.username || !registry.password) return;
+    await run("docker", ["login", registry.host, "--username", registry.username, "--password-stdin"], log, {
+      signal, timeoutMs: 30_000, env: { DOCKER_CONFIG: dockerConfig }, input: registry.password,
+    });
   }
 
   private async waitHealthy(id: string, p: DeployParams, log: Log) {
@@ -327,13 +381,17 @@ export function run(
   cmd: string,
   args: string[],
   log: Log,
-  o: { signal?: AbortSignal; timeoutMs?: number; capture?: boolean; env?: Record<string, string> } = {},
+  o: { signal?: AbortSignal; timeoutMs?: number; capture?: boolean; env?: Record<string, string>; input?: string } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...o.env },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [o.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    if (o.input !== undefined && child.stdin) {
+      child.stdin.write(o.input);
+      child.stdin.end();
+    }
     let captured = "";
     let tail: string[] = [];
     const onData = (stream: "stdout" | "stderr") => {
@@ -363,4 +421,14 @@ export function run(
       else reject(new Error(sig ? `${cmd} was stopped (${sig}${o.timeoutMs ? ", time limit reached" : ""})` : `${cmd} ${args[0]} failed (exit ${code})${tail.length ? `: ${tail[tail.length - 1]}` : ""}`));
     });
   });
+}
+
+function validateRegistry(registry: NonNullable<BuildParams["registry"]>) {
+  if (!/^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[0-9]{1,5})?$/.test(registry.host)) throw new Error("Invalid container registry host.");
+  if (registry.namespace && !/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(registry.namespace)) throw new Error("Invalid container registry namespace.");
+  if (!!registry.username !== !!registry.password) throw new Error("Container registry username and password must be configured together.");
+}
+
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

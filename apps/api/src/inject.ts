@@ -18,6 +18,7 @@ export interface Inject {
   env?: { serviceId: string; revisionId: string };
   buildArgs?: { serviceId: string };
   gitToken?: { installationId: number; repoFullName: string };
+  registry?: boolean;
   /** Velocity modern-forwarding secret of a Minecraft network, placed at params.network.forwardingSecret or params.forwardingSecret. */
   forwardingSecret?: { networkId: string; at: "network" | "root" };
   /** Uploaded jar: a short-lived signed download link for this node (relative to its control plane URL). */
@@ -83,6 +84,20 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
     const cfg = await getAppConfig(sql, mk);
     if (!cfg) throw new Error("The GitHub App isn't configured. Add it in Settings → Integrations.");
     out.gitToken = await installationToken(cfg, inj.gitToken.installationId, inj.gitToken.repoFullName);
+  }
+  if (inj.registry) {
+    const host = process.env.LODESTAR_IMAGE_REGISTRY?.trim().toLowerCase();
+    const namespace = (process.env.LODESTAR_IMAGE_REGISTRY_NAMESPACE ?? "lodestar").trim().replace(/^\/+|\/+$/g, "");
+    const username = process.env.LODESTAR_IMAGE_REGISTRY_USERNAME;
+    const password = process.env.LODESTAR_IMAGE_REGISTRY_PASSWORD;
+    if (host) {
+      if (!/^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[0-9]{1,5})?$/.test(host)) throw new Error("LODESTAR_IMAGE_REGISTRY must be a registry host, without a URL scheme or path.");
+      if (namespace && !/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(namespace)) throw new Error("LODESTAR_IMAGE_REGISTRY_NAMESPACE must contain lowercase OCI path components.");
+      if (!!username !== !!password) throw new Error("Both LODESTAR_IMAGE_REGISTRY_USERNAME and LODESTAR_IMAGE_REGISTRY_PASSWORD must be configured together.");
+      out.registry = { host, namespace, ...(username && password ? { username, password } : {}) };
+    } else if (username || password) {
+      throw new Error("Set LODESTAR_IMAGE_REGISTRY when configuring registry credentials.");
+    }
   }
   return out;
 }

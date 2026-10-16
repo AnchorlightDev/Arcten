@@ -426,6 +426,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     error: z.string().nullable(), requestedBy: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
     restoring: z.boolean(),
   });
+  const BackupSchedule = z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int(), nextRunAt: z.string().nullable() });
   type BRow = { id: string; kind: string; status: string; note: string | null; size_bytes: string | null; sha256: string | null; error: string | null; requester: string | null; created_at: Date; finished_at: Date | null; restoring: boolean };
   const toBackup = (b: BRow) => ({ id: b.id, kind: b.kind, status: b.status, note: b.note, sizeBytes: b.size_bytes == null ? null : Number(b.size_bytes), sha256: b.sha256, error: b.error, requestedBy: b.requester, createdAt: isoReq(b.created_at), finishedAt: iso(b.finished_at), restoring: b.restoring });
   const selectBackups = (serverId: string) => sql<BRow[]>`
@@ -436,13 +437,39 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/minecraft/servers/:serverId/backups", {
     schema: { tags: ["Minecraft backups"], summary: "List backups (stored on the server's node)", params: SrvParams,
-      response: { 200: z.object({ items: z.array(Backup), lastRestore: z.object({ status: z.string(), error: z.string().nullable(), finishedAt: z.string().nullable(), createdAt: z.string() }).nullable() }) } },
+      response: { 200: z.object({ items: z.array(Backup), schedule: BackupSchedule.nullable(), lastRestore: z.object({ status: z.string(), error: z.string().nullable(), finishedAt: z.string().nullable(), createdAt: z.string() }).nullable() }) } },
   }, async (req) => {
     demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
     const r = await load(req.params.orgId, req.params.serverId);
+    const [schedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null }[]>`
+      SELECT enabled, interval_hours, retention_count, next_run_at FROM minecraft_backup_schedules WHERE server_id = ${r.id}`;
     const [last] = await sql<{ status: string; error: string | null; finished_at: Date | null; created_at: Date }[]>`
       SELECT status, error, finished_at, created_at FROM minecraft_restores WHERE server_id = ${r.id} ORDER BY created_at DESC LIMIT 1`;
-    return { items: (await selectBackups(r.id)).map(toBackup), lastRestore: last ? { status: last.status, error: last.error, finishedAt: iso(last.finished_at), createdAt: isoReq(last.created_at) } : null };
+    return {
+      items: (await selectBackups(r.id)).map(toBackup),
+      schedule: schedule ? { enabled: schedule.enabled, intervalHours: schedule.interval_hours as 24 | 168, retentionCount: schedule.retention_count, nextRunAt: iso(schedule.next_run_at) } : null,
+      lastRestore: last ? { status: last.status, error: last.error, finishedAt: iso(last.finished_at), createdAt: isoReq(last.created_at) } : null,
+    };
+  });
+
+  app.put("/organizations/:orgId/minecraft/servers/:serverId/backup-schedule", {
+    schema: { tags: ["Minecraft backups"], summary: "Set an automatic Minecraft backup schedule", params: SrvParams,
+      body: z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int().min(1).max(100) }),
+      response: { 200: BackupSchedule, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "backups.manage");
+    const r = await load(req.params.orgId, req.params.serverId);
+    if (req.body.enabled && r.edition === "bedrock") throw new ApiError(409, "backup_schedule_unsupported", "Automatic world backups are not supported for Bedrock servers yet.");
+    const [schedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null }[]>`
+      INSERT INTO minecraft_backup_schedules (server_id, enabled, interval_hours, retention_count, next_run_at, updated_by)
+      VALUES (${r.id}, ${req.body.enabled}, ${req.body.intervalHours}, ${req.body.retentionCount},
+              CASE WHEN ${req.body.enabled} THEN now() + ${req.body.intervalHours + " hours"}::interval ELSE NULL END, ${auth.userId})
+      ON CONFLICT (server_id) DO UPDATE SET enabled = EXCLUDED.enabled, interval_hours = EXCLUDED.interval_hours,
+        retention_count = EXCLUDED.retention_count, next_run_at = EXCLUDED.next_run_at, updated_by = EXCLUDED.updated_by, updated_at = now()
+      RETURNING enabled, interval_hours, retention_count, next_run_at`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.schedule.update", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: req.body });
+    return { enabled: schedule!.enabled, intervalHours: schedule!.interval_hours as 24 | 168, retentionCount: schedule!.retention_count, nextRunAt: iso(schedule!.next_run_at) };
   });
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/backups", {
@@ -491,7 +518,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const r = await load(req.params.orgId, req.params.serverId);
     const [b] = await sql<{ status: string }[]>`SELECT status FROM minecraft_backups WHERE id = ${req.params.backupId} AND server_id = ${r.id}`;
     if (!b || b.status === "deleted") throw notFound("Backup");
-    if (b.status === "running" || b.status === "pending") throw new ApiError(409, "backup_in_progress", "Wait for this backup to finish.");
+    if (b.status === "running" || b.status === "pending" || b.status === "deleting") throw new ApiError(409, "backup_in_progress", "Wait for this backup operation to finish.");
     await runOp(r, "mc.backup.delete", { backupId: req.params.backupId }, auth.userId);
     await sql`UPDATE minecraft_backups SET status = 'deleted' WHERE id = ${req.params.backupId}`;
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.backup.delete", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, backup: req.params.backupId } });
