@@ -132,6 +132,9 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard, hostFirewall);
   const sample = metricsSampler(o.diskPath);
   let serviceMetricCursor = 0;
+  const serviceNetworkCounters = new Map<string, { rx: number; tx: number; at: number }>();
+  let databaseMetricCursor = 0;
+  const databaseNetworkCounters = new Map<string, { rx: number; tx: number; at: number }>();
   let backoff = 1000;
 
   while (!o.signal?.aborted) {
@@ -174,6 +177,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           if (!previous || revision > Number(previous.revision ?? 0)) currentServices.set(container.serviceId, container);
         }
         const serviceContainers = [...currentServices.values()];
+        const activeServiceContainerIds = new Set(serviceContainers.map((container) => container.id));
+        for (const id of serviceNetworkCounters.keys()) if (!activeServiceContainerIds.has(id)) serviceNetworkCounters.delete(id);
         const metricBatch = serviceContainers.length > 24
           ? Array.from({ length: 24 }, (_, index) => serviceContainers[(serviceMetricCursor + index) % serviceContainers.length]!)
           : serviceContainers;
@@ -187,12 +192,55 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           const revision = Number(container.revision ?? 0);
           if (!usage || !container.serviceId || !Number.isSafeInteger(revision) || revision < 1 ||
               !Number.isFinite(usage.cpuPercent) || usage.cpuPercent < 0 || !Number.isFinite(usage.memoryUsedBytes) || usage.memoryUsedBytes < 0) return null;
+          let networkTelemetryAvailable = false;
+          let networkRxBytesPerSecond = 0;
+          let networkTxBytesPerSecond = 0;
+          if (Number.isSafeInteger(usage.netRxBytes) && usage.netRxBytes! >= 0 && Number.isSafeInteger(usage.netTxBytes) && usage.netTxBytes! >= 0) {
+            const now = Date.now();
+            const previous = serviceNetworkCounters.get(container.id);
+            serviceNetworkCounters.set(container.id, { rx: usage.netRxBytes!, tx: usage.netTxBytes!, at: now });
+            const elapsedSeconds = previous ? (now - previous.at) / 1000 : 0;
+            if (previous && elapsedSeconds >= 1 && elapsedSeconds <= 600 && usage.netRxBytes! >= previous.rx && usage.netTxBytes! >= previous.tx) {
+              networkRxBytesPerSecond = (usage.netRxBytes! - previous.rx) / elapsedSeconds;
+              networkTxBytesPerSecond = (usage.netTxBytes! - previous.tx) / elapsedSeconds;
+              networkTelemetryAvailable = Number.isFinite(networkRxBytesPerSecond) && Number.isFinite(networkTxBytesPerSecond);
+            }
+          }
           return { serviceId: container.serviceId, revision, cpuPercent: usage.cpuPercent, memoryUsedBytes: usage.memoryUsedBytes,
-            healthCheckAvailable: health.available, healthCheckOk: health.healthy };
+            healthCheckAvailable: health.available, healthCheckOk: health.healthy, networkTelemetryAvailable,
+            networkRxBytesPerSecond, networkTxBytesPerSecond };
+        }));
+        const databaseContainers = runtimeAvailable ? containers.filter((container) => container.managed && container.databaseId && container.state === "running") : [];
+        const activeDatabaseContainerIds = new Set(databaseContainers.map((container) => container.id));
+        for (const id of databaseNetworkCounters.keys()) if (!activeDatabaseContainerIds.has(id)) databaseNetworkCounters.delete(id);
+        const databaseMetricBatch = databaseContainers.length > 24
+          ? Array.from({ length: 24 }, (_, index) => databaseContainers[(databaseMetricCursor + index) % databaseContainers.length]!)
+          : databaseContainers;
+        if (databaseContainers.length > 24) databaseMetricCursor = (databaseMetricCursor + databaseMetricBatch.length) % databaseContainers.length;
+        else databaseMetricCursor = 0;
+        const databaseMetrics = await Promise.all(databaseMetricBatch.map(async (container) => {
+          const usage = await runtime.stats(container.id).catch(() => null);
+          if (!usage || !container.databaseId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(container.databaseId)) return null;
+          let networkTelemetryAvailable = false;
+          let networkRxBytesPerSecond = 0;
+          let networkTxBytesPerSecond = 0;
+          if (Number.isSafeInteger(usage.netRxBytes) && usage.netRxBytes! >= 0 && Number.isSafeInteger(usage.netTxBytes) && usage.netTxBytes! >= 0) {
+            const now = Date.now();
+            const previous = databaseNetworkCounters.get(container.id);
+            databaseNetworkCounters.set(container.id, { rx: usage.netRxBytes!, tx: usage.netTxBytes!, at: now });
+            const elapsedSeconds = previous ? (now - previous.at) / 1000 : 0;
+            if (previous && elapsedSeconds >= 1 && elapsedSeconds <= 600 && usage.netRxBytes! >= previous.rx && usage.netTxBytes! >= previous.tx) {
+              networkRxBytesPerSecond = (usage.netRxBytes! - previous.rx) / elapsedSeconds;
+              networkTxBytesPerSecond = (usage.netTxBytes! - previous.tx) / elapsedSeconds;
+              networkTelemetryAvailable = Number.isFinite(networkRxBytesPerSecond) && networkRxBytesPerSecond <= 1e12
+                && Number.isFinite(networkTxBytesPerSecond) && networkTxBytesPerSecond <= 1e12;
+            }
+          }
+          return { databaseId: container.databaseId, networkTelemetryAvailable, networkRxBytesPerSecond, networkTxBytesPerSecond };
         }));
         const mc = runtimeAvailable ? await minecraft.statuses() : [];
         const wgTelemetry = await wireguard.handshakeTelemetry();
-        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
+        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), databaseMetrics: databaseMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
         // Rotate in the background when 2/3 of the certificate's lifetime has passed.
         if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
           rotate().then((serial) => log("certificate rotated", { serial }), (e) => log("certificate rotation failed", { error: e.message }));

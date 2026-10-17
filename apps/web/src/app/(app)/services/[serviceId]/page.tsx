@@ -70,6 +70,12 @@ export default function ServiceOverview() {
             <TimeChart title="Memory limit used" points={usage.data.points.map((point) => ({
               t: point.at, v: s.memoryBytes > 0 ? point.memoryUsedBytes / s.memoryBytes * 100 : null,
             }))} format={(value) => `${value.toFixed(0)}%`} max={100} />
+            {usage.data.points.some((point) => point.networkRxBytesPerSecond != null) && <TimeChart title="Container receive rate" points={usage.data.points.map((point) => ({
+              t: point.at, v: point.networkRxBytesPerSecond == null ? null : point.networkRxBytesPerSecond * 8 / 1_000_000,
+            }))} format={(value) => `${value.toFixed(2)} Mbps`} />}
+            {usage.data.points.some((point) => point.networkTxBytesPerSecond != null) && <TimeChart title="Container transmit rate" points={usage.data.points.map((point) => ({
+              t: point.at, v: point.networkTxBytesPerSecond == null ? null : point.networkTxBytesPerSecond * 8 / 1_000_000,
+            }))} format={(value) => `${value.toFixed(2)} Mbps`} />}
           </div> : <div className="card px-4 py-8 text-center text-[13px] text-muted">
             {s.status === "running" ? "Collecting resource samples. Live measurements appear here as the agent reports them." : "No resource samples in this window."}
           </div>}

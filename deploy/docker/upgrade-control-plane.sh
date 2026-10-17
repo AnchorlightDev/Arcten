@@ -71,23 +71,32 @@ if [[ "$health" != "healthy" ]]; then
   exit 1
 fi
 
-echo "API is healthy. Updating worker and web..."
+echo "API is healthy. Updating worker..."
 if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build worker web
+  "${compose[@]}" up -d --no-deps --no-build worker
 else
-  "${compose[@]}" up -d --no-deps --build worker web
+  "${compose[@]}" up -d --no-deps --build worker
 fi
 
 wait_ready() {
   local service="$1"
   local end=$((SECONDS + 60))
-  local id="" state="" health=""
+  local id="" state="" health="" stable_since=""
   until (( SECONDS >= end )); do
     id="$("${compose[@]}" ps -q "$service")"
     if [[ -n "$id" ]]; then
       state="$(docker inspect --format '{{.State.Status}}' "$id" 2>/dev/null || true)"
       health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null || true)"
-      [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "none" ) ]] && return 0
+      if [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "none" ) ]]; then
+        if [[ "$service" == "worker" ]]; then
+          stable_since="${stable_since:-$SECONDS}"
+          (( SECONDS - stable_since >= 20 )) && return 0
+        else
+          return 0
+        fi
+      else
+        stable_since=""
+      fi
       if [[ "$state" == "exited" || "$state" == "dead" ]]; then
         echo "$service did not remain running (state: $state). Review its logs; the backup is retained at $BACKUP_DIR." >&2
         "${compose[@]}" logs --tail 100 "$service" >&2 || true
@@ -107,6 +116,12 @@ wait_ready() {
 }
 
 wait_ready worker
+echo "Worker remained ready. Updating web..."
+if [[ "$UPDATE_SOURCE" == "published" ]]; then
+  "${compose[@]}" up -d --no-deps --no-build web
+else
+  "${compose[@]}" up -d --no-deps --build web
+fi
 wait_ready web
 
 echo "Upgrade applied. Current service state:"

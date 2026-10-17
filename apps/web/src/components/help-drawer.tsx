@@ -20,7 +20,7 @@ const ARTICLES: Article[] = [
     "Pages that belong to a production project show an amber line and a Production pill in the top bar, so you know your actions affect live workloads.",
   ] },
   { id: "services", title: "Services and builds", routes: ["/services"], body: [
-    "A service is a web application, static site, background worker or scheduled job. Arcten deploys a prebuilt OCI image, or builds from a Git checkout using your Dockerfile or a generated one for Node.js, Python, PHP, Go, Java, Ruby, .NET or static content.",
+    "A service is a web application, static site, background worker or scheduled job. Arcten deploys a prebuilt OCI image, or builds from a Git checkout using your Dockerfile or a generated one for Node.js, Python, PHP, Go, Java, Ruby, .NET, Rust or static content.",
     "Every deploy creates an immutable revision. Use Deploy latest to build the newest commit on the tracked branch; environment variables, domains and ports are managed from the service tabs.",
   ] },
   { id: "deployments", title: "Deployments", routes: ["/deployments", "/services/"], body: [

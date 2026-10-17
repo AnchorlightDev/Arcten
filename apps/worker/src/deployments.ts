@@ -22,7 +22,7 @@ interface DepRow {
   // service
   slug: string; kind: "web_application" | "static_site" | "background_worker" | "scheduled_job"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
-  builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
+  builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null;
   persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
   wireguard_address: string | null;

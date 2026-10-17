@@ -2,8 +2,10 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, Upload, X } from "lucide-react";
+import { parseDocument } from "yaml";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { fmtBytes } from "@/components/charts";
+import { ReviewChangesModal } from "@/components/line-diff";
 import { Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
@@ -20,6 +22,7 @@ export default function MinecraftFiles() {
   const qc = useQueryClient();
   const [dir, setDir] = useState("");
   const [editing, setEditing] = useState<{ path: string; text: string; original: string; modifiedUnixMs: number } | null>(null);
+  const [review, setReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | { kind: "mkdir" } | { kind: "rename"; from: string } | { kind: "delete"; path: string; isDir: boolean }>(null);
@@ -58,11 +61,23 @@ export default function MinecraftFiles() {
 
   async function save() {
     if (!editing) return;
-    await run("save", async () => {
+    const ok = await run("save", async () => {
       const r = await unwrap(api.PUT("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/content", { params, body: { path: editing.path, text: editing.text, expectedModifiedUnixMs: editing.modifiedUnixMs } }));
       setEditing({ ...editing, original: editing.text, modifiedUnixMs: r.modifiedUnixMs });
       reload();
     });
+    if (ok) setReview(false);
+  }
+
+  function reviewSave() {
+    if (!editing || !dirty) return;
+    const validationError = validateStructuredFile(editing.path, editing.text);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    setReview(true);
   }
 
   async function download(path: string) {
@@ -122,14 +137,16 @@ export default function MinecraftFiles() {
           {dirty && <span className="text-2xs text-warn">Unsaved changes</span>}
           <div className="ml-auto flex gap-1">
             <Button size="sm" variant="ghost" icon={<X className="h-3.5 w-3.5" />} onClick={() => (dirty && !discard ? setDiscard(true) : (setEditing(null), setDiscard(false)))}>{dirty && discard ? "Discard changes" : "Close"}</Button>
-            {access.has("files.edit") && <Button size="sm" variant="primary" icon={<Save className="h-3.5 w-3.5" />} loading={busy === "save"} disabled={!dirty} onClick={save}>Save</Button>}
+            {access.has("files.edit") && <Button size="sm" variant="primary" icon={<Save className="h-3.5 w-3.5" />} loading={busy === "save"} disabled={!dirty} onClick={reviewSave}>Review changes</Button>}
           </div>
         </div>
         {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
         <textarea className="block h-[60vh] w-full resize-none theme-term bg-term-bg p-3 font-mono text-[12px] leading-[1.6] text-term-fg focus:outline-none" spellCheck={false}
           value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} readOnly={!access.has("files.edit")} aria-label={`Contents of ${editing.path}`}
-          onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }} />
-        <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. Arcten won&apos;t overwrite a file that changed since you opened it.</p>
+          onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); reviewSave(); } }} />
+        <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. JSON and YAML are syntax-checked before saving; TOML is not. Arcten won&apos;t overwrite a file that changed since you opened it.</p>
+        <ReviewChangesModal open={review} onOpenChange={setReview} before={editing.original} after={editing.text} onConfirm={() => void save()} busy={busy === "save"} error={error}
+          title="Review file changes" description={`Review the changes to ${editing.path}. The file is saved only after you confirm; changes made on the node since opening this file are still protected.`} confirmLabel="Save file" />
       </div>
     );
   }
@@ -209,6 +226,24 @@ export default function MinecraftFiles() {
       </Modal>
     </>
   );
+}
+
+function validateStructuredFile(filePath: string, text: string): string | null {
+  if (/\.json$/i.test(filePath)) {
+    try {
+      JSON.parse(text);
+      return null;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "The document is not valid JSON.";
+      return `Fix the JSON syntax before saving: ${detail}`;
+    }
+  }
+  if (/\.ya?ml$/i.test(filePath)) {
+    const document = parseDocument(text, { uniqueKeys: true, strict: true });
+    const firstError = document.errors[0];
+    return firstError ? `Fix the YAML syntax before saving: ${firstError.message}` : null;
+  }
+  return null;
 }
 
 function IconBtn({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {

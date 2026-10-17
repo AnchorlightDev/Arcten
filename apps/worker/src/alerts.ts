@@ -14,8 +14,23 @@ function positiveIntegerSetting(name: string, fallback: number): number {
   return Number.isSafeInteger(value) && value <= 1_000_000 ? value : fallback;
 }
 
+function positiveNumberSetting(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw || !/^\d+(?:\.\d+)?$/.test(raw)) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 && value <= 1_000_000 ? value : fallback;
+}
+
 const TCP_SYN_WARNING = positiveIntegerSetting("ARCTEN_TCP_SYN_RECV_WARNING", 256);
 const TCP_SYN_CRITICAL = Math.max(TCP_SYN_WARNING + 1, positiveIntegerSetting("ARCTEN_TCP_SYN_RECV_CRITICAL", 1024));
+const TRAFFIC_SPIKE_MIN_MBPS = positiveNumberSetting("ARCTEN_NODE_TRAFFIC_SPIKE_MIN_MBPS", 100);
+const TRAFFIC_SPIKE_MULTIPLIER = Math.max(2, positiveNumberSetting("ARCTEN_NODE_TRAFFIC_SPIKE_MULTIPLIER", 5));
+const SERVICE_TRAFFIC_SPIKE_MIN_MBPS = positiveNumberSetting("ARCTEN_SERVICE_TRAFFIC_SPIKE_MIN_MBPS", 50);
+const SERVICE_TRAFFIC_SPIKE_MULTIPLIER = Math.max(2, positiveNumberSetting("ARCTEN_SERVICE_TRAFFIC_SPIKE_MULTIPLIER", 5));
+const MINECRAFT_TRAFFIC_SPIKE_MIN_MBPS = positiveNumberSetting("ARCTEN_MINECRAFT_TRAFFIC_SPIKE_MIN_MBPS", 50);
+const MINECRAFT_TRAFFIC_SPIKE_MULTIPLIER = Math.max(2, positiveNumberSetting("ARCTEN_MINECRAFT_TRAFFIC_SPIKE_MULTIPLIER", 5));
+const DATABASE_TRAFFIC_SPIKE_MIN_MBPS = positiveNumberSetting("ARCTEN_DATABASE_TRAFFIC_SPIKE_MIN_MBPS", 50);
+const DATABASE_TRAFFIC_SPIKE_MULTIPLIER = Math.max(2, positiveNumberSetting("ARCTEN_DATABASE_TRAFFIC_SPIKE_MULTIPLIER", 5));
 
 /** Upserts alerts for current problems and resolves stale ones. */
 export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
@@ -122,6 +137,145 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
     GROUP BY n.id, n.name
     HAVING count(*) >= 3 AND avg(m.tcp_syn_received_connections) >= ${TCP_SYN_WARNING}
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  // Detect sustained host-wide traffic spikes against the node's own recent
+  // baseline. This is an operational anomaly signal, not DDoS attribution.
+  await sql`
+    WITH counters AS (
+      SELECT node_id, sampled_at, net_rx_bytes, net_tx_bytes,
+             lag(sampled_at) OVER (PARTITION BY node_id ORDER BY sampled_at) AS previous_at,
+             lag(net_rx_bytes) OVER (PARTITION BY node_id ORDER BY sampled_at) AS previous_rx,
+             lag(net_tx_bytes) OVER (PARTITION BY node_id ORDER BY sampled_at) AS previous_tx
+      FROM node_metrics
+      WHERE sampled_at > now() - interval '35 minutes'
+    ), rates AS (
+      SELECT node_id, sampled_at,
+             ((net_rx_bytes - previous_rx)::numeric + (net_tx_bytes - previous_tx)::numeric) * 8 /
+               extract(epoch FROM (sampled_at - previous_at)) / 1000000 AS mbps
+      FROM counters
+      WHERE previous_at IS NOT NULL AND sampled_at > previous_at
+        AND extract(epoch FROM (sampled_at - previous_at)) BETWEEN 5 AND 180
+        AND net_rx_bytes >= previous_rx AND net_tx_bytes >= previous_tx
+    ), baseline AS (
+      SELECT node_id, percentile_cont(0.95) WITHIN GROUP (ORDER BY mbps) AS p95_mbps, count(*) AS sample_count
+      FROM rates
+      WHERE sampled_at <= now() - interval '5 minutes'
+      GROUP BY node_id
+    ), current_rates AS (
+      SELECT node_id, avg(mbps) AS avg_mbps, count(*) AS sample_count, max(sampled_at) AS latest_at
+      FROM rates
+      WHERE sampled_at > now() - interval '5 minutes'
+      GROUP BY node_id
+    )
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'node_network_traffic_spike',
+           CASE WHEN c.avg_mbps >= greatest(${TRAFFIC_SPIKE_MIN_MBPS} * 3, b.p95_mbps * ${TRAFFIC_SPIKE_MULTIPLIER} * 3) THEN 'critical' ELSE 'warning' END,
+           'node', n.id, n.name,
+           'Node ' || n.name || ' averaged ' || round(c.avg_mbps::numeric, 1)::text || ' Mbps of combined receive/transmit traffic over five minutes, above its recent baseline. This host-wide signal does not identify a workload or prove an attack.',
+           'node_network_traffic_spike:' || n.id, now()
+    FROM nodes n JOIN baseline b ON b.node_id = n.id JOIN current_rates c ON c.node_id = n.id
+    WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
+      AND b.sample_count >= 10 AND c.sample_count >= 3 AND c.latest_at > now() - interval '2 minutes'
+      AND c.avg_mbps >= greatest(${TRAFFIC_SPIKE_MIN_MBPS}, b.p95_mbps * ${TRAFFIC_SPIKE_MULTIPLIER})
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  // Service container rates use the same baseline window but stay scoped to
+  // the customer workload and never claim connection- or attack-level insight.
+  await sql`
+    WITH rates AS (
+      SELECT m.service_id, m.revision, m.sampled_at,
+             (m.network_rx_bytes_per_second + m.network_tx_bytes_per_second) * 8 / 1000000.0 AS mbps
+      FROM service_metrics m
+      WHERE m.sampled_at > now() - interval '35 minutes'
+        AND m.network_rx_bytes_per_second IS NOT NULL AND m.network_tx_bytes_per_second IS NOT NULL
+    ), baseline AS (
+      SELECT service_id, revision, percentile_cont(0.95) WITHIN GROUP (ORDER BY mbps) AS p95_mbps, count(*) AS sample_count
+      FROM rates WHERE sampled_at <= now() - interval '5 minutes'
+      GROUP BY service_id, revision
+    ), current_rates AS (
+      SELECT service_id, revision, avg(mbps) AS avg_mbps, count(*) AS sample_count, max(sampled_at) AS latest_at
+      FROM rates WHERE sampled_at > now() - interval '5 minutes'
+      GROUP BY service_id, revision
+    )
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'service_network_traffic_spike',
+           CASE WHEN c.avg_mbps >= greatest(${SERVICE_TRAFFIC_SPIKE_MIN_MBPS} * 3, b.p95_mbps * ${SERVICE_TRAFFIC_SPIKE_MULTIPLIER} * 3) THEN 'critical' ELSE 'warning' END,
+           'service', s.id, s.name,
+           'Container traffic for ' || s.name || ' averaged ' || round(c.avg_mbps::numeric, 1)::text || ' Mbps over five minutes, above its recent baseline. Review workload activity; this signal does not identify individual connections or prove an attack.',
+           'service_network_traffic_spike:' || s.id, now()
+    FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
+    JOIN baseline b ON b.service_id = s.id AND b.revision = r.number
+    JOIN current_rates c ON c.service_id = s.id AND c.revision = r.number
+    WHERE s.deleted_at IS NULL AND s.observed_state = 'running'
+      AND s.kind IN ('web_application', 'static_site', 'background_worker')
+      AND b.sample_count >= 10 AND c.sample_count >= 3 AND c.latest_at > now() - interval '2 minutes'
+      AND c.avg_mbps >= greatest(${SERVICE_TRAFFIC_SPIKE_MIN_MBPS}, b.p95_mbps * ${SERVICE_TRAFFIC_SPIKE_MULTIPLIER})
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  // A per-server baseline helps surface unusual Minecraft container traffic
+  // without claiming that a rate spike is hostile or identifying its source.
+  await sql`
+    WITH rates AS (
+      SELECT m.server_id, m.sampled_at,
+             (m.network_rx_bytes_per_second + m.network_tx_bytes_per_second) * 8 / 1000000.0 AS mbps
+      FROM minecraft_metrics m
+      WHERE m.sampled_at > now() - interval '35 minutes'
+        AND m.network_rx_bytes_per_second IS NOT NULL AND m.network_tx_bytes_per_second IS NOT NULL
+    ), baseline AS (
+      SELECT server_id, percentile_cont(0.95) WITHIN GROUP (ORDER BY mbps) AS p95_mbps, count(*) AS sample_count
+      FROM rates WHERE sampled_at <= now() - interval '5 minutes'
+      GROUP BY server_id
+    ), current_rates AS (
+      SELECT server_id, avg(mbps) AS avg_mbps, count(*) AS sample_count, max(sampled_at) AS latest_at
+      FROM rates WHERE sampled_at > now() - interval '5 minutes'
+      GROUP BY server_id
+    )
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'minecraft_network_traffic_spike',
+           CASE WHEN c.avg_mbps >= greatest(${MINECRAFT_TRAFFIC_SPIKE_MIN_MBPS} * 3, b.p95_mbps * ${MINECRAFT_TRAFFIC_SPIKE_MULTIPLIER} * 3) THEN 'critical' ELSE 'warning' END,
+           'minecraft_server', s.id, s.name,
+           'Container traffic for Minecraft server ' || s.name || ' averaged ' || round(c.avg_mbps::numeric, 1)::text || ' Mbps over five minutes, above its recent baseline. Review server activity; this signal does not identify players or connections or prove an attack.',
+           'minecraft_network_traffic_spike:' || s.id, now()
+    FROM minecraft_servers s JOIN baseline b ON b.server_id = s.id JOIN current_rates c ON c.server_id = s.id
+    WHERE s.deleted_at IS NULL AND s.observed_state = 'running'
+      AND b.sample_count >= 10 AND c.sample_count >= 3 AND c.latest_at > now() - interval '2 minutes'
+      AND c.avg_mbps >= greatest(${MINECRAFT_TRAFFIC_SPIKE_MIN_MBPS}, b.p95_mbps * ${MINECRAFT_TRAFFIC_SPIKE_MULTIPLIER})
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  // Shared database containers are excluded because their container counters
+  // include traffic from multiple logical databases.
+  await sql`
+    WITH rates AS (
+      SELECT m.database_id, m.sampled_at,
+             (m.network_rx_bytes_per_second + m.network_tx_bytes_per_second) * 8 / 1000000.0 AS mbps
+      FROM database_metrics m
+      WHERE m.sampled_at > now() - interval '35 minutes'
+        AND m.network_rx_bytes_per_second IS NOT NULL AND m.network_tx_bytes_per_second IS NOT NULL
+    ), baseline AS (
+      SELECT database_id, percentile_cont(0.95) WITHIN GROUP (ORDER BY mbps) AS p95_mbps, count(*) AS sample_count
+      FROM rates WHERE sampled_at <= now() - interval '5 minutes'
+      GROUP BY database_id
+    ), current_rates AS (
+      SELECT database_id, avg(mbps) AS avg_mbps, count(*) AS sample_count, max(sampled_at) AS latest_at
+      FROM rates WHERE sampled_at > now() - interval '5 minutes'
+      GROUP BY database_id
+    )
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), d.organization_id, 'database_network_traffic_spike',
+           CASE WHEN c.avg_mbps >= greatest(${DATABASE_TRAFFIC_SPIKE_MIN_MBPS} * 3, b.p95_mbps * ${DATABASE_TRAFFIC_SPIKE_MULTIPLIER} * 3) THEN 'critical' ELSE 'warning' END,
+           'database', d.id, d.name,
+           'Dedicated database traffic for ' || d.name || ' averaged ' || round(c.avg_mbps::numeric, 1)::text || ' Mbps over five minutes, above its recent baseline. Review database activity; this signal does not identify clients or queries or prove an attack.',
+           'database_network_traffic_spike:' || d.id, now()
+    FROM managed_databases d JOIN database_servers ds ON ds.id = d.server_id
+    JOIN baseline b ON b.database_id = d.id JOIN current_rates c ON c.database_id = d.id
+    WHERE d.deleted_at IS NULL AND d.observed_state = 'running' AND ds.mode = 'dedicated'
+      AND b.sample_count >= 10 AND c.sample_count >= 3 AND c.latest_at > now() - interval '2 minutes'
+      AND c.avg_mbps >= greatest(${DATABASE_TRAFFIC_SPIKE_MIN_MBPS}, b.p95_mbps * ${DATABASE_TRAFFIC_SPIKE_MULTIPLIER})
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 

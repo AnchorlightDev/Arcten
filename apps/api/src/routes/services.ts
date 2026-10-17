@@ -48,7 +48,7 @@ const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
@@ -86,7 +86,7 @@ type SvcRow = {
   desired_state: "running" | "stopped"; observed_state: string; node_id: string | null; node_name: string | null; node_connected: boolean | null;
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; auto_update_interval_minutes: number | null; auto_update_checked_at: Date | null; auto_update_last_error: string | null; port: number | null; start_command: string | null;
-  image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
+  image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null;
   persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
@@ -516,19 +516,19 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     "/organizations/:orgId/services/:serviceId/metrics",
-    { schema: { tags: ["Services"], summary: "Read recent CPU and memory samples for the active service revision", params: SvcParams,
+    { schema: { tags: ["Services"], summary: "Read recent CPU, memory, health, and network samples for the active service revision", params: SvcParams,
       querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
-      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), cpuPercent: z.number(), memoryUsedBytes: z.number(), healthCheckOk: z.boolean().nullable() })) }), 403: ErrorBody, 404: ErrorBody } } },
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), cpuPercent: z.number(), memoryUsedBytes: z.number(), healthCheckOk: z.boolean().nullable(), networkRxBytesPerSecond: z.number().nullable(), networkTxBytesPerSecond: z.number().nullable() })) }), 403: ErrorBody, 404: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       const service = await load(req.params.orgId, req.params.serviceId);
       await requireServiceAccess(auth, req.params.orgId, service.id, "service.metrics.view");
-      const rows = await sql<{ sampled_at: Date; cpu_percent: number; memory_used_bytes: string; health_check_ok: boolean | null }[]>`
-        SELECT m.sampled_at, m.cpu_percent, m.memory_used_bytes::text, m.health_check_ok
+      const rows = await sql<{ sampled_at: Date; cpu_percent: number; memory_used_bytes: string; health_check_ok: boolean | null; network_rx_bytes_per_second: number | null; network_tx_bytes_per_second: number | null }[]>`
+        SELECT m.sampled_at, m.cpu_percent, m.memory_used_bytes::text, m.health_check_ok, m.network_rx_bytes_per_second, m.network_tx_bytes_per_second
         FROM service_metrics m JOIN services s ON s.id = m.service_id JOIN service_revisions r ON r.id = s.current_revision_id
         WHERE m.service_id = ${service.id} AND m.revision = r.number AND m.sampled_at > now() - (${req.query.minutes} * interval '1 minute')
         ORDER BY m.sampled_at DESC LIMIT 2500`;
-      return { points: rows.reverse().map((row) => ({ at: isoReq(row.sampled_at), cpuPercent: row.cpu_percent, memoryUsedBytes: Number(row.memory_used_bytes), healthCheckOk: row.health_check_ok })) };
+      return { points: rows.reverse().map((row) => ({ at: isoReq(row.sampled_at), cpuPercent: row.cpu_percent, memoryUsedBytes: Number(row.memory_used_bytes), healthCheckOk: row.health_check_ok, networkRxBytesPerSecond: row.network_rx_bytes_per_second, networkTxBytesPerSecond: row.network_tx_bytes_per_second })) };
     },
   );
 
@@ -548,7 +548,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           kind: z.enum(["web_application", "background_worker", "scheduled_job"]).optional(),
           dockerfilePath: RelPath.default("Dockerfile"),
           buildContext: z.string().trim().max(200).default("."),
-          builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]).default("auto"),
+          builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]).default("auto"),
           buildCommand: z.string().trim().max(500).nullable().default(null),
           outputDir: z.string().trim().max(200).nullable().default(null),
           runtimeVersion: z.string().trim().regex(/^[\w.]{0,20}$/, "e.g. 22").nullable().default(null),

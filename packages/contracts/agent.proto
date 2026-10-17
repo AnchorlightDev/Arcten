@@ -71,6 +71,7 @@ message Heartbeat {
   repeated MinecraftState minecraft = 4;
   repeated ServiceMetric service_metrics = 5;
   WireGuardTelemetry wireguard = 6;
+  repeated DatabaseMetric database_metrics = 7; // per-container traffic for dedicated database instances only
 }
 
 // Aggregate-only mesh health; never sends peer keys or endpoint addresses.
@@ -89,6 +90,18 @@ message ServiceMetric {
   double memory_used_bytes = 4;
   bool health_check_available = 5; // false when this service has no supported private HTTP health target
   bool health_check_ok = 6; // meaningful only when health_check_available is true
+  bool network_telemetry_available = 7; // true only when both rates come from two monotonic container counter samples
+  double network_rx_bytes_per_second = 8;
+  double network_tx_bytes_per_second = 9;
+}
+
+// Shared database servers host multiple logical databases and are intentionally
+// excluded: Docker counters cannot safely attribute their pooled traffic.
+message DatabaseMetric {
+  string database_id = 1;
+  bool network_telemetry_available = 2;
+  double network_rx_bytes_per_second = 3;
+  double network_tx_bytes_per_second = 4;
 }
 
 // Live state of a Minecraft server container on this node.
@@ -121,6 +134,9 @@ message MinecraftState {
   uint64 data_usage_sampled_at_unix_ms = 26; // measurement timestamp, not heartbeat time
   bool data_usage_available = 27; // protects against older agents' unset numeric fields decoding as zero
   uint64 tick_metrics_sampled_at_unix_ms = 28; // actual Spark/native tick sample time, distinct from heartbeat time
+  bool network_telemetry_available = 29; // true only when both rates come from valid monotonic container counters
+  double network_rx_bytes_per_second = 30;
+  double network_tx_bytes_per_second = 31;
 }
 
 // Console output from a Minecraft server (batched).

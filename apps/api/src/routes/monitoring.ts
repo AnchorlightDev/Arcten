@@ -103,7 +103,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
             services: Count, minecraft: Count, databases: Count,
             minecraftPerformance: z.array(z.object({
               id: z.string(), name: z.string(), edition: z.string(), state: z.string(),
-              sampledAt: z.string().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(),
+              sampledAt: z.string().nullable(), networkSampledAt: z.string().nullable(), networkRxBytesPerSecond: z.number().nullable(), networkTxBytesPerSecond: z.number().nullable(),
+              tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(),
               msptMean: z.number().nullable(), msptMin: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(), msptMax: z.number().nullable(),
             })),
             nodes: z.object({ total: z.number(), online: z.number(), offline: z.number() }),
@@ -132,18 +133,26 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const metricsMinecraftRows = await Promise.all(visibleMinecraft.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }, "service.metrics.view") ? row : null));
       const visibleMinecraftMetricsIds = new Set(metricsMinecraftRows.filter((row) => row !== null).map((row) => row!.id));
       const minecraftPerformance = await sql<{
-        id: string; name: string; edition: string; state: string; sampled_at: Date | null;
+        id: string; name: string; edition: string; state: string; sampled_at: Date | null; network_sampled_at: Date | null;
+        network_rx_bytes_per_second: number | null; network_tx_bytes_per_second: number | null;
         tps_1m: number | null; tps_5m: number | null; tps_15m: number | null;
         mspt_mean: number | null; mspt_min: number | null; mspt_median: number | null; mspt_p95: number | null; mspt_max: number | null;
       }[]>`
         SELECT s.id, s.name, s.edition, s.observed_state AS state, m.tick_sampled_at AS sampled_at,
+               traffic.sampled_at AS network_sampled_at, traffic.network_rx_bytes_per_second, traffic.network_tx_bytes_per_second,
                m.tps_1m, m.tps_5m, m.tps_15m, m.mspt_mean, m.mspt_min, m.mspt_median, m.mspt_p95, m.mspt_max
         FROM minecraft_servers s LEFT JOIN LATERAL (
           SELECT tick_sampled_at, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max
           FROM minecraft_metrics
           WHERE server_id = s.id AND tick_sampled_at > now() - interval '5 minutes'
           ORDER BY tick_sampled_at DESC LIMIT 1
-        ) m ON true
+        ) m ON true LEFT JOIN LATERAL (
+          SELECT sampled_at, network_rx_bytes_per_second, network_tx_bytes_per_second
+          FROM minecraft_metrics
+          WHERE server_id = s.id AND sampled_at > now() - interval '2 minutes'
+            AND (network_rx_bytes_per_second IS NOT NULL OR network_tx_bytes_per_second IS NOT NULL)
+          ORDER BY sampled_at DESC LIMIT 1
+        ) traffic ON true
         WHERE s.organization_id = ${org} AND s.deleted_at IS NULL AND s.id = ANY(${[...visibleMinecraftMetricsIds]})
         ORDER BY s.name, s.id`;
       const visibleServiceIds = new Set(visibleServices.map((row) => row.id));
@@ -165,6 +174,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         minecraftPerformance: minecraftPerformance.map((row) => ({
           id: row.id, name: row.name, edition: row.edition, state: row.state,
           sampledAt: row.sampled_at?.toISOString() ?? null,
+          networkSampledAt: row.network_sampled_at?.toISOString() ?? null,
+          networkRxBytesPerSecond: row.network_rx_bytes_per_second, networkTxBytesPerSecond: row.network_tx_bytes_per_second,
           tps1m: row.tps_1m, tps5m: row.tps_5m, tps15m: row.tps_15m,
           msptMean: row.mspt_mean, msptMin: row.mspt_min, msptMedian: row.mspt_median, msptP95: row.mspt_p95, msptMax: row.mspt_max,
         })),
@@ -185,7 +196,9 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         gamePorts: z.array(z.object({ name: z.string(), protocol: z.enum(["tcp", "udp"]), port: z.number(), exposure: z.enum(["public", "private"]), status: z.literal("not_configured") })),
         networkTraffic: z.array(z.object({ nodeId: Id, nodeName: z.string(), receiveMbps: z.number().nullable(), transmitMbps: z.number().nullable(),
           tcpEstablishedConnections: z.number().int().nullable(), tcpSynReceivedConnections: z.number().int().nullable(), connectionTelemetryAvailable: z.boolean(), sampledAt: z.string().nullable() })),
-        perWorkloadTrafficAnalytics: z.literal("unavailable"), generalAnomalyDetection: z.literal("unavailable"), mitigationEvents: z.array(z.never()),
+        workloadTraffic: z.array(z.object({ serviceId: Id, name: z.string(), kind: z.enum(["web_application", "static_site", "background_worker"]), receiveMbps: z.number().nullable(), transmitMbps: z.number().nullable(), sampledAt: z.string() })),
+        databaseTraffic: z.array(z.object({ databaseId: Id, name: z.string(), engine: z.enum(["postgres", "mysql", "mariadb", "redis"]), receiveMbps: z.number().nullable(), transmitMbps: z.number().nullable(), sampledAt: z.string() })),
+        perWorkloadTrafficAnalytics: z.literal("service_container_rates"), generalAnomalyDetection: z.literal("node_level_alert"), mitigationEvents: z.array(z.never()),
       }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody },
     },
   }, async (req) => {
@@ -193,16 +206,19 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, req.params.orgId);
     demand(subject, "project.read");
     const org = req.params.orgId;
-    const [serviceRows, minecraftRows] = await Promise.all([
+    const [serviceRows, minecraftRows, databaseRows] = await Promise.all([
       sql<{ id: string }[]>`SELECT id FROM services WHERE organization_id = ${org} AND deleted_at IS NULL`,
       sql<{ id: string }[]>`SELECT id FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL`,
+      sql<{ id: string; project_id: string }[]>`SELECT id, project_id FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL`,
     ]);
-    const [visibleServices, visibleMinecraft] = await Promise.all([
+    const [visibleServices, visibleMinecraft, visibleDatabases] = await Promise.all([
       Promise.all(serviceRows.map(async (row) => await canReadResource(auth, org, subject, { type: "service", id: row.id }) ? row.id : null)),
       Promise.all(minecraftRows.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }) ? row.id : null)),
+      Promise.all(databaseRows.map(async (row) => await canReadResource(auth, org, subject, { type: "project", id: row.project_id }) ? row : null)),
     ]);
     const serviceIds = visibleServices.filter((id): id is string => id !== null);
     const minecraftIds = visibleMinecraft.filter((id): id is string => id !== null);
+    const visibleDatabaseRows = visibleDatabases.filter((row): row is { id: string; project_id: string } => row !== null);
     const [domainRows, portRows, rangeSetting, cfg, edgeSetting] = await Promise.all([
       serviceIds.length ? sql<{ hostname: string; proxy_requested: boolean; origin_firewall_active: boolean; node_firewall_active: boolean; node_firewall_hash: string | null; origin_ip: string | null }[]>`
         SELECT d.hostname, d.cloudflare_proxy_requested AS proxy_requested, d.origin_firewall_active,
@@ -256,11 +272,13 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       name: port.label || (port.owner_type === "service" ? "Service port" : "Minecraft server port"),
       protocol: port.protocol, port: port.port, exposure: port.exposure, status: "not_configured" as const,
     }));
-    const nodeIds = serviceIds.length || minecraftIds.length ? await sql<{ id: string; name: string }[]>`
+    const databaseIds = visibleDatabaseRows.map((row) => row.id);
+    const nodeIds = serviceIds.length || minecraftIds.length || databaseIds.length ? await sql<{ id: string; name: string }[]>`
       SELECT DISTINCT n.id, n.name FROM nodes n
       WHERE n.removed_at IS NULL AND n.id IN (
         SELECT node_id FROM services WHERE id = ANY(${serviceIds.length ? serviceIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]) AND node_id IS NOT NULL
         UNION SELECT node_id FROM minecraft_servers WHERE id = ANY(${minecraftIds.length ? minecraftIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]) AND node_id IS NOT NULL
+        UNION SELECT node_id FROM managed_databases WHERE id = ANY(${databaseIds.length ? databaseIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]) AND node_id IS NOT NULL
       ) ORDER BY n.name` : [];
     const nodeTrafficRows = nodeIds.length ? await sql<{
       node_id: string; node_name: string; sampled_at: Date | null; receive_mbps: number | null; transmit_mbps: number | null;
@@ -293,6 +311,34 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
           AND p.transmit_bytes >= p.previous_transmit_bytes
           THEN round(((p.transmit_bytes - p.previous_transmit_bytes)::numeric * 8 / extract(epoch FROM (p.sampled_at - p.previous_at)) / 1000000), 2)::double precision END AS transmit_mbps
       FROM nodes n LEFT JOIN pairs p ON p.node_id = n.id WHERE n.id = ANY(${nodeIds.map((node) => node.id)}::uuid[]) ORDER BY n.name` : [];
+    const metricServiceIds = (await Promise.all(serviceIds.map(async (id) => await canReadResource(auth, req.params.orgId, subject, { type: "service", id }, "service.metrics.view") ? id : null)))
+      .filter((id): id is string => id !== null);
+    const workloadTrafficRows = metricServiceIds.length ? await sql<{
+      id: string; name: string; kind: "web_application" | "static_site" | "background_worker"; sampled_at: Date;
+      receive_rate: number | null; transmit_rate: number | null;
+    }[]>`
+      SELECT s.id, s.name, s.kind, m.sampled_at, m.network_rx_bytes_per_second AS receive_rate, m.network_tx_bytes_per_second AS transmit_rate
+      FROM services s JOIN LATERAL (
+        SELECT sampled_at, network_rx_bytes_per_second, network_tx_bytes_per_second
+        FROM service_metrics WHERE service_id = s.id AND revision = (SELECT number FROM service_revisions WHERE id = s.current_revision_id)
+          AND sampled_at > now() - interval '5 minutes' ORDER BY sampled_at DESC LIMIT 1
+      ) m ON true
+      WHERE s.id = ANY(${metricServiceIds}::uuid[]) AND s.deleted_at IS NULL
+        AND s.kind IN ('web_application', 'static_site', 'background_worker')
+      ORDER BY s.name` : [];
+    const metricDatabaseIds = (await Promise.all(visibleDatabaseRows.map(async (row) => await canReadResource(auth, org, subject, { type: "project", id: row.project_id }, "service.metrics.view") ? row.id : null)))
+      .filter((id): id is string => id !== null);
+    const databaseTrafficRows = metricDatabaseIds.length ? await sql<{
+      id: string; name: string; engine: "postgres" | "mysql" | "mariadb" | "redis"; sampled_at: Date;
+      receive_rate: number | null; transmit_rate: number | null;
+    }[]>`
+      SELECT d.id, d.name, d.engine, m.sampled_at, m.network_rx_bytes_per_second AS receive_rate, m.network_tx_bytes_per_second AS transmit_rate
+      FROM managed_databases d JOIN database_servers ds ON ds.id = d.server_id JOIN LATERAL (
+        SELECT sampled_at, network_rx_bytes_per_second, network_tx_bytes_per_second FROM database_metrics
+        WHERE database_id = d.id AND sampled_at > now() - interval '5 minutes' ORDER BY sampled_at DESC LIMIT 1
+      ) m ON true
+      WHERE d.id = ANY(${metricDatabaseIds}::uuid[]) AND d.deleted_at IS NULL AND ds.mode = 'dedicated'
+      ORDER BY d.name` : [];
     return { provider: { name: "Cloudflare" as const, configured: !!cfg, rangesCurrent, status: providerStatus },
       httpRequestLimit: { enabled: averagePerSecond > 0, averagePerSecond, burst }, webEndpoints, gamePorts,
       networkTraffic: nodeTrafficRows.map((row) => {
@@ -302,7 +348,52 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
           tcpSynReceivedConnections: connectionTelemetryAvailable ? row.tcp_syn_received : null,
           connectionTelemetryAvailable, sampledAt: row.sampled_at?.toISOString() ?? null };
       }),
-      perWorkloadTrafficAnalytics: "unavailable" as const, generalAnomalyDetection: "unavailable" as const, mitigationEvents: [] as never[] };
+      workloadTraffic: workloadTrafficRows.map((row) => ({ serviceId: row.id, name: row.name, kind: row.kind,
+        receiveMbps: row.receive_rate == null ? null : Math.round(row.receive_rate * 8 / 10_000) / 100,
+        transmitMbps: row.transmit_rate == null ? null : Math.round(row.transmit_rate * 8 / 10_000) / 100,
+        sampledAt: row.sampled_at.toISOString() })),
+      databaseTraffic: databaseTrafficRows.map((row) => ({ databaseId: row.id, name: row.name, engine: row.engine,
+        receiveMbps: row.receive_rate == null ? null : Math.round(row.receive_rate * 8 / 10_000) / 100,
+        transmitMbps: row.transmit_rate == null ? null : Math.round(row.transmit_rate * 8 / 10_000) / 100,
+        sampledAt: row.sampled_at.toISOString() })),
+      perWorkloadTrafficAnalytics: "service_container_rates" as const, generalAnomalyDetection: "node_level_alert" as const, mitigationEvents: [] as never[] };
+  });
+
+  app.get("/organizations/:orgId/monitoring/database-traffic", {
+    schema: {
+      tags: ["Monitoring"], summary: "Read live network rates for dedicated databases in an organisation", params: OrgParams,
+      response: { 200: z.object({ items: z.array(z.object({ databaseId: Id, name: z.string(), engine: z.enum(["postgres", "mysql", "mariadb", "redis"]), state: z.string(), receiveBytesPerSecond: z.number().nullable(), transmitBytesPerSecond: z.number().nullable(), sampledAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const org = req.params.orgId;
+    const subject = await orgSubject(sql, auth, org);
+    demand(subject, "project.read");
+    const databases = await sql<{ id: string; project_id: string }[]>`
+      SELECT id, project_id FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL`;
+    const readable = await Promise.all(databases.map(async (database) => {
+      if (!await canReadResource(auth, org, subject, { type: "project", id: database.project_id })) return null;
+      if (!await canReadResource(auth, org, subject, { type: "project", id: database.project_id }, "service.metrics.view")) return null;
+      return database.id;
+    }));
+    const ids = readable.filter((id): id is string => id !== null);
+    const rows = ids.length ? await sql<{
+      id: string; name: string; engine: "postgres" | "mysql" | "mariadb" | "redis"; state: string;
+      receive_rate: number | null; transmit_rate: number | null; sampled_at: Date | null;
+    }[]>`
+      SELECT d.id, d.name, d.engine, d.observed_state AS state,
+             m.network_rx_bytes_per_second AS receive_rate, m.network_tx_bytes_per_second AS transmit_rate, m.sampled_at
+      FROM managed_databases d JOIN database_servers ds ON ds.id = d.server_id
+      LEFT JOIN LATERAL (
+        SELECT network_rx_bytes_per_second, network_tx_bytes_per_second, sampled_at
+        FROM database_metrics WHERE database_id = d.id AND sampled_at > now() - interval '2 minutes'
+        ORDER BY sampled_at DESC LIMIT 1
+      ) m ON true
+      WHERE d.id = ANY(${ids}::uuid[]) AND d.organization_id = ${org} AND d.deleted_at IS NULL AND ds.mode = 'dedicated'
+      ORDER BY d.name, d.id`
+      : [];
+    return { items: rows.map((row) => ({ databaseId: row.id, name: row.name, engine: row.engine, state: row.state,
+      receiveBytesPerSecond: row.receive_rate, transmitBytesPerSecond: row.transmit_rate, sampledAt: row.sampled_at?.toISOString() ?? null })) };
   });
 
   app.get(
@@ -340,31 +431,44 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const metricServiceIds = new Set(metricServiceRows.filter((row) => row !== null).map((row) => row!.id));
       const metricMinecraftIds = new Set(metricMinecraftRows.filter((row) => row !== null).map((row) => row!.id));
       const metricDatabaseServerIds = new Set(metricDatabaseRows.filter((row) => row !== null).map((row) => row!.server_id));
+      const metricDatabaseIds = metricDatabaseRows.filter((row) => row !== null && row!.server_id).map((row) => row!.id);
+      const databaseNetworkRows = metricDatabaseIds.length ? await sql<{
+        id: string; engine: string; receiveRate: number | null; transmitRate: number | null; sampledAt: Date | null;
+      }[]>`
+        SELECT d.id, d.engine, m.network_rx_bytes_per_second AS "receiveRate", m.network_tx_bytes_per_second AS "transmitRate", m.sampled_at AS "sampledAt"
+        FROM managed_databases d JOIN database_servers ds ON ds.id = d.server_id
+        LEFT JOIN LATERAL (
+          SELECT network_rx_bytes_per_second, network_tx_bytes_per_second, sampled_at FROM database_metrics
+          WHERE database_id = d.id AND sampled_at > now() - interval '2 minutes' ORDER BY sampled_at DESC LIMIT 1
+        ) m ON true
+        WHERE d.id = ANY(${metricDatabaseIds}::uuid[]) AND d.organization_id = ${org} AND d.deleted_at IS NULL AND ds.mode = 'dedicated'
+      ` : [];
       const visibleMetricNodeIds = new Set([
         ...metricServiceRows.filter((row) => row !== null),
         ...metricMinecraftRows.filter((row) => row !== null),
         ...metricDatabaseRows.filter((row) => row !== null),
       ].flatMap((row) => row!.node_id ? [row!.node_id] : []));
       const [serviceUsageRows, scheduledDataUsageRows, gameRows, replicationRows, nodeRows, alertRows] = await Promise.all([
-        sql<{ id: string; cpu: number; memory: string; cpuLimit: number; memoryLimit: string; healthCheckOk: boolean | null }[]>`
-          SELECT s.id, m.cpu_percent AS cpu, m.memory_used_bytes::text AS memory, s.cpu_millis AS "cpuLimit", s.memory_bytes::text AS "memoryLimit", m.health_check_ok AS "healthCheckOk"
+        sql<{ id: string; cpu: number; memory: string; cpuLimit: number; memoryLimit: string; healthCheckOk: boolean | null; networkRxBytesPerSecond: number | null; networkTxBytesPerSecond: number | null }[]>`
+          SELECT s.id, m.cpu_percent AS cpu, m.memory_used_bytes::text AS memory, s.cpu_millis AS "cpuLimit", s.memory_bytes::text AS "memoryLimit", m.health_check_ok AS "healthCheckOk",
+                 m.network_rx_bytes_per_second AS "networkRxBytesPerSecond", m.network_tx_bytes_per_second AS "networkTxBytesPerSecond"
           FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
           JOIN LATERAL (
-            SELECT cpu_percent, memory_used_bytes, health_check_ok FROM service_metrics
+            SELECT cpu_percent, memory_used_bytes, health_check_ok, network_rx_bytes_per_second, network_tx_bytes_per_second FROM service_metrics
             WHERE service_id = s.id AND revision = r.number AND sampled_at > now() - interval '2 minutes' ORDER BY sampled_at DESC LIMIT 1
           ) m ON true
-          WHERE s.organization_id = ${org} AND s.deleted_at IS NULL AND s.kind IN ('web_application', 'background_worker')`,
+          WHERE s.organization_id = ${org} AND s.deleted_at IS NULL AND s.kind IN ('web_application', 'static_site', 'background_worker')`,
         sql<{ service_id: string; schedule_id: string; allocated_bytes: string; inode_count: string; sampled_at_unix: number }[]>`
           SELECT s.id AS service_id, j.id AS schedule_id, j.persistent_data_allocated_bytes::text AS allocated_bytes,
                  j.persistent_data_inode_count::text AS inode_count, extract(epoch FROM j.persistent_data_sampled_at)::double precision AS sampled_at_unix
           FROM service_schedules j JOIN services s ON s.id = j.service_id
           WHERE s.organization_id = ${org} AND s.deleted_at IS NULL AND j.persistent_data_sampled_at IS NOT NULL`,
-        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; tps: number | null; tps5m: number | null; tps15m: number | null; mspt: number | null; msptMin: number | null; msptMedian: number | null; msptP95: number | null; msptMax: number | null; dataUsedBytes: string | null; dataInodeCount: string | null; dataSampledAtUnix: number | null; dataByteLimit: string; dataInodeLimit: number }[]>`
-          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, t.tps_1m AS tps, t.tps_5m AS "tps5m", t.tps_15m AS "tps15m", t.mspt_mean AS mspt, t.mspt_min AS "msptMin", t.mspt_median AS "msptMedian", t.mspt_p95 AS "msptP95", t.mspt_max AS "msptMax",
+        sql<{ id: string; edition: string; state: string; players: number | null; cpu: number | null; memory: string | null; networkRxBytesPerSecond: number | null; networkTxBytesPerSecond: number | null; tps: number | null; tps5m: number | null; tps15m: number | null; mspt: number | null; msptMin: number | null; msptMedian: number | null; msptP95: number | null; msptMax: number | null; dataUsedBytes: string | null; dataInodeCount: string | null; dataSampledAtUnix: number | null; dataByteLimit: string; dataInodeLimit: number }[]>`
+          SELECT s.id, s.edition, s.observed_state AS state, m.players_online AS players, m.cpu_percent AS cpu, m.memory_used_bytes AS memory, m.network_rx_bytes_per_second AS "networkRxBytesPerSecond", m.network_tx_bytes_per_second AS "networkTxBytesPerSecond", t.tps_1m AS tps, t.tps_5m AS "tps5m", t.tps_15m AS "tps15m", t.mspt_mean AS mspt, t.mspt_min AS "msptMin", t.mspt_median AS "msptMedian", t.mspt_p95 AS "msptP95", t.mspt_max AS "msptMax",
                  d.used_bytes AS "dataUsedBytes", d.inode_count AS "dataInodeCount", extract(epoch FROM d.sampled_at)::double precision AS "dataSampledAtUnix",
                  s.disk_bytes::text AS "dataByteLimit", 10000000 AS "dataInodeLimit"
           FROM minecraft_servers s LEFT JOIN LATERAL (
-            SELECT players_online, cpu_percent, memory_used_bytes FROM minecraft_metrics
+            SELECT players_online, cpu_percent, memory_used_bytes, network_rx_bytes_per_second, network_tx_bytes_per_second FROM minecraft_metrics
             WHERE server_id = s.id AND sampled_at > now() - interval '2 minutes' ORDER BY sampled_at DESC LIMIT 1
           ) m ON true LEFT JOIN LATERAL (
             SELECT tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max FROM minecraft_metrics
@@ -435,6 +539,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_workloads", "Arcten workloads grouped by type and observed state.", "gauge", workloadMetrics.map((r) => promSample("arcten_workloads", { kind: r.kind, state: r.state }, r.count))),
         promFamily("arcten_service_cpu_percent", "CPU usage of one host core for the active service revision.", "gauge", serviceUsage.map((r) => promSample("arcten_service_cpu_percent", { service_id: r.id }, r.cpu))),
         promFamily("arcten_service_memory_used_bytes", "Memory used by the active service revision.", "gauge", serviceUsage.map((r) => promSample("arcten_service_memory_used_bytes", { service_id: r.id }, r.memory))),
+        promFamily("arcten_service_network_receive_bytes_per_second", "Recent container receive rate for the active web, static-site, or worker revision; omitted when agent counter telemetry is unavailable.", "gauge", serviceUsage.filter((r) => r.networkRxBytesPerSecond != null).map((r) => promSample("arcten_service_network_receive_bytes_per_second", { service_id: r.id }, r.networkRxBytesPerSecond!))),
+        promFamily("arcten_service_network_transmit_bytes_per_second", "Recent container transmit rate for the active web, static-site, or worker revision; omitted when agent counter telemetry is unavailable.", "gauge", serviceUsage.filter((r) => r.networkTxBytesPerSecond != null).map((r) => promSample("arcten_service_network_transmit_bytes_per_second", { service_id: r.id }, r.networkTxBytesPerSecond!))),
         promFamily("arcten_service_cpu_limit_utilization_ratio", "CPU usage divided by the configured service CPU limit; 1.0 means the limit is reached.", "gauge", serviceUsage.map((r) => promSample("arcten_service_cpu_limit_utilization_ratio", { service_id: r.id }, r.cpu / (r.cpuLimit / 10)))),
         promFamily("arcten_service_memory_limit_utilization_ratio", "Memory usage divided by the configured service memory limit; 1.0 means the limit is reached.", "gauge", serviceUsage.map((r) => promSample("arcten_service_memory_limit_utilization_ratio", { service_id: r.id }, Number(r.memory) / Number(r.memoryLimit)))),
         promFamily("arcten_service_health_check_ok", "Latest private HTTP health check for supported web services; 1 means healthy and 0 means failing.", "gauge", serviceUsage.filter((r) => r.healthCheckOk != null).map((r) => promSample("arcten_service_health_check_ok", { service_id: r.id }, r.healthCheckOk ? 1 : 0))),
@@ -442,6 +548,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_scheduled_workload_data_inode_count", "Persistent data inode count from the latest on-demand scheduled-workload usage sample.", "gauge", scheduledDataUsage.map((r) => promSample("arcten_scheduled_workload_data_inode_count", { service_id: r.service_id, schedule_id: r.schedule_id }, r.inode_count))),
         promFamily("arcten_scheduled_workload_data_sample_timestamp_seconds", "Unix timestamp of the latest on-demand scheduled-workload persistent data usage sample.", "gauge", scheduledDataUsage.map((r) => promSample("arcten_scheduled_workload_data_sample_timestamp_seconds", { service_id: r.service_id, schedule_id: r.schedule_id }, r.sampled_at_unix))),
         promFamily("arcten_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databaseMetrics.map((r) => promSample("arcten_databases", { engine: r.engine, state: r.state }, r.count))),
+        promFamily("arcten_database_network_receive_bytes_per_second", "Recent Docker-container receive rate for a dedicated database instance; shared database pools are excluded because they cannot be attributed to one logical database.", "gauge", databaseNetworkRows.filter((r) => r.receiveRate != null).map((r) => promSample("arcten_database_network_receive_bytes_per_second", { database_id: r.id, engine: r.engine }, r.receiveRate!))),
+        promFamily("arcten_database_network_transmit_bytes_per_second", "Recent Docker-container transmit rate for a dedicated database instance; shared database pools are excluded because they cannot be attributed to one logical database.", "gauge", databaseNetworkRows.filter((r) => r.transmitRate != null).map((r) => promSample("arcten_database_network_transmit_bytes_per_second", { database_id: r.id, engine: r.engine }, r.transmitRate!))),
         promFamily("arcten_database_replication_status", "Database server replication state; the active state has value 1.", "gauge", replications.map((r) => promSample("arcten_database_replication_status", { replication_id: r.id, engine: r.engine, status: r.status }, 1))),
         promFamily("arcten_database_replication_lag_bytes", "Bytes of replication lag reported by the primary, when available.", "gauge", replications.filter((r) => r.lag_bytes != null).map((r) => promSample("arcten_database_replication_lag_bytes", { replication_id: r.id, engine: r.engine }, r.lag_bytes!))),
         promFamily("arcten_database_auto_failover_enabled", "Whether automatic database standby promotion is armed.", "gauge", replications.map((r) => promSample("arcten_database_auto_failover_enabled", { replication_id: r.id, engine: r.engine }, r.auto_failover_enabled ? 1 : 0))),
@@ -456,6 +564,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_minecraft_mspt_median", "One-minute median milliseconds per tick reported by Spark.", "gauge", game.filter((r) => r.msptMedian != null).map((r) => promSample("arcten_minecraft_mspt_median", { server_id: r.id }, r.msptMedian!))),
         promFamily("arcten_minecraft_mspt_p95", "One-minute 95th percentile milliseconds per tick reported by Spark.", "gauge", game.filter((r) => r.msptP95 != null).map((r) => promSample("arcten_minecraft_mspt_p95", { server_id: r.id }, r.msptP95!))),
         promFamily("arcten_minecraft_mspt_max", "One-minute maximum milliseconds per tick reported by Spark.", "gauge", game.filter((r) => r.msptMax != null).map((r) => promSample("arcten_minecraft_mspt_max", { server_id: r.id }, r.msptMax!))),
+        promFamily("arcten_minecraft_network_receive_bytes_per_second", "Recent Docker container receive rate for a Minecraft server; omitted when counter telemetry is unavailable.", "gauge", game.filter((r) => r.networkRxBytesPerSecond != null).map((r) => promSample("arcten_minecraft_network_receive_bytes_per_second", { server_id: r.id, edition: r.edition }, r.networkRxBytesPerSecond!))),
+        promFamily("arcten_minecraft_network_transmit_bytes_per_second", "Recent Docker container transmit rate for a Minecraft server; omitted when counter telemetry is unavailable.", "gauge", game.filter((r) => r.networkTxBytesPerSecond != null).map((r) => promSample("arcten_minecraft_network_transmit_bytes_per_second", { server_id: r.id, edition: r.edition }, r.networkTxBytesPerSecond!))),
         promFamily("arcten_minecraft_data_used_bytes", "Latest sampled persistent Minecraft data bytes; omitted when quota telemetry is unavailable or stale.", "gauge", game.filter((r) => r.dataUsedBytes != null).map((r) => promSample("arcten_minecraft_data_used_bytes", { server_id: r.id, edition: r.edition }, r.dataUsedBytes!))),
         promFamily("arcten_minecraft_data_inode_count", "Latest sampled persistent Minecraft data inode count; omitted when quota telemetry is unavailable or stale.", "gauge", game.filter((r) => r.dataInodeCount != null).map((r) => promSample("arcten_minecraft_data_inode_count", { server_id: r.id, edition: r.edition }, r.dataInodeCount!))),
         promFamily("arcten_minecraft_data_byte_limit", "Persistent Minecraft data byte quota.", "gauge", game.map((r) => promSample("arcten_minecraft_data_byte_limit", { server_id: r.id, edition: r.edition }, r.dataByteLimit))),

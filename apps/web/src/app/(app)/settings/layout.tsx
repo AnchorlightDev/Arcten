@@ -20,7 +20,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <PageHeader title="Settings" />
-      <div className="mb-6 flex gap-5 overflow-x-auto border-b border-line" role="tablist">
+      <div className="mb-6 flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
         {TABS.map(([href, label]) => {
           const active = pathname === href || href !== "/settings" && pathname.startsWith(`${href}/`);
           return (

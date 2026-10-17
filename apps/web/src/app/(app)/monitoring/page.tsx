@@ -138,7 +138,27 @@ export default function MonitoringPage() {
           </li>)}</ul>
           <p className="mt-2 text-2xs text-subtle">Rates are calculated from recent host interface byte counters. They are operational telemetry, can include traffic from unrelated workloads or overlay interfaces, and do not identify attacks or confirm mitigation.</p>
         </div>}
-        <div className="border-t border-line px-4 py-2 text-2xs text-subtle">Arcten alerts on sustained host-wide SYN-RECV pressure when node telemetry is available; this is a connection-abuse signal, not attack attribution or mitigation. Per-workload analytics and provider mitigation events remain unavailable. Cloudflare proxy status does not protect Minecraft TCP/UDP traffic; volumetric game protection requires a compatible upstream provider.</div>
+        {!!protection.data?.workloadTraffic.length && <div className="border-t border-line p-4">
+          <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Workload container traffic</h3><span className="text-2xs text-subtle">Mbps · web, static-site, and worker containers</span></div>
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{protection.data.workloadTraffic.map((workload) => <li key={workload.serviceId} className="rounded border border-line bg-bg/30 px-3 py-2 text-xs">
+            <div className="truncate font-medium" title={workload.name}>{workload.name}</div>
+            <div className="mt-1 text-2xs capitalize text-subtle">{workload.kind.replaceAll("_", " ")}</div>
+            <div className="mt-1 flex gap-3 text-muted"><span>↓ {workload.receiveMbps == null ? "—" : workload.receiveMbps.toFixed(2)}</span><span>↑ {workload.transmitMbps == null ? "—" : workload.transmitMbps.toFixed(2)}</span></div>
+            <div className="mt-1 text-2xs text-subtle">Sampled {new Date(workload.sampledAt).toLocaleTimeString()}</div>
+          </li>)}</ul>
+          <p className="mt-2 text-2xs text-subtle">Rates come from container network counters and include all interfaces, including internal proxy and overlay traffic. They do not identify connections or prove malicious activity.</p>
+        </div>}
+        {!!protection.data?.databaseTraffic.length && <div className="border-t border-line p-4">
+          <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Dedicated database traffic</h3><span className="text-2xs text-subtle">Mbps · latest container samples</span></div>
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{protection.data.databaseTraffic.map((database) => <li key={database.databaseId} className="rounded border border-line bg-bg/30 px-3 py-2 text-xs">
+            <div className="truncate font-medium" title={database.name}>{database.name}</div>
+            <div className="mt-1 text-2xs uppercase text-subtle">{database.engine} · dedicated</div>
+            <div className="mt-1 flex gap-3 text-muted"><span>↓ {database.receiveMbps == null ? "—" : database.receiveMbps.toFixed(2)}</span><span>↑ {database.transmitMbps == null ? "—" : database.transmitMbps.toFixed(2)}</span></div>
+            <div className="mt-1 text-2xs text-subtle">Sampled {timeAgo(database.sampledAt)}</div>
+          </li>)}</ul>
+          <p className="mt-2 text-2xs text-subtle">Dedicated database container rates include all interfaces and do not identify queries or clients. Shared per-engine servers are excluded because their network counters combine traffic from multiple logical databases.</p>
+        </div>}
+        <div className="border-t border-line px-4 py-2 text-2xs text-subtle">Arcten alerts on sustained host-wide SYN-RECV pressure and traffic spikes relative to each node’s recent baseline. These operational signals do not confirm an attack or apply mitigation. Per-workload rates cover web applications, static sites, and background workers; dedicated database rates are available when metrics permission is granted. Minecraft and shared-database per-workload rates and provider mitigation events remain unavailable. Cloudflare proxy status does not protect Minecraft TCP/UDP traffic; volumetric game protection requires a compatible upstream provider.</div>
       </section>
 
       <section className="mt-6" aria-labelledby="trends">
@@ -182,15 +202,18 @@ export default function MonitoringPage() {
             <span className="text-2xs text-subtle">Spark readings, when available</span>
           </div>
           <div className="card overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-xs">
+            <table className="w-full min-w-[1180px] text-left text-xs">
               <thead className="border-b border-line text-muted">
-                <tr>{["Server", "State", "TPS 1m", "TPS 5m", "TPS 15m", "Mean MSPT", "Min MSPT", "Median MSPT", "P95 MSPT", "Max MSPT", "Sample"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr>
+                <tr>{["Server", "State", "RX rate", "TX rate", "Traffic sample", "TPS 1m", "TPS 5m", "TPS 15m", "Mean MSPT", "Min MSPT", "Median MSPT", "P95 MSPT", "Max MSPT", "Tick sample"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {o.minecraftPerformance.map((server) => (
                   <tr key={server.id}>
                     <td className="px-3 py-2"><a className="font-medium text-accent-text hover:underline" href={`/minecraft/${server.id}`}>{server.name}</a><span className="ml-1.5 text-subtle">{server.edition}</span></td>
                     <td className="px-3 py-2 capitalize">{server.state.replaceAll("_", " ")}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.networkRxBytesPerSecond == null ? "—" : fmtRate(server.networkRxBytesPerSecond)}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.networkTxBytesPerSecond == null ? "—" : fmtRate(server.networkTxBytesPerSecond)}</td>
+                    <td className="px-3 py-2 text-subtle">{server.networkSampledAt ? timeAgo(server.networkSampledAt) : "No recent sample"}</td>
                     <td className="px-3 py-2 tabular-nums">{server.tps1m?.toFixed(1) ?? "—"}</td>
                     <td className="px-3 py-2 tabular-nums">{server.tps5m?.toFixed(1) ?? "—"}</td>
                     <td className="px-3 py-2 tabular-nums">{server.tps15m?.toFixed(1) ?? "—"}</td>
@@ -238,7 +261,7 @@ export default function MonitoringPage() {
             </div>}
       </section>
 
-      <p className="mt-6 text-2xs text-subtle">Minecraft tick readings appear here when sampled within five minutes and in detail on each server page. Paper and Purpur report TPS and MSPT; Spark adds longer TPS windows and MSPT distribution metrics when available. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support browser push, email, Discord, and signed webhooks.</p>
+      <p className="mt-6 text-2xs text-subtle">Minecraft tick readings appear here when sampled within five minutes and in detail on each server page. Container network rates are sampled separately and include all interfaces, including internal and overlay traffic; they don&apos;t identify players or connections. Paper and Purpur report TPS and MSPT; Spark adds longer TPS windows and MSPT distribution metrics when available. The API exposes an organisation-scoped Prometheus scrape endpoint; alert notifications support browser push, email, Discord, and signed webhooks.</p>
     </>
   );
 }

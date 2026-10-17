@@ -31,7 +31,7 @@ function isDatabaseBindAddress(address: string): boolean {
 // Shapes produced by proto-loader (keepCase: false → camelCase).
 type AgentMessage = {
   hello?: { agentVersion: string; facts: Record<string, unknown>; completedOperationIds: string[] };
-  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[]; wireguard?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixtime: number } };
+  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[]; databaseMetrics?: DatabaseMetric[]; wireguard?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixtime: number } };
   consoleOutput?: { serverId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
   operationResult?: { operationId: string; success: boolean; message: string; resultJson: string };
   renewRequest?: { csrPem: string };
@@ -46,9 +46,11 @@ type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
   cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; tpsFiveMinutes: number; tpsFifteenMinutes: number; msptMean: number; msptMin: number; msptMinAvailable: boolean; msptMedian: number; msptMedianAvailable: boolean; msptP95: number; msptP95Available: boolean; msptMax: number; msptMaxAvailable: boolean; tickMetricsAvailable: boolean;
   dataUsedBytes: number; dataInodeCount: number; dataUsageSampledAtUnixMs: number; dataUsageAvailable: boolean; tickMetricsSampledAtUnixMs: number;
+  networkTelemetryAvailable?: boolean; networkRxBytesPerSecond?: number; networkTxBytesPerSecond?: number;
 };
-type ServiceMetric = { serviceId: string; revision: number; cpuPercent: number; memoryUsedBytes: number; healthCheckAvailable: boolean; healthCheckOk: boolean };
-type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string };
+type ServiceMetric = { serviceId: string; revision: number; cpuPercent: number; memoryUsedBytes: number; healthCheckAvailable: boolean; healthCheckOk: boolean; networkTelemetryAvailable: boolean; networkRxBytesPerSecond: number; networkTxBytesPerSecond: number };
+type DatabaseMetric = { databaseId: string; networkTelemetryAvailable: boolean; networkRxBytesPerSecond: number; networkTxBytesPerSecond: number };
+type Container = { id: string; name: string; image: string; state: string; status: string; managed: boolean; createdUnix: number; serviceId: string; revision: string; kind: string; databaseId: string };
 type ControlMessage =
   | { welcome: { nodeId: string; heartbeatIntervalSeconds: number; releasePublicKeys: string[] } }
   | { operation: { id: string; kind: string; paramsJson: string; deadlineUnixMs: number } }
@@ -241,11 +243,26 @@ export class AgentGateway {
       for (const metric of (h.serviceMetrics ?? []).slice(0, 24)) {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metric.serviceId) ||
             !Number.isSafeInteger(metric.revision) || metric.revision < 1 || !Number.isFinite(metric.cpuPercent) || metric.cpuPercent < 0 || metric.cpuPercent > 1_000_000 ||
-            !Number.isSafeInteger(metric.memoryUsedBytes) || metric.memoryUsedBytes < 0 || typeof metric.healthCheckAvailable !== "boolean" || typeof metric.healthCheckOk !== "boolean") continue;
-        await sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes, health_check_ok)
-                  SELECT s.id, r.number, now(), ${metric.cpuPercent}, ${metric.memoryUsedBytes}, ${metric.healthCheckAvailable ? metric.healthCheckOk : null}
+            !Number.isSafeInteger(metric.memoryUsedBytes) || metric.memoryUsedBytes < 0 || typeof metric.healthCheckAvailable !== "boolean" || typeof metric.healthCheckOk !== "boolean" ||
+            typeof metric.networkTelemetryAvailable !== "boolean" || metric.networkTelemetryAvailable &&
+              (!Number.isFinite(metric.networkRxBytesPerSecond) || metric.networkRxBytesPerSecond < 0 || metric.networkRxBytesPerSecond > 1e12 ||
+               !Number.isFinite(metric.networkTxBytesPerSecond) || metric.networkTxBytesPerSecond < 0 || metric.networkTxBytesPerSecond > 1e12)) continue;
+        await sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes, health_check_ok, network_rx_bytes_per_second, network_tx_bytes_per_second)
+                  SELECT s.id, r.number, now(), ${metric.cpuPercent}, ${metric.memoryUsedBytes}, ${metric.healthCheckAvailable ? metric.healthCheckOk : null},
+                         ${metric.networkTelemetryAvailable ? metric.networkRxBytesPerSecond : null}, ${metric.networkTelemetryAvailable ? metric.networkTxBytesPerSecond : null}
                   FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
                   WHERE s.id = ${metric.serviceId} AND s.node_id = ${s.nodeId} AND s.deleted_at IS NULL AND r.number = ${metric.revision}
+                  ON CONFLICT DO NOTHING`;
+      }
+      for (const metric of (h.databaseMetrics ?? []).slice(0, 24)) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metric.databaseId) ||
+            typeof metric.networkTelemetryAvailable !== "boolean" || metric.networkTelemetryAvailable &&
+              (!Number.isFinite(metric.networkRxBytesPerSecond) || metric.networkRxBytesPerSecond < 0 || metric.networkRxBytesPerSecond > 1e12 ||
+               !Number.isFinite(metric.networkTxBytesPerSecond) || metric.networkTxBytesPerSecond < 0 || metric.networkTxBytesPerSecond > 1e12)) continue;
+        await sql`INSERT INTO database_metrics (database_id, sampled_at, network_rx_bytes_per_second, network_tx_bytes_per_second)
+                  SELECT d.id, now(), ${metric.networkTelemetryAvailable ? metric.networkRxBytesPerSecond : null}, ${metric.networkTelemetryAvailable ? metric.networkTxBytesPerSecond : null}
+                  FROM managed_databases d JOIN database_servers s ON s.id = d.server_id
+                  WHERE d.id = ${metric.databaseId} AND d.node_id = ${s.nodeId} AND d.deleted_at IS NULL AND s.mode = 'dedicated'
                   ON CONFLICT DO NOTHING`;
       }
       // Observed service state, derived from what's actually running on this node.
@@ -543,14 +560,18 @@ export class AgentGateway {
         WHERE id = ${m.serverId} AND node_id = ${nodeId} AND deleted_at IS NULL
         RETURNING id`;
       if (r.length && running) {
+        const networkRx = m.networkRxBytesPerSecond;
+        const networkTx = m.networkTxBytesPerSecond;
+        const networkAvailable = m.networkTelemetryAvailable === true && typeof networkRx === "number" && Number.isFinite(networkRx) && networkRx >= 0 && networkRx <= 1e12
+          && typeof networkTx === "number" && Number.isFinite(networkTx) && networkTx >= 0 && networkTx <= 1e12;
         const tickAt = Number(m.tickMetricsSampledAtUnixMs);
         const validTickAt = m.tickMetricsAvailable
           ? Number.isSafeInteger(tickAt) && tickAt > Date.now() - 90_000 && tickAt <= Date.now() ? new Date(tickAt) : new Date()
           : null;
         const priorTick = validTickAt ? await sql`SELECT 1 FROM minecraft_metrics WHERE server_id = ${m.serverId} AND tick_sampled_at = ${validTickAt} LIMIT 1` : [];
         const newTickAt = priorTick.length ? null : validTickAt;
-        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, tick_sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max)
-                  VALUES (${m.serverId}, now(), ${newTickAt}, ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${newTickAt && m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${newTickAt && m.tickMetricsAvailable && m.tpsFiveMinutes >= 0 ? m.tpsFiveMinutes : null}, ${newTickAt && m.tickMetricsAvailable && m.tpsFifteenMinutes >= 0 ? m.tpsFifteenMinutes : null}, ${newTickAt && m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null}, ${newTickAt && m.msptMinAvailable && m.msptMin >= 0 ? m.msptMin : null}, ${newTickAt && m.msptMedianAvailable && m.msptMedian >= 0 ? m.msptMedian : null}, ${newTickAt && m.msptP95Available && m.msptP95 >= 0 ? m.msptP95 : null}, ${newTickAt && m.msptMaxAvailable && m.msptMax >= 0 ? m.msptMax : null})
+        await sql`INSERT INTO minecraft_metrics (server_id, sampled_at, tick_sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max, network_rx_bytes_per_second, network_tx_bytes_per_second)
+                  VALUES (${m.serverId}, now(), ${newTickAt}, ${m.playersOnline >= 0 ? m.playersOnline : null}, ${m.cpuPercent}, ${Math.round(m.memoryUsedBytes)}, ${newTickAt && m.tickMetricsAvailable && m.tpsOneMinute >= 0 ? m.tpsOneMinute : null}, ${newTickAt && m.tickMetricsAvailable && m.tpsFiveMinutes >= 0 ? m.tpsFiveMinutes : null}, ${newTickAt && m.tickMetricsAvailable && m.tpsFifteenMinutes >= 0 ? m.tpsFifteenMinutes : null}, ${newTickAt && m.tickMetricsAvailable && m.msptMean >= 0 ? m.msptMean : null}, ${newTickAt && m.msptMinAvailable && m.msptMin >= 0 ? m.msptMin : null}, ${newTickAt && m.msptMedianAvailable && m.msptMedian >= 0 ? m.msptMedian : null}, ${newTickAt && m.msptP95Available && m.msptP95 >= 0 ? m.msptP95 : null}, ${newTickAt && m.msptMaxAvailable && m.msptMax >= 0 ? m.msptMax : null}, ${networkAvailable ? networkRx : null}, ${networkAvailable ? networkTx : null})
                   ON CONFLICT DO NOTHING`;
       }
       const usageAt = Number(m.dataUsageSampledAtUnixMs);

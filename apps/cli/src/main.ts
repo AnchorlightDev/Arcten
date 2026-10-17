@@ -946,17 +946,19 @@ async function minecraft() {
     const rawMinutes = flag("minutes") ?? "60";
     if (!/^\d+$/.test(rawMinutes) || Number(rawMinutes) < 5 || Number(rawMinutes) > 1440) throw new Error("--minutes must be a number from 5 to 1440.");
     const org = await selectedOrganization();
-    const result = await api<{ points: { at: string; tickAt: string | null; players: number | null; cpuPercent: number | null; memoryUsedBytes: number | null; tps1m: number | null; tps5m: number | null; tps15m: number | null; msptMean: number | null; msptMin: number | null; msptMedian: number | null; msptP95: number | null; msptMax: number | null }[]; dataUsage: { byteLimit: number; inodeLimit: number; points: { at: string; usedBytes: number; inodeCount: number }[] } }>(
+    const result = await api<{ points: { at: string; tickAt: string | null; players: number | null; cpuPercent: number | null; memoryUsedBytes: number | null; networkRxBytesPerSecond: number | null; networkTxBytesPerSecond: number | null; tps1m: number | null; tps5m: number | null; tps15m: number | null; msptMean: number | null; msptMin: number | null; msptMedian: number | null; msptP95: number | null; msptMax: number | null }[]; dataUsage: { byteLimit: number; inodeLimit: number; points: { at: string; usedBytes: number; inodeCount: number }[] } }>(
       `/organizations/${org.id}/minecraft/servers/${encodeURIComponent(serverId)}/metrics?minutes=${rawMinutes}`,
     );
     console.log(`Minecraft metrics · ${serverId} · last ${rawMinutes} minutes`);
-    console.log("heartbeatAt\ttickSampleAt\tplayers\tcpu%\tmemoryBytes\ttps1m\ttps5mSpark\ttps15mSpark\tmsptMeanCommand\tmsptMinSpark\tmsptMedianSpark\tmsptP95Spark\tmsptMaxSpark");
+    console.log("heartbeatAt\ttickSampleAt\tplayers\tcpu%\tmemoryBytes\tnetworkRxBytesPerSecond\tnetworkTxBytesPerSecond\ttps1m\ttps5mSpark\ttps15mSpark\tmsptMeanCommand\tmsptMinSpark\tmsptMedianSpark\tmsptP95Spark\tmsptMaxSpark");
     for (const p of result.points) console.log([
       p.at,
       p.tickAt ?? "",
       p.players ?? "",
       p.cpuPercent == null ? "" : p.cpuPercent.toFixed(1),
       p.memoryUsedBytes ?? "",
+      p.networkRxBytesPerSecond == null ? "" : p.networkRxBytesPerSecond.toFixed(2),
+      p.networkTxBytesPerSecond == null ? "" : p.networkTxBytesPerSecond.toFixed(2),
       p.tps1m == null ? "" : p.tps1m.toFixed(2),
       p.tps5m == null ? "" : p.tps5m.toFixed(2),
       p.tps15m == null ? "" : p.tps15m.toFixed(2),
@@ -1062,7 +1064,23 @@ async function alerts() {
 }
 
 async function monitoring() {
-  if (argv[1] !== "metrics") throw new Error("Usage: arcten monitoring metrics [--org <slug|id>]");
+  if (argv[1] === "databases") {
+    const org = await selectedOrganization();
+    const result = await api<{ items: { databaseId: string; name: string; engine: string; state: string; receiveBytesPerSecond: number | null; transmitBytesPerSecond: number | null; sampledAt: string | null }[] }>(
+      `/organizations/${encodeURIComponent(org.id)}/monitoring/database-traffic`,
+    );
+    console.log(`Dedicated database traffic · ${org.name}`);
+    console.log("database\tengine\tstate\treceiveBytesPerSecond\ttransmitBytesPerSecond\tsampledAt");
+    for (const item of result.items) console.log([
+      `${item.name} (${item.databaseId})`, item.engine, item.state,
+      item.receiveBytesPerSecond == null ? "unavailable" : item.receiveBytesPerSecond.toFixed(2),
+      item.transmitBytesPerSecond == null ? "unavailable" : item.transmitBytesPerSecond.toFixed(2), item.sampledAt ?? "unavailable",
+    ].join("\t"));
+    if (!result.items.length) console.log("No visible dedicated databases with metrics permission.");
+    console.log("Shared database pools are excluded because their container traffic cannot be attributed to one logical database.");
+    return 0;
+  }
+  if (argv[1] !== "metrics") throw new Error("Usage: arcten monitoring <metrics|databases> [--org <slug|id>]");
   const org = await selectedOrganization();
   stdout.write(await apiText(`/organizations/${encodeURIComponent(org.id)}/monitoring/metrics`));
   return 0;
@@ -1187,7 +1205,7 @@ if (!commands[cmd]) {
   console.log("Service domains: arcten services domains list <id> | add <id> --hostname <domain> [--http-only] [--redirect-to <domain>] | verify <id> <domain-id> | remove <id> <domain-id>");
   console.log("Service SFTP: arcten services sftp targets <service-id> | list|create|revoke <service-id> <schedule-id> [...] | volume-list|volume-create <service-id> [...] | volume-revoke <service-id> <credential-id> --confirm");
   console.log("Database failover: arcten databases auto-failover <database-id> <on|off>; enabling requires --accept-possible-data-loss.");
-  console.log("Monitoring: arcten monitoring metrics [--org <slug|id>] prints the organisation-scoped Prometheus scrape.");
+  console.log("Monitoring: arcten monitoring metrics [--org <slug|id>] prints the Prometheus scrape; monitoring databases shows dedicated database traffic rates.");
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
 try { process.exit(await commands[cmd]!()); }

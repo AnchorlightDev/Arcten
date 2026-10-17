@@ -82,7 +82,7 @@ export function minecraftReconciler(sql: postgres.Sql, log: Log) {
   };
 }
 
-/** Keeps the last 5000 console lines per server, 24 h of Minecraft metrics, and 30 days of service metrics. */
+/** Keeps the last 5000 console lines per server, 24 h of Minecraft metrics, and 30 days of service/database metrics. */
 export async function pruneConsoleAndWorkloadMetrics(sql: postgres.Sql) {
   const c = await sql`
     DELETE FROM minecraft_console_lines l USING (
@@ -91,5 +91,6 @@ export async function pruneConsoleAndWorkloadMetrics(sql: postgres.Sql) {
   const m = await sql`DELETE FROM minecraft_metrics WHERE sampled_at < now() - interval '24 hours'`;
   const u = await sql`DELETE FROM minecraft_data_usage_samples WHERE sampled_at < now() - interval '24 hours'`;
   const s = await sql`DELETE FROM service_metrics WHERE sampled_at < now() - interval '30 days'`;
-  return { consoleLines: c.count, minecraftMetrics: m.count, minecraftDataUsage: u.count, serviceMetrics: s.count };
+  const d = await sql`DELETE FROM database_metrics WHERE sampled_at < now() - interval '30 days'`;
+  return { consoleLines: c.count, minecraftMetrics: m.count, minecraftDataUsage: u.count, serviceMetrics: s.count, databaseMetrics: d.count };
 }

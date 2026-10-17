@@ -123,7 +123,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
 
       {actionError && <div className="mb-4"><ErrorBanner message={actionError} /></div>}
 
-      <div className="mb-6 flex gap-5 overflow-x-auto border-b border-line" role="tablist">
+      <div className="mb-6 flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
         {TABS.filter(([, , permissions]) => permissions.some((permission) => access.has(permission))).map(([suffix, label]) => {
           const href = base + suffix;
           const active = suffix === "" ? pathname === base : pathname.startsWith(href);

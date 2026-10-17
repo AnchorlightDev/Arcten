@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-export type Builder = "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
+export type Builder = "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust";
 
 export interface BuilderInputs {
   buildCommand?: string | null;
@@ -26,7 +26,8 @@ export interface Detected {
   packageManager: PackageManager;
   hasBuildScript: boolean;
   hasStartScript: boolean;
-  runtime: "node" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "unknown";
+  runtime: "node" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust" | "unknown";
+  rustBinary: string | null;
   dotnetProject: string | null;
   dotnetWeb: boolean;
   dotnetAssemblyName: string | null;
@@ -73,6 +74,20 @@ export function detectNode(contextDir: string): Detected {
   const dotnetWeb = /Microsoft\.NET\.Sdk\.Web/i.test(dotnetProjectText);
   const dotnetAssemblyName = /<AssemblyName>\s*([^<]+)\s*<\/AssemblyName>/i.exec(dotnetProjectText)?.[1]?.trim()
     ?? (dotnetProject ? path.basename(dotnetProject, path.extname(dotnetProject)) : null);
+  const cargoPath = path.join(contextDir, "Cargo.toml");
+  let rustBinary: string | null = null;
+  if (existsSync(cargoPath)) {
+    try {
+      const cargo = readFileSync(cargoPath, "utf8");
+      const packageSection = /^\[package\]\s*([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(cargo)?.[1] ?? "";
+      const packageName = /^name\s*=\s*["']([A-Za-z0-9_-]+)["']/m.exec(packageSection)?.[1];
+      const binSection = /^\[\[bin\]\]\s*([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(cargo)?.[1] ?? "";
+      const binName = /^name\s*=\s*["']([A-Za-z0-9_-]+)["']/m.exec(binSection)?.[1];
+      rustBinary = binName ?? (existsSync(path.join(contextDir, "src", "main.rs")) ? packageName ?? null : null);
+    } catch {
+      /* malformed Cargo.toml — keep it unknown so explicit Dockerfile builds remain available */
+    }
+  }
   const runtime = existsSync(path.join(contextDir, "Gemfile")) ? "ruby"
     : projectFiles.length > 0 ? "dotnet"
       : hasPackageJson ? "node"
@@ -80,12 +95,12 @@ export function detectNode(contextDir: string): Detected {
         : existsSync(path.join(contextDir, "composer.json")) ? "php"
           : existsSync(path.join(contextDir, "go.mod")) ? "go"
             : existsSync(path.join(contextDir, "pom.xml")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "java"
-              : "unknown";
+              : rustBinary ? "rust" : "unknown";
   const javaBuildTool = existsSync(path.join(contextDir, "pom.xml")) ? "maven"
     : existsSync(path.join(contextDir, "gradlew")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "gradle" : null;
   return {
     hasPackageJson, packageManager, hasBuildScript: !!scripts.build, hasStartScript: !!scripts.start, runtime, javaBuildTool,
-    dotnetProject, dotnetWeb, dotnetAssemblyName,
+    dotnetProject, dotnetWeb, dotnetAssemblyName, rustBinary,
     hasMavenWrapper: existsSync(path.join(contextDir, "mvnw")), hasGradleWrapper: existsSync(path.join(contextDir, "gradlew")),
     hasStaticEntry: existsSync(path.join(contextDir, "index.html")) || existsSync(path.join(contextDir, "public", "index.html")),
   };
@@ -262,6 +277,28 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
       "WORKDIR /app",
       "COPY --from=build /out/ ./",
       ...(detected.dotnetWeb ? ["ENV ASPNETCORE_HTTP_PORTS=8080"] : []),
+      `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
+  if (builder === "rust") {
+    if (detected.runtime !== "rust" || !detected.rustBinary) throw new Error("No single Rust binary target found in Cargo.toml. Add a package or [[bin]] name, or use a Dockerfile for workspace or multi-binary projects.");
+    if (!/^[A-Za-z0-9_-]+$/.test(detected.rustBinary)) throw new Error("The Rust binary target name contains unsupported characters. Set a custom start command or use a Dockerfile.");
+    const rust = version("1.85", 2);
+    const build = inputs.buildCommand?.trim() || `cargo build --release --bin ${detected.rustBinary} && install -D target/release/${detected.rustBinary} /out/app`;
+    const start = inputs.startCommand?.trim() || "/app/app";
+    return [
+      `FROM rust:${rust}-slim-bookworm AS build`,
+      "WORKDIR /src",
+      "COPY . .",
+      `RUN mkdir -p /out && ${build} && test -x /out/app`,
+      "FROM debian:bookworm-slim",
+      "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 && rm -rf /var/lib/apt/lists/*",
+      "WORKDIR /app",
+      "COPY --from=build /out/app /app/app",
+      "RUN useradd --system --uid 10001 --create-home app",
+      "USER 10001:10001",
       `CMD [\"sh\", \"-c\", ${JSON.stringify(start)}]`,
       "",
     ].join("\n");

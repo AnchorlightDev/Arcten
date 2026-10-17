@@ -55,8 +55,8 @@ export interface BuildParams {
   /** BuildKit container resource ceilings, normally copied from the service reservation. */
   cpuMillis?: number;
   memoryBytes?: number;
-  /** "dockerfile" (default) uses dockerfilePath; "node"/"static" generate one. */
-  builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
+  /** "dockerfile" (default) uses dockerfilePath; language builders generate one. */
+  builder?: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust";
   buildCommand?: string | null;
   startCommand?: string | null;
   outputDir?: string | null;

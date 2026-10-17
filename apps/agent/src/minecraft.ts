@@ -127,6 +127,9 @@ export interface MinecraftStatus {
   dataUsageSampledAtUnixMs: number;
   tickMetricsSampledAtUnixMs: number;
   dataUsageAvailable: boolean;
+  networkTelemetryAvailable: boolean;
+  networkRxBytesPerSecond: number;
+  networkTxBytesPerSecond: number;
 }
 
 export interface FileEntry { name: string; type: "file" | "dir"; size: number; modifiedUnixMs: number }
@@ -141,6 +144,7 @@ export class Minecraft {
   private tickQueryAt = new Map<string, number>();
   private tickMetricsUnsupported = new Set<string>();
   private tickMetrics = new Map<string, { tps1m: number; tps5m: number; tps15m: number; msptMean: number; msptMin: number; msptMedian: number; msptP95: number; msptMax: number; sampledAt: number }>();
+  private networkCounters = new Map<string, { containerId: string; rx: number; tx: number; at: number }>();
   private minecraftDataUsage = new Map<string, { usedBytes: number; inodeCount: number; sampledAtUnixMs: number }>();
   private minecraftDataUsageQueryAt = new Map<string, number>();
 
@@ -885,13 +889,34 @@ export class Minecraft {
         this.ensureFollowing(serverId, c.id);
       }
       let ping: Awaited<ReturnType<typeof slp>> = null;
-      let usage: { cpuPercent: number; memoryUsedBytes: number } | null = null;
+      let usage: Awaited<ReturnType<Runtime["stats"]>> = null;
       if (running) {
         // Standalone servers and proxies: their published port. Network backends: their private IP.
         const port = ins?.hostPorts[`${CONTAINER_PORT}/tcp`] ?? 0;
         const privateIp = port ? null : Object.values(ins?.networks ?? {}).find(Boolean) ?? null;
         const target = port ? slp("127.0.0.1", port, 1500) : privateIp ? slp(privateIp, CONTAINER_PORT, 1500) : Promise.resolve(null);
         [ping, usage] = await Promise.all([this.ready.get(serverId) ? target : Promise.resolve(null), this.runtime.stats(c.id)]);
+      }
+      let networkTelemetryAvailable = false;
+      let networkRxBytesPerSecond = -1;
+      let networkTxBytesPerSecond = -1;
+      const networkRx = usage?.netRxBytes;
+      const networkTx = usage?.netTxBytes;
+      if (running && networkRx != null && networkTx != null && Number.isSafeInteger(networkRx) && networkRx >= 0
+          && Number.isSafeInteger(networkTx) && networkTx >= 0) {
+        const now = Date.now();
+        const previous = this.networkCounters.get(serverId);
+        this.networkCounters.set(serverId, { containerId: c.id, rx: networkRx, tx: networkTx, at: now });
+        const elapsedSeconds = previous && previous.containerId === c.id ? (now - previous.at) / 1000 : 0;
+        if (previous && previous.containerId === c.id && elapsedSeconds >= 1 && elapsedSeconds <= 600
+            && networkRx >= previous.rx && networkTx >= previous.tx) {
+          networkRxBytesPerSecond = (networkRx - previous.rx) / elapsedSeconds;
+          networkTxBytesPerSecond = (networkTx - previous.tx) / elapsedSeconds;
+          networkTelemetryAvailable = Number.isFinite(networkRxBytesPerSecond) && networkRxBytesPerSecond <= 1e12
+            && Number.isFinite(networkTxBytesPerSecond) && networkTxBytesPerSecond <= 1e12;
+        }
+      } else if (!running) {
+        this.networkCounters.delete(serverId);
       }
       const software = ins?.labels["arcten.minecraft.software"];
       const dataUsage = ID.test(serverId) ? await this.sampleMinecraftDataUsage(serverId) : undefined;
@@ -929,6 +954,9 @@ export class Minecraft {
         dataInodeCount: dataUsage?.inodeCount ?? -1,
         dataUsageSampledAtUnixMs: dataUsage?.sampledAtUnixMs ?? 0,
         dataUsageAvailable: !!dataUsage,
+        networkTelemetryAvailable,
+        networkRxBytesPerSecond,
+        networkTxBytesPerSecond,
       };
     })).then((r) => r.filter((s) => ID.test(s.serverId)));
   }

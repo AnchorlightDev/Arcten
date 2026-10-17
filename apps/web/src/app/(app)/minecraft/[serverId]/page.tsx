@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, Shield, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { fmtBytes, fmtCpu, fmtPct, TimeChart } from "@/components/charts";
+import { fmtBytes, fmtCpu, fmtPct, fmtRate, TimeChart } from "@/components/charts";
 import { Button, cx, ErrorBanner, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
@@ -27,6 +27,11 @@ export default function MinecraftOverview() {
     queryKey: ["mc-metrics", s.id, minutes],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/metrics", { params: { path: { orgId: org.id, serverId: s.id }, query: { minutes } } })),
     refetchInterval: 10_000,
+  });
+  const diagnostics = useQuery({
+    queryKey: ["mc-diagnostics", s.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/diagnostics", { params: { path: { orgId: org.id, serverId: s.id } } })),
+    enabled: access.has("service.logs.view") && ["failed", "crashed", "unknown"].includes(s.status),
   });
   const spectrumFirewall = useQuery({
     queryKey: ["mc-spectrum-firewall", org.id, s.id],
@@ -84,6 +89,27 @@ export default function MinecraftOverview() {
           <div className="flex items-start gap-2.5 rounded-md border border-danger/30 bg-danger/[.07] px-3 py-2.5 text-[13px]" role="alert">
             <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" /><span>{s.lastError}</span>
           </div>
+        )}
+        {diagnostics.data && ["failed", "crashed", "unknown"].includes(s.status) && (
+          <section className="card space-y-3 px-4 py-3" aria-labelledby="mc-diagnostics-title">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-warn" />
+              <h2 id="mc-diagnostics-title" className="text-[13px] font-semibold">Crash diagnostics</h2>
+              <span className="text-xs text-muted">Advisory findings from recent console output</span>
+            </div>
+            {diagnostics.data.findings.map((finding) => (
+              <article key={finding.code} className="rounded-md border border-line bg-raised/40 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[13px] font-medium">{finding.title}</h3>
+                  <span className="rounded border border-line px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted">{finding.confidence} confidence</span>
+                </div>
+                <p className="mt-1 text-xs text-muted">{finding.explanation}</p>
+                <ul className="mt-2 list-disc space-y-1 pl-4 text-xs">
+                  {finding.actions.map((action) => <li key={action}>{action}</li>)}
+                </ul>
+              </article>
+            ))}
+          </section>
         )}
         {s.restartRequired && (
           <div className="flex items-start gap-2.5 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
@@ -171,6 +197,8 @@ export default function MinecraftOverview() {
               <TimeChart title="Players online" points={pts.map((p) => ({ t: p.at, v: p.players }))} format={(v) => String(Math.round(v))} />
               <TimeChart title="CPU (% of one core)" points={pts.map((p) => ({ t: p.at, v: p.cpuPercent }))} format={fmtPct} />
               <TimeChart title="Memory" points={pts.map((p) => ({ t: p.at, v: p.memoryUsedBytes }))} format={fmtBytes} max={s.memoryBytes} />
+              {pts.some((p) => p.networkRxBytesPerSecond != null) && <TimeChart title="Network received" points={pts.map((p) => ({ t: p.at, v: p.networkRxBytesPerSecond }))} format={fmtRate} />}
+              {pts.some((p) => p.networkTxBytesPerSecond != null) && <TimeChart title="Network sent" points={pts.map((p) => ({ t: p.at, v: p.networkTxBytesPerSecond }))} format={fmtRate} />}
               {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
               {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes, Spark)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
               {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes, Spark)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}

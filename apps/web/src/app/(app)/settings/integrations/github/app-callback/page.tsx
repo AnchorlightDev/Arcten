@@ -17,6 +17,11 @@ function Callback() {
     ran.current = true;
     const code = params.get("code");
     const state = params.get("state");
+    // GitHub sends installs back here (setup_url) with installation_id instead of a manifest code.
+    if (params.get("installation_id") && !code) {
+      router.replace("/settings/integrations?ghinstall=1");
+      return;
+    }
     if (!code || !state) {
       setError("GitHub didn't return a setup code. Start again from Settings → Integrations.");
       return;

@@ -450,7 +450,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     return {
       analyzedAt: new Date().toISOString(),
       findings: diagnoseMinecraftFailure({
-        lines: rows.map((row) => row.line), lastError: server.last_error, edition: server.edition,
+        lines: rows.map((row) => row.line), lastError: server.last_error,
         software: server.software, version: server.mc_version, configuredJavaVersion: server.java_version,
       }),
     };
@@ -854,19 +854,19 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/minecraft/servers/:serverId/metrics", {
     schema: { tags: ["Minecraft"], summary: "Players, CPU, memory, tick and persistent data usage metrics (kept 24 h)", params: SrvParams,
       querystring: z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }),
-      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), tickAt: z.string().nullable(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(), msptMean: z.number().nullable(), msptMin: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(), msptMax: z.number().nullable() })), dataUsage: z.object({ byteLimit: z.number(), inodeLimit: z.number(), points: z.array(z.object({ at: z.string(), usedBytes: z.number(), inodeCount: z.number() })) }) }) } },
+      response: { 200: z.object({ points: z.array(z.object({ at: z.string(), tickAt: z.string().nullable(), players: z.number().nullable(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), networkRxBytesPerSecond: z.number().nullable(), networkTxBytesPerSecond: z.number().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(), msptMean: z.number().nullable(), msptMin: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(), msptMax: z.number().nullable() })), dataUsage: z.object({ byteLimit: z.number(), inodeLimit: z.number(), points: z.array(z.object({ at: z.string(), usedBytes: z.number(), inodeCount: z.number() })) }) }) } },
   }, async (req) => {
     const auth = requireAuth(req);
     await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.metrics.view");
     const r = await load(req.params.orgId, req.params.serverId);
-    const rows = await sql<{ sampled_at: Date; tick_sampled_at: Date | null; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; tps_1m: number | null; tps_5m: number | null; tps_15m: number | null; mspt_mean: number | null; mspt_min: number | null; mspt_median: number | null; mspt_p95: number | null; mspt_max: number | null }[]>`
-      SELECT sampled_at, tick_sampled_at, players_online, cpu_percent, memory_used_bytes, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max FROM minecraft_metrics
+    const rows = await sql<{ sampled_at: Date; tick_sampled_at: Date | null; players_online: number | null; cpu_percent: number | null; memory_used_bytes: string | null; network_rx_bytes_per_second: number | null; network_tx_bytes_per_second: number | null; tps_1m: number | null; tps_5m: number | null; tps_15m: number | null; mspt_mean: number | null; mspt_min: number | null; mspt_median: number | null; mspt_p95: number | null; mspt_max: number | null }[]>`
+      SELECT sampled_at, tick_sampled_at, players_online, cpu_percent, memory_used_bytes, network_rx_bytes_per_second, network_tx_bytes_per_second, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max FROM minecraft_metrics
       WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
     const dataUsageRows = await sql<{ sampled_at: Date; used_bytes: string; inode_count: string }[]>`
       SELECT sampled_at, used_bytes, inode_count FROM minecraft_data_usage_samples
       WHERE server_id = ${r.id} AND sampled_at > now() - ${req.query.minutes + " minutes"}::interval ORDER BY sampled_at`;
     return {
-      points: rows.map((x) => ({ at: isoReq(x.sampled_at), tickAt: x.tick_sampled_at ? isoReq(x.tick_sampled_at) : null, players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), tps1m: x.tps_1m, tps5m: x.tps_5m, tps15m: x.tps_15m, msptMean: x.mspt_mean, msptMin: x.mspt_min, msptMedian: x.mspt_median, msptP95: x.mspt_p95, msptMax: x.mspt_max })),
+      points: rows.map((x) => ({ at: isoReq(x.sampled_at), tickAt: x.tick_sampled_at ? isoReq(x.tick_sampled_at) : null, players: x.players_online, cpuPercent: x.cpu_percent, memoryUsedBytes: x.memory_used_bytes == null ? null : Number(x.memory_used_bytes), networkRxBytesPerSecond: x.network_rx_bytes_per_second, networkTxBytesPerSecond: x.network_tx_bytes_per_second, tps1m: x.tps_1m, tps5m: x.tps_5m, tps15m: x.tps_15m, msptMean: x.mspt_mean, msptMin: x.mspt_min, msptMedian: x.mspt_median, msptP95: x.mspt_p95, msptMax: x.mspt_max })),
       dataUsage: { byteLimit: Number(r.disk_bytes), inodeLimit: 10_000_000, points: dataUsageRows.map((x) => ({ at: isoReq(x.sampled_at), usedBytes: Number(x.used_bytes), inodeCount: Number(x.inode_count) })) },
     };
   });

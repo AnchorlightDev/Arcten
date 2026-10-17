@@ -40,7 +40,7 @@ export default function NewServicePage() {
   const [imageRef, setImageRef] = useState("");
   const [branch, setBranch] = useState("main");
   const [dockerfilePath, setDockerfile] = useState("Dockerfile");
-  const [builder, setBuilder] = useState<"auto" | "node" | "static" | "dockerfile" | "python" | "php" | "go" | "java" | "ruby" | "dotnet">("auto");
+  const [builder, setBuilder] = useState<"auto" | "node" | "static" | "dockerfile" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust">("auto");
   const [buildCommand, setBuildCommand] = useState("");
   const [startCommand, setStartCommand] = useState("");
   const [outputDir, setOutputDir] = useState("dist");
@@ -86,7 +86,7 @@ export default function NewServicePage() {
           builder: sourceType === "image" ? "dockerfile" : builder,
           ...(sourceType !== "image" && builder === "dockerfile" ? { dockerfilePath } : {}),
           ...(sourceType !== "image" && builder !== "dockerfile" ? { ...(builder !== "auto" ? { runtimeVersion: nodeVersion.trim() || null } : {}), buildCommand: buildCommand.trim() || null } : {}),
-          ...(sourceType !== "image" && ["auto", "node", "python", "php", "go", "java", "ruby", "dotnet"].includes(builder) ? { startCommand: startCommand.trim() || null } : {}),
+          ...(sourceType !== "image" && ["auto", "node", "python", "php", "go", "java", "ruby", "dotnet", "rust"].includes(builder) ? { startCommand: startCommand.trim() || null } : {}),
           ...(sourceType !== "image" && builder === "static" ? { outputDir: outputDir.trim() || null } : {}),
           port: Number(port),
           healthPath,
@@ -192,7 +192,7 @@ export default function NewServicePage() {
             <legend className="label">How to build it</legend>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" role="radiogroup" aria-label="Builder">
               {([
-                ["auto", "Auto-detect", "Detects Node, Python, PHP, Go, Java, Ruby, .NET or static files from the source tree."],
+                ["auto", "Auto-detect", "Detects Node, Python, PHP, Go, Java, Ruby, .NET, Rust or static files from the source tree."],
                 ["node", "Node.js", "Installs dependencies, runs your build script, then starts the app."],
                 ["python", "Python", "Installs requirements.txt or a pyproject package. Set the start command."],
                 ["php", "PHP", "Composer install with Apache. Set a custom start command if needed."],
@@ -200,10 +200,11 @@ export default function NewServicePage() {
                 ["java", "Java", "Builds with Maven or Gradle and runs the packaged application."],
                 ["ruby", "Ruby", "Installs the bundle. Set a start command such as Puma."],
                 ["dotnet", ".NET", "Publishes a .NET project and starts its assembly."],
+                ["rust", "Rust", "Builds one Cargo binary in a Rust stage and runs it as a non-root user."],
                 ["static", "Static site", "Builds then serves the output folder (React, Vite, Next export, plain HTML)."],
                 ["dockerfile", "Dockerfile", "Build from a Dockerfile in the repo."],
               ] as const).filter(([v]) => workloadType === "web_application" || v !== "static").map(([v, t, d]) => (
-                <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => { setBuilder(v); if (v !== "auto") setNodeVersion(({ node: "22", python: "3.12", php: "8.3", go: "1.24", java: "21", ruby: "3.4", dotnet: "10.0", static: "22", dockerfile: "22" } as const)[v]); if (v === "php") setPort("80"); if (v === "dotnet") setPort("8080"); }}
+                <button type="button" key={v} role="radio" aria-checked={builder === v} onClick={() => { setBuilder(v); if (v !== "auto") setNodeVersion(({ node: "22", python: "3.12", php: "8.3", go: "1.24", java: "21", ruby: "3.4", dotnet: "10.0", rust: "1.85", static: "22", dockerfile: "22" } as const)[v]); if (v === "php") setPort("80"); if (v === "dotnet") setPort("8080"); }}
                   className={cx("rounded border px-3 py-2.5 text-left", builder === v ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
                   <div className="text-[13px] font-medium">{t}</div>
                   <div className="mt-0.5 text-xs text-muted">{d}</div>
@@ -226,12 +227,12 @@ export default function NewServicePage() {
             </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
-              {builder !== "static" && <Field label={`${({ node: "Node.js", python: "Python", php: "PHP", go: "Go", java: "Java", ruby: "Ruby", dotnet: ".NET" } as const)[builder]} version`} htmlFor="s-nv" hint={builder === "node" || builder === "java" ? "Major version, e.g. 22 or 21." : "Version tag for this runtime, e.g. 3.12, 8.3, 1.24, 3.4, or 10.0."}><input id="s-nv" className="input font-mono text-xs" value={nodeVersion} onChange={(e) => setNodeVersion(e.target.value)} /></Field>}
-              <Field label="Build command" htmlFor="s-bc" hint={builder === "static" ? "Required unless the repo is plain files." : builder === "node" ? "Optional — defaults to your package.json build script." : builder === "python" ? "Optional command after dependencies are installed." : builder === "php" ? "Optional command after Composer install." : builder === "go" ? "Optional; custom commands must produce an ./app binary." : builder === "dotnet" ? "Optional — defaults to dotnet publish in Release mode." : "Optional — defaults to Maven package or Gradle build."}>
+              {builder !== "static" && <Field label={`${({ node: "Node.js", python: "Python", php: "PHP", go: "Go", java: "Java", ruby: "Ruby", dotnet: ".NET", rust: "Rust" } as const)[builder]} version`} htmlFor="s-nv" hint={builder === "node" || builder === "java" ? "Major version, e.g. 22 or 21." : "Version tag for this runtime, e.g. 3.12, 8.3, 1.24, 3.4, 10.0 or 1.85."}><input id="s-nv" className="input font-mono text-xs" value={nodeVersion} onChange={(e) => setNodeVersion(e.target.value)} /></Field>}
+              <Field label="Build command" htmlFor="s-bc" hint={builder === "static" ? "Required unless the repo is plain files." : builder === "node" ? "Optional — defaults to your package.json build script." : builder === "python" ? "Optional command after dependencies are installed." : builder === "php" ? "Optional command after Composer install." : builder === "go" ? "Optional; custom commands must produce an ./app binary." : builder === "dotnet" ? "Optional — defaults to dotnet publish in Release mode." : builder === "rust" ? "Optional — defaults to cargo build --release for the detected binary." : "Optional — defaults to Maven package or Gradle build."}>
                 <input id="s-bc" className="input font-mono text-xs" value={buildCommand} onChange={(e) => setBuildCommand(e.target.value)} placeholder={builder === "static" ? "npm run build" : "(auto)"} />
               </Field>
               {builder !== "static" && (
-                <Field label="Start command" htmlFor="s-sc" hint={builder === "node" ? "Optional — defaults to your package.json start script." : builder === "python" ? "Required, e.g. python app.py or gunicorn app:app." : builder === "php" ? "Optional — defaults to Apache foreground." : builder === "go" ? "Optional — defaults to /app/app." : builder === "java" ? "Optional — defaults to java -jar /app/app.jar." : builder === "ruby" ? "Required, e.g. bundle exec puma -b tcp://0.0.0.0:$PORT." : builder === "dotnet" ? "Optional — defaults to dotnet /app/<project>.dll." : "Start command for this app."}><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder={builder === "node" ? "(auto from package.json)" : builder === "python" ? "python app.py" : builder === "ruby" ? "bundle exec puma -b tcp://0.0.0.0:$PORT" : builder === "dotnet" ? "(auto from project name)" : "(runtime default)"} /></Field>
+                <Field label="Start command" htmlFor="s-sc" hint={builder === "node" ? "Optional — defaults to your package.json start script." : builder === "python" ? "Required, e.g. python app.py or gunicorn app:app." : builder === "php" ? "Optional — defaults to Apache foreground." : builder === "go" ? "Optional — defaults to /app/app." : builder === "java" ? "Optional — defaults to java -jar /app/app.jar." : builder === "ruby" ? "Required, e.g. bundle exec puma -b tcp://0.0.0.0:$PORT." : builder === "dotnet" ? "Optional — defaults to dotnet /app/<project>.dll." : builder === "rust" ? "Optional — defaults to /app/app." : "Start command for this app."}><input id="s-sc" className="input font-mono text-xs" value={startCommand} onChange={(e) => setStartCommand(e.target.value)} placeholder={builder === "node" ? "(auto from package.json)" : builder === "python" ? "python app.py" : builder === "ruby" ? "bundle exec puma -b tcp://0.0.0.0:$PORT" : builder === "dotnet" ? "(auto from project name)" : builder === "rust" ? "(auto from Cargo target)" : "(runtime default)"} /></Field>
               )}
               {builder === "static" && (
                 <Field label="Output directory" htmlFor="s-od" hint="The built files to serve, e.g. dist or build."><input id="s-od" className="input font-mono text-xs" value={outputDir} onChange={(e) => setOutputDir(e.target.value)} /></Field>

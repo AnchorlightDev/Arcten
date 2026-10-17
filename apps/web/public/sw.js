@@ -1,9 +1,11 @@
 const CACHE = "arcten-shell-v3";
 const OFFLINE_PAGE = "/offline.html";
+const SHELL_ASSETS = [OFFLINE_PAGE, "/favicon.svg", "/arcten-symbol.svg"];
+const SHELL_PATHS = new Set(SHELL_ASSETS);
 const MAX_STATIC_ASSETS = 200;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll([OFFLINE_PAGE, "/favicon.svg", "/arcten-symbol.svg"])));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL_ASSETS)));
 });
 
 self.addEventListener("message", (event) => {
@@ -12,14 +14,18 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("arcten-") && key !== CACHE).map((key) => caches.delete(key)))),
+    Promise.all([
+      caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("arcten-") && key !== CACHE).map((key) => caches.delete(key)))),
+      self.clients.claim(),
+    ]),
   );
-  self.clients.claim();
 });
 
 async function trimStaticAssets(cache) {
   const keys = await cache.keys();
-  await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_STATIC_ASSETS)).map((request) => cache.delete(request)));
+  const staticKeys = keys.filter((request) => !SHELL_PATHS.has(new URL(request.url).pathname));
+  const excess = staticKeys.slice(0, Math.max(0, staticKeys.length - MAX_STATIC_ASSETS));
+  await Promise.all(excess.map((request) => cache.delete(request)));
 }
 
 async function cachedStaticAsset(request) {

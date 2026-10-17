@@ -16,6 +16,8 @@ export interface ContainerSummary {
   serviceId?: string;
   revision?: string;
   kind?: string;
+  /** Set only on one-container-per-database instances, never on shared pools. */
+  databaseId?: string;
 }
 
 export interface ContainerInspect {
@@ -82,7 +84,7 @@ export interface Runtime {
   /** Streams new log lines until the container stops or stop() is called. sinceUnix: seconds (fractional). */
   follow(id: string, sinceUnix: number, onLine: (l: { at: string; stream: "stdout" | "stderr"; text: string }) => void): FollowHandle;
   /** One-shot resource usage. */
-  stats(id: string): Promise<{ cpuPercent: number; memoryUsedBytes: number } | null>;
+  stats(id: string): Promise<{ cpuPercent: number; memoryUsedBytes: number; netRxBytes?: number; netTxBytes?: number } | null>;
   setRestartPolicy(id: string, policy: "unless-stopped" | "no"): Promise<void>;
   /** Waits for the container to stop; resolves false on timeout. */
   waitStopped(id: string, timeoutMs: number): Promise<boolean>;
@@ -137,6 +139,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     serviceId: c.Labels?.["arcten.service"],
     revision: c.Labels?.["arcten.revision"],
     kind: c.Labels?.["arcten.kind"],
+    databaseId: c.Labels?.["arcten.db.id"],
   });
 
   /** Raw buffer request (for multiplexed log streams). */
@@ -373,13 +376,21 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           cpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number; online_cpus?: number };
           precpu_stats: { cpu_usage: { total_usage: number }; system_cpu_usage?: number };
           memory_stats: { usage?: number; stats?: { inactive_file?: number; cache?: number } };
+          networks?: Record<string, { rx_bytes?: number; tx_bytes?: number }>;
         }>("GET", `/containers/${encodeURIComponent(id)}/stats?stream=false`, 10_000);
         const cpuDelta = s.cpu_stats.cpu_usage.total_usage - s.precpu_stats.cpu_usage.total_usage;
         const sysDelta = (s.cpu_stats.system_cpu_usage ?? 0) - (s.precpu_stats.system_cpu_usage ?? 0);
         const cpus = s.cpu_stats.online_cpus ?? 1;
         const cpuPercent = sysDelta > 0 && cpuDelta >= 0 ? (cpuDelta / sysDelta) * cpus * 100 : 0;
         const cache = s.memory_stats.stats?.inactive_file ?? s.memory_stats.stats?.cache ?? 0;
-        return { cpuPercent, memoryUsedBytes: Math.max(0, (s.memory_stats.usage ?? 0) - cache) };
+        const networks = Object.values(s.networks ?? {});
+        const rxTotal = networks.length && networks.every((network) => Number.isSafeInteger(network.rx_bytes) && network.rx_bytes! >= 0)
+          ? networks.reduce((sum, network) => sum + network.rx_bytes!, 0) : undefined;
+        const txTotal = networks.length && networks.every((network) => Number.isSafeInteger(network.tx_bytes) && network.tx_bytes! >= 0)
+          ? networks.reduce((sum, network) => sum + network.tx_bytes!, 0) : undefined;
+        const netRxBytes = rxTotal != null && Number.isSafeInteger(rxTotal) ? rxTotal : undefined;
+        const netTxBytes = txTotal != null && Number.isSafeInteger(txTotal) ? txTotal : undefined;
+        return { cpuPercent, memoryUsedBytes: Math.max(0, (s.memory_stats.usage ?? 0) - cache), netRxBytes, netTxBytes };
       } catch {
         return null;
       }

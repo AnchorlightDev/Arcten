@@ -10700,7 +10700,8 @@
                                   "go",
                                   "java",
                                   "ruby",
-                                  "dotnet"
+                                  "dotnet",
+                                  "rust"
                                 ]
                               },
                               "buildCommand": {
@@ -11147,7 +11148,8 @@
                             "go",
                             "java",
                             "ruby",
-                            "dotnet"
+                            "dotnet",
+                            "rust"
                           ]
                         },
                         "buildCommand": {
@@ -11694,7 +11696,8 @@
                             "go",
                             "java",
                             "ruby",
-                            "dotnet"
+                            "dotnet",
+                            "rust"
                           ]
                         },
                         "buildCommand": {
@@ -12251,7 +12254,7 @@
     },
     "/api/v1/organizations/{orgId}/services/{serviceId}/metrics": {
       "get": {
-        "summary": "Read recent CPU and memory samples for the active service revision",
+        "summary": "Read recent CPU, memory, health, and network samples for the active service revision",
         "tags": [
           "Services"
         ],
@@ -12313,13 +12316,27 @@
                               "boolean",
                               "null"
                             ]
+                          },
+                          "networkRxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "networkTxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
                           "at",
                           "cpuPercent",
                           "memoryUsedBytes",
-                          "healthCheckOk"
+                          "healthCheckOk",
+                          "networkRxBytesPerSecond",
+                          "networkTxBytesPerSecond"
                         ],
                         "additionalProperties": false
                       }
@@ -12546,7 +12563,8 @@
                       "go",
                       "java",
                       "ruby",
-                      "dotnet"
+                      "dotnet",
+                      "rust"
                     ],
                     "default": "auto"
                   },
@@ -12877,7 +12895,8 @@
                             "go",
                             "java",
                             "ruby",
-                            "dotnet"
+                            "dotnet",
+                            "rust"
                           ]
                         },
                         "buildCommand": {
@@ -23713,6 +23732,13 @@
                           "sourceDeleted": {
                             "type": "boolean"
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "kind": {
                             "type": "string",
                             "enum": [
@@ -23767,6 +23793,7 @@
                           "serverId",
                           "serverName",
                           "sourceDeleted",
+                          "edition",
                           "kind",
                           "software",
                           "version",
@@ -24054,6 +24081,13 @@
                               "proxy"
                             ]
                           },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
+                            ]
+                          },
                           "network": {
                             "type": [
                               "object",
@@ -24271,6 +24305,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -24498,6 +24533,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -24715,6 +24757,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -24963,6 +25006,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -25180,6 +25230,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -25384,6 +25435,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -25601,6 +25659,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -26034,6 +26093,13 @@
                         "proxy"
                       ]
                     },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
                     "network": {
                       "type": [
                         "object",
@@ -26251,6 +26317,7 @@
                     "name",
                     "slug",
                     "kind",
+                    "edition",
                     "network",
                     "jar",
                     "software",
@@ -29098,6 +29165,18 @@
                               "null"
                             ]
                           },
+                          "networkRxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "networkTxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
                           "tps1m": {
                             "type": [
                               "number",
@@ -29153,6 +29232,8 @@
                           "players",
                           "cpuPercent",
                           "memoryUsedBytes",
+                          "networkRxBytesPerSecond",
+                          "networkTxBytesPerSecond",
                           "tps1m",
                           "tps5m",
                           "tps15m",
@@ -32749,6 +32830,13 @@
                                   "proxy"
                                 ]
                               },
+                              "edition": {
+                                "type": "string",
+                                "enum": [
+                                  "java",
+                                  "bedrock"
+                                ]
+                              },
                               "network": {
                                 "type": [
                                   "object",
@@ -32966,6 +33054,7 @@
                               "name",
                               "slug",
                               "kind",
+                              "edition",
                               "network",
                               "jar",
                               "software",
@@ -33029,6 +33118,13 @@
                                   "enum": [
                                     "server",
                                     "proxy"
+                                  ]
+                                },
+                                "edition": {
+                                  "type": "string",
+                                  "enum": [
+                                    "java",
+                                    "bedrock"
                                   ]
                                 },
                                 "network": {
@@ -33248,6 +33344,7 @@
                                 "name",
                                 "slug",
                                 "kind",
+                                "edition",
                                 "network",
                                 "jar",
                                 "software",
@@ -33560,6 +33657,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -33777,6 +33881,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -33840,6 +33945,13 @@
                             "enum": [
                               "server",
                               "proxy"
+                            ]
+                          },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
                             ]
                           },
                           "network": {
@@ -34059,6 +34171,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -34339,6 +34452,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -34556,6 +34676,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -34619,6 +34740,13 @@
                             "enum": [
                               "server",
                               "proxy"
+                            ]
+                          },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
                             ]
                           },
                           "network": {
@@ -34838,6 +34966,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -35483,6 +35612,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -35700,6 +35836,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -35763,6 +35900,13 @@
                             "enum": [
                               "server",
                               "proxy"
+                            ]
+                          },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
                             ]
                           },
                           "network": {
@@ -35982,6 +36126,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -36453,6 +36598,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -36670,6 +36822,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -36733,6 +36886,13 @@
                             "enum": [
                               "server",
                               "proxy"
+                            ]
+                          },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
                             ]
                           },
                           "network": {
@@ -36952,6 +37112,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -37312,6 +37473,13 @@
                             "proxy"
                           ]
                         },
+                        "edition": {
+                          "type": "string",
+                          "enum": [
+                            "java",
+                            "bedrock"
+                          ]
+                        },
                         "network": {
                           "type": [
                             "object",
@@ -37529,6 +37697,7 @@
                         "name",
                         "slug",
                         "kind",
+                        "edition",
                         "network",
                         "jar",
                         "software",
@@ -37592,6 +37761,13 @@
                             "enum": [
                               "server",
                               "proxy"
+                            ]
+                          },
+                          "edition": {
+                            "type": "string",
+                            "enum": [
+                              "java",
+                              "bedrock"
                             ]
                           },
                           "network": {
@@ -37811,6 +37987,7 @@
                           "name",
                           "slug",
                           "kind",
+                          "edition",
                           "network",
                           "jar",
                           "software",
@@ -43840,6 +44017,731 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/bedrock/refresh": {
+      "post": {
+        "summary": "Fetch the latest official Bedrock Linux release and catalogue its checksum",
+        "tags": [
+          "Settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "alreadyCatalogued": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "url",
+                    "sha256",
+                    "alreadyCatalogued"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue": {
+      "get": {
+        "summary": "Bedrock versions available to install and automatic catalogue refresh status",
+        "tags": [
+          "Minecraft"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "versions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "refresh": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "current",
+                            "refreshing",
+                            "unavailable"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "latestVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "checkedAt",
+                        "latestVersion",
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "versions",
+                    "image",
+                    "refresh"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/bedrock": {
+      "post": {
+        "summary": "Create a native Bedrock server (UDP; downloads and verifies the Bedrock server, then starts it)",
+        "tags": [
+          "Minecraft"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "customDownload": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{64}$"
+                      }
+                    },
+                    "required": [
+                      "url",
+                      "sha256"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "memoryBytes": {
+                    "type": "integer",
+                    "minimum": 536870912,
+                    "maximum": 68719476736
+                  },
+                  "diskBytes": {
+                    "type": "integer",
+                    "minimum": 268435456,
+                    "maximum": 2199023255552,
+                    "default": 10737418240
+                  },
+                  "cpuMillis": {
+                    "type": "integer",
+                    "minimum": 250,
+                    "maximum": 32000
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 65535
+                  },
+                  "nodeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "properties": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "default": {}
+                  },
+                  "acceptEula": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "memoryBytes",
+                  "cpuMillis",
+                  "acceptEula"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "projectId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "organizationId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "projectId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "projectName": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "server",
+                        "proxy"
+                      ]
+                    },
+                    "edition": {
+                      "type": "string",
+                      "enum": [
+                        "java",
+                        "bedrock"
+                      ]
+                    },
+                    "network": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "backendName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "backendName"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "jar": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "software": {
+                      "type": "string"
+                    },
+                    "softwareName": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "build": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "javaVersion": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "provisioning",
+                        "starting",
+                        "running",
+                        "stopping",
+                        "stopped",
+                        "crashed",
+                        "failed",
+                        "node_offline",
+                        "unknown"
+                      ]
+                    },
+                    "desiredState": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "stopped"
+                      ]
+                    },
+                    "pendingAction": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "node": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "connected": {
+                          "type": "boolean"
+                        },
+                        "publicIp": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "connected",
+                        "publicIp"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "port": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "memoryBytes": {
+                      "type": "number"
+                    },
+                    "cpuMillis": {
+                      "type": "number"
+                    },
+                    "diskBytes": {
+                      "type": "number"
+                    },
+                    "jvmPreset": {
+                      "type": "string",
+                      "enum": [
+                        "aikar",
+                        "none"
+                      ]
+                    },
+                    "jvmExtraArgs": {
+                      "type": "string"
+                    },
+                    "properties": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "playersOnline": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "playersMax": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "reportedVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "lastError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "startedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "restartRequired": {
+                      "type": "boolean"
+                    },
+                    "eulaAcceptedAt": {
+                      "type": "string"
+                    },
+                    "resourceVersion": {
+                      "type": "number"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "projectId",
+                    "projectName",
+                    "name",
+                    "slug",
+                    "kind",
+                    "edition",
+                    "network",
+                    "jar",
+                    "software",
+                    "softwareName",
+                    "version",
+                    "build",
+                    "javaVersion",
+                    "status",
+                    "desiredState",
+                    "pendingAction",
+                    "node",
+                    "port",
+                    "address",
+                    "memoryBytes",
+                    "cpuMillis",
+                    "diskBytes",
+                    "jvmPreset",
+                    "jvmExtraArgs",
+                    "properties",
+                    "playersOnline",
+                    "playersMax",
+                    "reportedVersion",
+                    "lastError",
+                    "startedAt",
+                    "restartRequired",
+                    "eulaAcceptedAt",
+                    "resourceVersion",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -50029,12 +50931,33 @@
                           "name": {
                             "type": "string"
                           },
+                          "edition": {
+                            "type": "string"
+                          },
                           "state": {
                             "type": "string"
                           },
                           "sampledAt": {
                             "type": [
                               "string",
+                              "null"
+                            ]
+                          },
+                          "networkSampledAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "networkRxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "networkTxBytesPerSecond": {
+                            "type": [
+                              "number",
                               "null"
                             ]
                           },
@@ -50090,8 +51013,12 @@
                         "required": [
                           "id",
                           "name",
+                          "edition",
                           "state",
                           "sampledAt",
+                          "networkSampledAt",
+                          "networkRxBytesPerSecond",
+                          "networkTxBytesPerSecond",
                           "tps1m",
                           "tps5m",
                           "tps15m",
@@ -50411,16 +51338,111 @@
                         "additionalProperties": false
                       }
                     },
+                    "workloadTraffic": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "serviceId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "web_application",
+                              "static_site",
+                              "background_worker"
+                            ]
+                          },
+                          "receiveMbps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "transmitMbps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "sampledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "serviceId",
+                          "name",
+                          "kind",
+                          "receiveMbps",
+                          "transmitMbps",
+                          "sampledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "databaseTraffic": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "databaseId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "engine": {
+                            "type": "string",
+                            "enum": [
+                              "postgres",
+                              "mysql",
+                              "mariadb",
+                              "redis"
+                            ]
+                          },
+                          "receiveMbps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "transmitMbps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "sampledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "databaseId",
+                          "name",
+                          "engine",
+                          "receiveMbps",
+                          "transmitMbps",
+                          "sampledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "perWorkloadTrafficAnalytics": {
                       "type": "string",
                       "enum": [
-                        "unavailable"
+                        "service_container_rates"
                       ]
                     },
                     "generalAnomalyDetection": {
                       "type": "string",
                       "enum": [
-                        "unavailable"
+                        "node_level_alert"
                       ]
                     },
                     "mitigationEvents": {
@@ -50436,6 +51458,8 @@
                     "webEndpoints",
                     "gamePorts",
                     "networkTraffic",
+                    "workloadTraffic",
+                    "databaseTraffic",
                     "perWorkloadTrafficAnalytics",
                     "generalAnomalyDetection",
                     "mitigationEvents"
@@ -50520,6 +51544,172 @@
             }
           },
           "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/monitoring/database-traffic": {
+      "get": {
+        "summary": "Read live network rates for dedicated databases in an organisation",
+        "tags": [
+          "Monitoring"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "databaseId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "engine": {
+                            "type": "string",
+                            "enum": [
+                              "postgres",
+                              "mysql",
+                              "mariadb",
+                              "redis"
+                            ]
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "receiveBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "transmitBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "sampledAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "databaseId",
+                          "name",
+                          "engine",
+                          "state",
+                          "receiveBytesPerSecond",
+                          "transmitBytesPerSecond",
+                          "sampledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Default Response",
             "content": {
               "application/json": {
