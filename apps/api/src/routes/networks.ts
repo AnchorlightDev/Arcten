@@ -378,6 +378,8 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
       if (r.network_id) throw new ApiError(409, "already_in_network", `${r.name} is already in ${r.network_name}.`);
       if (r.kind !== "server" || !(BACKEND_SOFTWARE as readonly string[]).includes(r.software)) throw new ApiError(400, "not_backend_capable", `${r.software} servers can't sit behind Velocity (they don't support modern forwarding). Use Paper or Purpur.`);
       if (!r.node_id) throw new ApiError(409, "not_placed", `${r.name} isn't placed on a node.`);
+      const [spectrumPolicy] = await sql`SELECT 1 FROM minecraft_spectrum_firewalls WHERE server_id = ${r.id} AND enabled`;
+      if (spectrumPolicy) throw new ApiError(409, "spectrum_firewall_enabled", "Disable this server's Cloudflare Spectrum firewall policy before attaching it as a network backend.");
       const crossNode = r.node_id !== n.node_id;
       if (crossNode) await requireOverlayPair(n.node_id, r.node_id);
       // Close the standalone public listener before recording it as a private

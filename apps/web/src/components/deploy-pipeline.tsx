@@ -49,7 +49,7 @@ export function DeployPipeline({ stages, trigger, status }: { stages: PipelineSt
             <div className="flex shrink-0 items-center gap-2">
               <span className={cx("flex h-6 w-6 items-center justify-center rounded-full border",
                 st.state === "done" && "border-ok/50 bg-ok/10 text-ok",
-                st.state === "active" && "border-accent/60 bg-accent/10 text-accent",
+                st.state === "active" && "border-accent/60 bg-accent/10 text-accent-text",
                 st.state === "failed" && "border-danger/60 bg-danger/15 text-danger",
                 st.state === "cancelled" && "border-line-strong bg-surface text-muted",
                 (st.state === "pending" || st.state === "skipped") && "border-line bg-surface text-subtle")}>

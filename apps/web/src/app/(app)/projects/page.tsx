@@ -169,7 +169,7 @@ function ProjectsInner() {
                 <tr key={p.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-3">
                     <Link href={`/projects/${p.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent">{p.name}</div>
+                      <div className="font-medium group-hover:text-accent-text">{p.name}</div>
                       <div className="font-mono text-2xs text-subtle">{p.slug}</div>
                     </Link>
                   </td>

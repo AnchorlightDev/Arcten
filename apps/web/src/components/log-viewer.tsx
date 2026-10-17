@@ -133,16 +133,16 @@ export function LogViewer({ lines, state, message, fileName, onClear, height = 5
           <span>{headerNote}</span>
           <span>{shown.length.toLocaleString()} of {lines.length.toLocaleString()} lines{lines.length >= MAX_LINES ? " (oldest dropped)" : ""}</span>
         </div>
-        <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto bg-[rgb(6_9_15)] font-mono text-[11.5px] text-[rgb(205_213_226)]" role="log" aria-live="off">
+        <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto theme-term bg-term-bg font-mono text-[11.5px] text-term-fg" role="log" aria-live="off">
           {shown.length === 0 ? (
-            <div className="p-3 text-[rgb(120_132_154)]">{state === "connecting" ? "Connecting to the node…" : lines.length ? "No matching lines." : "Waiting for output…"}</div>
+            <div className="p-3 text-term-muted">{state === "connecting" ? "Connecting to the node…" : lines.length ? "No matching lines." : "Waiting for output…"}</div>
           ) : (
             <div style={{ height: shown.length * ROW_H + 24, position: "relative" }}>
               {shown.slice(start, end).map((l, i) => (
                 <div key={start + i} style={{ position: "absolute", top: (start + i) * ROW_H + 12, height: ROW_H, lineHeight: `${ROW_H}px` }}
                   className="flex w-full gap-3 overflow-hidden whitespace-pre px-3" title={l.text.length > 200 ? l.text : undefined}>
-                  <span className="shrink-0 select-none text-[rgb(139_150_170)]">{l.at ? l.at.slice(11, 19) : ""}</span>
-                  <span className={cx("truncate", l.stream === "stderr" && "text-[rgb(242_150_150)]")}>{l.text}</span>
+                  <span className="shrink-0 select-none text-term-muted">{l.at ? l.at.slice(11, 19) : ""}</span>
+                  <span className={cx("truncate", l.stream === "stderr" && "text-term-error")}>{l.text}</span>
                 </div>
               ))}
             </div>

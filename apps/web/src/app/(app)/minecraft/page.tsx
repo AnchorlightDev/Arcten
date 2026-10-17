@@ -46,7 +46,7 @@ export default function MinecraftServersPage() {
                 <tr key={s.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-3">
                     <Link href={`/minecraft/${s.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent">{s.name}</div>
+                      <div className="font-medium group-hover:text-accent-text">{s.name}</div>
                       <div className="text-2xs text-subtle">{s.projectName} · {s.node?.name ?? "unplaced"}{s.network ? ` · ${s.kind === "proxy" ? "proxy" : s.network.backendName} in ${s.network.name}` : ""}</div>
                     </Link>
                   </td>

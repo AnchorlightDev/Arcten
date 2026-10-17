@@ -20,7 +20,7 @@ export function ShellMobileTabs({ onMore }: { onMore: () => void }) {
       {TABS.map((t) => {
         const active = pathname === t.href || pathname.startsWith(t.href + "/");
         return (
-          <Link key={t.href} href={t.href} aria-current={active ? "page" : undefined} className={cx(item, active ? "text-accent" : "text-subtle hover:text-fg")}>
+          <Link key={t.href} href={t.href} aria-current={active ? "page" : undefined} className={cx(item, active ? "text-accent-text" : "text-subtle hover:text-fg")}>
             <t.icon className="h-5 w-5" aria-hidden />
             {t.label}
           </Link>

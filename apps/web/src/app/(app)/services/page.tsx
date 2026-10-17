@@ -60,7 +60,7 @@ export default function ServicesPage() {
                 <tr key={s.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-3">
                     <Link href={`/services/${s.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent">{s.name}</div>
+                      <div className="font-medium group-hover:text-accent-text">{s.name}</div>
                       <div className="flex items-center gap-1.5 text-2xs text-subtle">
                         <span>{s.projectName}</span>
                         <span aria-hidden>·</span>
@@ -82,7 +82,7 @@ export default function ServicesPage() {
                   <td className="px-4 py-3 font-mono text-xs text-muted">{s.node?.name ?? "—"}</td>
                   <td className="relative z-10 px-4 py-3">
                     {s.domains[0] ? (
-                      <a href={`http://${s.domains[0]}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted hover:text-accent">
+                      <a href={`http://${s.domains[0]}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted hover:text-accent-text">
                         {s.domains[0]} <ExternalLink className="h-3 w-3" />
                       </a>
                     ) : <span className="text-xs text-subtle">Internal</span>}

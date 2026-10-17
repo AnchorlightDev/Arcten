@@ -62,7 +62,7 @@ export default function DatabasePage() {
   }, [backups.data, scheduleLoaded]);
 
   if (q.error instanceof ArctenApiError && q.error.status === 404) {
-    return <div className="card px-6 py-14 text-center"><h1 className="text-sm font-semibold">Database not found</h1><Link href="/databases" className="mt-4 inline-block text-sm text-accent hover:underline">Back to databases</Link></div>;
+    return <div className="card px-6 py-14 text-center"><h1 className="text-sm font-semibold">Database not found</h1><Link href="/databases" className="mt-4 inline-block text-sm text-accent-text hover:underline">Back to databases</Link></div>;
   }
   const d = q.data;
   const canDeploy = access.has("service.deploy");

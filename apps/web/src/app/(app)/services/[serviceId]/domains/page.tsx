@@ -100,7 +100,7 @@ export default function DomainsTab() {
         ) : q.data?.items.map((d) => (
           <div key={d.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
             <div className="min-w-0 flex-1">
-              <a href={`http://${d.hostname}`} target="_blank" rel="noreferrer" className="font-mono text-[13px] hover:text-accent">{d.hostname}</a>
+              <a href={`http://${d.hostname}`} target="_blank" rel="noreferrer" className="font-mono text-[13px] hover:text-accent-text">{d.hostname}</a>
               <div className="mt-0.5 flex items-center gap-1.5 text-xs text-subtle">
                 {d.dnsStatus === "verified" ? <CheckCircle2 className="h-3.5 w-3.5 text-ok" /> : d.dnsStatus === "mismatch" ? <XCircle className="h-3.5 w-3.5 text-danger" /> : <HelpCircle className="h-3.5 w-3.5" />}
                 <span>{d.dnsDetail ?? "DNS not checked yet"}</span>

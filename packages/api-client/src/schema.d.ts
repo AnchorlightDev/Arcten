@@ -4160,15 +4160,6 @@ export interface paths {
                                 }[];
                             };
                         };
-                    } | {
-                        /** @enum {string} */
-                        kind: "network.spectrum.firewall";
-                        params: {
-                            port: number;
-                            enabled: boolean;
-                            ranges?: string[];
-                            fetchedAtUnixMs?: number;
-                        };
                     }) & {
                         idempotencyKey?: string;
                     };
@@ -10176,7 +10167,68 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read the desired Cloudflare Spectrum origin firewall policy */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            state: "disabled" | "current" | "stale" | "node_offline";
+                            enabled: boolean;
+                            port: number | null;
+                            rangesFetchedAt: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         put?: never;
         /** Restrict a Java Minecraft origin port to Cloudflare Spectrum IPv4 ranges */
         post: {

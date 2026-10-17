@@ -162,7 +162,7 @@ export default function NewServicePage() {
           ) : sourceType === "github" ? (
             installs.data && installs.data.items.length === 0 ? (
               <div className="rounded border border-line bg-bg/50 px-3 py-3 text-[13px] text-muted">
-                No GitHub accounts are connected yet. <Link href="/settings/integrations" className="text-accent hover:underline">Connect GitHub</Link> to deploy private repositories and auto-deploy on push.
+                No GitHub accounts are connected yet. <Link href="/settings/integrations" className="text-accent-text hover:underline">Connect GitHub</Link> to deploy private repositories and auto-deploy on push.
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -272,7 +272,7 @@ export default function NewServicePage() {
               <input className="input font-mono text-xs" placeholder="value" aria-label="Value" type={row.isSecret ? "password" : "text"} value={row.value} onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))} />
               <div className="flex items-center gap-1">
                 <button type="button" title={row.isSecret ? "Secret" : "Plain"} aria-pressed={row.isSecret} onClick={() => setEnv(env.map((r, j) => (j === i ? { ...r, isSecret: !r.isSecret, buildTime: false } : r)))}
-                  className={cx("grid h-9 w-9 place-items-center rounded border", row.isSecret ? "border-accent text-accent" : "border-line-strong text-subtle")}><Lock className="h-3.5 w-3.5" /><span className="sr-only">Secret</span></button>
+                  className={cx("grid h-9 w-9 place-items-center rounded border", row.isSecret ? "border-accent text-accent-text" : "border-line-strong text-subtle")}><Lock className="h-3.5 w-3.5" /><span className="sr-only">Secret</span></button>
                 <button type="button" aria-label="Remove variable" onClick={() => setEnv(env.filter((_, j) => j !== i))} className="grid h-9 w-9 place-items-center rounded text-subtle hover:bg-raised hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button>
               </div>
             </div>

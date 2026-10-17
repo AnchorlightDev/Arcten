@@ -5,12 +5,13 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity, Archive, Boxes, Check, ChevronsUpDown, FolderKanban, Gauge, LayoutDashboard, LogOut, Menu as MenuIcon,
-  Moon, Network, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert } from "lucide-react";
+  Monitor, Moon, Network, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, ROLE_LABEL, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { getThemePref, resolveTheme, setThemePref, THEME_EVENT, type ThemePref } from "@/lib/theme";
 import { Wordmark } from "./brand";
 import { Avatar, cx } from "./ui";
 import { CommandPalette } from "./command-palette";
@@ -55,7 +56,7 @@ function NavLinks({ onNavigate, collapsed }: { onNavigate?: () => void; collapse
     <nav className="flex flex-col gap-5" aria-label="Main">
       {NAV.map((section, i) => (
         <div key={i}>
-          {section.group && (collapsed ? <div className="mx-auto mb-1.5 h-px w-6 bg-line" aria-hidden /> : <div className="mb-1.5 px-2.5 text-2xs font-medium uppercase tracking-wider text-subtle">{section.group}</div>)}
+          {section.group && (collapsed ? <div className="mx-auto mb-1.5 h-px w-6 bg-nav-line" aria-hidden /> : <div className="mb-1.5 px-2.5 text-2xs font-semibold uppercase tracking-wider text-nav-muted">{section.group}</div>)}
           <ul className="flex flex-col gap-px">
             {section.items.map((item) => {
               const active = pathname === item.href || pathname.startsWith(item.href + "/");
@@ -68,11 +69,13 @@ function NavLinks({ onNavigate, collapsed }: { onNavigate?: () => void; collapse
                     title={collapsed ? item.label : undefined}
                     aria-label={collapsed ? item.label : undefined}
                     className={cx(
-                      "group flex h-8 items-center gap-2.5 rounded px-2.5", collapsed && "justify-center px-0", " text-[13px] transition-colors",
-                      active ? "bg-raised font-medium text-fg" : "text-muted hover:bg-raised/60 hover:text-fg",
+                      "group relative flex h-9 items-center gap-2.5 rounded-md px-2.5", collapsed && "justify-center px-0", " text-[13px] font-medium transition-colors",
+                      active
+                        ? "bg-nav-active text-nav-fg-strong before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-nav-indicator"
+                        : "text-nav-fg hover:bg-nav-hover hover:text-nav-fg-strong",
                     )}
                   >
-                    <item.icon className={cx("h-4 w-4 shrink-0", active ? "text-accent" : "text-subtle group-hover:text-muted")} aria-hidden />
+                    <item.icon className={cx("h-4 w-4 shrink-0", active ? "text-nav-indicator" : "text-nav-muted group-hover:text-nav-fg")} aria-hidden />
                     {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
                     {item.milestone && !collapsed && (
                       <span className="rounded border border-line px-1 font-mono text-[10px] leading-4 text-subtle" title={`Arrives in Milestone ${item.milestone}`}>
@@ -97,7 +100,7 @@ function OrgSwitcher() {
       <Menu.Trigger className="flex w-full items-center gap-2.5 rounded-md border border-line bg-bg/50 px-2.5 py-2 text-left transition-colors hover:border-line-strong">
         {org.logoUrl
           ? <img src={org.logoUrl} alt="" className="h-6 w-6 shrink-0 rounded object-cover" />
-          : <span className="grid h-6 w-6 shrink-0 place-items-center rounded bg-accent/15 text-2xs font-semibold text-accent">{org.name.slice(0, 1)}</span>}
+          : <span className="grid h-6 w-6 shrink-0 place-items-center rounded bg-accent/20 text-2xs font-semibold text-accent-text">{org.name.slice(0, 1)}</span>}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{org.name}</span>
           <span className="block truncate text-2xs text-subtle">{org.role ? ROLE_LABEL[org.role] : "Platform access"}</span>
@@ -105,12 +108,12 @@ function OrgSwitcher() {
         <ChevronsUpDown className="h-3.5 w-3.5 text-subtle" />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content align="start" sideOffset={6} className="z-50 min-w-[220px] animate-in rounded-md border border-line-strong bg-surface p-1 shadow-xl shadow-black/30">
+        <Menu.Content align="start" sideOffset={6} className="z-50 min-w-[220px] animate-in rounded-lg border border-line bg-surface p-1 shadow-pop">
           <Menu.Label className="px-2 py-1.5 text-2xs uppercase tracking-wider text-subtle">Organisations</Menu.Label>
           {orgs.map((o) => (
-            <Menu.Item key={o.id} onSelect={() => setOrgId(o.id)} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-raised">
+            <Menu.Item key={o.id} onSelect={() => setOrgId(o.id)} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
               <span className="flex-1 truncate">{o.name}</span>
-              {o.id === org.id && <Check className="h-3.5 w-3.5 text-accent" />}
+              {o.id === org.id && <Check className="h-3.5 w-3.5 text-accent-text" />}
             </Menu.Item>
           ))}
         </Menu.Content>
@@ -119,28 +122,46 @@ function OrgSwitcher() {
   );
 }
 
+const THEME_OPTIONS: { value: ThemePref; label: string; Icon: typeof Sun }[] = [
+  { value: "system", label: "System", Icon: Monitor },
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+];
+
 function ThemeToggle() {
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [pref, setPref] = useState<ThemePref>("system");
+  const [resolved, setResolved] = useState<"light" | "dark">("light");
   useEffect(() => {
-    const sync = () => setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+    const sync = () => {
+      const p = getThemePref();
+      setPref(p);
+      setResolved(resolveTheme(p));
+    };
     sync();
-    window.addEventListener("arcten-theme-change", sync);
-    return () => window.removeEventListener("arcten-theme-change", sync);
+    window.addEventListener(THEME_EVENT, sync);
+    return () => window.removeEventListener(THEME_EVENT, sync);
   }, []);
-  const toggle = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    try {
-      localStorage.setItem("arcten-theme", next);
-    } catch {
-      /* ignore */
-    }
-    setTheme(next);
-  };
+  const Current = pref === "system" ? Monitor : resolved === "dark" ? Moon : Sun;
   return (
-    <button onClick={toggle} className="grid h-8 w-8 place-items-center rounded text-muted hover:bg-raised hover:text-fg" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
-      {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-    </button>
+    <Menu.Root>
+      <Menu.Trigger className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg" aria-label={`Theme: ${pref}`} title="Theme">
+        <Current className="h-4 w-4" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-[160px] animate-in rounded-lg border border-line bg-surface p-1 shadow-pop">
+          <Menu.Label className="px-2 py-1.5 text-2xs font-semibold uppercase tracking-wider text-subtle">Theme</Menu.Label>
+          <Menu.RadioGroup value={pref} onValueChange={(v) => setThemePref(v as ThemePref)}>
+            {THEME_OPTIONS.map(({ value, label, Icon }) => (
+              <Menu.RadioItem key={value} value={value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
+                <Icon className="h-3.5 w-3.5 text-subtle" aria-hidden />
+                <span className="flex-1">{label}</span>
+                <Menu.ItemIndicator><Check className="h-3.5 w-3.5 text-accent-text" /></Menu.ItemIndicator>
+              </Menu.RadioItem>
+            ))}
+          </Menu.RadioGroup>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 
@@ -155,21 +176,21 @@ function UserMenu() {
   }
   return (
     <Menu.Root>
-      <Menu.Trigger className="flex items-center gap-2 rounded-full p-0.5 hover:bg-raised" aria-label="Account menu">
+      <Menu.Trigger className="flex items-center gap-2 rounded-full p-0.5 hover:bg-hover" aria-label="Account menu">
         <Avatar name={user.displayName} />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-[230px] animate-in rounded-md border border-line-strong bg-surface p-1 shadow-xl shadow-black/30">
+        <Menu.Content align="end" sideOffset={6} className="z-50 min-w-[230px] animate-in rounded-lg border border-line bg-surface p-1 shadow-pop">
           <div className="px-2.5 py-2">
             <div className="text-[13px] font-medium">{user.displayName}</div>
             <div className="text-xs text-subtle">{user.email}</div>
-            {user.platformRole !== "none" && <div className="mt-1.5 text-2xs text-accent">{ROLE_LABEL[user.platformRole]}</div>}
+            {user.platformRole !== "none" && <div className="mt-1.5 text-2xs text-accent-text">{ROLE_LABEL[user.platformRole]}</div>}
           </div>
           <Menu.Separator className="my-1 h-px bg-line" />
-          <Menu.Item onSelect={() => router.push("/settings/security")} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-raised">
+          <Menu.Item onSelect={() => router.push("/settings/security")} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
             <Settings className="h-3.5 w-3.5 text-subtle" /> Sessions &amp; security
           </Menu.Item>
-          <Menu.Item onSelect={signOut} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-raised">
+          <Menu.Item onSelect={signOut} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
             <LogOut className="h-3.5 w-3.5 text-subtle" /> Sign out
           </Menu.Item>
         </Menu.Content>
@@ -183,7 +204,7 @@ function SidebarBody({ onNavigate, collapsed, onToggleCollapsed }: { onNavigate?
     <>
       <div className={cx("flex h-14 items-center", collapsed ? "justify-center px-2" : "px-4")}>
         {collapsed
-          ? <span className="grid h-8 w-8 place-items-center rounded-md bg-accent/15 text-sm font-bold text-accent" aria-label="Arcten">A</span>
+          ? <span className="grid h-8 w-8 place-items-center rounded-md bg-accent/20 font-display text-sm font-bold text-accent-text" aria-label="Arcten">A</span>
           : <Wordmark />}
       </div>
       {!collapsed && (
@@ -234,14 +255,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-dvh">
       <ProjectRouteEnvironment />
-      <aside className={cx("sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-200 lg:flex", collapsed ? "w-16" : "w-60")}>
+      <aside className={cx("theme-nav sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-nav-line bg-nav-bg transition-[width] duration-200 lg:flex", collapsed ? "w-16" : "w-60")}>
         <SidebarBody collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
       </aside>
 
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-black/60 lg:hidden" />
-          <Dialog.Content className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-line bg-surface shadow-2xl lg:hidden" aria-describedby={undefined}>
+          <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-nav-bg/60 lg:hidden" />
+          <Dialog.Content className="theme-nav fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-nav-line bg-nav-bg shadow-pop lg:hidden" aria-describedby={undefined}>
             <Dialog.Title className="sr-only">Navigation</Dialog.Title>
             <Dialog.Close className="absolute right-3 top-3.5 rounded p-1.5 text-subtle hover:bg-raised" aria-label="Close navigation">
               <X className="h-4 w-4" />
@@ -252,13 +273,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Dialog.Root>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className={cx("sticky top-0 z-30 flex h-14 items-center gap-3 bg-bg/85", prod ? "border-b-2 border-prod" : "border-b border-line", " px-4 backdrop-blur sm:px-6")} data-environment={env ?? undefined}>
-          <button onClick={() => setOpen(true)} className="-ml-1 grid h-8 w-8 place-items-center rounded text-muted hover:bg-raised lg:hidden" aria-label="Open navigation">
+        <header className={cx("sticky top-0 z-30 flex h-14 items-center gap-3 bg-surface/90", prod ? "border-b-2 border-prod-line" : "border-b border-line", " px-4 backdrop-blur sm:px-6")} data-environment={env ?? undefined}>
+          <button onClick={() => setOpen(true)} className="-ml-1 grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-hover lg:hidden" aria-label="Open navigation">
             <MenuIcon className="h-4 w-4" />
           </button>
           <CommandPalette />
           {prod && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-prod/40 bg-prod/15 px-2.5 py-0.5 text-2xs font-semibold text-prod-fg" role="status" title="This page belongs to a production project">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-prod-line/60 bg-prod-soft px-2.5 py-0.5 text-2xs font-semibold text-prod-fg" role="status" title="This page belongs to a production project">
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
               <span className="hidden sm:inline">Production</span>
             </span>

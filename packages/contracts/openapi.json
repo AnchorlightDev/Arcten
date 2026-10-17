@@ -8744,53 +8744,6 @@
                           "params"
                         ],
                         "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "network.spectrum.firewall"
-                            ]
-                          },
-                          "params": {
-                            "type": "object",
-                            "properties": {
-                              "port": {
-                                "type": "integer",
-                                "minimum": 1024,
-                                "maximum": 65535
-                              },
-                              "enabled": {
-                                "type": "boolean"
-                              },
-                              "ranges": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string",
-                                  "pattern": "^(?:\\d{1,3}\\.){3}\\d{1,3}\\/(?:\\d|[12]\\d|3[0-2])$"
-                                },
-                                "maxItems": 64
-                              },
-                              "fetchedAtUnixMs": {
-                                "type": "integer",
-                                "exclusiveMinimum": true,
-                                "minimum": 0
-                              }
-                            },
-                            "required": [
-                              "port",
-                              "enabled"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "params"
-                        ],
-                        "additionalProperties": false
                       }
                     ]
                   },
@@ -22960,6 +22913,151 @@
       }
     },
     "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/cloudflare-firewall": {
+      "get": {
+        "summary": "Read the desired Cloudflare Spectrum origin firewall policy",
+        "tags": [
+          "Network protection"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serverId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "current",
+                        "stale",
+                        "node_offline"
+                      ]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "port": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "rangesFetchedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "enabled",
+                    "port",
+                    "rangesFetchedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "summary": "Restrict a Java Minecraft origin port to Cloudflare Spectrum IPv4 ranges",
         "tags": [

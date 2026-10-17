@@ -56,7 +56,7 @@ export default function PlatformUpdatesPage() {
           <div className="space-y-6 lg:col-span-2">
             <section className="card p-4 space-y-3">
               <div className="flex flex-wrap items-center gap-3">
-                <ArrowUpCircle className="h-5 w-5 text-accent" />
+                <ArrowUpCircle className="h-5 w-5 text-accent-text" />
                 <div className="flex-1 text-sm">
                   <div>Installed <span className="font-mono text-xs">{short(d.installedCommit)}</span> · Latest on <span className="font-mono text-xs">{d.settings.branch}</span>: <span className="font-mono text-xs">{short(d.latest?.commit)}</span></div>
                   {d.latest?.message && <div className="text-muted text-xs mt-0.5">{d.latest.message}</div>}
@@ -95,7 +95,7 @@ export default function PlatformUpdatesPage() {
                         <span className="text-subtle text-xs">{timeAgo(r.finishedAt ?? r.startedAt ?? r.createdAt)}</span>
                       </div>
                       {r.error && <div className="mt-1 text-xs text-danger">{r.error}</div>}
-                      {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent">Agent rollout started →</Link>}
+                      {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent-text">Agent rollout started →</Link>}
                       {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><pre className="mt-1 max-h-72 overflow-auto rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
                     </li>
                   ))}

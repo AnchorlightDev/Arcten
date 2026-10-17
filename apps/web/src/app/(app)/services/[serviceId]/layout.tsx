@@ -64,7 +64,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">Service not found</h1>
-        <Link href="/services" className="mt-4 inline-block text-sm text-accent hover:underline">Back to services</Link>
+        <Link href="/services" className="mt-4 inline-block text-sm text-accent-text hover:underline">Back to services</Link>
       </div>
     );
   }
@@ -105,7 +105,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
                 {s.source.branch && <span className="font-mono text-xs text-subtle">#{s.source.branch}</span>}
               </span>}
               {s.domains[0] && (
-                <a href={`http://${s.domains[0]}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-accent">
+                <a href={`http://${s.domains[0]}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-accent-text">
                   {s.domains[0]} <ExternalLink className="h-3 w-3" />
                 </a>
               )}

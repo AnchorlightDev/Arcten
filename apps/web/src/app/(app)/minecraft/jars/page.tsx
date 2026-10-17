@@ -60,7 +60,7 @@ export default function JarLibraryPage() {
                   </td>
                   <td className="px-4 py-2.5"><Badge>{j.kind === "proxy" ? "Proxy" : "Server"}</Badge></td>
                   <td className="px-4 py-2.5 font-mono text-xs">{j.mcVersion}</td>
-                  <td className="px-4 py-2.5 text-xs">{j.usedBy.length ? j.usedBy.map((u, i) => <span key={u.id}>{i > 0 && ", "}<Link href={`/minecraft/${u.id}`} className="hover:text-accent">{u.name}</Link></span>) : <span className="text-subtle">Not used</span>}</td>
+                  <td className="px-4 py-2.5 text-xs">{j.usedBy.length ? j.usedBy.map((u, i) => <span key={u.id}>{i > 0 && ", "}<Link href={`/minecraft/${u.id}`} className="hover:text-accent-text">{u.name}</Link></span>) : <span className="text-subtle">Not used</span>}</td>
                   <td className="px-4 py-2.5 text-right font-mono text-xs text-muted">{fmtBytes(j.sizeBytes)}</td>
                   <td className="px-2">{edit && <button type="button" aria-label={`Delete ${j.name}`} onClick={() => { setError(null); setDel(j); }} className="grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button>}</td>
                 </tr>

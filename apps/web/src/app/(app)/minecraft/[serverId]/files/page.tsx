@@ -126,7 +126,7 @@ export default function MinecraftFiles() {
           </div>
         </div>
         {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
-        <textarea className="block h-[60vh] w-full resize-none bg-[rgb(6_9_15)] p-3 font-mono text-[12px] leading-[1.6] text-[rgb(205_213_226)] focus:outline-none" spellCheck={false}
+        <textarea className="block h-[60vh] w-full resize-none theme-term bg-term-bg p-3 font-mono text-[12px] leading-[1.6] text-term-fg focus:outline-none" spellCheck={false}
           value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} readOnly={!access.has("files.edit")} aria-label={`Contents of ${editing.path}`}
           onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }} />
         <p className="border-t border-line px-3 py-2 text-2xs text-subtle">Most settings files are read at startup. Restart the server to apply changes. Arcten won&apos;t overwrite a file that changed since you opened it.</p>
@@ -142,7 +142,7 @@ export default function MinecraftFiles() {
           {crumbs.map((c, i) => (
             <span key={i} className="inline-flex items-center gap-1">
               <ChevronRight className="h-3 w-3 text-subtle" />
-              <button type="button" onClick={() => setDir(crumbs.slice(0, i + 1).join("/"))} className="font-mono text-xs hover:text-accent">{c}</button>
+              <button type="button" onClick={() => setDir(crumbs.slice(0, i + 1).join("/"))} className="font-mono text-xs hover:text-accent-text">{c}</button>
             </span>
           ))}
         </nav>
@@ -168,9 +168,9 @@ export default function MinecraftFiles() {
                     <tr key={e.name} className="group hover:bg-raised/40">
                       <td className="px-4 py-2">
                         {e.type === "dir" ? (
-                          <button type="button" onClick={() => setDir(p)} className="inline-flex items-center gap-2 hover:text-accent"><Folder className="h-4 w-4 text-accent" />{e.name}</button>
+                          <button type="button" onClick={() => setDir(p)} className="inline-flex items-center gap-2 hover:text-accent-text"><Folder className="h-4 w-4 text-accent-text" />{e.name}</button>
                         ) : editable ? (
-                          <button type="button" onClick={() => void open(p)} disabled={busy === `open:${p}`} className="inline-flex items-center gap-2 hover:text-accent"><FileText className="h-4 w-4 text-subtle" />{e.name}</button>
+                          <button type="button" onClick={() => void open(p)} disabled={busy === `open:${p}`} className="inline-flex items-center gap-2 hover:text-accent-text"><FileText className="h-4 w-4 text-subtle" />{e.name}</button>
                         ) : (
                           <span className="inline-flex items-center gap-2"><File className="h-4 w-4 text-subtle" />{e.name}</span>
                         )}

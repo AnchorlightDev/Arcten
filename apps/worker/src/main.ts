@@ -26,6 +26,8 @@ import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
 import { scheduledServiceBackupReconciler } from "./scheduled-service-backups.js";
 import { serviceVolumeBackupReconciler } from "./service-volume-backups.js";
 import { databaseBindingRedeployer } from "./database-bindings.js";
+import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
+import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { captureException } from "@arcten/observability/sentry";
 
 const DATABASE_URL = process.env.ARCTEN_DATABASE_URL;
@@ -242,7 +244,7 @@ async function runDeployments(tick: () => Promise<void>) {
 async function main() {
   await sql`SELECT 1`;
   await redis.connect().catch((e) => log("redis connect failed; will retry", { error: e.message }));
-  log("worker started", { jobs: [...JOBS.map((j) => j.name), "reconcile-shared-redis-acls"] });
+  log("worker started", { jobs: [...JOBS.map((j) => j.name), "reconcile-shared-redis-acls", "refresh-minecraft-spectrum-firewall-ranges", "refresh-bedrock-catalogue"] });
 
   // Deployments: woken by Redis signals, with a 1 s poll as the source of truth.
   const tick = deploymentOrchestrator(
@@ -266,6 +268,8 @@ async function main() {
   const databaseAutoFailoverTick = databaseAutoFailover(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const databaseAutoFailoverJob: Job = { name: "automatic-database-failover", everyMs: 10_000, timeoutMs: 8_000, run: databaseAutoFailoverTick };
   const ingressTick = sharedIngressReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const spectrumFirewallTick = spectrumFirewallReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
+  const bedrockCatalogueTick = bedrockCatalogueRefresher(sql, log);
   const failoverTick = serviceFailoverWorker(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const runBackups = () => void backupTick().catch((err) => reportWorkerError("scheduled backup tick failed", err));
   runBackups();
@@ -291,6 +295,12 @@ async function main() {
   const runIngress = () => void ingressTick().catch((err) => reportWorkerError("shared ingress reconciliation failed", err));
   runIngress();
   timers.push(setInterval(runIngress, 5_000));
+  const spectrumFirewallJob: Job = { name: "refresh-minecraft-spectrum-firewall-ranges", everyMs: 60_000, timeoutMs: 30_000, run: spectrumFirewallTick };
+  void runJob(spectrumFirewallJob);
+  timers.push(setInterval(() => !stopping && void runJob(spectrumFirewallJob), spectrumFirewallJob.everyMs));
+  const bedrockCatalogueJob: Job = { name: "refresh-bedrock-catalogue", everyMs: 60_000, timeoutMs: 11 * 60_000, run: bedrockCatalogueTick };
+  void runJob(bedrockCatalogueJob);
+  timers.push(setInterval(() => !stopping && void runJob(bedrockCatalogueJob), bedrockCatalogueJob.everyMs));
   const failoverJob: Job = { name: "stateless-service-cold-failover", everyMs: 30_000, timeoutMs: 25_000, run: failoverTick };
   void runJob(failoverJob);
   timers.push(setInterval(() => !stopping && void runJob(failoverJob), failoverJob.everyMs));

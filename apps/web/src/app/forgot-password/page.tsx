@@ -22,8 +22,8 @@ export default function ForgotPasswordPage() {
     finally { setBusy(false); }
   }
 
-  return <AuthFrame title="Reset your password" subtitle="We’ll email a one-time link if this address has an Arcten account." footer={<Link className="text-accent hover:underline" href="/login">Return to sign in</Link>}>
-    {sent ? <div className="space-y-4"><p className="rounded-md border border-line bg-bg/50 p-3 text-sm leading-6 text-muted">If an account exists for that email, a password-reset link will be sent shortly. Check your inbox and spam folder.</p><Link className="inline-block text-sm text-accent hover:underline" href="/login">Back to sign in</Link></div> : <form onSubmit={submit} className="space-y-4">
+  return <AuthFrame title="Reset your password" subtitle="We’ll email a one-time link if this address has an Arcten account." footer={<Link className="text-accent-text hover:underline" href="/login">Return to sign in</Link>}>
+    {sent ? <div className="space-y-4"><p className="rounded-md border border-line bg-bg/50 p-3 text-sm leading-6 text-muted">If an account exists for that email, a password-reset link will be sent shortly. Check your inbox and spam folder.</p><Link className="inline-block text-sm text-accent-text hover:underline" href="/login">Back to sign in</Link></div> : <form onSubmit={submit} className="space-y-4">
       {error && <ErrorBanner message={error} />}
       <Field label="Email address" htmlFor="reset-email"><input id="reset-email" type="email" className="input h-10" autoComplete="email" autoFocus required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
       <Button type="submit" variant="primary" className="h-10 w-full" loading={busy}>Send reset link</Button>

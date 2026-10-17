@@ -12,7 +12,7 @@ import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 function Stat({ label, value, icon, href, detail, tone = "blue" }: { label: string; value?: ReactNode; icon: ReactNode; href?: string; detail?: ReactNode; tone?: "blue" | "green" | "amber" | "violet" }) {
-  const color = { blue: "bg-accent/10 text-accent", green: "bg-ok/10 text-ok", amber: "bg-warn/10 text-warn", violet: "bg-indigo-400/10 text-indigo-300" }[tone];
+  const color = { blue: "bg-accent/10 text-accent-text", green: "bg-ok/10 text-ok", amber: "bg-warn/10 text-warn", violet: "bg-indigo-400/10 text-indigo-300" }[tone];
   const body = (
     <div className="group relative h-full overflow-hidden rounded-xl border border-line bg-surface p-4 transition-all duration-150 hover:border-line-strong hover:bg-raised/50 sm:p-5">
       <div className="flex items-start justify-between gap-3">
@@ -56,7 +56,7 @@ function Panel({ id, title, subtitle, icon, href, hrefLabel = "View all", childr
     <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-labelledby={id}>
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
         <div className="flex items-center gap-2.5">{icon && <span className="grid h-8 w-8 place-items-center rounded-lg bg-raised text-muted">{icon}</span>}<div><h2 id={id} className="text-sm font-semibold">{title}</h2>{subtitle && <p className="mt-0.5 text-xs text-subtle">{subtitle}</p>}</div></div>
-        {href && <Link href={href} className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent">{hrefLabel} <ArrowRight className="h-3.5 w-3.5" /></Link>}
+        {href && <Link href={href} className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent-text">{hrefLabel} <ArrowRight className="h-3.5 w-3.5" /></Link>}
       </div>
       {children}
     </section>
@@ -104,12 +104,12 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6 sm:space-y-7">
-      <section className="relative overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_85%_0%,rgba(37,99,235,.16),transparent_42%),linear-gradient(120deg,rgb(var(--surface)),rgb(var(--bg)))] px-5 py-6 sm:px-7 sm:py-7">
+      <section className="theme-hero relative overflow-hidden rounded-xl border border-hero-line bg-hero-bg bg-[radial-gradient(ellipse_at_85%_0%,rgb(var(--accent)/.22),transparent_42%)] shadow-2 px-5 py-6 sm:px-7 sm:py-7">
         <div aria-hidden className="absolute -right-12 -top-28 h-64 w-64 rounded-full border border-accent/10" />
         <div aria-hidden className="absolute -right-1 -top-16 h-44 w-44 rounded-full border border-accent/10" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-2xs font-semibold uppercase tracking-[.16em] text-accent">Workspace overview <span className="mx-1.5 text-line-strong">/</span> {org.name}</p>
+            <p className="text-2xs font-semibold uppercase tracking-[.16em] text-accent-text">Workspace overview <span className="mx-1.5 text-line-strong">/</span> {org.name}</p>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-[30px]">{greeting}, {firstName}</h1>
             <p className="mt-2 text-sm text-muted">A clear view of your projects, workloads, and infrastructure.</p>
           </div>
@@ -147,7 +147,7 @@ export default function OverviewPage() {
       <Panel id="needs-attention" title="Needs attention" subtitle="Most important first" href="/monitoring" hrefLabel="Monitoring">
         {!ha ? <div className="space-y-2 p-4">{[0, 1].map((i) => <Skeleton key={i} className="h-10" />)}</div>
           : ha.attention.length === 0 ? (
-            <div className="flex items-center gap-3 px-5 py-5 text-sm text-muted"><ShieldCheck className="h-5 w-5 text-ok" aria-hidden />Nothing needs attention right now.{ha.alerts.active > 0 && <Link href="/monitoring" className="ml-auto text-xs font-medium text-accent hover:underline">{ha.alerts.active} open alert{ha.alerts.active === 1 ? "" : "s"}</Link>}</div>
+            <div className="flex items-center gap-3 px-5 py-5 text-sm text-muted"><ShieldCheck className="h-5 w-5 text-ok" aria-hidden />Nothing needs attention right now.{ha.alerts.active > 0 && <Link href="/monitoring" className="ml-auto text-xs font-medium text-accent-text hover:underline">{ha.alerts.active} open alert{ha.alerts.active === 1 ? "" : "s"}</Link>}</div>
           ) : (
             <ul className="divide-y divide-line">
               {ha.attention.map((a) => {
@@ -156,7 +156,7 @@ export default function OverviewPage() {
                   <li key={a.id}>
                     <Link href={a.href} className="group flex items-start gap-3 px-4 py-3 transition-colors hover:bg-raised/40 sm:px-5">
                       <span className={`mt-0.5 inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-2xs font-medium ${m.text} ${m.bg} ${m.border}`}><m.Icon className="h-3 w-3" aria-hidden />{m.label}</span>
-                      <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium group-hover:text-accent">{a.title}</span><span className="mt-0.5 block text-xs text-muted">{a.reason}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium group-hover:text-accent-text">{a.title}</span><span className="mt-0.5 block text-xs text-muted">{a.reason}</span></span>
                       {a.since && <span className="shrink-0 text-2xs text-subtle">{timeAgo(a.since)}</span>}
                     </Link>
                   </li>
@@ -182,7 +182,7 @@ export default function OverviewPage() {
                 <li key={dep.id}>
                   <Link href={`/services/${dep.serviceId}`} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-raised/40 sm:px-5">
                     <DeploymentStatusBadge status={dep.status} live={false} />
-                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent">{dep.serviceName} <span className="font-normal text-subtle">#{dep.number}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent-text">{dep.serviceName} <span className="font-normal text-subtle">#{dep.number}</span></span>
                       <span className="mt-0.5 block truncate text-xs text-subtle">{TRIGGER_LABEL[dep.trigger] ?? dep.trigger}{dep.commitSha && <> · <span className="font-mono">{shortSha(dep.commitSha)}</span></>}{dep.commitMessage && <> · {dep.commitMessage.split("\n")[0]}</>}</span></span>
                     <span className="shrink-0 text-2xs text-subtle">{timeAgo(dep.createdAt)}</span>
                   </Link>
@@ -196,7 +196,7 @@ export default function OverviewPage() {
         <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-labelledby="recent-projects">
           <div className="flex items-center justify-between border-b border-line px-4 py-3.5 sm:px-5">
             <div><h2 id="recent-projects" className="text-sm font-semibold">Recent projects</h2><p className="mt-0.5 text-xs text-subtle">Your latest workspace activity</p></div>
-            <Link href="/projects" className="flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent">All projects <ArrowRight className="h-3.5 w-3.5" /></Link>
+            <Link href="/projects" className="flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent-text">All projects <ArrowRight className="h-3.5 w-3.5" /></Link>
           </div>
           {!d ? (
             <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
@@ -213,7 +213,7 @@ export default function OverviewPage() {
                 <li key={p.id}>
                   <Link href={`/projects/${p.id}`} className="group flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-raised/40 sm:px-5">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line-strong bg-raised text-xs font-semibold text-muted">{initials(p.name)}</span>
-                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent">{p.name}</span><span className="mt-0.5 block text-xs text-subtle">Updated {timeAgo(p.updatedAt)}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent-text">{p.name}</span><span className="mt-0.5 block text-xs text-subtle">Updated {timeAgo(p.updatedAt)}</span></span>
                     <EnvBadge env={p.environment} />
                     <ArrowRight className="ml-1 h-4 w-4 text-subtle opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
                   </Link>
@@ -233,7 +233,7 @@ export default function OverviewPage() {
               <span className="grid h-11 w-11 place-items-center rounded-full border border-ok/25 bg-ok/10 text-ok"><ShieldCheck className="h-5 w-5" /></span>
               <h3 className="mt-3 text-sm font-semibold">Your workspace is ready</h3>
               <p className="mt-1 max-w-xs text-xs leading-5 text-muted">Head to monitoring to see how your workloads are doing.</p>
-              <Link href="/monitoring" className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">View monitoring <ArrowRight className="h-3 w-3" /></Link>
+              <Link href="/monitoring" className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline">View monitoring <ArrowRight className="h-3 w-3" /></Link>
             </div>
           ) : (
             <ol className="space-y-1 p-2.5">
@@ -255,7 +255,7 @@ export default function OverviewPage() {
       <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-labelledby="recent-activity">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-lg bg-raised text-muted"><Activity className="h-4 w-4" /></span><div><h2 id="recent-activity" className="text-sm font-semibold">Recent activity</h2><p className="mt-0.5 text-xs text-subtle">The latest changes across your organisation</p></div></div>
-          {can("org.audit.read") && <Link href="/activity" className="flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent">View all <ArrowRight className="h-3.5 w-3.5" /></Link>}
+          {can("org.audit.read") && <Link href="/activity" className="flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent-text">View all <ArrowRight className="h-3.5 w-3.5" /></Link>}
         </div>
         {!d ? (
           <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-7" />)}</div>

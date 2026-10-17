@@ -1,12 +1,16 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
-import { GeistSans } from "geist/font/sans";
-import { GeistMono } from "geist/font/mono";
+import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { Providers } from "@/components/providers";
 import { ConnectivityNotice } from "@/components/connectivity-notice";
 import { PwaRegistration } from "@/components/pwa-registration";
 import { SentryBrowser } from "@/components/sentry-browser";
+import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
+
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
+const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains", display: "swap" });
 
 export const metadata: Metadata = {
   title: { default: "Arcten", template: "%s · Arcten" },
@@ -21,17 +25,23 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", images: ["/arcten-open-graph.png"] },
 };
 
-export const viewport: Viewport = { themeColor: "#09172C", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F6F8FB" },
+    { media: "(prefers-color-scheme: dark)", color: "#09172C" },
+  ],
+  width: "device-width",
+  initialScale: 1,
+};
 
-// Applies the saved theme before paint to avoid a flash. Dark is the default.
-const themeScript = `try{var t=localStorage.getItem("arcten-theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}`;
+// Applies the saved theme (or the OS preference) before paint to avoid a flash. Light is the default.
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
-    <html lang="en-AU" data-theme="dark" suppressHydrationWarning className={`${GeistSans.variable} ${GeistMono.variable}`}>
+    <html lang="en-AU" suppressHydrationWarning className={`${inter.variable} ${jakarta.variable} ${jetbrains.variable}`}>
       <head>
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-dvh font-sans text-sm">
         <Providers>

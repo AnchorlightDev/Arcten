@@ -31,7 +31,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Build engine (§10.2): auto-detected Node.js, Python, PHP, Go, Java, Ruby, .NET, static-site and custom Dockerfile providers | ✅ (new language presets need real-project deployment verification) |
 | Optional OCI registry and digest-pinned prebuilt images | ✅ (encrypted per-service credentials for prebuilt image pulls; build pushes use platform registry settings) |
 | Shared control-plane ingress routes panel and service domains to nodes | ✅ |
-| Network protection | Partial (Cloudflare-proxied service hostnames receive Cloudflare source-IP allowlists at shared ingress and node edge; Minecraft TCP/UDP mitigation and traffic anomaly analytics are not integrated.) |
+| Network protection | Partial (Cloudflare-proxied service hostnames receive source-IP allowlists at shared ingress and node edge; standalone Java Minecraft TCP origins can be restricted behind manually configured Cloudflare Spectrum; Bedrock/UDP filtering and traffic anomaly analytics are not integrated.) |
 | Stateless web cold failover with capacity reservation and ingress fencing | ✅ (opt-in; recovers disconnected nodes or persistently unhealthy services; requires operator firewall setup and stable ingress host) |
 | Domains + Let's Encrypt HTTPS (Traefik edge), encrypted env vars | ✅ |
 | GitHub App: private repos, push-to-deploy | ✅ (needs a real GitHub App to try; see M2 report) |
@@ -48,6 +48,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Managed database backups: off-node logical dumps, schedules, retention and cross-node recovery copies | ✅ (manual application cutover required) |
 | Encrypted control-plane database + master-key backup/restore scripts | ✅ (daily systemd timer and rclone off-host upload available) |
 | Per-node port bind address (`ARCTEN_AGENT_BIND_IP`) to keep workloads off public interfaces | ✅ |
+| Cloudflare Spectrum origin filtering for Java Minecraft | ✅ (manual Spectrum app configuration in Cloudflare; Arcten restricts the origin TCP port to Cloudflare IPv4 ranges, refreshes every six hours, and fails closed after 24 hours without a fresh range list; Bedrock/UDP and automatic Spectrum app provisioning are unsupported) |
 | WireGuard multi-node networking | ✅ (opt-in full mesh with persisted 10.254.0.0/16 addresses, cross-node Minecraft backends, overlay-bound shared database servers, and opt-in workload routing; PostgreSQL standby promotion is guarded and only automatic when both agents are connected and the primary is confirmed stopped; disconnected-primary promotion requires external fencing and operator action) |
 | Agent auto-updates: signed releases, canary + batches, self-rollback ([guide](docs/agent-updates.md)) | ✅ (pulled forward) |
 | Agent release publishing from CI + verified public GitHub Release import | ✅ |
@@ -102,6 +103,7 @@ pnpm test:e2e                           # 13 Playwright tests incl. a real agent
 - [Architecture decisions](docs/adr/0001-architecture.md)
 - [Development setup](docs/development.md)
 - [Production installation](docs/installation.md)
+- [Disaster recovery runbook](docs/disaster-recovery.md)
 - [Control-plane updates](docs/platform-updates.md)
 - [Configuration reference](docs/configuration.md)
 - [Web build providers](docs/build-providers.md)

@@ -51,7 +51,7 @@ export default function NodePage() {
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">{q.error.status === 404 ? "Node not found" : "Platform administrators only"}</h1>
-        <Link href="/nodes" className="mt-4 inline-block text-sm text-accent hover:underline">Back to nodes</Link>
+        <Link href="/nodes" className="mt-4 inline-block text-sm text-accent-text hover:underline">Back to nodes</Link>
       </div>
     );
   }

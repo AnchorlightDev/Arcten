@@ -78,7 +78,7 @@ export default function PluginsPage() {
       {manage && (
         <section className="card p-4">
           {installed.data?.sparkInstallAvailable && !installed.data.sparkInstalled && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-line bg-raised/40 p-3">
-            <Activity className="h-4 w-4 shrink-0 text-accent" />
+            <Activity className="h-4 w-4 shrink-0 text-accent-text" />
             <div className="min-w-0 flex-1">
               <p className="text-[13px] font-medium">Add Spark performance reporting</p>
               <p className="mt-0.5 text-xs text-muted">Installs the latest stable version matching this server. The server must be stopped; Arcten verifies the download checksum.</p>

@@ -85,7 +85,7 @@ export function LiveUsage({ orgId, serviceId, memoryLimitBytes, className }: { o
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <div className="mb-1 flex items-baseline justify-between text-xs"><span className="text-muted">CPU</span><span className="font-mono">{last ? `${last.cpuPercent.toFixed(1)}%` : "—"}</span></div>
-            <Sparkline values={points.map((p) => p.cpuPercent)} times={times} format={(v) => `${v.toFixed(1)}%`} max={100} tone="text-accent" />
+            <Sparkline values={points.map((p) => p.cpuPercent)} times={times} format={(v) => `${v.toFixed(1)}%`} max={100} tone="text-accent-text" />
           </div>
           <div>
             <div className="mb-1 flex items-baseline justify-between text-xs"><span className="text-muted">Memory</span>

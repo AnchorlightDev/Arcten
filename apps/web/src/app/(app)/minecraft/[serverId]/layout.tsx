@@ -45,7 +45,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
     return (
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">Server not found</h1>
-        <Link href="/minecraft" className="mt-4 inline-block text-sm text-accent hover:underline">Back to Minecraft servers</Link>
+        <Link href="/minecraft" className="mt-4 inline-block text-sm text-accent-text hover:underline">Back to Minecraft servers</Link>
       </div>
     );
   }

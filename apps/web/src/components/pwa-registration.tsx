@@ -89,7 +89,7 @@ export function PwaRegistration() {
   return (
     <div className="fixed inset-x-3 bottom-3 z-[90] mx-auto flex max-w-lg flex-col gap-2 sm:inset-x-auto sm:right-5">
       {(!installDismissed && (installPrompt || iosInstall)) && <div role="status" className="flex items-center gap-3 rounded-lg border border-line-strong bg-surface p-3 shadow-xl shadow-black/30">
-        <Download className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+        <Download className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
         <p className="min-w-0 flex-1 text-xs text-fg">{iosInstall ? "Add Arcten to your Home Screen: tap Share, then Add to Home Screen." : "Install Arcten for quick access. Live data still requires a connection."}</p>
         {installPrompt && <Button size="sm" variant="primary" loading={installing} onClick={() => void install()}>Install</Button>}
         <button type="button" className="rounded p-1 text-subtle hover:bg-raised hover:text-fg" aria-label="Dismiss install suggestion" onClick={dismissInstall}>
@@ -97,7 +97,7 @@ export function PwaRegistration() {
         </button>
       </div>}
       {waiting && !dismissed && <div role="status" className="flex items-center gap-3 rounded-lg border border-line-strong bg-surface p-3 shadow-xl shadow-black/30">
-        <RefreshCw className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+        <RefreshCw className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
         <p className="min-w-0 flex-1 text-xs text-fg">A new Arcten version is ready. Reload to update.</p>
         <Button size="sm" variant="primary" onClick={() => waiting.postMessage({ type: "ACTIVATE_UPDATE" })}>Reload</Button>
         <button type="button" className="rounded p-1 text-subtle hover:bg-raised hover:text-fg" aria-label="Dismiss update notice" onClick={() => setDismissed(true)}>

@@ -101,7 +101,7 @@ export default function NodesPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-[13px] font-semibold group-hover:text-accent">{n.name}</span>
+                      <span className="font-mono text-[13px] font-semibold group-hover:text-accent-text">{n.name}</span>
                       <NodeStatusBadge status={n.status} />
                     </div>
                     <div className="mt-1 truncate text-xs text-subtle">

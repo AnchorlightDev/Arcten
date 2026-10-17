@@ -41,7 +41,7 @@ export default function NetworkPage() {
   useEffect(() => { if (n?.proxy && motd === null) setMotd(n.proxy.properties.motd ?? ""); }, [n, motd]);
 
   if (q.error instanceof ArctenApiError && q.error.status === 404) {
-    return <div className="card px-6 py-14 text-center"><h1 className="text-sm font-semibold">Network not found</h1><Link href="/networks" className="mt-4 inline-block text-sm text-accent hover:underline">Back to networks</Link></div>;
+    return <div className="card px-6 py-14 text-center"><h1 className="text-sm font-semibold">Network not found</h1><Link href="/networks" className="mt-4 inline-block text-sm text-accent-text hover:underline">Back to networks</Link></div>;
   }
   if (q.isError) return <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />;
   if (!n) return <Skeleton className="h-96" />;
@@ -96,7 +96,7 @@ export default function NetworkPage() {
                   {[...checks.checks].sort((a, b) => (a.status === "ok" ? 1 : 0) - (b.status === "ok" ? 1 : 0)).map((c, i) => (
                     <li key={i} className="flex gap-3 px-4 py-2.5 text-[13px]">
                       {c.status === "ok" ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-label="Passed" /> : c.status === "warn" ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-label="Warning" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-label="Failed" />}
-                      <div className="min-w-0"><div>{c.label}</div><div className="text-xs text-muted">{c.detail}</div>{c.fix && c.status !== "ok" && <div className="mt-0.5 text-xs text-accent">{c.fix}</div>}</div>
+                      <div className="min-w-0"><div>{c.label}</div><div className="text-xs text-muted">{c.detail}</div>{c.fix && c.status !== "ok" && <div className="mt-0.5 text-xs text-accent-text">{c.fix}</div>}</div>
                     </li>
                   ))}
                 </ul>
@@ -121,7 +121,7 @@ export default function NetworkPage() {
               {n.backends.filter((b) => !(order ?? []).includes(b.network?.backendName ?? "")).map((b) => (
                 <li key={b.id} className="flex items-center gap-2 px-2.5 py-1 text-xs text-subtle">
                   <span className="flex-1 font-mono">{b.network?.backendName}</span>
-                  {manage && <button type="button" className="text-accent hover:underline" onClick={() => setOrder([...(order ?? []), b.network!.backendName!])}>Add to order</button>}
+                  {manage && <button type="button" className="text-accent-text hover:underline" onClick={() => setOrder([...(order ?? []), b.network!.backendName!])}>Add to order</button>}
                 </li>
               ))}
             </ol>
@@ -142,7 +142,7 @@ export default function NetworkPage() {
             <ul className="divide-y divide-line">
               {n.backends.map((b) => (
                 <li key={b.id} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
-                  <Link href={`/minecraft/${b.id}`} className="min-w-0 flex-1 hover:text-accent"><span className="font-mono">{b.network?.backendName}</span><span className="block truncate text-2xs text-subtle">{b.name} · {b.node?.name ?? "unplaced"}</span></Link>
+                  <Link href={`/minecraft/${b.id}`} className="min-w-0 flex-1 hover:text-accent-text"><span className="font-mono">{b.network?.backendName}</span><span className="block truncate text-2xs text-subtle">{b.name} · {b.node?.name ?? "unplaced"}</span></Link>
                   {b.restartRequired && <Badge tone="warn">Apply</Badge>}
                   {manage && <button type="button" aria-label={`Detach ${b.network?.backendName}`} title="Detach (becomes a standalone server)" onClick={() => setConfirm({ detach: b.id, name: b.network?.backendName ?? b.name })} className="grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised hover:text-fg"><Unlink className="h-3.5 w-3.5" /></button>}
                 </li>

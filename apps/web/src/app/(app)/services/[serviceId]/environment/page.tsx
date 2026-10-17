@@ -131,7 +131,7 @@ export default function EnvironmentTab() {
       )}
       <section className="card mb-4 p-4">
         <div className="flex items-start gap-3">
-          <Database className="mt-0.5 h-4 w-4 text-accent" />
+          <Database className="mt-0.5 h-4 w-4 text-accent-text" />
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold">Managed database bindings</h2>
             <p className="mt-1 text-xs text-muted">Arcten resolves the current private endpoint and credentials when a deployment or scheduled run starts. Passwords are never shown here. PostgreSQL promotion queues a fresh deployment for running services.</p>
@@ -189,12 +189,12 @@ export default function EnvironmentTab() {
                 <>
                   <button type="button" title={r.isSecret ? "Secret (click to make plain)" : "Plain (click to make secret)"} aria-pressed={r.isSecret} disabled={r.removed}
                     onClick={() => update(i, { isSecret: !r.isSecret, buildTime: r.isSecret ? r.buildTime : false })}
-                    className={cx("grid h-8 w-8 place-items-center rounded border", r.isSecret ? "border-accent/50 text-accent" : "border-line-strong text-subtle")}>
+                    className={cx("grid h-8 w-8 place-items-center rounded border", r.isSecret ? "border-accent/50 text-accent-text" : "border-line-strong text-subtle")}>
                     <Lock className="h-3.5 w-3.5" /><span className="sr-only">Secret</span>
                   </button>
                   <button type="button" title="Available at build time (--build-arg); never for secrets" aria-pressed={r.buildTime} disabled={r.isSecret || r.removed}
                     onClick={() => update(i, { buildTime: !r.buildTime })}
-                    className={cx("grid h-8 w-8 place-items-center rounded border disabled:opacity-40", r.buildTime ? "border-accent/50 text-accent" : "border-line-strong text-subtle")}>
+                    className={cx("grid h-8 w-8 place-items-center rounded border disabled:opacity-40", r.buildTime ? "border-accent/50 text-accent-text" : "border-line-strong text-subtle")}>
                     <Hammer className="h-3.5 w-3.5" /><span className="sr-only">Build-time</span>
                   </button>
                   <button type="button" aria-label={r.removed ? `Restore ${r.key}` : `Remove ${r.key}`}

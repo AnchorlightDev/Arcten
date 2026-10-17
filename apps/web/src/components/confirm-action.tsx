@@ -84,7 +84,7 @@ export function useConfirmedAction<T>(
             </Field>
           </form>
         ) : (
-          <p className="flex items-start gap-2 text-[13px] text-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden />
+          <p className="flex items-start gap-2 text-[13px] text-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" aria-hidden />
             This action needs a recent multi-factor verification. Sign out and sign back in with your authenticator code, then try again.</p>
         )}
         {error && <div className="mt-3"><ErrorBanner message={error} /></div>}

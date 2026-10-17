@@ -107,10 +107,10 @@ export function HelpDrawer() {
         <HelpCircle className="h-4 w-4" />
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-black/50" />
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-nav-bg/50" />
         <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[24rem] max-w-[92vw] flex-col border-l border-line-strong bg-surface shadow-2xl help-slide" aria-describedby={undefined}>
           <div className="flex h-14 items-center gap-2 border-b border-line px-4">
-            <BookOpen className="h-4 w-4 text-accent" aria-hidden />
+            <BookOpen className="h-4 w-4 text-accent-text" aria-hidden />
             <Dialog.Title className="flex-1 text-sm font-semibold">Help</Dialog.Title>
             <Dialog.Close className="rounded p-1.5 text-subtle hover:bg-raised" aria-label="Close help"><X className="h-4 w-4" /></Dialog.Close>
           </div>

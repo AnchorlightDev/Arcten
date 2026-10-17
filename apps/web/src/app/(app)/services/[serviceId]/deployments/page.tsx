@@ -67,7 +67,7 @@ export default function DeploymentsTab() {
                 {d.revision && <span className="font-mono">r{d.revision.number}</span>}
                 {d.requestedBy && <span>by {d.requestedBy}</span>}
                 {d.durationSeconds != null && <span>{d.durationSeconds}s</span>}
-                {["building", "deploying", "queued"].includes(d.status) && d.stage && <span className="text-accent">{d.stage}</span>}
+                {["building", "deploying", "queued"].includes(d.status) && d.stage && <span className="text-accent-text">{d.stage}</span>}
               </div>
               {d.status === "failed" && (
                 <div className="mt-1.5 pl-10 text-xs">

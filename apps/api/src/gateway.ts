@@ -333,6 +333,32 @@ export class AgentGateway {
                 RETURNING kind, params, requested_by`;
       if (completed?.kind === "db.shared.replication.prepare-primary") {
         await this.advancePostgresReplication(s.nodeId, completed.params, completed.requested_by, r.success, r.message);
+      } else if (completed?.kind === "network.spectrum.firewall" && r.success) {
+        const data = result && typeof result === "object" ? (result as { data?: { stale?: unknown } }).data : undefined;
+        const serverId = String(completed.params.serverId ?? "");
+        const port = Number(completed.params.port);
+        const fetchedAtUnixMs = Number(completed.params.fetchedAtUnixMs);
+        const rangeHash = String(completed.params.rangeHash ?? "");
+        if (completed.params.enabled === true && /^[0-9a-f]{64}$/.test(rangeHash) && /^[0-9a-f-]{36}$/i.test(serverId) && Number.isInteger(port)) {
+          const [desired] = await sql<{ enabled: boolean; node_id: string; port: number }[]>`
+            SELECT enabled, node_id, port FROM minecraft_spectrum_firewalls WHERE server_id = ${serverId}`;
+          if (!desired?.enabled || desired.node_id !== s.nodeId || desired.port !== port) {
+            // A user may have disabled or moved this policy while its background
+            // refresh was in flight. Reconcile the stale agent rule back off.
+            const [pendingRemoval] = await sql`SELECT 1 FROM operations WHERE node_id = ${s.nodeId}
+              AND kind = 'network.spectrum.firewall' AND params->>'serverId' = ${serverId} AND params->>'enabled' = 'false'
+              AND status IN ('queued','dispatched') LIMIT 1`;
+            if (!pendingRemoval) {
+              const operationId = newId();
+              await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${operationId}, ${s.nodeId}, 'network.spectrum.firewall', ${sql.json({ serverId, port, enabled: false } as never)}, now() + interval '90 seconds')`;
+              await this.deps.bus.publish(s.nodeId, { type: "dispatch" });
+            }
+          } else if (data?.stale === false && Number.isSafeInteger(fetchedAtUnixMs) && /^[0-9a-f]{64}$/.test(rangeHash)) {
+          await sql`UPDATE minecraft_spectrum_firewalls SET range_hash = ${rangeHash}, ranges_fetched_at = to_timestamp(${fetchedAtUnixMs} / 1000.0), updated_at = now()
+                    WHERE server_id = ${serverId} AND node_id = ${s.nodeId} AND port = ${port} AND enabled = true`;
+          }
+        }
       } else if (completed?.kind === "db.shared.replication.provision-standby") {
         await this.finishPostgresReplicaProvision(completed.params, r.success, r.message);
       } else if (completed?.kind === "db.shared.replication.promote") {

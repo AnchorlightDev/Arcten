@@ -6,11 +6,11 @@ import { useEffect, useRef } from "react";
 export type StatusTone = "ok" | "warn" | "danger" | "accent" | "neutral";
 
 const TONES: Record<StatusTone, string> = {
-  neutral: "bg-raised text-muted border-line-strong",
-  accent: "bg-accent/10 text-accent border-accent/25",
-  ok: "bg-ok/10 text-ok border-ok/25",
-  warn: "bg-warn/10 text-warn border-warn/25",
-  danger: "bg-danger/10 text-danger border-danger/25",
+  neutral: "bg-sunken text-muted border-line [--dot:var(--subtle)]",
+  accent: "bg-accent-soft text-accent-soft-fg border-accent/20 [--dot:var(--accent)]",
+  ok: "bg-ok-soft text-ok border-ok-dot/25 [--dot:var(--ok-dot)]",
+  warn: "bg-warn-soft text-warn border-warn-dot/30 [--dot:var(--warn-dot)]",
+  danger: "bg-danger-soft text-danger border-danger-dot/25 [--dot:var(--danger-dot)]",
 };
 
 /**
@@ -35,7 +35,8 @@ export function StatusPill({ tone, label, icon: Icon, spin = false, title, class
     );
   }, [label]);
   return (
-    <span ref={ref} title={title} className={`inline-flex h-5 items-center gap-1 whitespace-nowrap rounded border px-1.5 text-2xs font-medium ${TONES[tone]} ${className}`}>
+    <span ref={ref} title={title} className={`inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-2xs font-semibold ${TONES[tone]} ${className}`}>
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[rgb(var(--dot))]" aria-hidden />
       <Icon className={`h-3 w-3 shrink-0 ${spin ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden />
       {label}
     </span>

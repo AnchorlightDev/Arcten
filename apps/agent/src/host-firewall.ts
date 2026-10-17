@@ -34,7 +34,9 @@ export class HostFirewall {
     const policies = raw ? JSON.parse(raw) as Policies : {};
     const key = input.serverId;
     if (!input.enabled) {
-      delete policies[key];
+      // A delayed cleanup for an old port must not erase a newer policy for
+      // the same server after it was moved and protected again.
+      if (policies[key]?.port === input.port) delete policies[key];
     } else {
       const ranges = [...new Set(input.ranges ?? [])];
       if (!ranges.length || ranges.length > 64 || ranges.some((range) => !validIpv4Cidr(range))) {

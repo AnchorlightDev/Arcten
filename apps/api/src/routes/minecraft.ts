@@ -376,6 +376,17 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     await requireServerAccess(auth, req.params.orgId, r.id, "service.delete");
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
+    const [spectrumPolicy] = await sql<{ enabled: boolean; node_id: string; port: number }[]>`SELECT enabled, node_id, port FROM minecraft_spectrum_firewalls WHERE server_id = ${r.id}`;
+    if (spectrumPolicy?.enabled) {
+      let firewallNode = r;
+      if (spectrumPolicy.node_id !== r.node_id) {
+        const [oldNode] = await sql<{ name: string; connection_state: string }[]>`SELECT name, connection_state FROM nodes WHERE id = ${spectrumPolicy.node_id}`;
+        if (!oldNode || oldNode.connection_state !== "connected") throw new ApiError(409, "firewall_node_offline", "Reconnect the node holding the old firewall policy before deleting this server. The existing restriction is retained.");
+        firewallNode = { ...r, node_id: spectrumPolicy.node_id, node_connected: true, node_name: oldNode.name };
+      }
+      await runOp(firewallNode, "network.spectrum.firewall", { port: spectrumPolicy.port, enabled: false }, auth.userId, { timeoutS: 30 });
+      await sql`UPDATE minecraft_spectrum_firewalls SET enabled = false, updated_by = ${auth.userId}, updated_at = now() WHERE server_id = ${r.id}`;
+    }
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-minecraft-restore:${r.id}`}))`;
       const [active] = await tx`SELECT 1 FROM minecraft_servers WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;

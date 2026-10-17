@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, XCircle } from "lucide-react";
+import { Activity, AlertTriangle, Shield, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { fmtBytes, fmtCpu, fmtPct, TimeChart } from "@/components/charts";
@@ -21,10 +21,18 @@ export default function MinecraftOverview() {
   const [profileStarting, setProfileStarting] = useState(false);
   const [profileStarted, setProfileStarted] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [firewallBusy, setFirewallBusy] = useState(false);
+  const [firewallError, setFirewallError] = useState<string | null>(null);
   const metrics = useQuery({
     queryKey: ["mc-metrics", s.id, minutes],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/metrics", { params: { path: { orgId: org.id, serverId: s.id }, query: { minutes } } })),
     refetchInterval: 10_000,
+  });
+  const spectrumFirewall = useQuery({
+    queryKey: ["mc-spectrum-firewall", org.id, s.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/cloudflare-firewall", { params: { path: { orgId: org.id, serverId: s.id } } })),
+    enabled: access.has("service.view"),
+    refetchInterval: 30_000,
   });
   const pts = metrics.data?.points ?? [];
   const dataUsage = metrics.data?.dataUsage;
@@ -49,6 +57,26 @@ export default function MinecraftOverview() {
     }
   }
 
+  async function setSpectrumFirewall(enabled: boolean) {
+    const message = enabled
+      ? "Enable origin filtering for this Java game port? Configure a Cloudflare Spectrum Minecraft application to this origin first. Direct connections that bypass Spectrum will be blocked."
+      : "Disable origin filtering? This will allow direct connections to the game port again.";
+    if (!window.confirm(message)) return;
+    setFirewallBusy(true);
+    setFirewallError(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/cloudflare-firewall", {
+        params: { path: { orgId: org.id, serverId: s.id } },
+        body: enabled ? { enabled: true, confirmSpectrumConfigured: true } : { enabled: false, confirmDirectExposure: true },
+      }));
+      await spectrumFirewall.refetch();
+    } catch (err) {
+      setFirewallError(errorMessage(err));
+    } finally {
+      setFirewallBusy(false);
+    }
+  }
+
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="space-y-6 lg:col-span-2">
@@ -67,7 +95,7 @@ export default function MinecraftOverview() {
         {s.edition !== "bedrock" && ["paper", "purpur", "fabric", "forge", "neoforge", "custom"].includes(s.software) && access.has("service.console") && (
           <section className="card flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
-              <Activity className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+              <Activity className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
               <div>
                 <h2 className="text-[13px] font-semibold">Spark performance profile</h2>
                 <p className="mt-0.5 text-xs text-muted">Capture a 60-second CPU profile to identify what is slowing ticks. Spark must be installed and enabled; it uploads the report to spark.lucko.me.</p>
@@ -76,7 +104,7 @@ export default function MinecraftOverview() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {profileStarted && <Link href={`/minecraft/${s.id}/console`} className="text-xs text-accent hover:underline">Open console</Link>}
+              {profileStarted && <Link href={`/minecraft/${s.id}/console`} className="text-xs text-accent-text hover:underline">Open console</Link>}
               <Button icon={<Activity className="h-3.5 w-3.5" />} loading={profileStarting} disabled={s.status !== "running"} onClick={() => void startSparkProfile()}>
                 Capture profile
               </Button>
@@ -173,6 +201,26 @@ export default function MinecraftOverview() {
             <div key={k} className="flex justify-between gap-4 px-4 py-2"><dt className="text-muted">{k}</dt><dd className="text-right font-mono text-xs">{v}</dd></div>
           ))}
         </dl>
+        {s.edition === "java" && s.kind === "server" && !s.network && s.port != null && access.has("protection.manage") && (
+          <section className="card mt-4 px-4 py-3" aria-label="Cloudflare Spectrum origin protection">
+            <div className="flex items-start gap-2.5">
+              <Shield className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[13px] font-semibold">Cloudflare Spectrum</h2>
+                  <span className="text-2xs text-muted">{spectrumFirewall.data?.state?.replaceAll("_", " ") ?? (spectrumFirewall.isLoading ? "Loading…" : "Unknown")}</span>
+                </div>
+                <p className="mt-1 text-xs text-muted">Restricts this Java TCP game port to Cloudflare's published IPv4 ranges. Configure Spectrum separately in Cloudflare first. Bedrock and UDP are not supported.</p>
+                {firewallError && <div className="mt-2"><ErrorBanner message={firewallError} /></div>}
+                <div className="mt-3 flex justify-end">
+                  {spectrumFirewall.data?.enabled
+                    ? <Button size="sm" variant="danger" loading={firewallBusy} disabled={!s.node?.connected} onClick={() => void setSpectrumFirewall(false)}>Allow direct origin access</Button>
+                    : <Button size="sm" icon={<Shield className="h-3.5 w-3.5" />} loading={firewallBusy} disabled={!s.node?.connected} onClick={() => void setSpectrumFirewall(true)}>Enable origin filtering</Button>}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
         <section className="card mt-4 px-4 py-3" aria-label="Persistent world storage usage">
           <div className="flex items-start justify-between gap-3">
             <div>

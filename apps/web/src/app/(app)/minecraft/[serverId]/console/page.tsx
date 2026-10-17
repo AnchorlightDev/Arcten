@@ -13,16 +13,16 @@ const MAX_LINES = 3000;
 
 /** Colour Paper-style log levels without parsing anything else. */
 function tone(l: Line) {
-  if (l.stream === "input") return "text-[rgb(130_190_255)]";
-  if (l.stream === "stderr" || /\b(ERROR|SEVERE)\]/.test(l.text)) return "text-[rgb(242_150_150)]";
-  if (/\bWARN\]/.test(l.text)) return "text-[rgb(240_200_120)]";
+  if (l.stream === "input") return "text-term-accent";
+  if (l.stream === "stderr" || /\b(ERROR|SEVERE)\]/.test(l.text)) return "text-term-error";
+  if (/\bWARN\]/.test(l.text)) return "text-term-warn";
   return "";
 }
 
 function consoleText(text: string) {
   const parts = text.split(/(https:\/\/spark\.lucko\.me\/[A-Za-z0-9]+)/g);
   return parts.map((part, index) => /^https:\/\/spark\.lucko\.me\/[A-Za-z0-9]+$/.test(part)
-    ? <a key={index} href={part} target="_blank" rel="noopener noreferrer" className="text-[rgb(130_190_255)] underline">{part}</a>
+    ? <a key={index} href={part} target="_blank" rel="noopener noreferrer" className="text-term-accent underline">{part}</a>
     : part);
 }
 
@@ -120,13 +120,13 @@ export default function MinecraftConsole() {
       <div className="flex items-center justify-between border-b border-line bg-bg/40 px-3 py-2 text-2xs text-subtle">
         <span>Streamed from {s.node?.name ?? "the node"}. The last 5,000 lines are kept. Commands are recorded in the audit log.</span>
         {!follow && (
-          <button type="button" onClick={() => setFollow(true)} className="inline-flex items-center gap-1 text-accent hover:underline"><ArrowDown className="h-3 w-3" /> Jump to latest</button>
+          <button type="button" onClick={() => setFollow(true)} className="inline-flex items-center gap-1 text-accent-text hover:underline"><ArrowDown className="h-3 w-3" /> Jump to latest</button>
         )}
       </div>
       {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
-      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto bg-[rgb(6_9_15)] p-3 font-mono text-[11.5px] leading-[1.55] text-[rgb(205_213_226)]" role="log" aria-live="off" aria-label="Server console">
-        {!loaded ? <div className="text-[rgb(139_150_170)]">Loading…</div>
-          : lines.length === 0 ? <div className="text-[rgb(139_150_170)]">No output yet. It appears here as soon as the server starts.</div>
+      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label="Server console">
+        {!loaded ? <div className="text-term-muted">Loading…</div>
+          : lines.length === 0 ? <div className="text-term-muted">No output yet. It appears here as soon as the server starts.</div>
           : lines.map((l) => (
             <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>{consoleText(l.text)}</div>
           ))}

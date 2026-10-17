@@ -45,7 +45,7 @@ export default function ProjectPage() {
       <div className="card px-6 py-14 text-center">
         <h1 className="text-sm font-semibold">Project not found</h1>
         <p className="mt-1 text-sm text-muted">It may have been archived, or you don't have access to it.</p>
-        <Link href="/projects" className="mt-4 inline-block text-sm text-accent hover:underline">Back to projects</Link>
+        <Link href="/projects" className="mt-4 inline-block text-sm text-accent-text hover:underline">Back to projects</Link>
       </div>
     );
   }

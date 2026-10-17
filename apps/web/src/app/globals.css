@@ -2,46 +2,249 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Arcten design tokens. Dark is the default; light is opt-in. */
-:root,
-[data-theme="dark"] {
+/*
+ * Arcten design tokens (R G B triplets for Tailwind's rgb(var(--x) / <alpha>)).
+ * Light is the default; dark follows prefers-color-scheme unless the user picks
+ * one explicitly (data-theme on <html>, set before paint by the root layout).
+ * Roles: bg / bg-subtle / surface(panel) / raised / sunken / hover / selected,
+ * line / line-strong, fg / muted / subtle / disabled, accent family, status
+ * text + dot + soft, production amber. Navigation, terminals and hero bands use
+ * fixed Arcten-navy tokens that stay dark in both themes.
+ */
+:root {
+  color-scheme: light;
+  /* Slate neutral scale anchored on Arcten navy */
+  --navy-950: 6 16 31;
+  --navy-900: 9 23 44;
+  --navy-800: 16 38 74;
+  --navy-700: 32 57 91;
+  --slate-600: 71 85 105;
+  --slate-500: 100 116 139;
+  --slate-400: 148 163 184;
+  --slate-300: 203 213 225;
+  --slate-200: 226 232 240;
+  --slate-100: 241 244 249;
+  --slate-50: 246 248 251;
+
+  --bg: 246 248 251;
+  --bg-subtle: 240 243 248;
+  --surface: 255 255 255;
+  --panel: 255 255 255;
+  --raised: 241 244 249;
+  --sunken: 245 247 250;
+  --hover: 241 244 249;
+  --selected: 232 241 255;
+  --line: 226 232 240;
+  --line-strong: 203 213 225;
+  --fg: 9 23 44;
+  --muted: 71 85 105;
+  --subtle: 91 107 130;
+  --disabled: 148 163 184;
+  --fg-inverse: 248 250 252;
+  --accent: 13 110 253;
+  --accent-solid: 13 110 253;
+  --accent-fg: 255 255 255;
+  --accent-hover: 11 94 215;
+  --accent-press: 10 80 184;
+  --accent-text: 10 88 202;
+  --accent-soft: 232 241 255;
+  --accent-soft-fg: 8 66 152;
+  --focus: 13 110 253;
+  --ok: 21 128 61;
+  --ok-dot: 34 197 94;
+  --ok-soft: 233 248 238;
+  --warn: 180 83 9;
+  --warn-dot: 245 158 11;
+  --warn-soft: 254 245 226;
+  --danger: 185 28 28;
+  --danger-dot: 239 68 68;
+  --danger-soft: 253 236 236;
+  --info: 10 88 202;
+  --info-dot: 13 110 253;
+  --info-soft: 232 241 255;
+  --prod: 180 83 9;
+  --prod-fg: 146 64 14;
+  --prod-soft: 254 242 220;
+  --prod-line: 245 158 11;
+
+  /* Fixed dark surfaces (identical in both themes unless overridden below) */
+  --nav-bg: 9 23 44;
+  --nav-bg-2: 12 30 56;
+  --nav-hover: 19 42 78;
+  --nav-active: 24 52 96;
+  --nav-fg: 203 213 225;
+  --nav-fg-strong: 248 250 252;
+  --nav-muted: 139 157 184;
+  --nav-line: 24 45 77;
+  --nav-indicator: 77 148 255;
+  --term-bg: 6 17 33;
+  --term-panel: 10 27 51;
+  --term-line: 23 48 79;
+  --term-fg: 226 232 240;
+  --term-muted: 139 157 184;
+  --term-accent: 132 180 255;
+  --term-error: 252 165 165;
+  --term-warn: 252 211 77;
+  --term-info: 147 180 255;
+  --term-ok: 134 239 172;
+  --hero-bg: 9 23 44;
+  --hero-line: 27 51 84;
+  --hero-hover: 17 39 67;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --shadow-1: 0 1px 2px rgb(9 23 44 / 0.06);
+  --shadow-2: 0 2px 6px rgb(9 23 44 / 0.08), 0 1px 2px rgb(9 23 44 / 0.05);
+  --shadow-pop: 0 12px 32px rgb(9 23 44 / 0.16), 0 2px 6px rgb(9 23 44 / 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: 9 23 44;
+    --bg-subtle: 12 29 54;
+    --surface: 16 38 74;
+    --panel: 16 38 74;
+    --raised: 21 48 91;
+    --sunken: 11 27 51;
+    --hover: 21 48 91;
+    --selected: 20 52 105;
+    --line: 32 57 91;
+    --line-strong: 50 76 111;
+    --fg: 232 241 255;
+    --muted: 171 190 218;
+    --subtle: 143 163 193;
+    --disabled: 95 113 140;
+    --fg-inverse: 9 23 44;
+    --accent: 13 110 253;
+    --accent-solid: 13 110 253;
+    --accent-fg: 255 255 255;
+    --accent-hover: 49 132 253;
+    --accent-press: 10 88 202;
+    --accent-text: 132 180 255;
+    --accent-soft: 20 52 105;
+    --accent-soft-fg: 179 207 255;
+    --focus: 77 148 255;
+    --ok: 74 222 128;
+    --ok-dot: 34 197 94;
+    --ok-soft: 14 52 48;
+    --warn: 251 191 36;
+    --warn-dot: 245 158 11;
+    --warn-soft: 56 44 20;
+    --danger: 252 165 165;
+    --danger-dot: 239 68 68;
+    --danger-soft: 62 30 42;
+    --info: 132 180 255;
+    --info-dot: 59 139 253;
+    --info-soft: 20 52 105;
+    --prod: 251 191 36;
+    --prod-fg: 251 191 36;
+    --prod-soft: 58 44 18;
+    --prod-line: 217 144 15;
+    --nav-bg: 6 16 31;
+    --nav-bg-2: 9 22 41;
+    --nav-hover: 16 36 66;
+    --nav-active: 21 46 86;
+    --nav-line: 18 37 64;
+    --hero-bg: 13 31 60;
+    --hero-line: 32 57 91;
+    --hero-hover: 19 44 82;
+    --shadow-1: 0 1px 2px rgb(2 8 18 / 0.4);
+    --shadow-2: 0 2px 8px rgb(2 8 18 / 0.45);
+    --shadow-pop: 0 16px 40px rgb(2 8 18 / 0.6), 0 2px 6px rgb(2 8 18 / 0.4);
+  }
+}
+
+:root[data-theme="dark"] {
   color-scheme: dark;
   --bg: 9 23 44;
+  --bg-subtle: 12 29 54;
   --surface: 16 38 74;
+  --panel: 16 38 74;
   --raised: 21 48 91;
+  --sunken: 11 27 51;
+  --hover: 21 48 91;
+  --selected: 20 52 105;
   --line: 32 57 91;
   --line-strong: 50 76 111;
   --fg: 232 241 255;
   --muted: 171 190 218;
   --subtle: 143 163 193;
+  --disabled: 95 113 140;
+  --fg-inverse: 9 23 44;
   --accent: 13 110 253;
   --accent-solid: 13 110 253;
   --accent-fg: 255 255 255;
-  --ok: 22 163 74;
-  --warn: 245 158 11;
-  --danger: 220 38 38;
-  --prod: 245 158 11;
+  --accent-hover: 49 132 253;
+  --accent-press: 10 88 202;
+  --accent-text: 132 180 255;
+  --accent-soft: 20 52 105;
+  --accent-soft-fg: 179 207 255;
+  --focus: 77 148 255;
+  --ok: 74 222 128;
+  --ok-dot: 34 197 94;
+  --ok-soft: 14 52 48;
+  --warn: 251 191 36;
+  --warn-dot: 245 158 11;
+  --warn-soft: 56 44 20;
+  --danger: 252 165 165;
+  --danger-dot: 239 68 68;
+  --danger-soft: 62 30 42;
+  --info: 132 180 255;
+  --info-dot: 59 139 253;
+  --info-soft: 20 52 105;
+  --prod: 251 191 36;
   --prod-fg: 251 191 36;
+  --prod-soft: 58 44 18;
+  --prod-line: 217 144 15;
+  --nav-bg: 6 16 31;
+  --nav-bg-2: 9 22 41;
+  --nav-hover: 16 36 66;
+  --nav-active: 21 46 86;
+  --nav-line: 18 37 64;
+  --hero-bg: 13 31 60;
+  --hero-line: 32 57 91;
+  --hero-hover: 19 44 82;
+  --shadow-1: 0 1px 2px rgb(2 8 18 / 0.4);
+  --shadow-2: 0 2px 8px rgb(2 8 18 / 0.45);
+  --shadow-pop: 0 16px 40px rgb(2 8 18 / 0.6), 0 2px 6px rgb(2 8 18 / 0.4);
 }
 
-[data-theme="light"] {
-  color-scheme: light;
-  --bg: 246 249 255;
-  --surface: 255 255 255;
-  --raised: 232 241 255;
-  --line: 211 224 242;
-  --line-strong: 184 203 229;
-  --fg: 11 31 68;
-  --muted: 71 85 105;
-  --subtle: 71 85 105;
-  --accent: 13 110 253;
-  --accent-solid: 13 110 253;
-  --accent-fg: 255 255 255;
-  --ok: 22 163 74;
-  --warn: 180 83 9;
-  --danger: 220 38 38;
-  --prod: 217 119 6;
-  --prod-fg: 146 64 14;
+/* Always-dark scopes: everything inside re-maps the generic roles, so existing
+   bg-surface / text-muted / border-line classes render dark in either theme. */
+.theme-nav {
+  color-scheme: dark;
+  --bg: var(--nav-bg); --bg-subtle: var(--nav-bg-2); --surface: var(--nav-bg-2); --panel: var(--nav-bg-2); --raised: var(--nav-hover); --sunken: var(--nav-bg); --hover: var(--nav-hover);
+  --line: var(--nav-line); --line-strong: var(--nav-active); --selected: 20 52 105;
+  --fg: var(--nav-fg-strong); --muted: var(--nav-fg); --subtle: var(--nav-muted); --disabled: 95 113 140;
+  --accent-text: 132 180 255; --accent-soft: 20 52 105; --accent-soft-fg: 179 207 255; --focus: 77 148 255;
+  --ok: 74 222 128; --ok-soft: 14 52 48; --warn: 251 191 36; --warn-soft: 56 44 20; --danger: 252 165 165; --danger-soft: 62 30 42;
+  --info: 132 180 255; --info-soft: 20 52 105; --prod: 251 191 36; --prod-fg: 251 191 36; --prod-soft: 58 44 18;
+  color: rgb(var(--fg));
+}
+.theme-term {
+  color-scheme: dark;
+  --bg: var(--term-bg); --bg-subtle: var(--term-panel); --surface: var(--term-panel); --panel: var(--term-panel); --raised: var(--term-line); --sunken: var(--term-bg); --hover: var(--term-line);
+  --line: var(--term-line); --line-strong: var(--term-line); --selected: 20 52 105;
+  --fg: var(--nav-fg-strong); --muted: var(--nav-fg); --subtle: var(--nav-muted); --disabled: 95 113 140;
+  --accent-text: 132 180 255; --accent-soft: 20 52 105; --accent-soft-fg: 179 207 255; --focus: 77 148 255;
+  --ok: 74 222 128; --ok-soft: 14 52 48; --warn: 251 191 36; --warn-soft: 56 44 20; --danger: 252 165 165; --danger-soft: 62 30 42;
+  --info: 132 180 255; --info-soft: 20 52 105; --prod: 251 191 36; --prod-fg: 251 191 36; --prod-soft: 58 44 18;
+  color: rgb(var(--fg));
+  --muted: var(--term-fg); --subtle: var(--term-muted);
+}
+.theme-hero {
+  color-scheme: dark;
+  --bg: var(--hero-bg); --bg-subtle: var(--hero-hover); --surface: var(--hero-hover); --panel: var(--hero-hover); --raised: var(--hero-hover); --sunken: var(--hero-bg); --hover: var(--hero-hover);
+  --line: var(--hero-line); --line-strong: var(--hero-line); --selected: 20 52 105;
+  --fg: var(--nav-fg-strong); --muted: var(--nav-fg); --subtle: var(--nav-muted); --disabled: 95 113 140;
+  --accent-text: 132 180 255; --accent-soft: 20 52 105; --accent-soft-fg: 179 207 255; --focus: 77 148 255;
+  --ok: 74 222 128; --ok-soft: 14 52 48; --warn: 251 191 36; --warn-soft: 56 44 20; --danger: 252 165 165; --danger-soft: 62 30 42;
+  --info: 132 180 255; --info-soft: 20 52 105; --prod: 251 191 36; --prod-fg: 251 191 36; --prod-soft: 58 44 18;
+  color: rgb(var(--fg));
 }
 
 html,
@@ -50,44 +253,81 @@ body {
   color: rgb(var(--fg));
 }
 
-[data-theme="dark"] .brand-lockup-dark { display: block; }
-[data-theme="dark"] .brand-lockup-light { display: none; }
-[data-theme="light"] .brand-lockup-dark { display: none; }
-[data-theme="light"] .brand-lockup-light { display: block; }
+/* Brand lockup: colour variant on light surfaces, white variant on dark ones.
+   Dark scopes (sidebar, hero, terminal) always take the white variant. */
+.brand-lockup-dark { display: none; }
+.brand-lockup-light { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-lockup-dark { display: block; }
+  :root:not([data-theme="light"]) .brand-lockup-light { display: none; }
+}
+[data-theme="dark"] .brand-lockup-dark,
+.theme-nav .brand-lockup-dark,
+.theme-hero .brand-lockup-dark { display: block; }
+[data-theme="dark"] .brand-lockup-light,
+.theme-nav .brand-lockup-light,
+.theme-hero .brand-lockup-light { display: none; }
 
 body {
+  font-family: var(--font-inter), "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-feature-settings: "cv11", "ss01";
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
+
+/* Plus Jakarta Sans for headings and controls; Inter carries body copy. */
+h1, h2, h3, h4,
+button, [role="tab"], [role="menuitem"], nav a, th {
+  font-family: var(--font-jakarta), "Plus Jakarta Sans", var(--font-inter), system-ui, sans-serif;
+}
+h1, h2, h3 { letter-spacing: -0.01em; }
+code, kbd, pre, samp { font-family: var(--font-jetbrains), "JetBrains Mono", ui-monospace, Consolas, monospace; }
+a { text-underline-offset: 2px; }
 
 ::selection {
   background: rgb(var(--accent) / 0.35);
 }
 
 *:focus-visible {
-  outline: 2px solid rgb(var(--accent));
+  outline: 2px solid rgb(var(--focus));
   outline-offset: 2px;
   border-radius: 4px;
 }
 
 @layer components {
+  /* Panels: white on near-white in light, thin border, small shadow. */
   .card {
-    @apply rounded-md border border-line bg-surface;
+    @apply rounded-lg border border-line bg-surface;
+    box-shadow: var(--shadow-1);
+    transition: border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
   }
   .label {
-    @apply mb-1.5 block text-xs font-medium text-muted;
+    @apply mb-1.5 block text-[13px] font-medium text-fg;
   }
   .input {
-    @apply h-9 w-full rounded border border-line-strong bg-bg px-3 text-sm text-fg placeholder:text-subtle
-      transition-colors hover:border-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25
-      aria-[invalid=true]:border-danger;
+    @apply h-9 w-full rounded-md border border-line-strong bg-surface px-3 text-sm text-fg placeholder:text-subtle
+      transition-colors hover:border-subtle focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-focus/20
+      disabled:cursor-not-allowed disabled:bg-sunken disabled:text-disabled
+      aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20;
   }
   .kbd {
-    @apply rounded border border-line-strong bg-raised px-1.5 py-px font-mono text-2xs text-muted;
+    @apply rounded border border-line-strong bg-sunken px-1.5 py-px font-mono text-2xs text-muted;
   }
-  /* Cards animate their border on hover/interaction. */
-  .card {
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  /* Dense data tables: 13px body, 40px rows, small-caps headers on a sunken strip. */
+  .table {
+    @apply w-full border-collapse text-[13px];
+  }
+  .table th {
+    @apply h-9 border-b border-line bg-sunken px-3 text-left text-2xs font-semibold uppercase tracking-wider text-subtle;
+  }
+  .table td {
+    @apply h-10 border-b border-line px-3 align-middle;
+  }
+  .table tbody tr:last-child td { @apply border-b-0; }
+  .table tbody tr:hover td { @apply bg-hover; }
+  .link {
+    @apply font-medium text-accent-text hover:underline;
   }
 }
 

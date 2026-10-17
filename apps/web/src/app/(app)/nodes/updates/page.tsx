@@ -39,7 +39,7 @@ export default function AgentUpdatesPage() {
     <>
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/nodes" className="hover:text-fg">Nodes</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">Agent updates</span>
-        <Link href="/platform-updates" className="ml-auto text-accent hover:underline">Platform (control-plane) updates →</Link>
+        <Link href="/platform-updates" className="ml-auto text-accent-text hover:underline">Platform (control-plane) updates →</Link>
       </nav>
       <PageHeader title="Agent updates" description="Publish a signed agent release and Arcten rolls it out: one canary node first, then in batches. Each node must reconnect on the new version before the next batch starts. A node that can't puts its previous version back on its own." />
 
@@ -107,7 +107,7 @@ function RolloutCard({ id, onChange }: { id: string; onChange: () => void }) {
               const st = NODE_STATE[n.state] ?? NODE_STATE.pending!;
               return (
                 <tr key={n.nodeId}>
-                  <td className="py-2 pr-3"><Link href={`/nodes/${n.nodeId}`} className="font-mono text-xs hover:text-accent">{n.nodeName}</Link>{i === 0 && <Badge className="ml-2">Canary</Badge>}</td>
+                  <td className="py-2 pr-3"><Link href={`/nodes/${n.nodeId}`} className="font-mono text-xs hover:text-accent-text">{n.nodeName}</Link>{i === 0 && <Badge className="ml-2">Canary</Badge>}</td>
                   <td className="whitespace-nowrap py-2 pr-3"><Badge tone={st.tone}><st.Icon className={cx("h-3 w-3", st.spin && "animate-spin")} aria-hidden />{st.label}</Badge>{!n.connected && n.state === "pending" && <span className="ml-2 text-2xs text-subtle">offline, waits</span>}</td>
                   <td className="whitespace-nowrap py-2 pr-3 font-mono text-xs text-muted">{n.fromVersion ?? "—"} → {r.version}{n.currentVersion && n.currentVersion !== r.version && n.currentVersion !== n.fromVersion ? ` (now ${n.currentVersion})` : ""}</td>
                   <td className="max-w-[320px] py-2 text-xs text-muted">{n.error}</td>
@@ -200,7 +200,7 @@ function Publish({ keysTrusted, autoRollout, onDone }: { keysTrusted: boolean; a
             <p>Verified version <span className="font-mono font-medium">{preview.version}</span> · {preview.channel} · signing key <span className="font-mono">{preview.keyId}</span></p>
             <p>Package: <span className="font-mono">{preview.assetName}</span></p>
             {preview.notes && <p className="whitespace-pre-wrap text-muted">{preview.notes}</p>}
-            <a className="text-accent hover:underline" href={preview.htmlUrl} target="_blank" rel="noreferrer">View GitHub Release</a>
+            <a className="text-accent-text hover:underline" href={preview.htmlUrl} target="_blank" rel="noreferrer">View GitHub Release</a>
           </div>}
           {preview && <div className="flex justify-end"><Button type="button" variant="primary" loading={importBusy} disabled={!keysTrusted} onClick={() => void importRelease()}>Import and publish</Button></div>}
         </div>

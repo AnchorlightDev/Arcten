@@ -32,7 +32,7 @@ export default function DeploymentsPage() {
                 <tr key={d.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-2.5">
                     <Link href={`/services/${d.serviceId}/deployments/${d.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent">{d.serviceName} <span className="font-mono text-xs text-subtle">#{d.number}</span></div>
+                      <div className="font-medium group-hover:text-accent-text">{d.serviceName} <span className="font-mono text-xs text-subtle">#{d.number}</span></div>
                       <div className="text-2xs text-subtle">{d.projectName}</div>
                     </Link>
                   </td>

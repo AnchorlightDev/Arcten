@@ -37,7 +37,7 @@ export default function BackupsPage() {
       <PageHeader
         title="Backups"
         description="Off-node recovery points for databases, Minecraft servers, scheduled workloads, and persistent services in this organisation."
-        actions={user.platformRole !== "none" ? <Link href="/settings/backups" className="text-xs font-medium text-accent hover:underline">Backup storage settings →</Link> : undefined}
+        actions={user.platformRole !== "none" ? <Link href="/settings/backups" className="text-xs font-medium text-accent-text hover:underline">Backup storage settings →</Link> : undefined}
       />
 
       {!enabled ? <ErrorBanner message="You need project read access to view this organisation's backups." />
@@ -46,7 +46,7 @@ export default function BackupsPage() {
             : total === 0 ? (
               <EmptyState icon={<Archive className="h-5 w-5" />} title="No off-node backups yet"
                 body={<>Configure S3-compatible backup storage, then enable schedules or take a backup from a database, Minecraft server, or workload. Completed off-node backups will appear here.</>}
-                action={user.platformRole !== "none" ? <Link href="/settings/backups" className="text-sm font-medium text-accent hover:underline">Configure backup storage</Link> : undefined} />
+                action={user.platformRole !== "none" ? <Link href="/settings/backups" className="text-sm font-medium text-accent-text hover:underline">Configure backup storage</Link> : undefined} />
             ) : (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <section className="card overflow-hidden">
@@ -63,7 +63,7 @@ export default function BackupsPage() {
                             <p className="mt-0.5 truncate text-2xs text-muted">{backup.engine} {backup.version} · {backup.nodeName ?? "source node unavailable"} · {timeAgo(backup.createdAt)}{backup.protectedAt ? " · protected" : ""}</p>
                           </div>
                           <span className="shrink-0 text-2xs text-subtle">{backup.sizeBytes == null ? "—" : fmtBytes(backup.sizeBytes)}</span>
-                          <Link href={`/databases/${backup.databaseId}`} className="shrink-0 text-xs font-medium text-accent hover:underline">Open</Link>
+                          <Link href={`/databases/${backup.databaseId}`} className="shrink-0 text-xs font-medium text-accent-text hover:underline">Open</Link>
                         </li>
                       ))}
                     </ul>
@@ -84,7 +84,7 @@ export default function BackupsPage() {
                             <p className="mt-0.5 truncate text-2xs text-muted">{backup.source} · {backup.nodeName ?? "source node unavailable"} · {timeAgo(backup.createdAt)}{backup.protectedAt ? " · protected" : ""}</p>
                           </div>
                           <span className="shrink-0 text-2xs text-subtle">{backup.sizeBytes == null ? "—" : fmtBytes(backup.sizeBytes)}</span>
-                          <Link href={`/services/${backup.serviceId}/settings`} className="shrink-0 text-xs font-medium text-accent hover:underline">Open</Link>
+                          <Link href={`/services/${backup.serviceId}/settings`} className="shrink-0 text-xs font-medium text-accent-text hover:underline">Open</Link>
                         </li>
                       ))}
                     </ul>
@@ -105,7 +105,7 @@ export default function BackupsPage() {
                             <p className="mt-0.5 truncate text-2xs text-muted">{backup.edition} · {backup.software} {backup.version} · {backup.sourceDeleted ? "source removed" : backup.nodeName ?? "source node unavailable"} · {timeAgo(backup.createdAt)}{backup.protectedAt ? " · protected" : ""}</p>
                           </div>
                           <span className="shrink-0 text-2xs text-subtle">{backup.sizeBytes == null ? "—" : fmtBytes(backup.sizeBytes)}</span>
-                          {backup.sourceDeleted ? <Badge tone="neutral">Recover via another server</Badge> : <Link href={`/minecraft/${backup.serverId}/backups`} className="shrink-0 text-xs font-medium text-accent hover:underline">Open</Link>}
+                          {backup.sourceDeleted ? <Badge tone="neutral">Recover via another server</Badge> : <Link href={`/minecraft/${backup.serverId}/backups`} className="shrink-0 text-xs font-medium text-accent-text hover:underline">Open</Link>}
                         </li>
                       ))}
                     </ul>
@@ -126,7 +126,7 @@ export default function BackupsPage() {
                             <p className="mt-0.5 truncate text-2xs text-muted">{backup.nodeName ?? "source node unavailable"} · {timeAgo(backup.createdAt)}{backup.protectedAt ? " · protected" : ""}</p>
                           </div>
                           <span className="shrink-0 text-2xs text-subtle">{backup.sizeBytes == null ? "—" : fmtBytes(backup.sizeBytes)}</span>
-                          <Link href={`/services/${backup.serviceId}/scheduled-jobs`} className="shrink-0 text-xs font-medium text-accent hover:underline">Open</Link>
+                          <Link href={`/services/${backup.serviceId}/scheduled-jobs`} className="shrink-0 text-xs font-medium text-accent-text hover:underline">Open</Link>
                         </li>
                       ))}
                     </ul>

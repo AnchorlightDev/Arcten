@@ -91,7 +91,7 @@ export default function MinecraftPlayersPage() {
     <div className="space-y-5">
       <PageHeader title="Player management" description="Manage Java player access with permission-checked server actions." />
       {error && <ErrorBanner message={error} />}
-      {notice && <div role="status" className="rounded border border-ok/30 bg-ok/5 px-3 py-2 text-xs text-fg">{notice} <Link className="text-accent hover:underline" href={`/minecraft/${server.id}/console`}>Open console</Link></div>}
+      {notice && <div role="status" className="rounded border border-ok/30 bg-ok/5 px-3 py-2 text-xs text-fg">{notice} <Link className="text-accent-text hover:underline" href={`/minecraft/${server.id}/console`}>Open console</Link></div>}
       {server.edition !== "java" || server.kind !== "server" ? <div className="card p-4 text-sm text-muted">Player actions are currently available for standalone Java servers.</div> : (
       <>
       <section className="card">

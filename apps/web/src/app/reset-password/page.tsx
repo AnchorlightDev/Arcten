@@ -34,8 +34,8 @@ export default function ResetPasswordPage() {
     finally { setBusy(false); }
   }
 
-  return <AuthFrame title="Choose a new password" subtitle="Reset links expire after one hour and can only be used once." footer={<Link className="text-accent hover:underline" href="/login">Return to sign in</Link>}>
-    {complete ? <div className="space-y-4"><p className="rounded-md border border-line bg-bg/50 p-3 text-sm leading-6 text-muted">Your password has been changed. Sign in again on your devices.</p><Link className="inline-block text-sm text-accent hover:underline" href="/login">Continue to sign in</Link></div>
+  return <AuthFrame title="Choose a new password" subtitle="Reset links expire after one hour and can only be used once." footer={<Link className="text-accent-text hover:underline" href="/login">Return to sign in</Link>}>
+    {complete ? <div className="space-y-4"><p className="rounded-md border border-line bg-bg/50 p-3 text-sm leading-6 text-muted">Your password has been changed. Sign in again on your devices.</p><Link className="inline-block text-sm text-accent-text hover:underline" href="/login">Continue to sign in</Link></div>
       : !token ? <div className="space-y-4"><p className="text-sm leading-6 text-muted">This reset link is missing or has expired. Request another link to continue.</p><Link href="/forgot-password"><Button variant="primary" className="w-full">Request a new link</Button></Link></div>
       : <form onSubmit={submit} className="space-y-4">
         {error && <ErrorBanner message={error} />}

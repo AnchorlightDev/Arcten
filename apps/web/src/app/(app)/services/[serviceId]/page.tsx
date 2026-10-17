@@ -36,7 +36,7 @@ export default function ServiceOverview() {
         {s.envPendingRedeploy && (
           <div className="flex items-start gap-2.5 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
-            <span>Environment variables changed since the running revision started. Redeploy to apply them. <Link href={`/services/${s.id}/deployments`} className="text-accent hover:underline">Redeploy</Link></span>
+            <span>Environment variables changed since the running revision started. Redeploy to apply them. <Link href={`/services/${s.id}/deployments`} className="text-accent-text hover:underline">Redeploy</Link></span>
           </div>
         )}
         <section className="card p-4">
@@ -119,7 +119,7 @@ export default function ServiceOverview() {
         <section aria-labelledby="dom">
           <h2 id="dom" className="mb-2 text-[13px] font-semibold">Domains</h2>
           <div className="card divide-y divide-line text-[13px]">
-            {s.domains.length === 0 ? <p className="px-4 py-3 text-muted">Internal only. <Link href={`/services/${s.id}/domains`} className="text-accent hover:underline">Add a domain</Link></p>
+            {s.domains.length === 0 ? <p className="px-4 py-3 text-muted">Internal only. <Link href={`/services/${s.id}/domains`} className="text-accent-text hover:underline">Add a domain</Link></p>
               : s.domains.map((d) => <div key={d} className="px-4 py-2 font-mono text-xs">{d}</div>)}
           </div>
         </section>

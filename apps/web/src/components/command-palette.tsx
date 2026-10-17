@@ -9,13 +9,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { setThemePref } from "@/lib/theme";
 import { cx } from "./ui";
 
 export function toggleTheme() {
-  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = next;
-  try { localStorage.setItem("arcten-theme", next); } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent("arcten-theme-change", { detail: next }));
+  setThemePref(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 }
 
 function useIsMac() {
@@ -117,7 +115,7 @@ export function CommandPalette() {
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-black/60 backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-nav-bg/50 backdrop-blur-sm" />
         <Dialog.Content className="fixed left-1/2 top-[12vh] z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line-strong bg-surface shadow-2xl shadow-black/40" aria-describedby="cmd-hint">
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <div className="flex items-center gap-3 border-b border-line px-4">
@@ -161,7 +159,7 @@ export function CommandPalette() {
                 <button id={`cmd-option-${index}`} role="option" aria-selected={activeIndex === index} tabIndex={-1}
                   onMouseMove={() => setActiveIndex(index)} onClick={e.run}
                   className={cx("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors", activeIndex === index ? "bg-raised text-fg" : "text-muted hover:bg-raised/70 hover:text-fg")}>
-                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-line bg-bg text-accent"><e.icon className="h-3.5 w-3.5" aria-hidden /></span>
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-line bg-bg text-accent-text"><e.icon className="h-3.5 w-3.5" aria-hidden /></span>
                   <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium">{e.label}</span>{e.hint && <span className="block truncate text-2xs text-subtle">{e.hint}</span>}</span>
                 </button>
               </div>

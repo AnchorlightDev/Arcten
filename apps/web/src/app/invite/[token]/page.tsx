@@ -51,7 +51,7 @@ export default function InvitePage() {
   }
   if (invite.isError || !invite.data) {
     return (
-      <AuthFrame title="Invitation unavailable" footer={<Link href="/login" className="text-accent hover:underline">Go to sign in</Link>}>
+      <AuthFrame title="Invitation unavailable" footer={<Link href="/login" className="text-accent-text hover:underline">Go to sign in</Link>}>
         <p className="text-sm text-muted">This invitation link is invalid, has expired, or has already been used. Ask the person who invited you to send a new one.</p>
       </AuthFrame>
     );

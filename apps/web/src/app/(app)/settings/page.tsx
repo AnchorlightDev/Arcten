@@ -61,7 +61,7 @@ function BrandingCard() {
         <div>
           <div className="label">Logo</div>
           <div className="flex items-center gap-3">
-            {logo ? <img src={logo} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="grid h-9 w-9 place-items-center rounded bg-accent/15 text-sm font-semibold text-accent">{name.slice(0, 1)}</span>}
+            {logo ? <img src={logo} alt="" className="h-9 w-9 rounded object-cover" /> : <span className="grid h-9 w-9 place-items-center rounded bg-accent/15 text-sm font-semibold text-accent-text">{name.slice(0, 1)}</span>}
             <input className="input font-mono text-xs" value={logo.startsWith("data:") ? "(uploaded image)" : logo} onChange={(e) => setLogo(e.target.value)} placeholder="https://…/logo.png" readOnly={logo.startsWith("data:")} />
             <Button type="button" variant="ghost" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => fileRef.current?.click()}>Upload</Button>
             {logo && <Button type="button" variant="ghost" onClick={() => setLogo("")}>Clear</Button>}

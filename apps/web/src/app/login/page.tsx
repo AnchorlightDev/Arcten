@@ -72,7 +72,7 @@ export default function LoginPage() {
             </button>
           </div>
         </Field>
-        {!mfaRequired && <div className="-mt-2 text-right"><Link className="text-xs text-accent hover:underline" href="/forgot-password">Forgot password?</Link></div>}
+        {!mfaRequired && <div className="-mt-2 text-right"><Link className="text-xs text-accent-text hover:underline" href="/forgot-password">Forgot password?</Link></div>}
         {mfaRequired && (
           <Field label="Authenticator code" htmlFor="totp" hint="Enter the 6-digit code, or a recovery code.">
             <input id="totp" inputMode="text" autoComplete="one-time-code" className="input h-10 font-mono tracking-widest" autoFocus

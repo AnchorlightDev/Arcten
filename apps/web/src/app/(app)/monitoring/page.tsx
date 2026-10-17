@@ -93,7 +93,7 @@ export default function MonitoringPage() {
       {overview.isError && <ErrorBanner message={errorMessage(overview.error)} onRetry={() => overview.refetch()} />}
 
       <section className="card mt-4 flex flex-wrap items-center gap-3 p-3">
-        {browserAlerts ? <Bell className="h-4 w-4 text-accent" aria-hidden /> : <BellOff className="h-4 w-4 text-subtle" aria-hidden />}
+        {browserAlerts ? <Bell className="h-4 w-4 text-accent-text" aria-hidden /> : <BellOff className="h-4 w-4 text-subtle" aria-hidden />}
         <div className="min-w-0 flex-1"><h2 className="text-[13px] font-medium">Browser alerts</h2><p className="mt-0.5 text-xs text-muted">{browserPermission === "unsupported" ? "Browser notifications require a supported browser on HTTPS or localhost." : browserPermission === "denied" ? "Notifications are blocked in your browser settings." : push.data?.available && browserBackgroundPushAvailable() ? "Receive generic alert notifications even when Arcten is closed. Open Arcten to see alert details." : "Receive generic alert notifications while Arcten is open. Background push is unavailable or not configured on this installation."}</p></div>
         {browserPermission !== "unsupported" && browserPermission !== "denied" && <Button size="sm" variant={browserAlerts ? "secondary" : "primary"} onClick={() => void toggleBrowserAlerts()}>{browserAlerts ? "Disable" : "Enable"}</Button>}
         {browserAlertError && <p className="basis-full text-xs text-danger">{browserAlertError}</p>}
@@ -189,7 +189,7 @@ export default function MonitoringPage() {
               <tbody className="divide-y divide-line">
                 {o.minecraftPerformance.map((server) => (
                   <tr key={server.id}>
-                    <td className="px-3 py-2"><a className="font-medium text-accent hover:underline" href={`/minecraft/${server.id}`}>{server.name}</a><span className="ml-1.5 text-subtle">{server.edition}</span></td>
+                    <td className="px-3 py-2"><a className="font-medium text-accent-text hover:underline" href={`/minecraft/${server.id}`}>{server.name}</a><span className="ml-1.5 text-subtle">{server.edition}</span></td>
                     <td className="px-3 py-2 capitalize">{server.state.replaceAll("_", " ")}</td>
                     <td className="px-3 py-2 tabular-nums">{server.tps1m?.toFixed(1) ?? "—"}</td>
                     <td className="px-3 py-2 tabular-nums">{server.tps5m?.toFixed(1) ?? "—"}</td>

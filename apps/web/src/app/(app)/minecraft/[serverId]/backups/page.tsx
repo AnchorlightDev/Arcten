@@ -124,7 +124,7 @@ export default function MinecraftBackups() {
       {error && <ErrorBanner message={error} />}
       {list.data?.lastRestore && (
         <div className={`flex items-center gap-2 rounded-md border px-3 py-2.5 text-[13px] ${list.data.lastRestore.status === "failed" ? "border-danger/30 bg-danger/[.07]" : list.data.lastRestore.status === "pending" ? "border-accent/30 bg-accent/[.07]" : "border-ok/30 bg-ok/[.07]"}`} role="status">
-          {list.data.lastRestore.status === "pending" ? <><Loader2 className="h-4 w-4 animate-spin text-accent" /> Restoring. The server is stopped while its files are replaced.</>
+          {list.data.lastRestore.status === "pending" ? <><Loader2 className="h-4 w-4 animate-spin text-accent-text" /> Restoring. The server is stopped while its files are replaced.</>
             : list.data.lastRestore.status === "failed" ? <><XCircle className="h-4 w-4 text-danger" /> Last restore failed: {list.data.lastRestore.error} The previous files were kept.</>
             : <><CheckCircle2 className="h-4 w-4 text-ok" /> Restored {timeAgo(list.data.lastRestore.finishedAt ?? list.data.lastRestore.createdAt)}.</>}
         </div>

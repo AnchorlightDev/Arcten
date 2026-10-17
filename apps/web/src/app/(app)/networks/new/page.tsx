@@ -244,7 +244,7 @@ export default function NewNetworkPage() {
           </dl>
           <label className="flex items-start gap-2 rounded border border-line bg-bg/50 px-3 py-3 text-[13px]">
             <input type="checkbox" className="mt-0.5" checked={eula} onChange={(e) => setEula(e.target.checked)} />
-            <span>I accept the <a href="https://www.minecraft.net/en-us/eula" target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent hover:underline">Minecraft EULA<ExternalLink className="h-3 w-3" /></a> for these servers.</span>
+            <span>I accept the <a href="https://www.minecraft.net/en-us/eula" target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent-text hover:underline">Minecraft EULA<ExternalLink className="h-3 w-3" /></a> for these servers.</span>
           </label>
         </>}
 

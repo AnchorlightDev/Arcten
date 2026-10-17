@@ -30,8 +30,8 @@ function useElapsed(start: string | null | undefined, end: string | null | undef
 function LogRow({ l }: { l: Line }) {
   return (
     <div className="flex gap-3 whitespace-pre-wrap break-all">
-      <span className="shrink-0 select-none text-[rgb(139_150_170)]">{l.at.slice(11, 19)}</span>
-      <span className={cx(l.stream === "stderr" && "text-[rgb(242_150_150)]", l.stream === "system" && "text-[rgb(130_175_255)]")}>{l.line}</span>
+      <span className="shrink-0 select-none text-term-muted">{l.at.slice(11, 19)}</span>
+      <span className={cx(l.stream === "stderr" && "text-term-error", l.stream === "system" && "text-term-info")}>{l.line}</span>
     </div>
   );
 }
@@ -170,16 +170,16 @@ export default function DeploymentPage() {
             <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={downloadLog} disabled={!lines.length}>Download</Button>
           </div>
         </div>
-        <div ref={box} className="h-[460px] overflow-auto bg-[rgb(6_9_15)] p-3 font-mono text-[11.5px] leading-[1.55] text-[rgb(205_213_226)]" role="log" aria-live="off" aria-label={`${tab} log`}>
+        <div ref={box} className="h-[460px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label={`${tab} log`}>
           {lines.length === 0 ? (
-            <div className="text-[rgb(120_132_154)]">{tab === "build" && !rebuild ? "This deployment reuses an existing image, so there's no build." : "Waiting for output…"}</div>
+            <div className="text-term-muted">{tab === "build" && !rebuild ? "This deployment reuses an existing image, so there's no build." : "Waiting for output…"}</div>
           ) : tab === "build" && grouped && sections.length > 1 ? sections.map((sec, i) => (
             <details key={i} open={i === sections.length - 1 || sec.lines.some((l) => l.stream === "stderr")} className="mb-1">
-              <summary className="cursor-pointer select-none py-0.5 font-semibold text-[rgb(130_175_255)]">{sec.title} <span className="font-normal text-[rgb(120_132_154)]">({sec.lines.length + sec.details.length})</span></summary>
+              <summary className="cursor-pointer select-none py-0.5 font-semibold text-term-info">{sec.title} <span className="font-normal text-term-muted">({sec.lines.length + sec.details.length})</span></summary>
               <div className="pl-3">
                 {sec.lines.map((l) => <LogRow key={`b-${l.seq}`} l={l} />)}
                 {sec.details.length > 0 && (
-                  <details className="text-[rgb(120_132_154)]">
+                  <details className="text-term-muted">
                     <summary className="cursor-pointer select-none"><ChevronRight className="inline h-3 w-3" /> Details ({sec.details.length})</summary>
                     {sec.details.map((l) => <LogRow key={`bd-${l.seq}`} l={l} />)}
                   </details>

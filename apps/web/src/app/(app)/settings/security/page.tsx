@@ -232,7 +232,7 @@ function EnrollModal({ open, onOpenChange, onDone }: { open: boolean; onOpenChan
           <div>
             <div className="label">Secret key</div>
             <code className="block select-all break-all rounded border border-line-strong bg-surface-2 px-2 py-1.5 text-xs">{secret}</code>
-            <a href={uri} className="mt-1 inline-block text-2xs text-accent underline">Open in authenticator app</a>
+            <a href={uri} className="mt-1 inline-block text-2xs text-accent-text underline">Open in authenticator app</a>
           </div>
           <Field label="6-digit code" htmlFor="mfa-code">
             <input id="mfa-code" inputMode="numeric" autoComplete="one-time-code" className="input font-mono tracking-widest" autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />

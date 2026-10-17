@@ -55,7 +55,7 @@ export async function cloudflareSourceRanges(sql: Sql): Promise<{ ipv4: string[]
       || !ipv4.every((range) => validCidr(range, 4)) || !ipv6.every((range) => validCidr(range, 6))) {
       throw new Error("Cloudflare returned an invalid source-range list.");
     }
-    const ranges = [...ipv4, ...ipv6] as string[];
+    const ranges = [...ipv4, ...ipv6].sort() as string[];
     const fetchedAt = Date.now();
     const hash = createHash("sha256").update(ranges.join("\n")).digest("hex");
     await sql`INSERT INTO platform_settings (key, value) VALUES ('cloudflare_source_ranges', ${sql.json({ ranges, fetchedAt, hash } as never)})
