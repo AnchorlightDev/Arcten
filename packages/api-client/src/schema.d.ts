@@ -5033,6 +5033,9 @@ export interface paths {
                                 persistentDataLimitInodes: number | null;
                                 healthPath: string;
                                 healthTimeoutSeconds: number;
+                            /** @enum {string} */
+                            deployStrategy: "blue_green" | "recreate";
+                            stabilisationSeconds: number;
                                 currentRevision: {
                                     /** Format: uuid */
                                     id: string;
@@ -5163,6 +5166,9 @@ export interface paths {
                             persistentDataLimitInodes: number | null;
                             healthPath: string;
                             healthTimeoutSeconds: number;
+                            /** @enum {string} */
+                            deployStrategy: "blue_green" | "recreate";
+                            stabilisationSeconds: number;
                             currentRevision: {
                                 /** Format: uuid */
                                 id: string;
@@ -5332,6 +5338,9 @@ export interface paths {
                         startCommand?: string | null;
                         healthPath?: string;
                         healthTimeoutSeconds?: number;
+                        /** @enum {string} */
+                        deployStrategy?: "blue_green" | "recreate";
+                        stabilisationSeconds?: number;
                         cpuMillis?: number;
                         memoryBytes?: number;
                         diskBytes?: number;
@@ -5399,6 +5408,9 @@ export interface paths {
                             persistentDataLimitInodes: number | null;
                             healthPath: string;
                             healthTimeoutSeconds: number;
+                            /** @enum {string} */
+                            deployStrategy: "blue_green" | "recreate";
+                            stabilisationSeconds: number;
                             currentRevision: {
                                 /** Format: uuid */
                                 id: string;
@@ -5626,6 +5638,9 @@ export interface paths {
                         healthPath?: string;
                         /** @default 60 */
                         healthTimeoutSeconds?: number;
+                        /** @enum {string} */
+                        deployStrategy?: "blue_green" | "recreate";
+                        stabilisationSeconds?: number;
                         /** @default 500 */
                         cpuMillis?: number;
                         /** @default 536870912 */
@@ -5716,6 +5731,9 @@ export interface paths {
                             persistentDataLimitInodes: number | null;
                             healthPath: string;
                             healthTimeoutSeconds: number;
+                            /** @enum {string} */
+                            deployStrategy: "blue_green" | "recreate";
+                            stabilisationSeconds: number;
                             currentRevision: {
                                 /** Format: uuid */
                                 id: string;
@@ -10251,6 +10269,68 @@ export interface paths {
                                 private: boolean;
                                 defaultBranch: string;
                                 updatedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/github/installations/{installationId}/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Branches of a repository in this installation */
+        get: {
+            parameters: {
+                query: {
+                    repo: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    installationId: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                name: string;
+                                isDefault: boolean;
                             }[];
                         };
                     };

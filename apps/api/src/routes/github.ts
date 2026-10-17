@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { exchangeManifest, getAppConfig, getInstallation, githubManifest, listInstallationRepos, saveAppConfig, signState, verifyState, verifyWebhookSignature } from "../github.js";
+import { exchangeManifest, getAppConfig, getInstallation, githubManifest, listInstallationRepos, listRepoBranches, saveAppConfig, signState, verifyState, verifyWebhookSignature } from "../github.js";
 import { ApiError, demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
 import { Id, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
@@ -207,6 +207,27 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!cfg) throw new ApiError(409, "github_not_configured", "GitHub App isn't configured.");
       const repos = await listInstallationRepos(cfg, req.params.installationId);
       return { items: repos.map(({ cloneUrl: _c, ...r }) => r) };
+    },
+  );
+
+  app.get(
+    "/organizations/:orgId/github/installations/:installationId/branches",
+    {
+      schema: {
+        tags: ["GitHub"], summary: "Branches of a repository in this installation",
+        params: z.object({ orgId: Id, installationId: z.coerce.number().int().positive() }),
+        querystring: z.object({ repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/) }),
+        response: { 200: z.object({ items: z.array(z.object({ name: z.string(), isDefault: z.boolean() })) }), 404: ErrorBody },
+      },
+    },
+    async (req) => {
+      const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
+      demand(subj, "project.update");
+      const [inst] = await sql`SELECT 1 FROM github_installations WHERE id = ${req.params.installationId} AND organization_id = ${req.params.orgId}`;
+      if (!inst) throw new ApiError(404, "not_found", "Installation not found");
+      const cfg = await getAppConfig(sql, mk);
+      if (!cfg) throw new ApiError(409, "github_not_configured", "GitHub App isn't configured.");
+      return { items: await listRepoBranches(cfg, req.params.installationId, req.query.repo) };
     },
   );
 

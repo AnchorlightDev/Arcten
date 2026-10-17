@@ -162,3 +162,18 @@ export async function branchHead(cfg: GitHubAppConfig, installationId: number, r
   );
   return { sha: c.sha, message: c.commit.message, author: c.commit.author?.name ?? null };
 }
+
+/** All branches of a repository, default branch first. */
+export async function listRepoBranches(cfg: GitHubAppConfig, installationId: number, repoFullName: string): Promise<{ name: string; isDefault: boolean }[]> {
+  const token = await installationToken(cfg, installationId, repoFullName);
+  const repo = await gh<{ default_branch: string }>(`/repos/${repoFullName}`, { token });
+  const names: string[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await gh<{ name: string }[]>(`/repos/${repoFullName}/branches?per_page=100&page=${page}`, { token });
+    names.push(...r.map((b) => b.name));
+    if (r.length < 100) break;
+  }
+  return names
+    .map((name) => ({ name, isDefault: name === repo.default_branch }))
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+}

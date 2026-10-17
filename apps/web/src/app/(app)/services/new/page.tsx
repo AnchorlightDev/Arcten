@@ -66,6 +66,12 @@ export default function NewServicePage() {
     enabled: sourceType === "github" && !!installationId,
   });
 
+  const branches = useQuery({
+    queryKey: ["gh-branches", org.id, installationId, repoFullName],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations/{installationId}/branches", { params: { path: { orgId: org.id, installationId: installationId! }, query: { repo: repoFullName } } })),
+    enabled: sourceType === "github" && !!installationId && !!repoFullName,
+  });
+
   const pid = projectId || projects.data?.items[0]?.id || "__ungrouped__";
   async function resolveProjectId(): Promise<string> {
     if (pid && pid !== "__ungrouped__") return pid;
@@ -186,7 +192,16 @@ export default function NewServicePage() {
               <input id="s-url" className="input font-mono text-xs" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/owner/repo.git" />
             </Field>
           )}
-          {sourceType !== "image" && <Field label="Branch" htmlFor="s-branch"><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>}
+          {sourceType !== "image" && (sourceType === "github" && branches.data ? (
+            <Field label="Branch" htmlFor="s-branch">
+              <select id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)}>
+                {!branches.data.items.some((b) => b.name === branch) && <option value={branch}>{branch}</option>}
+                {branches.data.items.map((b) => <option key={b.name} value={b.name}>{b.name}{b.isDefault ? " (default)" : ""}</option>)}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Branch" htmlFor="s-branch" hint={sourceType === "github" && branches.isLoading ? "Loading branches…" : undefined}><input id="s-branch" className="input font-mono text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} /></Field>
+          ))}
 
           {sourceType !== "image" && <fieldset>
             <legend className="label">How to build it</legend>

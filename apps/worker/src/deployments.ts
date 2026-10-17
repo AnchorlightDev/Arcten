@@ -24,7 +24,7 @@ interface DepRow {
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
   builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null;
-  persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deleted_at: Date | null; current_revision_id: string | null;
+  persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deploy_strategy: string; stabilisation_s: number; deleted_at: Date | null; current_revision_id: string | null;
   wireguard_address: string | null;
 }
 
@@ -36,7 +36,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
            s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
            s.cpu_millis, s.memory_bytes, s.writable_layer_bytes, s.persistent_mount_path,
            s.persistent_data_limit_bytes, s.persistent_data_limit_inodes,
-           s.health_path, s.health_timeout_s, s.deleted_at, s.current_revision_id,
+           s.health_path, s.health_timeout_s, s.deploy_strategy, s.stabilisation_s, s.deleted_at, s.current_revision_id,
            host(n.wireguard_address) AS wireguard_address
     FROM deployments d JOIN services s ON s.id = d.service_id LEFT JOIN nodes n ON n.id = coalesce(d.node_id, s.node_id)`;
 
@@ -83,12 +83,13 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       persistentDataLimitInodes: d.persistent_data_limit_inodes,
       startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
+      strategy: d.deploy_strategy, stabilisationSeconds: d.stabilisation_s,
       ports,
       domains: domains.map((x) => ({ id: x.id, hostname: x.hostname, https: x.https, redirectTo: x.redirect_to,
         cloudflareProxied: x.cloudflare_proxy_requested, cloudflareSourceRanges: x.cloudflare_proxy_requested ? cfRanges : [] })),
       edge: { ...(edge!.value as Record<string, unknown>), trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null },
       $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(d.source_type === "image" && rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]!, serviceId: d.service_id } } : {}) },
-    }, d.health_timeout_s + 1500);
+    }, d.health_timeout_s + d.stabilisation_s + 1500);
     await sql`UPDATE deployments SET status = 'deploying', revision_id = ${revisionId}, deploy_operation_id = ${opId},
               stage = ${`Starting revision ${rev!.number}`}, started_at = coalesce(started_at, now()) WHERE id = ${d.id}`;
   }

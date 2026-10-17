@@ -284,7 +284,7 @@ export default function SettingsTab() {
   useEffect(() => { if (failover.data) setFailoverDelay(String(failover.data.delayMinutes)); }, [failover.data?.delayMinutes]);
   const init = () => ({
     name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000),
-    healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
+    healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), strategy: s.deployStrategy, stabilisation: String(s.stabilisationSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
     persistentMountPath: s.persistentMountPath ?? "", persistentDataGiB: String((s.persistentDataLimitBytes ?? 10 * 1024 ** 3) / 1024 ** 3), persistentDataInodes: String(s.persistentDataLimitInodes ?? 100000),
     startCommand: s.startCommand ?? "", autoDeploy: s.source.autoDeploy,
     autoUpdate: s.source.autoUpdateIntervalMinutes == null ? "" : String(s.source.autoUpdateIntervalMinutes),
@@ -316,7 +316,7 @@ export default function SettingsTab() {
         params: { path: { orgId: org.id, serviceId: s.id } },
         body: {
           resourceVersion: s.resourceVersion, name: f.name, branch: f.branch, dockerfilePath: f.dockerfilePath, port: Number(f.port),
-          healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), cpuMillis: Math.round(Number(f.cpu) * 1000),
+          healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), deployStrategy: f.strategy, stabilisationSeconds: Number(f.stabilisation), cpuMillis: Math.round(Number(f.cpu) * 1000),
           memoryBytes: Math.round(Number(f.mem) * 1048576), startCommand: f.startCommand.trim() || null, autoDeploy: f.autoDeploy,
           ...(s.source.type !== "image" ? { autoUpdateIntervalMinutes: f.autoUpdate ? Number(f.autoUpdate) : null } : {}),
           diskBytes: Math.round(Number(f.diskGiB) * 1024 ** 3),
@@ -432,6 +432,15 @@ export default function SettingsTab() {
           <Field label="Health check path" htmlFor="st-hp" error={errors.healthPath}><input id="st-hp" className="input font-mono text-xs" value={f.healthPath} onChange={set("healthPath")} /></Field>
           <Field label="Health check timeout (seconds)" htmlFor="st-ht" error={errors.healthTimeoutSeconds}><input id="st-ht" className="input" inputMode="numeric" value={f.healthTimeout} onChange={set("healthTimeout")} /></Field>
           <div />
+          {s.kind !== "scheduled_job" && <>
+            <Field label="Deploy strategy" htmlFor="st-strat" hint={f.strategy === "recreate" ? "Stops the current revision before starting the new one. Brief downtime." : "Starts the new revision beside the current one and switches traffic only once it is healthy."}>
+              <select id="st-strat" className="input" value={f.strategy} onChange={(e) => setF({ ...f, strategy: e.target.value as "blue_green" | "recreate" })}>
+                <option value="blue_green">Blue/green (zero downtime)</option>
+                <option value="recreate">Recreate</option>
+              </select>
+            </Field>
+            <Field label="Monitoring window (seconds)" htmlFor="st-stab" error={errors.stabilisationSeconds} hint="After the switch, the new revision is watched this long while the previous one stays ready. A restart or 3 failed health checks rolls back automatically. 0 turns it off."><input id="st-stab" className="input" inputMode="numeric" value={f.stabilisation} onChange={set("stabilisation")} /></Field>
+          </>}
           <Field label="CPU (vCPU)" htmlFor="st-cpu" error={errors.cpuMillis}><input id="st-cpu" className="input" inputMode="decimal" value={f.cpu} onChange={set("cpu")} /></Field>
           <Field label="Memory (MiB)" htmlFor="st-mem" error={errors.memoryBytes} hint="Must fit on the node."><input id="st-mem" className="input" inputMode="numeric" value={f.mem} onChange={set("mem")} /></Field>
           <Field label="Disk reservation (GiB)" htmlFor="st-disk" error={errors.diskBytes} hint="Reserved against node free space and used as the Docker writable-layer limit where supported. A configured persistent mount has its own separately reserved XFS quota."><input id="st-disk" className="input" inputMode="decimal" value={f.diskGiB} onChange={set("diskGiB")} /></Field>

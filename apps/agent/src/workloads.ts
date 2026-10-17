@@ -82,6 +82,10 @@ export interface DeployParams {
   startCommand?: string | null;
   healthPath: string;
   healthTimeoutSeconds: number;
+  /** Blue/green monitoring window after the switch; the previous revision keeps running until it passes. Default 30s, 0 disables. */
+  stabilisationSeconds?: number;
+  /** blue_green (default) starts the new revision beside the old; recreate stops the old one first. */
+  strategy?: "blue_green" | "recreate";
   domains: RouteDomain[];
   edge: EdgeConfig;
   ports?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp: string }[];
@@ -403,9 +407,9 @@ export class Workloads {
     // Docker binds published ports when a container starts. For services with
     // host ports, stop the old revision first, then restore it if startup fails.
     try {
-      if (p.ports?.length) {
+      if (p.ports?.length || p.strategy === "recreate") {
         for (const c of previousRunning) {
-          log(`Pausing ${c.name} to transfer published ports`, "system");
+          log(p.strategy === "recreate" ? `Recreate strategy: stopping ${c.name} first` : `Pausing ${c.name} to transfer published ports`, "system");
           await this.runtime.stop(c.id, 15);
         }
       }
@@ -443,6 +447,29 @@ export class Workloads {
         }
       } else {
         log("No domains configured: the service is reachable only on the internal network.", "system");
+      }
+    }
+
+    // Blue/green monitoring window: watch the new revision while the previous one is still
+    // running, and switch straight back to it if the new one restarts or stops answering.
+    const windowSeconds = Math.max(0, Math.min(1800, p.stabilisationSeconds ?? 30));
+    if (windowSeconds > 0) {
+      const problem = await this.monitorRevision(id, p, isWorker, windowSeconds, log);
+      if (problem) {
+        log(`Monitoring failed: ${problem}. Rolling back to the previous revision.`, "system");
+        const tail = await this.runtime.logs(id, 30).catch(() => []);
+        for (const l of tail) log(l.text, l.stream);
+        for (const c of previousRunning) await this.runtime.start(c.id).catch((restoreError) => log(`Could not resume previous revision ${c.name}: ${(restoreError as Error).message}`, "stderr"));
+        if (!isWorker) {
+          const prior = previousRunning[0];
+          const priorPort = Number((prior ? (await this.runtime.inspect(prior.id))?.labels?.["arcten.port"] : undefined) ?? p.port);
+          if (prior) this.edge.writeRoutes({ serviceId: p.serviceId, target: { host: prior.name, port: priorPort }, domains: p.domains, healthPath: p.healthPath }, p.edge);
+          else this.edge.removeRoutes(p.serviceId);
+        }
+        await this.runtime.remove(id).catch(() => {});
+        const e = new Error(previousRunning.length ? `Rolled back: ${problem}` : `Revision failed during monitoring: ${problem}`) as Error & { previousKept?: boolean };
+        e.previousKept = previousRunning.length > 0;
+        throw e;
       }
     }
 
@@ -545,6 +572,26 @@ export class Workloads {
       await sleep(1000);
     }
     throw new Error(`Health check didn't pass within ${p.healthTimeoutSeconds}s (${lastErr || "no response"}). Check the port and health path.`);
+  }
+
+  /** Returns a problem description if the revision restarts, stops or fails health checks during the window. */
+  private async monitorRevision(id: string, p: DeployParams, isWorker: boolean, seconds: number, log: Log): Promise<string | null> {
+    log(`Monitoring revision ${p.revision} for ${seconds}s before retiring the previous revision`, "system");
+    const deadline = Date.now() + seconds * 1000;
+    let failures = 0;
+    while (Date.now() < deadline) {
+      await sleep(Math.min(5000, Math.max(0, deadline - Date.now())));
+      const c = await this.runtime.inspect(id);
+      if (!c) return "the container disappeared";
+      if (!c.state.running || c.state.restartCount > 0) return `the container ${c.state.restartCount > 0 ? `restarted ${c.state.restartCount}×` : `stopped (exit code ${c.state.exitCode})`}`;
+      if (!isWorker && c.ip) {
+        const status = await httpStatus(`http://${c.ip}:${p.port}${p.healthPath}`, 3000).catch(() => 0);
+        if (status >= 200 && status < 400) failures = 0;
+        else if (++failures >= 3) return `GET ${p.healthPath} failed 3 times in a row (${status ? `HTTP ${status}` : "no response"})`;
+      }
+    }
+    log(`Revision ${p.revision} stayed healthy through the monitoring window`, "system");
+    return null;
   }
 
   private async waitWorkerReady(id: string, timeoutSeconds: number, log: Log) {
