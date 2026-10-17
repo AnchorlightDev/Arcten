@@ -857,6 +857,32 @@ async function databases() {
 }
 
 async function minecraft() {
+  if (argv[1] === "firewall") {
+    const serverId = argv[2], action = argv[3];
+    if (!serverId || !["status", "enable", "disable"].includes(action ?? "")) {
+      throw new Error("Usage: arcten minecraft firewall <server-id> <status|enable|disable> [--confirm-spectrum-configured|--confirm-direct-exposure] [--org <slug|id>]");
+    }
+    const org = await selectedOrganization();
+    const endpoint = `/organizations/${encodeURIComponent(org.id)}/minecraft/servers/${encodeURIComponent(serverId)}/cloudflare-firewall`;
+    if (action === "status") {
+      const result = await api<{ state: string; enabled: boolean; port: number | null; protocol: "tcp" | "udp"; rangesFetchedAt: string | null }>(endpoint);
+      console.log(`Cloudflare Spectrum origin policy · ${serverId}`);
+      console.log(`State\t${result.state}`);
+      console.log(`Origin\t${result.port == null ? "unplaced" : `${result.port}/${result.protocol}`}`);
+      console.log(`Ranges refreshed\t${result.rangesFetchedAt ?? "not configured"}`);
+      return 0;
+    }
+    const enable = action === "enable";
+    if (enable && !argv.includes("--confirm-spectrum-configured")) throw new Error("Before enabling, configure the Cloudflare Spectrum application to this origin and pass --confirm-spectrum-configured.");
+    if (!enable && !argv.includes("--confirm-direct-exposure")) throw new Error("Disabling permits direct-origin traffic; pass --confirm-direct-exposure to continue.");
+    const result = await api<{ enabled: boolean; port: number; rangesFetchedAt: string | null }>(endpoint, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(enable ? { enabled: true, confirmSpectrumConfigured: true } : { enabled: false, confirmDirectExposure: true }),
+    });
+    console.log(`Cloudflare Spectrum origin filtering ${result.enabled ? "enabled" : "disabled"} for ${result.port}.`);
+    if (result.rangesFetchedAt) console.log(`Cloudflare IPv4 ranges sampled ${result.rangesFetchedAt}.`);
+    return 0;
+  }
   if (["backups", "backup", "backup-schedule", "restore-backup", "recover-from-backup", "delete-backup"].includes(argv[1] ?? "")) {
     const action = argv[1]!;
     const serverId = argv[2];
@@ -979,7 +1005,7 @@ async function minecraft() {
     }
     return 0;
   }
-  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft <list|metrics|player-action|backups|backup|backup-schedule|restore-backup|recover-from-backup|delete-backup|protect-backup|release-backup> …");
+  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft <list|metrics|firewall|player-action|backups|backup|backup-schedule|restore-backup|recover-from-backup|delete-backup|protect-backup|release-backup> …");
   const org = await selectedOrganization();
   const result = await api<{ items: { id: string; name: string; kind: string; edition: string; softwareName: string; version: string; status: string; node: { name: string } | null; address: string | null; playersOnline: number | null; playersMax: number | null }[] }>("/organizations/" + org.id + "/minecraft/servers");
   console.log("Minecraft servers · " + org.name);

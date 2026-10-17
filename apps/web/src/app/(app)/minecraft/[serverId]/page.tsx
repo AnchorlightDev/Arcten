@@ -64,7 +64,7 @@ export default function MinecraftOverview() {
 
   async function setSpectrumFirewall(enabled: boolean) {
     const message = enabled
-      ? "Enable origin filtering for this Java game port? Configure a Cloudflare Spectrum Minecraft application to this origin first. Direct connections that bypass Spectrum will be blocked."
+      ? `Enable origin filtering for this ${s.edition === "bedrock" ? "Bedrock UDP" : "Java TCP"} game port? Configure a Cloudflare Spectrum application to this origin first and confirm your account supports this protocol. Direct connections that bypass Spectrum will be blocked.`
       : "Disable origin filtering? This will allow direct connections to the game port again.";
     if (!window.confirm(message)) return;
     setFirewallBusy(true);
@@ -229,7 +229,7 @@ export default function MinecraftOverview() {
             <div key={k} className="flex justify-between gap-4 px-4 py-2"><dt className="text-muted">{k}</dt><dd className="text-right font-mono text-xs">{v}</dd></div>
           ))}
         </dl>
-        {s.edition === "java" && s.kind === "server" && !s.network && s.port != null && access.has("protection.manage") && (
+        {["java", "bedrock"].includes(s.edition) && s.kind === "server" && !s.network && s.port != null && access.has("protection.manage") && (
           <section className="card mt-4 px-4 py-3" aria-label="Cloudflare Spectrum origin protection">
             <div className="flex items-start gap-2.5">
               <Shield className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
@@ -238,7 +238,7 @@ export default function MinecraftOverview() {
                   <h2 className="text-[13px] font-semibold">Cloudflare Spectrum</h2>
                   <span className="text-2xs text-muted">{spectrumFirewall.data?.state?.replaceAll("_", " ") ?? (spectrumFirewall.isLoading ? "Loading…" : "Unknown")}</span>
                 </div>
-                <p className="mt-1 text-xs text-muted">Restricts this Java TCP game port to Cloudflare's published IPv4 ranges. Configure Spectrum separately in Cloudflare first. Bedrock and UDP are not supported.</p>
+                <p className="mt-1 text-xs text-muted">Restricts this {s.edition === "bedrock" ? "Bedrock UDP" : "Java TCP"} game port to Cloudflare&apos;s published IPv4 ranges. Configure Spectrum separately in Cloudflare first; UDP availability depends on your Spectrum plan. Arcten does not verify that Spectrum is routing this origin.</p>
                 {firewallError && <div className="mt-2"><ErrorBanner message={firewallError} /></div>}
                 <div className="mt-3 flex justify-end">
                   {spectrumFirewall.data?.enabled

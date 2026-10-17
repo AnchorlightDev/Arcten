@@ -23258,6 +23258,13 @@
                         "null"
                       ]
                     },
+                    "protocol": {
+                      "type": "string",
+                      "enum": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
                     "rangesFetchedAt": {
                       "type": [
                         "string",
@@ -23269,6 +23276,7 @@
                     "state",
                     "enabled",
                     "port",
+                    "protocol",
                     "rangesFetchedAt"
                   ],
                   "additionalProperties": false
@@ -23353,7 +23361,7 @@
         }
       },
       "post": {
-        "summary": "Restrict a Java Minecraft origin port to Cloudflare Spectrum IPv4 ranges",
+        "summary": "Restrict a Minecraft TCP or UDP origin port to Cloudflare Spectrum IPv4 ranges",
         "tags": [
           "Network protection"
         ],

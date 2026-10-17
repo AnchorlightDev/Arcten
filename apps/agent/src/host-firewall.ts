@@ -10,7 +10,7 @@ const CHAIN_PREFIX = "ARCTENCF";
 const HOOK_COMMENT = "arcten-spectrum-firewall";
 const MAX_AGE_MS = 24 * 60 * 60_000;
 
-type PortPolicy = { port: number; ranges: string[]; fetchedAtUnixMs: number };
+type PortPolicy = { port: number; protocol?: "tcp" | "udp"; ranges: string[]; fetchedAtUnixMs: number };
 type Policies = Record<string, PortPolicy>;
 
 function validPort(value: number): boolean {
@@ -28,7 +28,7 @@ export class HostFirewall {
 
   constructor(private state: State) {}
 
-  async setMinecraftCloudflarePolicy(input: { serverId: string; port: number; enabled: boolean; ranges?: string[]; fetchedAtUnixMs?: number }) {
+  async setMinecraftCloudflarePolicy(input: { serverId: string; port: number; protocol?: "tcp" | "udp"; enabled: boolean; ranges?: string[]; fetchedAtUnixMs?: number }) {
     if (!/^[0-9a-f-]{36}$/i.test(input.serverId) || !validPort(input.port)) throw new Error("The Minecraft firewall server or port is invalid.");
     const raw = this.state.read(POLICY_FILE);
     const policies = raw ? JSON.parse(raw) as Policies : {};
@@ -45,7 +45,7 @@ export class HostFirewall {
       if (!Number.isSafeInteger(input.fetchedAtUnixMs) || input.fetchedAtUnixMs! <= 0 || input.fetchedAtUnixMs! > Date.now()) {
         throw new Error("The Cloudflare IPv4 range timestamp is invalid.");
       }
-      policies[key] = { port: input.port, ranges, fetchedAtUnixMs: input.fetchedAtUnixMs! };
+      policies[key] = { port: input.port, protocol: input.protocol ?? "tcp", ranges, fetchedAtUnixMs: input.fetchedAtUnixMs! };
     }
     if (Object.keys(policies).length) this.state.write(POLICY_FILE, JSON.stringify(policies));
     else this.state.remove(POLICY_FILE);
@@ -65,13 +65,14 @@ export class HostFirewall {
     const active = Object.entries(policies).flatMap(([rawPort, policy]) => {
       const serverId = rawPort;
       const port = Number(policy.port);
-      if (!/^[0-9a-f-]{36}$/i.test(serverId) || !validPort(port) || !Array.isArray(policy.ranges) || !Number.isSafeInteger(policy.fetchedAtUnixMs)) return [];
+      const protocol = policy.protocol ?? "tcp";
+      if (!/^[0-9a-f-]{36}$/i.test(serverId) || !validPort(port) || !["tcp", "udp"].includes(protocol) || !Array.isArray(policy.ranges) || !Number.isSafeInteger(policy.fetchedAtUnixMs)) return [];
       const fresh = Date.now() >= policy.fetchedAtUnixMs && Date.now() - policy.fetchedAtUnixMs < MAX_AGE_MS;
       const ranges = fresh ? [...new Set(policy.ranges.filter(validIpv4Cidr))] : [];
-      return [{ serverId, port, ranges }];
+      return [{ serverId, port, protocol, ranges }];
     }).sort((a, b) => a.port - b.port);
 
-    const rules = active.map(({ serverId, port, ranges }) => ({ serverId, port, ranges }));
+    const rules = active.map(({ serverId, port, protocol, ranges }) => ({ serverId, port, protocol, ranges }));
     const signature = createHash("sha256").update(JSON.stringify(rules)).digest("hex").slice(0, 12).toUpperCase();
     const chain = `${CHAIN_PREFIX}${signature}`;
     const listing = await this.exec("iptables", ["-S", "DOCKER-USER"]);
@@ -86,11 +87,11 @@ export class HostFirewall {
         const chains = await this.exec("iptables", ["-S"]);
         if (!chains.split(/\r?\n/).some((line) => line.trim() === `-N ${chain}`)) await this.exec("iptables", ["-N", chain]);
         else await this.exec("iptables", ["-F", chain]);
-        for (const { port, ranges } of active) {
-          for (const range of ranges) await this.exec("iptables", ["-A", chain, "-p", "tcp", "-s", range, "-m", "conntrack", "--ctorigdstport", String(port), "-j", "ACCEPT"]);
+        for (const { port, protocol, ranges } of active) {
+          for (const range of ranges) await this.exec("iptables", ["-A", chain, "-p", protocol, "-s", range, "-m", "conntrack", "--ctorigdstport", String(port), "-j", "ACCEPT"]);
           // An expired range snapshot deliberately leaves no allow rules: this
           // catch-all for the protected original port then fails closed.
-          await this.exec("iptables", ["-A", chain, "-p", "tcp", "-m", "conntrack", "--ctorigdstport", String(port), "-j", "DROP"]);
+          await this.exec("iptables", ["-A", chain, "-p", protocol, "-m", "conntrack", "--ctorigdstport", String(port), "-j", "DROP"]);
         }
         await this.exec("iptables", ["-A", chain, "-j", "RETURN"]);
       }

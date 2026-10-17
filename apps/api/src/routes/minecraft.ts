@@ -48,21 +48,22 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/minecraft/servers/:serverId/cloudflare-firewall", {
     schema: { tags: ["Network protection"], summary: "Read the desired Cloudflare Spectrum origin firewall policy", params: SrvParams,
-      response: { 200: z.object({ state: z.enum(["disabled", "current", "stale", "node_offline"]), enabled: z.boolean(), port: z.number().nullable(), rangesFetchedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody } },
+      response: { 200: z.object({ state: z.enum(["disabled", "current", "stale", "node_offline"]), enabled: z.boolean(), port: z.number().nullable(), protocol: z.enum(["tcp", "udp"]), rangesFetchedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
     await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.view");
     const server = await load(req.params.orgId, req.params.serverId);
-    const [policy] = await sql<{ enabled: boolean; node_id: string; port: number; ranges_fetched_at: Date }[]>`
-      SELECT enabled, node_id, port, ranges_fetched_at FROM minecraft_spectrum_firewalls WHERE server_id = ${server.id}`;
-    if (!policy?.enabled) return { state: "disabled" as const, enabled: false, port: server.port, rangesFetchedAt: policy?.ranges_fetched_at ? isoReq(policy.ranges_fetched_at) : null };
-    const stale = policy.node_id !== server.node_id || policy.port !== server.port || Date.now() - policy.ranges_fetched_at.getTime() >= 24 * 60 * 60_000;
+    const [policy] = await sql<{ enabled: boolean; node_id: string; port: number; protocol: "tcp" | "udp"; ranges_fetched_at: Date }[]>`
+      SELECT enabled, node_id, port, protocol, ranges_fetched_at FROM minecraft_spectrum_firewalls WHERE server_id = ${server.id}`;
+    const protocol = server.edition === "bedrock" ? "udp" as const : "tcp" as const;
+    if (!policy?.enabled) return { state: "disabled" as const, enabled: false, port: server.port, protocol, rangesFetchedAt: policy?.ranges_fetched_at ? isoReq(policy.ranges_fetched_at) : null };
+    const stale = policy.node_id !== server.node_id || policy.port !== server.port || policy.protocol !== protocol || Date.now() - policy.ranges_fetched_at.getTime() >= 24 * 60 * 60_000;
     return { state: !server.node_connected ? "node_offline" as const : stale ? "stale" as const : "current" as const,
-      enabled: true, port: policy.port, rangesFetchedAt: isoReq(policy.ranges_fetched_at) };
+      enabled: true, port: policy.port, protocol: policy.protocol, rangesFetchedAt: isoReq(policy.ranges_fetched_at) };
   });
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/cloudflare-firewall", {
-    schema: { tags: ["Network protection"], summary: "Restrict a Java Minecraft origin port to Cloudflare Spectrum IPv4 ranges", params: SrvParams,
+    schema: { tags: ["Network protection"], summary: "Restrict a Minecraft TCP or UDP origin port to Cloudflare Spectrum IPv4 ranges", params: SrvParams,
       body: z.discriminatedUnion("enabled", [
         z.object({ enabled: z.literal(true), confirmSpectrumConfigured: z.literal(true) }),
         z.object({ enabled: z.literal(false), confirmDirectExposure: z.literal(true) }),
@@ -72,14 +73,15 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     await requireServerAccess(auth, req.params.orgId, req.params.serverId, "protection.manage");
     const server = await load(req.params.orgId, req.params.serverId);
-    const [existingPolicy] = await sql<{ enabled: boolean; node_id: string; port: number; ranges_fetched_at: Date }[]>`
-      SELECT enabled, node_id, port, ranges_fetched_at FROM minecraft_spectrum_firewalls WHERE server_id = ${server.id}`;
-    if (req.body.enabled && (server.kind !== "server" || server.edition !== "java" || server.network_id || !server.node_id || !server.port)) {
-      throw new ApiError(409, "spectrum_origin_unsupported", "Spectrum origin filtering supports standalone Java servers with a public TCP game port. Network backends, proxies, Bedrock and unplaced servers are not supported.");
+    const [existingPolicy] = await sql<{ enabled: boolean; node_id: string; port: number; protocol: "tcp" | "udp"; ranges_fetched_at: Date }[]>`
+      SELECT enabled, node_id, port, protocol, ranges_fetched_at FROM minecraft_spectrum_firewalls WHERE server_id = ${server.id}`;
+    const protocol = server.edition === "bedrock" ? "udp" as const : "tcp" as const;
+    if (req.body.enabled && (server.kind !== "server" || !["java", "bedrock"].includes(server.edition) || server.network_id || !server.node_id || !server.port)) {
+      throw new ApiError(409, "spectrum_origin_unsupported", "Spectrum origin filtering supports standalone Java TCP and Bedrock UDP servers with a public game port. Network backends, proxies and unplaced servers are not supported.");
     }
     if (!req.body.enabled && !existingPolicy?.enabled) return { enabled: false, port: existingPolicy?.port ?? server.port ?? 0,
       rangesFetchedAt: existingPolicy ? isoReq(existingPolicy.ranges_fetched_at) : null };
-    if (existingPolicy?.enabled && (existingPolicy.node_id !== server.node_id || existingPolicy.port !== server.port)) {
+    if (existingPolicy?.enabled && (existingPolicy.node_id !== server.node_id || existingPolicy.port !== server.port || existingPolicy.protocol !== protocol)) {
       if (req.body.enabled) throw new ApiError(409, "spectrum_policy_reconcile_required", "This server's node or public port changed while a firewall policy was active. Disable the existing policy before enabling it for the current endpoint.");
     }
     const snapshot = req.body.enabled ? await cloudflareSourceRanges(sql) : null;
@@ -90,17 +92,19 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       operationServer = { ...server, node_id: existingPolicy!.node_id, node_connected: true, node_name: oldNode.name };
     }
     const policyPort = req.body.enabled ? server.port! : existingPolicy!.port;
-    const result = await runOp<{ serverId: string; port: number; enabled: boolean; stale: boolean }>(operationServer, "network.spectrum.firewall", {
-      port: policyPort, enabled: req.body.enabled,
+    const operationKind = (req.body.enabled ? protocol : existingPolicy?.protocol ?? protocol) === "udp"
+      ? "network.spectrum.firewall.udp" : "network.spectrum.firewall";
+    const result = await runOp<{ serverId: string; port: number; enabled: boolean; stale: boolean }>(operationServer, operationKind, {
+      port: policyPort, protocol: req.body.enabled ? protocol : existingPolicy?.protocol ?? protocol, enabled: req.body.enabled,
       ...(snapshot ? { ranges: snapshot.ipv4, fetchedAtUnixMs: snapshot.fetchedAt } : {}),
     }, auth.userId, { timeoutS: 30 });
     await audit(sql, req, { organizationId: req.params.orgId, action: req.body.enabled ? "minecraft.spectrum.firewall.enable" : "minecraft.spectrum.firewall.disable",
       targetType: "minecraft_server", targetId: server.id, outcome: "success",
       metadata: { port: policyPort, rangeHash: snapshot?.hash ?? null, rangesFetchedAt: snapshot ? new Date(snapshot.fetchedAt).toISOString() : null } });
     if (snapshot) {
-      await sql`INSERT INTO minecraft_spectrum_firewalls (server_id, node_id, port, enabled, range_hash, ranges_fetched_at, updated_by, updated_at)
-        VALUES (${server.id}, ${server.node_id}, ${policyPort}, true, ${snapshot.hash}, ${new Date(snapshot.fetchedAt)}, ${auth.userId}, now())
-        ON CONFLICT (server_id) DO UPDATE SET node_id = EXCLUDED.node_id, port = EXCLUDED.port, enabled = true,
+      await sql`INSERT INTO minecraft_spectrum_firewalls (server_id, node_id, port, protocol, enabled, range_hash, ranges_fetched_at, updated_by, updated_at)
+        VALUES (${server.id}, ${server.node_id}, ${policyPort}, ${protocol}, true, ${snapshot.hash}, ${new Date(snapshot.fetchedAt)}, ${auth.userId}, now())
+        ON CONFLICT (server_id) DO UPDATE SET node_id = EXCLUDED.node_id, port = EXCLUDED.port, protocol = EXCLUDED.protocol, enabled = true,
           range_hash = EXCLUDED.range_hash, ranges_fetched_at = EXCLUDED.ranges_fetched_at, updated_by = EXCLUDED.updated_by, updated_at = now()`;
     } else {
       await sql`UPDATE minecraft_spectrum_firewalls SET enabled = false, updated_by = ${auth.userId}, updated_at = now() WHERE server_id = ${server.id}`;
@@ -377,7 +381,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     await requireServerAccess(auth, req.params.orgId, r.id, "service.delete");
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
-    const [spectrumPolicy] = await sql<{ enabled: boolean; node_id: string; port: number }[]>`SELECT enabled, node_id, port FROM minecraft_spectrum_firewalls WHERE server_id = ${r.id}`;
+    const [spectrumPolicy] = await sql<{ enabled: boolean; node_id: string; port: number; protocol: "tcp" | "udp" }[]>`SELECT enabled, node_id, port, protocol FROM minecraft_spectrum_firewalls WHERE server_id = ${r.id}`;
     if (spectrumPolicy?.enabled) {
       let firewallNode = r;
       if (spectrumPolicy.node_id !== r.node_id) {
@@ -385,7 +389,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!oldNode || oldNode.connection_state !== "connected") throw new ApiError(409, "firewall_node_offline", "Reconnect the node holding the old firewall policy before deleting this server. The existing restriction is retained.");
         firewallNode = { ...r, node_id: spectrumPolicy.node_id, node_connected: true, node_name: oldNode.name };
       }
-      await runOp(firewallNode, "network.spectrum.firewall", { port: spectrumPolicy.port, enabled: false }, auth.userId, { timeoutS: 30 });
+      await runOp(firewallNode, spectrumPolicy.protocol === "udp" ? "network.spectrum.firewall.udp" : "network.spectrum.firewall",
+        { port: spectrumPolicy.port, protocol: spectrumPolicy.protocol, enabled: false }, auth.userId, { timeoutS: 30 });
       await sql`UPDATE minecraft_spectrum_firewalls SET enabled = false, updated_by = ${auth.userId}, updated_at = now() WHERE server_id = ${r.id}`;
     }
     await sql.begin(async (tx) => {

@@ -219,6 +219,23 @@ export async function buildApp(deps: Deps) {
     });
   });
 
+  // Workloads need somewhere to run: refuse to create or deploy anything until a node exists.
+  const NODE_REQUIRED_ROUTES = new Set([
+    "/api/v1/organizations/:orgId/projects/:projectId/services",
+    "/api/v1/organizations/:orgId/services/:serviceId/deployments",
+    "/api/v1/organizations/:orgId/projects/:projectId/minecraft/servers",
+    "/api/v1/organizations/:orgId/projects/:projectId/minecraft/networks",
+    "/api/v1/organizations/:orgId/minecraft/networks/:networkId/backends",
+    "/api/v1/organizations/:orgId/projects/:projectId/databases",
+  ]);
+  app.addHook("preHandler", async (req) => {
+    if (req.method !== "POST" || !NODE_REQUIRED_ROUTES.has(req.routeOptions.url ?? "")) return;
+    const [row] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM nodes WHERE removed_at IS NULL`;
+    if (!row || row.n === 0) {
+      throw new ApiError(409, "no_nodes", "Add a node before deploying. Go to Nodes → Add node to enrol a server.");
+    }
+  });
+
   app.setNotFoundHandler((req, reply) =>
     reply.code(404).send({ error: { code: "not_found", message: "Route not found", correlationId: String(req.id) } }),
   );

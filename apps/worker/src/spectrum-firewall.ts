@@ -82,8 +82,8 @@ export function spectrumFirewallReconciler(
       return { active: 0, queued: 0, offline: 0, deferred: 1 };
     }
 
-    const policies = await sql<{ server_id: string; node_id: string; port: number; connection_state: string }[]>`
-      SELECT p.server_id, p.node_id, p.port, n.connection_state
+    const policies = await sql<{ server_id: string; node_id: string; port: number; protocol: "tcp" | "udp"; connection_state: string }[]>`
+      SELECT p.server_id, p.node_id, p.port, p.protocol, n.connection_state
       FROM minecraft_spectrum_firewalls p JOIN nodes n ON n.id = p.node_id
       WHERE p.enabled AND (p.range_hash <> ${snapshot.hash} OR p.ranges_fetched_at < to_timestamp(${snapshot.fetchedAt} / 1000.0))
       ORDER BY p.updated_at LIMIT 500`;
@@ -92,17 +92,18 @@ export function spectrumFirewallReconciler(
     let offline = 0;
     for (const policy of policies) {
       if (policy.connection_state !== "connected") { offline++; continue; }
+      const operationKind = policy.protocol === "udp" ? "network.spectrum.firewall.udp" : "network.spectrum.firewall";
       const [pending] = await sql`SELECT 1 FROM operations WHERE node_id = ${policy.node_id}
-        AND kind = 'network.spectrum.firewall' AND params->>'serverId' = ${policy.server_id}
+        AND kind = ${operationKind} AND params->>'serverId' = ${policy.server_id}
         AND status IN ('queued','dispatched') LIMIT 1`;
       const [recentFailure] = await sql`SELECT 1 FROM operations WHERE node_id = ${policy.node_id}
-        AND kind = 'network.spectrum.firewall' AND params->>'serverId' = ${policy.server_id}
+        AND kind = ${operationKind} AND params->>'serverId' = ${policy.server_id}
         AND status IN ('failed','timed_out') AND created_at > now() - interval '5 minutes' LIMIT 1`;
       if (pending || recentFailure) continue;
       const operationId = randomUUID();
       await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
-        VALUES (${operationId}, ${policy.node_id}, 'network.spectrum.firewall', ${sql.json({
-          serverId: policy.server_id, port: policy.port, enabled: true, ranges: snapshot.ipv4,
+        VALUES (${operationId}, ${policy.node_id}, ${operationKind}, ${sql.json({
+          serverId: policy.server_id, port: policy.port, protocol: policy.protocol, enabled: true, ranges: snapshot.ipv4,
           fetchedAtUnixMs: snapshot.fetchedAt, rangeHash: snapshot.hash,
         } as never)}, now() + interval '90 seconds')`;
       queuedNodes.add(policy.node_id);

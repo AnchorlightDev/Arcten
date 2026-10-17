@@ -10312,6 +10312,8 @@ export interface paths {
                             state: "disabled" | "current" | "stale" | "node_offline";
                             enabled: boolean;
                             port: number | null;
+                            /** @enum {string} */
+                            protocol: "tcp" | "udp";
                             rangesFetchedAt: string | null;
                         };
                     };
@@ -10351,7 +10353,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Restrict a Java Minecraft origin port to Cloudflare Spectrum IPv4 ranges */
+        /** Restrict a Minecraft TCP or UDP origin port to Cloudflare Spectrum IPv4 ranges */
         post: {
             parameters: {
                 query?: never;
