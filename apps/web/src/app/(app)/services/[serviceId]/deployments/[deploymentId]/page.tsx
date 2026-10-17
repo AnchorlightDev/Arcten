@@ -70,7 +70,7 @@ export default function DeploymentPage() {
   });
   const d = q.data;
   const elapsed = useElapsed(d?.startedAt ?? d?.createdAt, d && ["succeeded", "failed", "cancelled", "superseded"].includes(d.status) ? (d.finishedAt ?? d.startedAt ?? d.createdAt) : null);
-  const [grouped, setGrouped] = useState(true);
+  const [grouped, setGrouped] = useState(false);
   const [copied, setCopied] = useState(false);
   const sections = useMemo(() => groupBuildLog(build), [build]);
 

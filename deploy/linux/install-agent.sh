@@ -86,7 +86,9 @@ DOCKER_ROOT=""
 if command -v docker >/dev/null 2>&1; then
   DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
 fi
-QUOTA_WRITE_PATHS="/etc/projects /etc/projid /var/lib/arcten-volume-quota"
+# The helper sets XFS project IDs on directories under the agent state dir (Minecraft data,
+# scheduled and service volumes), which needs write access to that tree under ProtectSystem=strict.
+QUOTA_WRITE_PATHS="/etc/projects /etc/projid /var/lib/arcten-volume-quota $STATE"
 if [[ "$DOCKER_ROOT" =~ ^[A-Za-z0-9_./-]+$ ]]; then
   QUOTA_WRITE_PATHS="$QUOTA_WRITE_PATHS $DOCKER_ROOT/volumes"
 else

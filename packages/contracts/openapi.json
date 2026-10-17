@@ -10787,6 +10787,16 @@
                           "healthTimeoutSeconds": {
                             "type": "number"
                           },
+                          "deployStrategy": {
+                            "type": "string",
+                            "enum": [
+                              "blue_green",
+                              "recreate"
+                            ]
+                          },
+                          "stabilisationSeconds": {
+                            "type": "integer"
+                          },
                           "currentRevision": {
                             "type": [
                               "object",
@@ -10910,6 +10920,8 @@
                           "persistentDataLimitInodes",
                           "healthPath",
                           "healthTimeoutSeconds",
+                          "deployStrategy",
+                          "stabilisationSeconds",
                           "currentRevision",
                           "lastDeployment",
                           "domains",
@@ -11235,6 +11247,16 @@
                     "healthTimeoutSeconds": {
                       "type": "number"
                     },
+                    "deployStrategy": {
+                      "type": "string",
+                      "enum": [
+                        "blue_green",
+                        "recreate"
+                      ]
+                    },
+                    "stabilisationSeconds": {
+                      "type": "integer"
+                    },
                     "currentRevision": {
                       "type": [
                         "object",
@@ -11358,6 +11380,8 @@
                     "persistentDataLimitInodes",
                     "healthPath",
                     "healthTimeoutSeconds",
+                    "deployStrategy",
+                    "stabilisationSeconds",
                     "currentRevision",
                     "lastDeployment",
                     "domains",
@@ -11477,6 +11501,18 @@
                     "type": "integer",
                     "minimum": 5,
                     "maximum": 900
+                  },
+                  "deployStrategy": {
+                    "type": "string",
+                    "enum": [
+                      "blue_green",
+                      "recreate"
+                    ]
+                  },
+                  "stabilisationSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1800
                   },
                   "cpuMillis": {
                     "type": "integer",
@@ -11783,6 +11819,16 @@
                     "healthTimeoutSeconds": {
                       "type": "number"
                     },
+                    "deployStrategy": {
+                      "type": "string",
+                      "enum": [
+                        "blue_green",
+                        "recreate"
+                      ]
+                    },
+                    "stabilisationSeconds": {
+                      "type": "integer"
+                    },
                     "currentRevision": {
                       "type": [
                         "object",
@@ -11906,6 +11952,8 @@
                     "persistentDataLimitInodes",
                     "healthPath",
                     "healthTimeoutSeconds",
+                    "deployStrategy",
+                    "stabilisationSeconds",
                     "currentRevision",
                     "lastDeployment",
                     "domains",
@@ -12982,6 +13030,16 @@
                     "healthTimeoutSeconds": {
                       "type": "number"
                     },
+                    "deployStrategy": {
+                      "type": "string",
+                      "enum": [
+                        "blue_green",
+                        "recreate"
+                      ]
+                    },
+                    "stabilisationSeconds": {
+                      "type": "integer"
+                    },
                     "currentRevision": {
                       "type": [
                         "object",
@@ -13105,6 +13163,8 @@
                     "persistentDataLimitInodes",
                     "healthPath",
                     "healthTimeoutSeconds",
+                    "deployStrategy",
+                    "stabilisationSeconds",
                     "currentRevision",
                     "lastDeployment",
                     "domains",
@@ -21219,6 +21279,13 @@
                               "null"
                             ]
                           },
+                          "exposure": {
+                            "type": "string",
+                            "enum": [
+                              "direct",
+                              "tunnel"
+                            ]
+                          },
                           "dnsStatus": {
                             "type": "string",
                             "enum": [
@@ -21254,6 +21321,7 @@
                           "hostname",
                           "https",
                           "redirectTo",
+                          "exposure",
                           "dnsStatus",
                           "dnsDetail",
                           "dnsCheckedAt",
@@ -21301,6 +21369,14 @@
                     ],
                     "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
                     "default": null
+                  },
+                  "exposure": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "tunnel"
+                    ],
+                    "default": "direct"
                   }
                 },
                 "required": [
@@ -21355,6 +21431,13 @@
                         "null"
                       ]
                     },
+                    "exposure": {
+                      "type": "string",
+                      "enum": [
+                        "direct",
+                        "tunnel"
+                      ]
+                    },
                     "dnsStatus": {
                       "type": "string",
                       "enum": [
@@ -21390,6 +21473,7 @@
                     "hostname",
                     "https",
                     "redirectTo",
+                    "exposure",
                     "dnsStatus",
                     "dnsDetail",
                     "dnsCheckedAt",
@@ -21625,6 +21709,13 @@
                         "null"
                       ]
                     },
+                    "exposure": {
+                      "type": "string",
+                      "enum": [
+                        "direct",
+                        "tunnel"
+                      ]
+                    },
                     "dnsStatus": {
                       "type": "string",
                       "enum": [
@@ -21660,6 +21751,7 @@
                     "hostname",
                     "https",
                     "redirectTo",
+                    "exposure",
                     "dnsStatus",
                     "dnsDetail",
                     "dnsCheckedAt",
@@ -23153,6 +23245,118 @@
                           "private",
                           "defaultBranch",
                           "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/github/installations/{installationId}/branches": {
+      "get": {
+        "summary": "Branches of a repository in this installation",
+        "tags": [
+          "GitHub"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+            },
+            "in": "query",
+            "name": "repo",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": true,
+              "minimum": 0
+            },
+            "in": "path",
+            "name": "installationId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "isDefault": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "isDefault"
                         ],
                         "additionalProperties": false
                       }
@@ -54398,6 +54602,717 @@
             }
           },
           "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/cloudflare/tunnel": {
+      "get": {
+        "summary": "Cloudflare Tunnel used to publish domains",
+        "tags": [
+          "DNS"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cloudflareConfigured": {
+                      "type": "boolean"
+                    },
+                    "tunnel": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "tunnelId": {
+                          "type": "string"
+                        },
+                        "tunnelName": {
+                          "type": "string"
+                        },
+                        "origin": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "accountId",
+                        "tunnelId",
+                        "tunnelName",
+                        "origin"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "cloudflareConfigured",
+                    "tunnel"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Choose the tunnel and the origin cloudflared uses to reach Arcten's ingress",
+        "tags": [
+          "DNS"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accountId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "tunnelId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "origin": {
+                    "type": "string",
+                    "pattern": "^https?:\\/\\/[A-Za-z0-9.\\-\\[\\]:]+$"
+                  }
+                },
+                "required": [
+                  "accountId",
+                  "tunnelId",
+                  "origin"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accountId": {
+                      "type": "string"
+                    },
+                    "tunnelId": {
+                      "type": "string"
+                    },
+                    "tunnelName": {
+                      "type": "string"
+                    },
+                    "origin": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "accountId",
+                    "tunnelId",
+                    "tunnelName",
+                    "origin"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Stop using a Cloudflare Tunnel",
+        "tags": [
+          "DNS"
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "enum": [
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/cloudflare/tunnels": {
+      "get": {
+        "summary": "Accounts and tunnels the Cloudflare token can see",
+        "tags": [
+          "DNS"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "tunnels": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "remoteConfig": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "status",
+                                "remoteConfig"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "tunnels"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "accounts"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/dns/tunnel": {
+      "get": {
+        "summary": "Whether domains can be published through a Cloudflare Tunnel",
+        "tags": [
+          "DNS"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "tunnelName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "available",
+                    "tunnelName"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Default Response",
             "content": {
               "application/json": {

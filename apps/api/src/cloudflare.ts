@@ -176,6 +176,32 @@ export class Cloudflare {
     return (await this.call<DnsRecord[]>("GET", `/zones/${zoneId}/dns_records?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`)) ?? [];
   }
 
+  // ── Cloudflare Tunnel (remotely managed tunnels only) ──────────────────────
+  async accounts(): Promise<{ id: string; name: string }[]> {
+    return (await this.call<{ id: string; name: string }[]>("GET", "/accounts?per_page=50")) ?? [];
+  }
+  async tunnels(accountId: string): Promise<{ id: string; name: string; status: string; remote_config: boolean }[]> {
+    return (await this.call<{ id: string; name: string; status: string; remote_config: boolean }[]>("GET", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel?is_deleted=false&per_page=100`)) ?? [];
+  }
+  async tunnelConfig(accountId: string, tunnelId: string): Promise<TunnelConfig> {
+    const r = await this.call<{ config?: TunnelConfig | null }>("GET", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel/${encodeURIComponent(tunnelId)}/configurations`);
+    return r?.config ?? {};
+  }
+  async putTunnelConfig(accountId: string, tunnelId: string, config: TunnelConfig): Promise<void> {
+    await this.call("PUT", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel/${encodeURIComponent(tunnelId)}/configurations`, { config });
+  }
+  async createRecord(zoneId: string, rec: { type: string; name: string; content: string; proxied: boolean; comment?: string }): Promise<string> {
+    const r = await this.call<{ id: string }>("POST", `/zones/${zoneId}/dns_records`, { ...rec, ttl: 1 });
+    return r.id;
+  }
+  async getRecord(zoneId: string, id: string): Promise<DnsRecord | null> {
+    try { return await this.call<DnsRecord>("GET", `/zones/${zoneId}/dns_records/${encodeURIComponent(id)}`); }
+    catch { return null; }
+  }
+  async deleteRecord(zoneId: string, id: string): Promise<void> {
+    await this.call("DELETE", `/zones/${zoneId}/dns_records/${encodeURIComponent(id)}`);
+  }
+
   /** Create or update a single record identified by name+type. Never touches others. */
   async upsert(zoneId: string, rec: { type: string; name: string; content?: string; data?: unknown; ttl?: number; proxied?: boolean }): Promise<"created" | "updated" | "unchanged"> {
     const existing = await this.records(zoneId, rec.type, rec.name);
@@ -188,4 +214,53 @@ export class Cloudflare {
     await this.call("POST", `/zones/${zoneId}/dns_records`, body);
     return "created";
   }
+}
+
+// ── Tunnel ingress planning (pure; ported from ReliStack) ──────────────────────
+// Rules Arcten did not write are never changed, removed or reordered; the catch-all
+// stays last; a hostname already routed by someone else is a conflict, never taken over.
+
+export interface IngressRule { hostname?: string; path?: string; service: string; originRequest?: Record<string, unknown>; [key: string]: unknown }
+export interface TunnelConfig { ingress?: IngressRule[]; [key: string]: unknown }
+
+const NEW_CATCH_ALL: IngressRule = { service: "http_status:404" };
+const isCatchAll = (r: IngressRule) => !r.hostname && !r.path;
+function hostMatches(pattern: string | undefined, hostname: string): boolean {
+  if (!pattern) return true;
+  const p = pattern.toLowerCase(), h = hostname.toLowerCase();
+  return p === h || (p.startsWith("*.") && h.endsWith(p.slice(1)));
+}
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+const sameRule = (a: IngressRule, b: IngressRule) => canonical(a) === canonical(b);
+
+/** The tunnel rule for one published hostname: plain HTTP to the shared ingress, which routes by Host. */
+export function tunnelRule(hostname: string, origin: string): IngressRule {
+  return { hostname: hostname.toLowerCase(), service: origin.replace(/\/+$/, ""), originRequest: { httpHostHeader: hostname.toLowerCase() } };
+}
+
+export function addTunnelRule(config: TunnelConfig, ours: IngressRule): { config: TunnelConfig; changed: boolean } {
+  const ingress = [...(config.ingress ?? [])];
+  const hostname = ours.hostname!;
+  if (!ingress.length) return { config: { ...config, ingress: [ours, NEW_CATCH_ALL] }, changed: true };
+  if (!isCatchAll(ingress.at(-1)!)) throw new ApiError(409, "tunnel_no_catch_all", "The tunnel's public hostnames don't end with a catch-all rule, which Cloudflare requires. Fix the tunnel in Cloudflare first.");
+  const foreign = ingress.find((x) => x.hostname?.toLowerCase() === hostname && !sameRule(x, ours));
+  if (foreign) throw new ApiError(409, "tunnel_conflict", `The tunnel already routes ${hostname} to ${foreign.service}. Remove that public hostname in Cloudflare, or choose another name.`);
+  const rest = ingress.filter((x) => !sameRule(x, ours));
+  const at = rest.findIndex((x) => hostMatches(x.hostname, hostname));
+  if (ingress.length === rest.length + 1 && ingress.findIndex((x) => sameRule(x, ours)) === at) return { config, changed: false };
+  rest.splice(at, 0, ours);
+  return { config: { ...config, ingress: rest }, changed: true };
+}
+
+export function removeTunnelRule(config: TunnelConfig, ours: IngressRule): { config: TunnelConfig; changed: boolean } {
+  const ingress = config.ingress ?? [];
+  const kept = ingress.filter((x) => !sameRule(x, ours));
+  return { config: { ...config, ingress: kept }, changed: kept.length !== ingress.length };
 }

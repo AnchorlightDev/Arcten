@@ -11,6 +11,7 @@ import { newId, slugify } from "../security.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
+import { publishThroughTunnel, unpublishFromTunnel } from "../cloudflare-tunnel.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -74,7 +75,7 @@ const Revision = z.object({ id: Id, number: z.number(), imageDigest: z.string(),
 const EnvVar = z.object({ key: z.string(), isSecret: z.boolean(), buildTime: z.boolean(), value: z.string().nullable(), updatedAt: z.string(), updatedBy: z.string().nullable() });
 
 const DomainOut = z.object({
-  id: Id, hostname: z.string(), https: z.boolean(), redirectTo: z.string().nullable(),
+  id: Id, hostname: z.string(), https: z.boolean(), redirectTo: z.string().nullable(), exposure: z.enum(["direct", "tunnel"]),
   dnsStatus: z.enum(["pending", "verified", "mismatch"]), dnsDetail: z.string().nullable(), dnsCheckedAt: z.string().nullable(),
   expectedIp: z.string().nullable(), createdAt: z.string(),
 });
@@ -771,6 +772,11 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       if (s.persistent_mount_path) throw new ApiError(409, "persistent_data_attached", "This service still has attached persistent data. Service deletion and explicit volume erasure are not yet supported, so no files were removed.");
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
       requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.query.confirmed === "true", `Delete ${s.name}? It runs in a production environment and its containers and routes will be removed.`);
+      // Take tunnel-published names out of Cloudflare before the domain rows go.
+      for (const d of await sql<{ hostname: string; tunnel_zone_id: string | null; tunnel_dns_record_id: string | null }[]>`
+        SELECT hostname, tunnel_zone_id, tunnel_dns_record_id FROM domains WHERE service_id = ${s.id} AND exposure = 'tunnel'`) {
+        await unpublishFromTunnel(sql, mk, d.hostname, d.tunnel_zone_id, d.tunnel_dns_record_id);
+      }
       await sql.begin(async (tx) => {
         const [locked] = await tx`SELECT id FROM services WHERE id = ${s.id} AND deleted_at IS NULL FOR UPDATE`;
         if (!locked) throw notFound("Service");
@@ -2017,9 +2023,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Domains ─────────────────────────────────────────────────────────────────
 
   type schedulesRow = { id: string; service_id: string; name: string; cron: string; time_zone: string; command: string; enabled: boolean; timeout_seconds: number; max_concurrent_runs: number; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; next_run_at: Date; run_requested_at: Date | null; created_at: Date };
-  type DomRow = { id: string; hostname: string; https: boolean; redirect_to: string | null; dns_status: "pending" | "verified" | "mismatch"; dns_detail: string | null; dns_checked_at: Date | null; created_at: Date };
+  type DomRow = { id: string; hostname: string; https: boolean; redirect_to: string | null; exposure: "direct" | "tunnel"; dns_status: "pending" | "verified" | "mismatch"; dns_detail: string | null; dns_checked_at: Date | null; created_at: Date };
   const toDomain = (d: DomRow, ip: string | null): z.infer<typeof DomainOut> => ({
-    id: d.id, hostname: d.hostname, https: d.https, redirectTo: d.redirect_to, dnsStatus: d.dns_status, dnsDetail: d.dns_detail,
+    id: d.id, hostname: d.hostname, https: d.https, redirectTo: d.redirect_to, exposure: d.exposure, dnsStatus: d.dns_status, dnsDetail: d.dns_detail,
     dnsCheckedAt: iso(d.dns_checked_at), expectedIp: ip, createdAt: isoReq(d.created_at),
   });
   async function nodeIp(s: SvcRow) {
@@ -2059,7 +2065,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Domains"], summary: "Add a domain. Routing updates immediately if the service is deployed.",
-        params: SvcParams, body: z.object({ hostname: Hostname, https: z.boolean().default(true), redirectTo: Hostname.nullable().default(null) }),
+        params: SvcParams, body: z.object({ hostname: Hostname, https: z.boolean().default(true), redirectTo: Hostname.nullable().default(null), exposure: z.enum(["direct", "tunnel"]).default("direct") }),
         response: { 201: DomainOut, 403: ErrorBody, 409: ErrorBody },
       },
     },
@@ -2070,14 +2076,22 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       if (s.kind === "background_worker") throw new ApiError(409, "worker_domains_unsupported", "Background workers cannot be assigned public domains.");
       await assertServiceNotRecovering(s.id);
       const id = newId();
+      const tunnel = req.body.exposure === "tunnel";
+      const [taken] = await sql`SELECT 1 FROM domains WHERE hostname = ${req.body.hostname}`;
+      if (taken) throw new ApiError(409, "domain_taken", `${req.body.hostname} is already routed to a service.`);
+      // Through a tunnel Cloudflare terminates HTTPS, so the ingress serves the name over plain HTTP.
+      const published = tunnel ? await publishThroughTunnel(sql, mk, req.body.hostname) : null;
       try {
-        await sql`INSERT INTO domains (id, service_id, hostname, https, redirect_to) VALUES (${id}, ${s.id}, ${req.body.hostname}, ${req.body.https}, ${req.body.redirectTo})`;
+        await sql`INSERT INTO domains (id, service_id, hostname, https, redirect_to, exposure, tunnel_zone_id, tunnel_dns_record_id, dns_status, dns_detail)
+                  VALUES (${id}, ${s.id}, ${req.body.hostname}, ${tunnel ? false : req.body.https}, ${req.body.redirectTo}, ${req.body.exposure},
+                          ${published?.zoneId ?? null}, ${published?.recordId ?? null}, ${tunnel ? "verified" : "pending"}, ${tunnel ? "Published through Cloudflare Tunnel." : null})`;
       } catch (err) {
+        if (published) await unpublishFromTunnel(sql, mk, req.body.hostname, published.zoneId, published.recordId).catch(() => {});
         if ((err as { code?: string }).code === "23505") throw new ApiError(409, "domain_taken", `${req.body.hostname} is already routed to a service.`);
         throw err;
       }
       await pushRoutes(s, auth.userId);
-      await audit(sql, req, { organizationId: req.params.orgId, action: "domain.add", targetType: "service", targetId: s.id, outcome: "success", metadata: { hostname: req.body.hostname } });
+      await audit(sql, req, { organizationId: req.params.orgId, action: "domain.add", targetType: "service", targetId: s.id, outcome: "success", metadata: { hostname: req.body.hostname, exposure: req.body.exposure } });
       const [d] = await sql<DomRow[]>`SELECT * FROM domains WHERE id = ${id}`;
       return reply.code(201).send(toDomain(d!, await nodeIp(s)));
     },
@@ -2091,6 +2105,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const s = await load(req.params.orgId, req.params.serviceId);
       await requireServiceAccess(auth, req.params.orgId, s.id, "domains.manage");
       await assertServiceNotRecovering(s.id);
+      const [existing] = await sql<{ hostname: string; exposure: string; tunnel_zone_id: string | null; tunnel_dns_record_id: string | null }[]>`
+        SELECT hostname, exposure, tunnel_zone_id, tunnel_dns_record_id FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id}`;
+      if (!existing) throw notFound("Domain");
+      if (existing.exposure === "tunnel") await unpublishFromTunnel(sql, mk, existing.hostname, existing.tunnel_zone_id, existing.tunnel_dns_record_id);
       const r = await sql`DELETE FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id} RETURNING hostname`;
       if (!r.length) throw notFound("Domain");
       await pushRoutes(s, auth.userId);

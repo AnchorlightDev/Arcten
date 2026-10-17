@@ -22,7 +22,13 @@ export default function DomainsTab() {
     queryKey: ["dns-protection", org.id, s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/dns-protection", { params: { path: { orgId: org.id, serviceId: s.id } } })),
   });
+  const tunnel = useQuery({
+    queryKey: ["dns-tunnel", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/dns/tunnel", { params: { path: { orgId: org.id } } })),
+  });
   const [host, setHost] = useState("");
+  const [exposure, setExposure] = useState<"direct" | "tunnel" | null>(null);
+  const viaTunnel = (exposure ?? (tunnel.data?.available ? "tunnel" : "direct")) === "tunnel";
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const editable = access.has("domains.manage");
@@ -34,7 +40,7 @@ export default function DomainsTab() {
     e.preventDefault();
     setBusy("add"); setErr(null);
     try {
-      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/domains", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { hostname: host.trim().toLowerCase() } as never }));
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/domains", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { hostname: host.trim().toLowerCase(), exposure: viaTunnel ? "tunnel" : "direct" } as never }));
       setHost("");
       reload();
     } catch (er) {
@@ -89,9 +95,23 @@ export default function DomainsTab() {
       </div>
       {err && <div className="mb-3"><ErrorBanner message={err} /></div>}
       {editable && (
-        <form onSubmit={add} className="mb-4 flex items-end gap-2">
-          <div className="flex-1"><Field label="Add a domain" htmlFor="d-host"><input id="d-host" className="input" placeholder="app.example.com" value={host} onChange={(e) => setHost(e.target.value)} /></Field></div>
-          <Button type="submit" icon={<Plus className="h-3.5 w-3.5" />} loading={busy === "add"} disabled={!host.trim()}>Add</Button>
+        <form onSubmit={add} className="mb-4 space-y-2">
+          {tunnel.data?.available && (
+            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How the domain is published">
+              {([["tunnel", "Cloudflare Tunnel", `No open ports. Arcten adds the route on ${tunnel.data.tunnelName ?? "the tunnel"} and a proxied DNS record, and removes them again with the domain.`],
+                 ["direct", "Direct", "Point an A record at the ingress IP yourself. HTTPS from Let's Encrypt."]] as const).map(([v, t, d]) => (
+                <button type="button" key={v} role="radio" aria-checked={viaTunnel === (v === "tunnel")} onClick={() => setExposure(v)}
+                  className={`rounded border px-3 py-2 text-left ${viaTunnel === (v === "tunnel") ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle"}`}>
+                  <div className="text-[13px] font-medium">{t}</div>
+                  <div className="mt-0.5 text-xs text-muted">{d}</div>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+            <div className="flex-1"><Field label="Add a domain" htmlFor="d-host"><input id="d-host" className="input" placeholder="app.example.com" value={host} onChange={(e) => setHost(e.target.value)} /></Field></div>
+            <Button type="submit" icon={<Plus className="h-3.5 w-3.5" />} loading={busy === "add"} disabled={!host.trim()}>{viaTunnel ? "Publish" : "Add"}</Button>
+          </div>
         </form>
       )}
       <div className="card divide-y divide-line">
@@ -107,8 +127,8 @@ export default function DomainsTab() {
                 {d.dnsCheckedAt && <span>· {timeAgo(d.dnsCheckedAt)}</span>}
               </div>
             </div>
-            <Badge tone={d.https ? "accent" : "neutral"}>{d.https ? "HTTPS when enabled" : "HTTP"}</Badge>
-            <Button size="sm" variant="ghost" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={busy === d.id} onClick={() => verify(d.id)}>Check DNS</Button>
+            {d.exposure === "tunnel" ? <Badge tone="accent">Cloudflare Tunnel</Badge> : <Badge tone={d.https ? "accent" : "neutral"}>{d.https ? "HTTPS when enabled" : "HTTP"}</Badge>}
+            {d.exposure !== "tunnel" && <Button size="sm" variant="ghost" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={busy === d.id} onClick={() => verify(d.id)}>Check DNS</Button>}
             {editable && <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} aria-label={`Remove ${d.hostname}`} onClick={() => remove(d.id)} />}
           </div>
         ))}

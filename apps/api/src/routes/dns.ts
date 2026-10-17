@@ -3,6 +3,7 @@ import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess, type Scope } from "../access.js";
 import { buildSrv, Cloudflare, getCloudflareConfig, saveCloudflareConfig, zoneForDomain } from "../cloudflare.js";
+import { getTunnelSettings, saveTunnelSettings } from "../cloudflare-tunnel.js";
 import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id } from "../schemas.js";
 import { newId } from "../security.js";
@@ -103,7 +104,81 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // ── Cloudflare Tunnel (publish domains without opening ports) ────────────────
+  const TunnelOut = z.object({ accountId: z.string(), tunnelId: z.string(), tunnelName: z.string(), origin: z.string() });
+  app.get(
+    "/settings/cloudflare/tunnel",
+    { schema: { tags: ["DNS"], summary: "Cloudflare Tunnel used to publish domains", response: { 200: z.object({ cloudflareConfigured: z.boolean(), tunnel: TunnelOut.nullable() }), 403: ErrorBody } } },
+    async (req) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      return { cloudflareConfigured: !!(await getCloudflareConfig(sql, mk)), tunnel: await getTunnelSettings(sql) };
+    },
+  );
+  app.get(
+    "/settings/cloudflare/tunnels",
+    { schema: { tags: ["DNS"], summary: "Accounts and tunnels the Cloudflare token can see", response: { 200: z.object({ accounts: z.array(z.object({ id: z.string(), name: z.string(), tunnels: z.array(z.object({ id: z.string(), name: z.string(), status: z.string(), remoteConfig: z.boolean() })) })) }), 400: ErrorBody, 403: ErrorBody, 502: ErrorBody } } },
+    async (req) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      const cf = await client();
+      const accounts = await cf.accounts();
+      return { accounts: await Promise.all(accounts.map(async (a) => ({ id: a.id, name: a.name,
+        tunnels: (await cf.tunnels(a.id).catch(() => [])).map((t) => ({ id: t.id, name: t.name, status: t.status, remoteConfig: !!t.remote_config })) }))) };
+    },
+  );
+  app.put(
+    "/settings/cloudflare/tunnel",
+    {
+      schema: {
+        tags: ["DNS"], summary: "Choose the tunnel and the origin cloudflared uses to reach Arcten's ingress",
+        body: z.object({ accountId: z.string().min(1).max(64), tunnelId: z.string().uuid(), origin: z.string().regex(/^https?:\/\/[A-Za-z0-9.\-\[\]:]+$/, "Use http://host:port, e.g. http://localhost:80") }),
+        response: { 200: TunnelOut, 400: ErrorBody, 403: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      const current = await getTunnelSettings(sql);
+      const [inUse] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM domains WHERE exposure = 'tunnel'`;
+      if (current && inUse && inUse.n > 0 && (current.tunnelId !== req.body.tunnelId || current.origin !== req.body.origin)) {
+        throw new ApiError(409, "tunnel_in_use", "Domains are published through the current tunnel. Remove them first, then switch tunnels or origins.");
+      }
+      const cf = await client();
+      const tunnel = (await cf.tunnels(req.body.accountId)).find((t) => t.id === req.body.tunnelId);
+      if (!tunnel) throw new ApiError(400, "tunnel_not_found", "That tunnel wasn't found in the chosen account.");
+      if (!tunnel.remote_config) throw new ApiError(400, "tunnel_local_config", "That tunnel is configured by a local config.yml. Arcten needs a remotely managed tunnel (created in the Cloudflare dashboard and installed with a token).");
+      const settings = { accountId: req.body.accountId, tunnelId: tunnel.id, tunnelName: tunnel.name, origin: req.body.origin.replace(/\/+$/, "") };
+      await saveTunnelSettings(sql, settings);
+      await audit(sql, req, { action: "cloudflare.tunnel.configure", targetType: "platform", outcome: "success", metadata: { tunnel: tunnel.name, origin: settings.origin } });
+      return settings;
+    },
+  );
+  app.delete(
+    "/settings/cloudflare/tunnel",
+    { schema: { tags: ["DNS"], summary: "Stop using a Cloudflare Tunnel", response: { 204: z.null(), 403: ErrorBody, 409: ErrorBody } } },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      const [inUse] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM domains WHERE exposure = 'tunnel'`;
+      if (inUse && inUse.n > 0) throw new ApiError(409, "tunnel_in_use", "Remove the domains published through the tunnel first.");
+      await saveTunnelSettings(sql, null);
+      await audit(sql, req, { action: "cloudflare.tunnel.remove", targetType: "platform", outcome: "success" });
+      return noContent(reply);
+    },
+  );
+
   // ── Org use ────────────────────────────────────────────────────────────────────
+  app.get(
+    "/organizations/:orgId/dns/tunnel",
+    { schema: { tags: ["DNS"], summary: "Whether domains can be published through a Cloudflare Tunnel", params: OrgParams, response: { 200: z.object({ available: z.boolean(), tunnelName: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody } } },
+    async (req) => {
+      demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
+      const tunnel = (await getCloudflareConfig(sql, mk)) ? await getTunnelSettings(sql) : null;
+      return { available: !!tunnel, tunnelName: tunnel?.tunnelName ?? null };
+    },
+  );
+
   app.get(
     "/organizations/:orgId/dns/zones",
     { schema: { tags: ["DNS"], summary: "Cloudflare zones available for DNS", params: OrgParams, response: { 200: z.object({ configured: z.boolean(), zones: z.array(z.string()) }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody } } },
