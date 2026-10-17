@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ExternalLink, GitBranch, Play, RotateCw, Rocket, Square } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ServiceStatusBadge } from "@/components/service-status";
 import { Button, cx, ErrorBanner, Skeleton } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
@@ -12,6 +12,7 @@ import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
 import { ServiceCtx } from "@/lib/service-context";
 import { useMarkProjectEnvironment } from "@/components/shell-environment";
+import { useConfirmedAction } from "@/components/confirm-action";
 
 async function fetchService(orgId: string, serviceId: string) {
   return unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}", { params: { path: { orgId, serviceId } } }));
@@ -49,6 +50,15 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
     qc.invalidateQueries({ queryKey: ["service", org.id, serviceId] });
     qc.invalidateQueries({ queryKey: ["deployments", serviceId] });
   };
+  const pendingAction = useRef<"start" | "stop" | "restart">("stop");
+  const deployFlow = useConfirmedAction(
+    (o) => unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId } }, body: { ...(o.confirmed ? { confirmed: true } : {}) } })),
+    { actionLabel: "Deploy", onSuccess: (d) => { refresh(); router.push(`/services/${serviceId}/deployments/${d.id}`); }, onError: setActionError },
+  );
+  const actionFlow = useConfirmedAction(
+    (o) => unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/actions", { params: { path: { orgId: org.id, serviceId } }, body: { action: pendingAction.current, ...(o.confirmed ? { confirmed: true } : {}) } })),
+    { actionLabel: "Stop", onSuccess: () => setTimeout(refresh, 1500), onError: setActionError },
+  );
 
   if (q.error instanceof ArctenApiError && q.error.status === 404) {
     return (
@@ -64,22 +74,16 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
 
   async function deploy() {
     setBusy("deploy"); setActionError(null);
-    try {
-      const d = await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId } }, body: {} }));
-      refresh();
-      router.push(`${base}/deployments/${d.id}`);
-    } catch (err) { setActionError(errorMessage(err)); } finally { setBusy(null); }
+    try { await deployFlow.execute(); } finally { setBusy(null); }
   }
   async function action(a: "start" | "stop" | "restart") {
-    setBusy(a); setActionError(null);
-    try {
-      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/actions", { params: { path: { orgId: org.id, serviceId } }, body: { action: a } }));
-      setTimeout(refresh, 1500);
-    } catch (err) { setActionError(errorMessage(err)); } finally { setBusy(null); }
+    setBusy(a); setActionError(null); pendingAction.current = a;
+    try { await actionFlow.execute(); } finally { setBusy(null); }
   }
 
   return (
     <>
+      {deployFlow.dialog}{actionFlow.dialog}
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/services" className="hover:text-fg">Services</Link>
         <ChevronRight className="h-3 w-3" />

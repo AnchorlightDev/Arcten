@@ -1,10 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, ArrowRight, Boxes, Check, FolderKanban, Plus, Server, ShieldCheck, Users } from "lucide-react";
+import { Activity, ArrowRight, Boxes, Check, Database, FolderKanban, Pickaxe, Plus, Rocket, Server, ShieldCheck, Users } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ActivityList } from "@/components/activity";
+import { HealthBand, SEVERITY_META, type Severity } from "@/components/health-band";
+import { DeploymentStatusBadge, shortSha, TRIGGER_LABEL } from "@/components/service-status";
 import { Badge, Button, EnvBadge, ErrorBanner, initials, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -25,6 +27,42 @@ function Stat({ label, value, icon, href, detail, tone = "blue" }: { label: stri
   return href ? <Link href={href} className="rounded-xl focus-visible:outline-offset-4">{body}</Link> : body;
 }
 
+type Tally = { total: number; failed: number; degraded: number };
+type Health = {
+  services: Tally; minecraft: Tally; databases: Tally;
+  nodes: { total: number; offline: number; degraded: number };
+  alerts: { active: number; critical: number };
+  attention: { id: string; severity: Severity; kind: string; title: string; reason: string; href: string; since: string | null }[];
+  recentDeployments: { id: string; serviceId: string; serviceName: string; number: number; status: string; trigger: string; commitSha: string | null; commitMessage: string | null; error: string | null; createdAt: string; finishedAt: string | null }[];
+};
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(path, { credentials: "include", headers: { accept: "application/json" } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null) as { message?: string; error?: string } | null;
+    throw new Error(body?.message ?? body?.error ?? `Request failed (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+function SubCounts({ parts }: { parts: { n: number; label: string; tone: "danger" | "warn" }[] }) {
+  const shown = parts.filter((p) => p.n > 0);
+  if (!shown.length) return <span className="inline-flex items-center gap-1 text-ok"><Check className="h-3 w-3" aria-hidden />All healthy</span>;
+  return <>{shown.map((p, i) => <span key={p.label} className={p.tone === "danger" ? "text-danger" : "text-warn"}>{i > 0 && <span className="mx-1 text-line-strong">·</span>}{p.n} {p.label}</span>)}</>;
+}
+
+function Panel({ id, title, subtitle, icon, href, hrefLabel = "View all", children }: { id: string; title: string; subtitle?: string; icon?: ReactNode; href?: string; hrefLabel?: string; children: ReactNode }) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-labelledby={id}>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
+        <div className="flex items-center gap-2.5">{icon && <span className="grid h-8 w-8 place-items-center rounded-lg bg-raised text-muted">{icon}</span>}<div><h2 id={id} className="text-sm font-semibold">{title}</h2>{subtitle && <p className="mt-0.5 text-xs text-subtle">{subtitle}</p>}</div></div>
+        {href && <Link href={href} className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent">{hrefLabel} <ArrowRight className="h-3.5 w-3.5" /></Link>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export default function OverviewPage() {
   const { org, user, can } = useOrg();
   const q = useQuery({
@@ -37,6 +75,12 @@ export default function OverviewPage() {
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/monitoring/overview", { params: { path: { orgId: org.id } } })),
     refetchInterval: 15_000,
   });
+  const healthAgg = useQuery({
+    queryKey: ["overview-health", org.id],
+    queryFn: () => getJson<Health>(`/api/v1/organizations/${org.id}/overview/health`),
+    refetchInterval: 15_000,
+  });
+  const ha = healthAgg.data;
   const platform = user.platformRole !== "none";
   const nodes = useQuery({ queryKey: ["nodes"], queryFn: () => unwrap(api.GET("/api/v1/nodes")), enabled: platform, refetchInterval: 15_000 });
   const d = q.data;
@@ -45,7 +89,6 @@ export default function OverviewPage() {
   const nodeOnline = nodeItems?.filter((n) => n.status === "online").length;
   const nodeTotal = nodeItems?.length;
   const workloads = h ? h.services.total + h.minecraft.total + h.databases.total : undefined;
-  const unhealthy = h ? h.services.unhealthy + h.minecraft.unhealthy + h.databases.unhealthy : undefined;
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const firstName = user.displayName.trim().split(/\s+/)[0] || "there";
@@ -80,28 +123,74 @@ export default function OverviewPage() {
       {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />}
       {health.isError && <ErrorBanner message={errorMessage(health.error)} onRetry={() => health.refetch()} />}
 
-      <section aria-label="Workspace summary" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+      {(() => {
+        if (!ha) return <HealthBand state="loading" title={healthAgg.isError ? "Health summary unavailable" : "Checking workspace health…"} detail={healthAgg.isError ? errorMessage(healthAgg.error) : undefined} />;
+        const top = ha.attention[0];
+        if (!top) return <HealthBand state="ok" title="All systems healthy" detail={`${(ha.services.total + ha.minecraft.total + ha.databases.total)} workloads${ha.nodes.total ? ` on ${ha.nodes.total} node${ha.nodes.total === 1 ? "" : "s"}` : ""} · nothing needs attention`} />;
+        const more = ha.attention.length - 1;
+        return <HealthBand state={top.severity} title={top.title} href={top.href} detail={<>{top.reason}{more > 0 && <span className="ml-1.5 font-medium text-fg">+{more} more issue{more === 1 ? "" : "s"}</span>}</>}
+          action={<ArrowRight className="h-4 w-4 shrink-0 text-subtle" aria-hidden />} />;
+      })()}
+
+      <section aria-label="Workload health" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <Stat label="Services" value={ha?.services.total} icon={<Boxes className="h-[18px] w-[18px]" />} href="/services" tone={ha?.services.failed ? "amber" : "green"}
+          detail={ha ? <SubCounts parts={[{ n: ha.services.failed, label: "failed", tone: "danger" }, { n: ha.services.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
+        <Stat label="Game servers" value={ha?.minecraft.total} icon={<Pickaxe className="h-[18px] w-[18px]" />} href="/minecraft" tone={ha?.minecraft.failed ? "amber" : "green"}
+          detail={ha ? <SubCounts parts={[{ n: ha.minecraft.failed, label: "down", tone: "danger" }, { n: ha.minecraft.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
+        <Stat label="Databases" value={ha?.databases.total} icon={<Database className="h-[18px] w-[18px]" />} href="/databases" tone={ha?.databases.failed ? "amber" : "green"}
+          detail={ha ? <SubCounts parts={[{ n: ha.databases.failed, label: "failed", tone: "danger" }, { n: ha.databases.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
+        <Stat label="Hosting nodes" value={platform ? (nodeOnline == null ? undefined : <>{nodeOnline}<span className="ml-1.5 text-base font-medium text-muted">/ {nodeTotal}</span></>) : ha?.nodes.total}
+          icon={<Server className="h-[18px] w-[18px]" />} href={platform ? "/nodes" : "/monitoring"} tone={ha?.nodes.offline ? "amber" : "green"}
+          detail={ha ? <SubCounts parts={[{ n: ha.nodes.offline, label: "offline", tone: "danger" }, { n: ha.nodes.degraded, label: "low disk", tone: "warn" }]} /> : undefined} />
+      </section>
+
+      <Panel id="needs-attention" title="Needs attention" subtitle="Most important first" href="/monitoring" hrefLabel="Monitoring">
+        {!ha ? <div className="space-y-2 p-4">{[0, 1].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+          : ha.attention.length === 0 ? (
+            <div className="flex items-center gap-3 px-5 py-5 text-sm text-muted"><ShieldCheck className="h-5 w-5 text-ok" aria-hidden />Nothing needs attention right now.{ha.alerts.active > 0 && <Link href="/monitoring" className="ml-auto text-xs font-medium text-accent hover:underline">{ha.alerts.active} open alert{ha.alerts.active === 1 ? "" : "s"}</Link>}</div>
+          ) : (
+            <ul className="divide-y divide-line">
+              {ha.attention.map((a) => {
+                const m = SEVERITY_META[a.severity];
+                return (
+                  <li key={a.id}>
+                    <Link href={a.href} className="group flex items-start gap-3 px-4 py-3 transition-colors hover:bg-raised/40 sm:px-5">
+                      <span className={`mt-0.5 inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-2xs font-medium ${m.text} ${m.bg} ${m.border}`}><m.Icon className="h-3 w-3" aria-hidden />{m.label}</span>
+                      <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium group-hover:text-accent">{a.title}</span><span className="mt-0.5 block text-xs text-muted">{a.reason}</span></span>
+                      {a.since && <span className="shrink-0 text-2xs text-subtle">{timeAgo(a.since)}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+      </Panel>
+
+      <section aria-label="Workspace summary" className="grid grid-cols-2 gap-3 sm:gap-4">
         <Stat label="Projects" value={d?.projects.total} icon={<FolderKanban className="h-[18px] w-[18px]" />} href="/projects"
           detail={d ? <>{d.projects.byEnvironment.production} prod <span className="mx-1 text-line-strong">·</span> {d.projects.byEnvironment.staging} staging <span className="mx-1 text-line-strong">·</span> {d.projects.byEnvironment.development} dev</> : undefined} />
         <Stat label="Team members" value={d?.members} icon={<Users className="h-[18px] w-[18px]" />} href="/settings/members" tone="violet"
           detail={d ? d.pendingInvitations ? `${d.pendingInvitations} invitation${d.pendingInvitations === 1 ? "" : "s"} pending` : "People in this organisation" : undefined} />
-        {platform ? (
-          <Stat label="Hosting nodes" value={nodeOnline == null ? undefined : <>{nodeOnline}<span className="ml-1.5 text-base font-medium text-muted">/ {nodeTotal}</span></>} icon={<Server className="h-[18px] w-[18px]" />} href="/nodes" tone={nodeOnline === nodeTotal ? "green" : "amber"}
-            detail={nodeItems ? nodeTotal === 0 ? "No nodes registered" : nodeOnline === nodeTotal ? "All nodes online" : `${(nodeTotal ?? 0) - (nodeOnline ?? 0)} need attention` : undefined} />
-        ) : (
-          <Stat label="Hosting nodes" value="—" icon={<Server className="h-[18px] w-[18px]" />} detail="Visible to platform admins" tone="amber" />
-        )}
-        <Stat label="Workloads" value={workloads} icon={<Boxes className="h-[18px] w-[18px]" />} href="/monitoring" tone={unhealthy ? "amber" : "green"}
-          detail={h ? unhealthy ? <span className="text-warn">{unhealthy} need attention</span> : "All tracked workloads healthy" : undefined} />
       </section>
 
-      {h && h.alerts.active > 0 && (
-        <Link href="/monitoring" className="flex items-center gap-3 rounded-lg border border-warn/25 bg-warn/[.06] px-4 py-3 transition-colors hover:bg-warn/[.1]">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-warn/10 text-warn"><AlertTriangle className="h-4 w-4" /></span>
-          <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium">{h.alerts.active} active alert{h.alerts.active === 1 ? "" : "s"}</span><span className="block text-xs text-muted">{h.alerts.critical ? `${h.alerts.critical} critical · ` : ""}Review workload and node health.</span></span>
-          <ArrowRight className="h-4 w-4 shrink-0 text-subtle" />
-        </Link>
-      )}
+      <Panel id="recent-deployments" title="Recent deployments" subtitle="Latest releases across your services" icon={<Rocket className="h-4 w-4" />} href="/deployments">
+        {!ha ? <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-9" />)}</div>
+          : ha.recentDeployments.length === 0 ? <p className="px-5 py-7 text-sm text-muted">No deployments yet.</p>
+          : (
+            <ul className="divide-y divide-line">
+              {ha.recentDeployments.map((dep) => (
+                <li key={dep.id}>
+                  <Link href={`/services/${dep.serviceId}`} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-raised/40 sm:px-5">
+                    <DeploymentStatusBadge status={dep.status} live={false} />
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent">{dep.serviceName} <span className="font-normal text-subtle">#{dep.number}</span></span>
+                      <span className="mt-0.5 block truncate text-xs text-subtle">{TRIGGER_LABEL[dep.trigger] ?? dep.trigger}{dep.commitSha && <> · <span className="font-mono">{shortSha(dep.commitSha)}</span></>}{dep.commitMessage && <> · {dep.commitMessage.split("\n")[0]}</>}</span></span>
+                    <span className="shrink-0 text-2xs text-subtle">{timeAgo(dep.createdAt)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+      </Panel>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,1fr)]">
         <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-labelledby="recent-projects">
@@ -166,7 +255,7 @@ export default function OverviewPage() {
       <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-labelledby="recent-activity">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-lg bg-raised text-muted"><Activity className="h-4 w-4" /></span><div><h2 id="recent-activity" className="text-sm font-semibold">Recent activity</h2><p className="mt-0.5 text-xs text-subtle">The latest changes across your organisation</p></div></div>
-          {can("org.audit.read") && <Link href="/activity" className="flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent">Full audit log <ArrowRight className="h-3.5 w-3.5" /></Link>}
+          {can("org.audit.read") && <Link href="/activity" className="flex items-center gap-1 text-xs font-medium text-muted transition-colors hover:text-accent">View all <ArrowRight className="h-3.5 w-3.5" /></Link>}
         </div>
         {!d ? (
           <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-7" />)}</div>

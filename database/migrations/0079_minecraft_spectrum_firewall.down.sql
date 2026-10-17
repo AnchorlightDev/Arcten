@@ -1,0 +1,1 @@
+DROP TABLE minecraft_spectrum_firewalls;

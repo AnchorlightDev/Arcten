@@ -7,6 +7,7 @@ import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
+import { cloudflareSourceRanges } from "../cloudflare.js";
 import { toCapacity } from "./nodes.js";
 import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 
@@ -43,6 +44,68 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "project", id: projectId }, permission })) return;
     throw forbidden(permission);
   }
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/cloudflare-firewall", {
+    schema: { tags: ["Network protection"], summary: "Read the desired Cloudflare Spectrum origin firewall policy", params: SrvParams,
+      response: { 200: z.object({ state: z.enum(["disabled", "current", "stale", "node_offline"]), enabled: z.boolean(), port: z.number().nullable(), rangesFetchedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.view");
+    const server = await load(req.params.orgId, req.params.serverId);
+    const [policy] = await sql<{ enabled: boolean; node_id: string; port: number; ranges_fetched_at: Date }[]>`
+      SELECT enabled, node_id, port, ranges_fetched_at FROM minecraft_spectrum_firewalls WHERE server_id = ${server.id}`;
+    if (!policy?.enabled) return { state: "disabled" as const, enabled: false, port: server.port, rangesFetchedAt: policy?.ranges_fetched_at ? isoReq(policy.ranges_fetched_at) : null };
+    const stale = policy.node_id !== server.node_id || policy.port !== server.port || Date.now() - policy.ranges_fetched_at.getTime() >= 24 * 60 * 60_000;
+    return { state: !server.node_connected ? "node_offline" as const : stale ? "stale" as const : "current" as const,
+      enabled: true, port: policy.port, rangesFetchedAt: isoReq(policy.ranges_fetched_at) };
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/cloudflare-firewall", {
+    schema: { tags: ["Network protection"], summary: "Restrict a Java Minecraft origin port to Cloudflare Spectrum IPv4 ranges", params: SrvParams,
+      body: z.discriminatedUnion("enabled", [
+        z.object({ enabled: z.literal(true), confirmSpectrumConfigured: z.literal(true) }),
+        z.object({ enabled: z.literal(false), confirmDirectExposure: z.literal(true) }),
+      ]),
+      response: { 200: z.object({ enabled: z.boolean(), port: z.number(), rangesFetchedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody, 504: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "protection.manage");
+    const server = await load(req.params.orgId, req.params.serverId);
+    const [existingPolicy] = await sql<{ enabled: boolean; node_id: string; port: number; ranges_fetched_at: Date }[]>`
+      SELECT enabled, node_id, port, ranges_fetched_at FROM minecraft_spectrum_firewalls WHERE server_id = ${server.id}`;
+    if (req.body.enabled && (server.kind !== "server" || server.edition !== "java" || server.network_id || !server.node_id || !server.port)) {
+      throw new ApiError(409, "spectrum_origin_unsupported", "Spectrum origin filtering supports standalone Java servers with a public TCP game port. Network backends, proxies, Bedrock and unplaced servers are not supported.");
+    }
+    if (!req.body.enabled && !existingPolicy?.enabled) return { enabled: false, port: existingPolicy?.port ?? server.port ?? 0,
+      rangesFetchedAt: existingPolicy ? isoReq(existingPolicy.ranges_fetched_at) : null };
+    if (existingPolicy?.enabled && (existingPolicy.node_id !== server.node_id || existingPolicy.port !== server.port)) {
+      if (req.body.enabled) throw new ApiError(409, "spectrum_policy_reconcile_required", "This server's node or public port changed while a firewall policy was active. Disable the existing policy before enabling it for the current endpoint.");
+    }
+    const snapshot = req.body.enabled ? await cloudflareSourceRanges(sql) : null;
+    let operationServer = server;
+    if (!req.body.enabled && existingPolicy!.node_id !== server.node_id) {
+      const [oldNode] = await sql<{ name: string; connection_state: string }[]>`SELECT name, connection_state FROM nodes WHERE id = ${existingPolicy!.node_id}`;
+      if (!oldNode || oldNode.connection_state !== "connected") throw new ApiError(409, "firewall_node_offline", "Reconnect the node holding the old firewall policy before disabling it. The existing restriction is retained.");
+      operationServer = { ...server, node_id: existingPolicy!.node_id, node_connected: true, node_name: oldNode.name };
+    }
+    const policyPort = req.body.enabled ? server.port! : existingPolicy!.port;
+    const result = await runOp<{ serverId: string; port: number; enabled: boolean; stale: boolean }>(operationServer, "network.spectrum.firewall", {
+      port: policyPort, enabled: req.body.enabled,
+      ...(snapshot ? { ranges: snapshot.ipv4, fetchedAtUnixMs: snapshot.fetchedAt } : {}),
+    }, auth.userId, { timeoutS: 30 });
+    await audit(sql, req, { organizationId: req.params.orgId, action: req.body.enabled ? "minecraft.spectrum.firewall.enable" : "minecraft.spectrum.firewall.disable",
+      targetType: "minecraft_server", targetId: server.id, outcome: "success",
+      metadata: { port: policyPort, rangeHash: snapshot?.hash ?? null, rangesFetchedAt: snapshot ? new Date(snapshot.fetchedAt).toISOString() : null } });
+    if (snapshot) {
+      await sql`INSERT INTO minecraft_spectrum_firewalls (server_id, node_id, port, enabled, range_hash, ranges_fetched_at, updated_by, updated_at)
+        VALUES (${server.id}, ${server.node_id}, ${policyPort}, true, ${snapshot.hash}, ${new Date(snapshot.fetchedAt)}, ${auth.userId}, now())
+        ON CONFLICT (server_id) DO UPDATE SET node_id = EXCLUDED.node_id, port = EXCLUDED.port, enabled = true,
+          range_hash = EXCLUDED.range_hash, ranges_fetched_at = EXCLUDED.ranges_fetched_at, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+    } else {
+      await sql`UPDATE minecraft_spectrum_firewalls SET enabled = false, updated_by = ${auth.userId}, updated_at = now() WHERE server_id = ${server.id}`;
+    }
+    return { enabled: result.enabled, port: result.port, rangesFetchedAt: snapshot ? new Date(snapshot.fetchedAt).toISOString() : null };
+  });
 
   app.get("/organizations/:orgId/minecraft-backups", {
     schema: { tags: ["Minecraft backups"], summary: "List off-node Minecraft backups available for recovery", params: OrgParams,

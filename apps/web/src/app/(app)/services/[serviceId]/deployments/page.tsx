@@ -4,10 +4,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { History, RotateCcw, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
 import { Badge, Button, EmptyState, ErrorBanner, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
+import { useConfirmedAction } from "@/components/confirm-action";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
@@ -32,19 +33,20 @@ export default function DeploymentsTab() {
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/revisions", { params: { path: { orgId: org.id, serviceId: s.id } } })),
   });
 
+  const revTarget = useRef<string | null>(null);
+  const revFlow = useConfirmedAction(
+    (o) => unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { revisionId: revTarget.current!, ...(o.confirmed ? { confirmed: true } : {}) } })),
+    { actionLabel: "Roll back", onError: setError, onSuccess: (d) => { setRollback(null); refresh(); qc.invalidateQueries({ queryKey: ["deployments", s.id] }); router.push(`/services/${s.id}/deployments/${d.id}`); } },
+  );
   async function deployRevision(revisionId: string) {
-    setBusy(true); setError(null);
-    try {
-      const d = await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { revisionId } }));
-      setRollback(null);
-      refresh();
-      qc.invalidateQueries({ queryKey: ["deployments", s.id] });
-      router.push(`/services/${s.id}/deployments/${d.id}`);
-    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+    setBusy(true); setError(null); revTarget.current = revisionId;
+    try { await revFlow.execute(); } finally { setBusy(false); }
   }
+
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
+      {revFlow.dialog}
       <section className="lg:col-span-2" aria-labelledby="deps">
         <h2 id="deps" className="mb-2 text-[13px] font-semibold">Deployments</h2>
         {error && <div className="mb-3"><ErrorBanner message={error} /></div>}

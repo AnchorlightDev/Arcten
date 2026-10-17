@@ -14,6 +14,7 @@ import type { ReleasePackage } from "./release-format.js";
 import type { SftpCredential, SftpGateway } from "./sftp.js";
 import type { Databases, DatabaseBackupDeleteParams, DatabaseBackupParams, DatabaseRestoreParams, DbEngine } from "./database.js";
 import type { WireGuard } from "./wireguard.js";
+import type { HostFirewall } from "./host-firewall.js";
 
 export interface OpRequest {
   id: string;
@@ -48,6 +49,7 @@ export class Executor {
     private sftp?: SftpGateway,
     private databases?: Databases,
     private wireguard?: WireGuard,
+    private hostFirewall?: HostFirewall,
   ) {
     const raw = state.read(JOURNAL);
     this.journal = new Map(raw ? (JSON.parse(raw) as [string, OpResult][]) : []);
@@ -253,6 +255,18 @@ export class Executor {
         if (!this.wireguard) throw new Error("WireGuard support is not enabled on this agent.");
         const applied = await this.wireguard.apply(p.config);
         return { message: `Applied WireGuard peer configuration (${applied.peers} peers)`, data: applied };
+      }
+      case "network.spectrum.firewall": {
+        if (!this.hostFirewall) throw new Error("Host firewall management is not available on this agent.");
+        const serverId = String(p.serverId ?? "");
+        if (!/^[0-9a-f-]{36}$/i.test(serverId)) throw new Error("Invalid Minecraft server ID.");
+        const port = Number(p.port);
+        if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid Minecraft TCP port.");
+        const enabled = p.enabled === true;
+        const ranges = Array.isArray(p.ranges) && p.ranges.every((range) => typeof range === "string") ? p.ranges as string[] : [];
+        const fetchedAtUnixMs = Number(p.fetchedAtUnixMs);
+        const applied = await this.hostFirewall.setMinecraftCloudflarePolicy({ serverId, port, enabled, ranges, fetchedAtUnixMs });
+        return { message: enabled ? `Restricted Minecraft TCP port ${port} to Cloudflare source ranges` : `Removed Cloudflare source restriction from Minecraft TCP port ${port}`, data: applied };
       }
       default:
         throw new Error(`Unsupported operation "${kind}" for agent ${process.env.npm_package_version ?? ""}`.trim());

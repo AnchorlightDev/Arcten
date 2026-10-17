@@ -27,7 +27,7 @@ const PrivateIpv4Cidr = z.string().regex(/^(?:\d{1,3}\.){3}\d{1,3}\/32$/).refine
   return a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168);
 }, "WireGuard addresses must use RFC1918 private IPv4 space");
 
-export const OPERATION_KINDS = ["runtime.info", "container.start", "container.stop", "container.restart", "agent.rotate-certificate", "network.wireguard.apply"] as const;
+export const OPERATION_KINDS = ["runtime.info", "container.start", "container.stop", "container.restart", "agent.rotate-certificate", "network.wireguard.apply", "network.spectrum.firewall"] as const;
 const ContainerRef = z.object({ containerId: z.string().regex(/^[a-f0-9]{12,64}$/, "Container ID must be 12–64 hex characters") });
 const WireGuardPeer = z.object({
   publicKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
@@ -40,6 +40,11 @@ const WireGuardConfig = z.object({
   listenPort: z.number().int().min(1).max(65535),
   peers: z.array(WireGuardPeer).max(256),
 });
+const SpectrumFirewall = z.object({
+  port: z.number().int().min(1024).max(65535), enabled: z.boolean(),
+  ranges: z.array(z.string().regex(/^(?:\d{1,3}\.){3}\d{1,3}\/(?:\d|[12]\d|3[0-2])$/)).max(64).optional(),
+  fetchedAtUnixMs: z.number().int().positive().optional(),
+}).refine((params) => !params.enabled || (!!params.ranges?.length && params.fetchedAtUnixMs != null), "Enabled Cloudflare policies require ranges and a fetch timestamp.");
 const OperationBody = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("runtime.info"), params: z.object({}).default({}) }),
   z.object({ kind: z.literal("container.start"), params: ContainerRef }),
@@ -47,6 +52,7 @@ const OperationBody = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("container.restart"), params: ContainerRef.extend({ timeoutSeconds: z.number().int().min(0).max(300).default(30) }) }),
   z.object({ kind: z.literal("agent.rotate-certificate"), params: z.object({}).default({}) }),
   z.object({ kind: z.literal("network.wireguard.apply"), params: z.object({ config: WireGuardConfig }) }),
+  z.object({ kind: z.literal("network.spectrum.firewall"), params: SpectrumFirewall }),
 ]);
 
 const Facts = z.object({

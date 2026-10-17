@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { fmtBytes, fmtCpu, TimeChart } from "@/components/charts";
+import { LiveUsage } from "@/components/live-usage";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
 import { Skeleton, timeAgo } from "@/components/ui";
 import { api, unwrap } from "@/lib/api";
@@ -31,6 +32,7 @@ export default function ServiceOverview() {
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="space-y-6 lg:col-span-2">
+        {s.status === "running" && <LiveUsage orgId={org.id} serviceId={s.id} memoryLimitBytes={s.memoryBytes} />}
         {s.envPendingRedeploy && (
           <div className="flex items-start gap-2.5 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />

@@ -18,7 +18,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | OpenAPI 3.1 contract + generated TypeScript client | ✅ |
 | Web panel (dark/light, desktop/mobile, WCAG AA checked) | ✅ |
 | Global search (projects, services, Minecraft servers/networks and databases) | ✅ (organisation scoped; only resources visible to the signed-in user are returned) |
-| PWA install, offline notice and prompted app updates | ✅ (network-only; no dashboard data or actions cached) |
+| PWA install, offline notice and prompted app updates | ✅ (offline fallback and bounded static-asset cache; private dashboard data and actions are never cached) |
 | Maintenance worker (session/token cleanup, lockout expiry) | ✅ |
 | `arcten` CLI: login/logout, status, resource lists, organisation-scoped Prometheus scrape, Minecraft TPS/MSPT/Spark min/median/p95/max metrics and backup scheduling/restore/cross-node recovery, service deploy/actions/logs/revisions/rollback and TCP/UDP port allocation, scheduled-command CRUD and run-now controls, daily/weekly workload backup schedules with retention, manual backup/restore/delete, persistent-job SFTP credential management, managed database bindings, database lifecycle and backup/recovery controls, PostgreSQL standby create/status/promote/discard and guarded automatic-failover controls, node maintenance/drain/update controls, WireGuard mesh reconciliation, alerts, version | ✅ |
 | Node agent: enrollment, mTLS, heartbeats, metrics, cert rotation and revocation | ✅ |

@@ -950,7 +950,7 @@ async function minecraft() {
       `/organizations/${org.id}/minecraft/servers/${encodeURIComponent(serverId)}/metrics?minutes=${rawMinutes}`,
     );
     console.log(`Minecraft metrics · ${serverId} · last ${rawMinutes} minutes`);
-    console.log("heartbeatAt\ttickSampleAt\tplayers\tcpu%\tmemoryBytes\ttps1m\ttps5mSpark\ttps15mSpark\tmsptMean\tmsptMinSpark\tmsptMedianSpark\tmsptP95Spark\tmsptMaxSpark");
+    console.log("heartbeatAt\ttickSampleAt\tplayers\tcpu%\tmemoryBytes\ttps1m\ttps5mSpark\ttps15mSpark\tmsptMeanCommand\tmsptMinSpark\tmsptMedianSpark\tmsptP95Spark\tmsptMaxSpark");
     for (const p of result.points) console.log([
       p.at,
       p.tickAt ?? "",

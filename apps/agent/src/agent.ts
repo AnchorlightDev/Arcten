@@ -16,6 +16,7 @@ import { RESTART_EXIT_CODE, Updater } from "./updates.js";
 import { generateHostKey, SftpGateway } from "./sftp.js";
 import { Databases } from "./database.js";
 import { WireGuard } from "./wireguard.js";
+import { HostFirewall } from "./host-firewall.js";
 
 export const AGENT_VERSION = "0.1.0";
 
@@ -116,12 +117,19 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
   const databases = new Databases(runtime);
   const wireguard = new WireGuard(o.state);
+  const hostFirewall = new HostFirewall(o.state);
+  try {
+    await hostFirewall.refresh();
+    if (o.state.read("minecraft-spectrum-firewall.json")) log("restored Minecraft Cloudflare source firewall policies");
+  } catch (error) {
+    log("Minecraft Cloudflare source firewall restore failed", { error: (error as Error).message });
+  }
   try {
     if (await wireguard.restoreStoredConfiguration()) log("restored saved WireGuard overlay configuration");
   } catch (error) {
     log("WireGuard overlay restore failed", { error: (error as Error).message });
   }
-  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard);
+  const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard, hostFirewall);
   const sample = metricsSampler(o.diskPath);
   let serviceMetricCursor = 0;
   let backoff = 1000;
@@ -150,6 +158,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
       const sendHeartbeat = async () => {
         void wireguard.refreshWorkloadRouting().catch((error) => log("WireGuard workload-route refresh failed", { error: (error as Error).message }));
+        void hostFirewall.refresh().catch((error) => log("Minecraft Cloudflare source firewall reconcile failed", { error: (error as Error).message }));
         let containers: Awaited<ReturnType<typeof runtime.list>> = [];
         let runtimeAvailable = true;
         try {

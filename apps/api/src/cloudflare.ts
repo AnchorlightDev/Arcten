@@ -8,6 +8,8 @@
 import { ApiError } from "./http.js";
 import { getSecret, putSecret, type MasterKey } from "./secrets.js";
 import type { Sql } from "./db.js";
+import { isIP } from "node:net";
+import { createHash } from "node:crypto";
 
 export interface CloudflareConfig {
   apiToken: string;
@@ -22,6 +24,50 @@ export async function saveCloudflareConfig(sql: Sql, mk: MasterKey, cfg: Cloudfl
 }
 
 const BASE = () => (process.env.ARCTEN_CLOUDFLARE_API ?? "https://api.cloudflare.com/client/v4").replace(/\/$/, "");
+
+function validCidr(value: unknown, family: 4 | 6): value is string {
+  if (typeof value !== "string") return false;
+  const [address, rawPrefix, ...rest] = value.split("/");
+  if (!address || rest.length || isIP(address) !== family || !/^\d{1,3}$/.test(rawPrefix ?? "")) return false;
+  const prefix = Number(rawPrefix);
+  return family === 4 ? prefix >= 8 && prefix <= 32 : prefix >= 16 && prefix <= 128;
+}
+
+/** Return a validated Cloudflare edge range snapshot, refreshing on a six-hour cadence. */
+export async function cloudflareSourceRanges(sql: Sql): Promise<{ ipv4: string[]; fetchedAt: number; hash: string }> {
+  const [stored] = await sql<{ value: { ranges?: unknown; fetchedAt?: unknown; hash?: unknown } }[]>`
+    SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+  const cached = stored?.value;
+  const cachedRanges = Array.isArray(cached?.ranges) ? cached!.ranges.filter((range): range is string => typeof range === "string") : [];
+  const cachedAt = typeof cached?.fetchedAt === "number" ? cached.fetchedAt : 0;
+  const now = Date.now();
+  const cachedFresh = cachedAt > 0 && cachedAt <= now && now - cachedAt < 6 * 60 * 60_000
+    && cachedRanges.some((range) => validCidr(range, 4));
+  if (cachedFresh) return { ipv4: cachedRanges.filter((range) => validCidr(range, 4)), fetchedAt: cachedAt, hash: String(cached?.hash ?? "") };
+
+  try {
+    const response = await fetch(`${BASE()}/ips`, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+    const body = await response.json() as { success?: boolean; result?: { ipv4_cidrs?: unknown; ipv6_cidrs?: unknown } };
+    const ipv4 = body.result?.ipv4_cidrs;
+    const ipv6 = body.result?.ipv6_cidrs;
+    if (!response.ok || body.success !== true || !Array.isArray(ipv4) || !Array.isArray(ipv6)
+      || ipv4.length < 1 || ipv4.length > 64 || ipv6.length < 1 || ipv6.length > 64
+      || !ipv4.every((range) => validCidr(range, 4)) || !ipv6.every((range) => validCidr(range, 6))) {
+      throw new Error("Cloudflare returned an invalid source-range list.");
+    }
+    const ranges = [...ipv4, ...ipv6] as string[];
+    const fetchedAt = Date.now();
+    const hash = createHash("sha256").update(ranges.join("\n")).digest("hex");
+    await sql`INSERT INTO platform_settings (key, value) VALUES ('cloudflare_source_ranges', ${sql.json({ ranges, fetchedAt, hash } as never)})
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+    return { ipv4: ipv4 as string[], fetchedAt, hash };
+  } catch (error) {
+    const cachedUsable = cachedAt > 0 && cachedAt <= now && now - cachedAt < 24 * 60 * 60_000
+      && cachedRanges.some((range) => validCidr(range, 4));
+    if (cachedUsable) return { ipv4: cachedRanges.filter((range) => validCidr(range, 4)), fetchedAt: cachedAt, hash: String(cached?.hash ?? "") };
+    throw new ApiError(503, "cloudflare_ranges_unavailable", `Cloudflare source ranges couldn't be refreshed and no snapshot less than 24 hours old is available (${(error as Error).message}).`);
+  }
+}
 
 /** The zone that owns a hostname: the longest zone the hostname falls under. */
 export function zoneForDomain(domain: string, zoneNames: string[]): string | null {

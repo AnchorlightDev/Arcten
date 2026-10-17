@@ -4,9 +4,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, Boxes, CheckCircle2, Database, Pickaxe, Server, Shield } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton, timeAgo } from "@/components/ui";
+import { fmtBytes, fmtPct, fmtRate, TimeChart } from "@/components/charts";
+import { RangePicker, rangeMinutes, type RangeValue } from "@/components/range-picker";
 import { browserAlertNotificationsAvailable, browserAlertNotificationsEnabled, browserBackgroundPushAvailable, disableBrowserAlertNotifications, enableBrowserAlertNotifications } from "@/components/browser-alert-notifications";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+
+type Series = { bucketSeconds: number; network: boolean; points: { t: string; cpuPercent: number | null; memoryUsedBytes: number | null; rxBps: number | null; txBps: number | null }[] };
+
+async function getSeries(orgId: string, minutes: number): Promise<Series> {
+  const res = await fetch(`/api/v1/organizations/${orgId}/monitoring/series?minutes=${minutes}`, { credentials: "include", headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`Couldn't load metrics (${res.status})`);
+  return res.json() as Promise<Series>;
+}
 
 const SEV: Record<string, "danger" | "warn" | undefined> = { critical: "danger", warning: "warn", info: undefined };
 
@@ -37,6 +47,18 @@ export default function MonitoringPage() {
   });
   const push = useQuery({ queryKey: ["browser-push-config"], queryFn: () => unwrap(api.GET("/api/v1/settings/notifications/push")), retry: false });
   const manage = can("service.operate");
+  const [range, setRange] = useState<RangeValue>("1h");
+  useEffect(() => {
+    try { const v = localStorage.getItem("arcten:monitoring-range"); if (v && ["15m", "1h", "6h", "24h", "7d"].includes(v)) setRange(v as RangeValue); } catch {}
+  }, []);
+  const pickRange = (v: RangeValue) => { setRange(v); try { localStorage.setItem("arcten:monitoring-range", v); } catch {} };
+  const minutes = rangeMinutes(range);
+  const series = useQuery({
+    queryKey: ["monitoring-series", org.id, minutes],
+    queryFn: () => getSeries(org.id, minutes),
+    refetchInterval: minutes <= 60 ? 15_000 : 60_000,
+    placeholderData: (prev) => prev,
+  });
 
   async function act(id: string, action: "acknowledge" | "resolve") {
     await unwrap(api.POST("/api/v1/organizations/{orgId}/alerts/{alertId}/{action}", { params: { path: { orgId: org.id, alertId: id, action } } })).catch(() => {});
@@ -119,7 +141,27 @@ export default function MonitoringPage() {
         <div className="border-t border-line px-4 py-2 text-2xs text-subtle">Arcten alerts on sustained host-wide SYN-RECV pressure when node telemetry is available; this is a connection-abuse signal, not attack attribution or mitigation. Per-workload analytics and provider mitigation events remain unavailable. Cloudflare proxy status does not protect Minecraft TCP/UDP traffic; volumetric game protection requires a compatible upstream provider.</div>
       </section>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="mt-6" aria-labelledby="trends">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="trends" className="text-[13px] font-semibold">Workload trends</h2>
+          <RangePicker value={range} onChange={pickRange} />
+        </div>
+        {series.isError ? <ErrorBanner message={errorMessage(series.error)} onRetry={() => series.refetch()} />
+          : !series.data ? <div className="grid gap-3 lg:grid-cols-2"><Skeleton className="h-40" /><Skeleton className="h-40" /></div>
+          : (
+            <div className={`grid gap-3 lg:grid-cols-2 ${series.isFetching && series.isPlaceholderData ? "opacity-60" : ""}`}>
+              <TimeChart title="CPU, all services (% of one core)" points={series.data.points.map((p) => ({ t: p.t, v: p.cpuPercent }))} format={fmtPct} live={minutes <= 60} />
+              <TimeChart title="Memory, all services" points={series.data.points.map((p) => ({ t: p.t, v: p.memoryUsedBytes }))} format={fmtBytes} live={minutes <= 60} />
+              {series.data.network && <>
+                <TimeChart title="Network received (all nodes)" points={series.data.points.map((p) => ({ t: p.t, v: p.rxBps }))} format={fmtRate} />
+                <TimeChart title="Network sent (all nodes)" points={series.data.points.map((p) => ({ t: p.t, v: p.txBps }))} format={fmtRate} />
+              </>}
+            </div>
+          )}
+        <p className="mt-1.5 text-2xs text-subtle">Averaged into {series.data ? `${series.data.bucketSeconds >= 60 ? `${Math.round(series.data.bucketSeconds / 60)}-minute` : `${series.data.bucketSeconds}-second`}` : ""} buckets. Gaps mean no samples or a counter reset. Focus a chart and use arrow keys to read exact values.</p>
+      </section>
+
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {tiles.map((tl) => (
           <div key={tl.label} className="card p-4">
             <div className="flex items-center gap-2 text-xs text-muted"><tl.icon className="h-4 w-4" />{tl.label}</div>

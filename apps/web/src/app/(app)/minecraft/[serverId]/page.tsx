@@ -109,7 +109,7 @@ export default function MinecraftOverview() {
                 ["TPS · 1m", latestTick.tps1m, (value: number) => value.toFixed(1)],
                 ["TPS · 5m Spark", latestTick.tps5m, (value: number) => value.toFixed(1)],
                 ["TPS · 15m Spark", latestTick.tps15m, (value: number) => value.toFixed(1)],
-                ["Mean MSPT", latestTick.msptMean, (value: number) => `${value.toFixed(1)} ms`],
+                ["Mean MSPT · /mspt", latestTick.msptMean, (value: number) => `${value.toFixed(1)} ms`],
                 ["Min MSPT · Spark", latestTick.msptMin, (value: number) => `${value.toFixed(1)} ms`],
                 ["Median MSPT · Spark", latestTick.msptMedian, (value: number) => `${value.toFixed(1)} ms`],
                 ["P95 MSPT · Spark", latestTick.msptP95, (value: number) => `${value.toFixed(1)} ms`],
@@ -146,7 +146,7 @@ export default function MinecraftOverview() {
               {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
               {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes, Spark)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
               {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes, Spark)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT (/mspt command)" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
               {pts.some((p) => p.msptMin != null) && <TimeChart title="MSPT minimum (1 minute, Spark)" points={pts.filter((p) => p.msptMin != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMin! }))} format={(v) => `${v.toFixed(1)} ms`} />}
               {pts.some((p) => p.msptMedian != null) && <TimeChart title="MSPT median (1 minute, Spark)" points={pts.filter((p) => p.msptMedian != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMedian! }))} format={(v) => `${v.toFixed(1)} ms`} />}
               {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, 1 minute)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
