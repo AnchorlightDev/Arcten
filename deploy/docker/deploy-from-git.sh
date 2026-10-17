@@ -21,12 +21,14 @@ GITHUB_APP_ID="${ARCTEN_GITHUB_APP_ID:-}"
 GITHUB_INSTALLATION_ID="${ARCTEN_GITHUB_INSTALLATION_ID:-}"
 GITHUB_APP_PRIVATE_KEY="${ARCTEN_GITHUB_APP_PRIVATE_KEY:-/etc/arcten/github-app.pem}"
 REF="${1:-staging}"
+EXPECTED_COMMIT="${2:-}"
 RELEASES_DIR="${ARCTEN_RELEASES_DIR:-/opt/arcten-releases}"
 BACKUP_DIR="${ARCTEN_UPDATE_BACKUP_DIR:-$INSTALL_ROOT/deploy/docker/backups}"
 HEALTH_TIMEOUT_SECONDS="${ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS:-180}"
 
 [[ $EUID -eq 0 ]] || { echo "Run this script with sudo so it can build and update Docker services." >&2; exit 1; }
 [[ -f "$ENV_FILE" ]] || { echo "Compose environment file not found: $ENV_FILE" >&2; exit 1; }
+[[ -z "$EXPECTED_COMMIT" || "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected commit must be a full 40-character SHA." >&2; exit 1; }
 [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ && "$REF" != *..* ]] || { echo "Invalid Git ref: $REF" >&2; exit 1; }
 [[ "$REPO_URL" == https://* || "$REPO_URL" == ssh://* || "$REPO_URL" == git@* ]] || { echo "Use an HTTPS or SSH Git repository URL." >&2; exit 1; }
 [[ "$HEALTH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] && (( 10#$HEALTH_TIMEOUT_SECONDS <= 1800 )) || { echo "ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS must be between 1 and 1800." >&2; exit 1; }
@@ -81,8 +83,15 @@ if ! GIT_TERMINAL_PROMPT=0 git -c credential.helper= clone --depth 1 --single-br
   echo "Git fetch failed. For a private repository, configure an installed GitHub App with Contents: read, or an approved read-only credential." >&2
   exit 1
 fi
+if [[ -n "$EXPECTED_COMMIT" && "$(git -C "$worktree" rev-parse --verify HEAD)" != "$EXPECTED_COMMIT" ]]; then
+  echo "$REF has moved on; fetching the scheduled commit $EXPECTED_COMMIT..."
+  GIT_TERMINAL_PROMPT=0 git -C "$worktree" -c credential.helper= fetch --depth 1 origin "$EXPECTED_COMMIT" \
+    && git -C "$worktree" checkout --quiet --detach FETCH_HEAD \
+    || { echo "Could not fetch commit $EXPECTED_COMMIT." >&2; exit 1; }
+fi
 unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 commit="$(git -C "$worktree" rev-parse --verify HEAD)"
+[[ -z "$EXPECTED_COMMIT" || "$commit" == "$EXPECTED_COMMIT" ]] || { echo "Checked-out commit $commit does not match $EXPECTED_COMMIT." >&2; exit 1; }
 release_dir="$RELEASES_DIR/$commit"
 [[ -f "$worktree/deploy/docker/upgrade-control-plane.sh" ]] || { echo "The selected revision has no control-plane upgrade script." >&2; exit 1; }
 
@@ -101,3 +110,4 @@ ARCTEN_ENV_FILE="$ENV_FILE" \
 ARCTEN_UPDATE_BACKUP_DIR="$BACKUP_DIR" \
 ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS="$HEALTH_TIMEOUT_SECONDS" \
   bash "$release_dir/deploy/docker/upgrade-control-plane.sh"
+printf '%s\n' "$commit" > "$RELEASES_DIR/current-commit"

@@ -1,0 +1,161 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpCircle, CalendarClock, ChevronRight, KeyRound, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState, type FormEvent } from "react";
+import { Badge, Button, EmptyState, ErrorBanner, Field, PageHeader, Skeleton, timeAgo } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
+import { useOrg } from "@/lib/org";
+import { OneTimeSecret } from "@/components/one-time-secret";
+
+const RUN_TONE = { scheduled: "accent", running: "accent", succeeded: "ok", failed: "danger", cancelled: "neutral" } as const;
+const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "unknown");
+
+export default function PlatformUpdatesPage() {
+  const { user } = useOrg();
+  const platform = user.platformRole !== "none";
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["platform-updates"], queryFn: () => unwrap(api.GET("/api/v1/platform-updates")), enabled: platform,
+    refetchInterval: (x) => (x.state.data?.runs.some((r) => r.status === "running") ? 3000 : 30_000),
+  });
+  const reload = () => void qc.invalidateQueries({ queryKey: ["platform-updates"] });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [when, setWhen] = useState("");
+  const [agents, setAgents] = useState(true);
+  const [token, setToken] = useState<string | null>(null);
+
+  if (!platform) {
+    return <><PageHeader title="Platform updates" /><div className="card"><EmptyState icon={<ShieldAlert className="h-5 w-5" />} title="Platform administrators only" body="Updating the control plane affects every organisation." /></div></>;
+  }
+  const d = q.data;
+  const pending = d?.runs.find((r) => r.status === "scheduled" || r.status === "running");
+
+  async function act(fn: () => Promise<unknown>) {
+    setBusy(true); setError(null);
+    try { await fn(); reload(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
+  const schedule = (e: FormEvent) => {
+    e.preventDefault();
+    void act(() => unwrap(api.POST("/api/v1/platform-updates/runs", { body: { ...(when ? { scheduledFor: new Date(when).toISOString() } : {}), rollOutAgents: agents } })));
+  };
+
+  return (
+    <>
+      <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
+        <Link href="/nodes" className="hover:text-fg">Nodes</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">Platform updates</span>
+      </nav>
+      <PageHeader title="Platform updates"
+        description="Arcten watches its own branch for new commits. Schedule an update and the host updater deploys that exact commit with a backup and health checks first, then rolls the newest agent release out to your nodes."
+        actions={<Button icon={<RefreshCw className="h-4 w-4" />} disabled={busy} onClick={() => void act(() => unwrap(api.POST("/api/v1/platform-updates/check")))}>Check now</Button>} />
+      {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
+      {!d ? <Skeleton className="h-48" /> : (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            <section className="card p-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <ArrowUpCircle className="h-5 w-5 text-accent" />
+                <div className="flex-1 text-sm">
+                  <div>Installed <span className="font-mono text-xs">{short(d.installedCommit)}</span> · Latest on <span className="font-mono text-xs">{d.settings.branch}</span>: <span className="font-mono text-xs">{short(d.latest?.commit)}</span></div>
+                  {d.latest?.message && <div className="text-muted text-xs mt-0.5">{d.latest.message}</div>}
+                  {d.latest && <div className="text-subtle text-xs">Checked {timeAgo(d.latest.checkedAt)}</div>}
+                  {d.lastCheckError && <div className="text-danger text-xs">Last check failed: {d.lastCheckError}</div>}
+                </div>
+                {d.updateAvailable ? <Badge tone="accent">Update available</Badge> : d.latest ? <Badge tone="ok">Up to date</Badge> : null}
+              </div>
+              {pending ? (
+                <div className="flex items-center gap-3 rounded-md border border-line px-3 py-2 text-sm">
+                  <CalendarClock className="h-4 w-4" />
+                  <span className="flex-1">{pending.status === "running" ? `Updating to ${short(pending.commitSha)} now…` : `Update to ${short(pending.commitSha)} scheduled for ${new Date(pending.scheduledFor).toLocaleString()}`}</span>
+                  {pending.status === "scheduled" && <Button disabled={busy} icon={<XCircle className="h-4 w-4" />} onClick={() => void act(() => unwrap(api.POST("/api/v1/platform-updates/runs/{runId}/cancel", { params: { path: { runId: pending.id } } })))}>Cancel</Button>}
+                </div>
+              ) : (
+                <form onSubmit={schedule} className="grid gap-3 sm:grid-cols-[1fr_auto] items-end">
+                  <Field label="When" htmlFor="pu-when" hint="Leave empty to update now. Uses your local time.">
+                    <input id="pu-when" type="datetime-local" className="input text-xs" value={when} onChange={(e) => setWhen(e.target.value)} />
+                  </Field>
+                  <Button type="submit" disabled={busy || !d.latest || !d.updater.online}>{when ? "Schedule update" : "Update now"}</Button>
+                  <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} /> Roll the newest agent release out to nodes afterwards</label>
+                  {!d.updater.online && <p className="text-xs text-warn sm:col-span-2">The host updater must check in before an update can be scheduled. Set it up or bring it online first.</p>}
+                </form>
+              )}
+            </section>
+            <section className="card">
+              <h2 className="px-4 pt-4 text-sm font-medium">History</h2>
+              {d.runs.length === 0 ? <div className="p-4 text-sm text-muted">No updates yet.</div> : (
+                <ul className="divide-y divide-line">
+                  {d.runs.map((r) => (
+                    <li key={r.id} className="px-4 py-3 text-sm">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
+                        <span className="font-mono text-xs">{short(r.commitSha)}</span>
+                        <span className="text-muted truncate flex-1">{r.commitMessage ?? ""}</span>
+                        <span className="text-subtle text-xs">{timeAgo(r.finishedAt ?? r.startedAt ?? r.createdAt)}</span>
+                      </div>
+                      {r.error && <div className="mt-1 text-xs text-danger">{r.error}</div>}
+                      {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent">Agent rollout started →</Link>}
+                      {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><pre className="mt-1 max-h-72 overflow-auto rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+          <aside className="space-y-6">
+            <Tracking s={d.settings} onSaved={reload} />
+            <section className="card p-4 space-y-2 text-sm">
+              <h2 className="font-medium">Host updater</h2>
+              <p className="text-muted text-xs">{d.updater.configured ? (d.updater.lastSeenAt ? `${d.updater.online ? "Online" : "Offline"} · ${d.updater.host ?? ""} · seen ${timeAgo(d.updater.lastSeenAt)}` : "Token created; waiting for the updater to check in.") : "Not set up."}</p>
+              <Button icon={<KeyRound className="h-4 w-4" />} disabled={busy} onClick={() => void act(async () => setToken((await unwrap(api.POST("/api/v1/platform-updates/updater-token"))).token))}>{d.updater.configured ? "Replace token" : "Create token"}</Button>
+              {token && (
+                <OneTimeSecret value={token} label="Updater token" onDismiss={() => setToken(null)}
+                  commands={`sudo install -d -o root -g arcten -m 0750 /etc/arcten
+printf '%s\\n' '${token}' | sudo tee /etc/arcten/updater.token >/dev/null
+printf '%s\\n' 'ARCTEN_UPDATER_API_URL=${typeof window !== "undefined" ? window.location.origin : ""}' | sudo tee /etc/arcten/updater.env >/dev/null
+sudo chown root:arcten /etc/arcten/updater.env /etc/arcten/updater.token && sudo chmod 0640 /etc/arcten/updater.env /etc/arcten/updater.token
+sudo install -m 0644 /opt/arcten/deploy/docker/arcten-updater.service /etc/systemd/system/
+sudo install -m 0644 /opt/arcten/deploy/docker/arcten-updater.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now arcten-updater.timer`} />
+              )}
+            </section>
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Tracking({ s, onSaved }: { s: { repoFullName: string; branch: string; githubInstallationId: number | null; checkIntervalMinutes: number; autoImportAgentReleases: boolean }; onSaved: () => void }) {
+  const [f, setF] = useState({ ...s, installation: s.githubInstallationId ? String(s.githubInstallationId) : "" });
+  useEffect(() => setF({ ...s, installation: s.githubInstallationId ? String(s.githubInstallationId) : "" }), [s]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setError(null);
+    try {
+      await unwrap(api.PUT("/api/v1/platform-updates/settings", { body: {
+        repoFullName: f.repoFullName.trim(), branch: f.branch.trim(), githubInstallationId: f.installation ? Number(f.installation) : null,
+        checkIntervalMinutes: Number(f.checkIntervalMinutes), autoImportAgentReleases: f.autoImportAgentReleases,
+      } }));
+      onSaved();
+    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+  }
+  return (
+    <form onSubmit={save} className="card p-4 space-y-3 text-sm">
+      <h2 className="font-medium">Tracking</h2>
+      {error && <ErrorBanner message={error} />}
+      <Field label="Repository" htmlFor="pu-repo"><input id="pu-repo" className="input font-mono text-xs" value={f.repoFullName} onChange={(e) => setF({ ...f, repoFullName: e.target.value })} /></Field>
+      <Field label="Branch" htmlFor="pu-branch"><input id="pu-branch" className="input font-mono text-xs" value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} /></Field>
+      <Field label="GitHub App installation ID" htmlFor="pu-inst" hint="Only for a private repository. Leave empty for public."><input id="pu-inst" className="input font-mono text-xs" value={f.installation} onChange={(e) => setF({ ...f, installation: e.target.value.replace(/\D/g, "") })} /></Field>
+      <Field label="Check every" htmlFor="pu-int">
+        <select id="pu-int" className="input text-xs" value={String(f.checkIntervalMinutes)} onChange={(e) => setF({ ...f, checkIntervalMinutes: Number(e.target.value) })}>
+          <option value="5">5 minutes</option><option value="15">15 minutes</option><option value="60">Hour</option><option value="360">6 hours</option><option value="1440">Day</option>
+        </select>
+      </Field>
+      <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" className="mt-0.5" checked={f.autoImportAgentReleases} onChange={(e) => setF({ ...f, autoImportAgentReleases: e.target.checked })} /> Import new signed agent releases from this repository&apos;s GitHub Releases automatically (public repos only; still verified against your trusted keys)</label>
+      <Button type="submit" disabled={busy}>Save</Button>
+    </form>
+  );
+}

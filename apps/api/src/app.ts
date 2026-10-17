@@ -28,6 +28,7 @@ import { serviceRoutes } from "./routes/services.js";
 import { githubRoutes } from "./routes/github.js";
 import { minecraftRoutes } from "./routes/minecraft.js";
 import { updateRoutes } from "./routes/updates.js";
+import { platformUpdateRoutes } from "./routes/platform-updates.js";
 import { networkRoutes } from "./routes/networks.js";
 import { jarRoutes } from "./routes/jars.js";
 import { accessRoutes } from "./routes/access.js";
@@ -39,10 +40,12 @@ import { bedrockRoutes } from "./routes/bedrock.js";
 import { mcPluginRoutes } from "./routes/mc-plugins.js";
 import { databaseRoutes } from "./routes/databases.js";
 import { monitoringRoutes } from "./routes/monitoring.js";
+import { overviewRoutes } from "./routes/overview.js";
 import { dnsRoutes } from "./routes/dns.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { backupStorageRoutes } from "./routes/backup-storage.js";
 import { searchRoutes } from "./routes/search.js";
+import { streamRoutes } from "./routes/streams.js";
 import type { Bus } from "./bus.js";
 import type { CA } from "./pki.js";
 
@@ -236,6 +239,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(githubRoutes);
       await v1.register(minecraftRoutes);
       await v1.register(updateRoutes);
+      await v1.register(platformUpdateRoutes);
       await v1.register(networkRoutes);
       await v1.register(jarRoutes);
       await v1.register(accessRoutes);
@@ -245,10 +249,12 @@ export async function buildApp(deps: Deps) {
       await v1.register(mcPluginRoutes);
       await v1.register(databaseRoutes);
       await v1.register(monitoringRoutes);
+      await v1.register(overviewRoutes);
       await v1.register(notificationRoutes);
       await v1.register(backupStorageRoutes);
       await v1.register(searchRoutes);
       await v1.register(dnsRoutes);
+      await v1.register(streamRoutes);
     },
     { prefix: "/api/v1" },
   );

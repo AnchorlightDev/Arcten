@@ -3,7 +3,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import { AlertTriangle, Loader2, X } from "lucide-react";
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 export const cx = clsx;
 
@@ -122,7 +122,9 @@ export function Modal({
   description,
   children,
   footer,
+  size = "md",
 }: {
+  size?: "md" | "lg" | "xl";
   open: boolean;
   onOpenChange: (o: boolean) => void;
   title: string;
@@ -134,7 +136,9 @@ export function Modal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-black/60 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-[12vh] z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 animate-in rounded-lg border border-line-strong bg-surface shadow-2xl shadow-black/40 focus:outline-none">
+        <Dialog.Content className={cx("fixed left-1/2 top-[12vh] z-50 w-[calc(100vw-2rem)] -translate-x-1/2 animate-in rounded-lg border border-line-strong bg-surface shadow-2xl shadow-black/40 focus:outline-none",
+          size === "xl" ? "max-w-4xl" : size === "lg" ? "max-w-2xl" : "max-w-md",
+        )}>
           <div className="flex items-start justify-between border-b border-line px-5 py-4">
             <div>
               <Dialog.Title className="text-sm font-semibold">{title}</Dialog.Title>
@@ -144,7 +148,7 @@ export function Modal({
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>
-          <div className="px-5 py-4">{children}</div>
+          <div className="max-h-[65vh] overflow-y-auto px-5 py-4">{children}</div>
           {footer && <div className="flex justify-end gap-2 border-t border-line bg-bg/40 px-5 py-3">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>
@@ -182,5 +186,59 @@ export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
     >
       {initials(name)}
     </span>
+  );
+}
+
+/**
+ * Destructive confirmation that requires typing the resource's name. The
+ * confirm button stays disabled until the typed value matches exactly.
+ */
+export function DangerConfirm({
+  open,
+  onOpenChange,
+  title,
+  description,
+  name,
+  confirmLabel = "Delete",
+  busy,
+  error,
+  onConfirm,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  title: string;
+  description?: ReactNode;
+  /** The exact text the user must type. */
+  name: string;
+  confirmLabel?: string;
+  busy?: boolean;
+  error?: string | null;
+  onConfirm: (typed: string) => void;
+  children?: ReactNode;
+}) {
+  const [typed, setTyped] = useState("");
+  useEffect(() => { if (!open) setTyped(""); }, [open]);
+  const match = typed === name;
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      description={description ?? "This can't be undone."}
+      footer={<>
+        <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button variant="danger" loading={busy} disabled={!match} onClick={() => onConfirm(typed)}>{confirmLabel}</Button>
+      </>}
+    >
+      <form onSubmit={(e) => { e.preventDefault(); if (match && !busy) onConfirm(typed); }} className="space-y-3">
+        {children}
+        {error && <ErrorBanner message={error} />}
+        <div>
+          <label className="label" htmlFor="danger-confirm-input">Type <span className="font-mono text-fg">{name}</span> to confirm</label>
+          <input id="danger-confirm-input" className="input font-mono" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} autoFocus />
+        </div>
+      </form>
+    </Modal>
   );
 }

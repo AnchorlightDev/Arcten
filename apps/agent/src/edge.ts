@@ -21,6 +21,8 @@ export interface EdgeConfig {
   acmeEmail: string | null; // null = HTTPS via Let's Encrypt disabled
   acmeStaging: boolean;
   trustedIngressIp?: string | null;
+  rateLimitAverage?: number;
+  rateLimitBurst?: number;
 }
 
 export interface RouteDomain {
@@ -45,7 +47,7 @@ export const probeHost = (revisionName: string) => `${revisionName}.probe.arcten
 const HOST_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /** Builds Traefik dynamic configuration for one service. Pure. */
-export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" | "trustedIngressIp">): Record<string, unknown> | null {
+export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" | "trustedIngressIp" | "rateLimitAverage" | "rateLimitBurst">): Record<string, unknown> | null {
   if (!spec.target || spec.domains.length === 0) return null;
   const id = `svc-${spec.serviceId}`;
   const routers: Record<string, unknown> = {};
@@ -75,6 +77,14 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" 
       middlewares[allowlist] = { ipAllowList: { sourceRange: [...new Set(sourceRanges)] } };
       mw.push(allowlist);
     }
+    const average = edge.rateLimitAverage;
+    if (Number.isSafeInteger(average) && average! > 0 && average! <= 100_000) {
+      const burst = Number.isSafeInteger(edge.rateLimitBurst) && edge.rateLimitBurst! > 0 && edge.rateLimitBurst! <= 100_000
+        ? edge.rateLimitBurst! : Math.max(2000, average! * 2);
+      const rateLimit = `${key}-rate-limit`;
+      middlewares[rateLimit] = { rateLimit: { average, period: "1s", burst, sourceCriterion: { requestHost: true } } };
+      mw.push(rateLimit);
+    }
     if (redirect) {
       middlewares[`${key}-redirect`] = {
         redirectRegex: { regex: `^https?://${d.hostname.replace(/\./g, "\\.")}/(.*)`, replacement: `${tlsEnabled && d.https ? "https" : "http"}://${redirect}/\${1}`, permanent: true },
@@ -84,7 +94,7 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" 
     if (tlsEnabled && d.https) {
       // HTTP → HTTPS, then serve over TLS with a Let's Encrypt certificate.
       middlewares[`${key}-https`] = { redirectScheme: { scheme: "https", permanent: true } };
-      routers[`${key}-http`] = { rule, entryPoints: ["web"], middlewares: [`${key}-https`], service: id };
+      routers[`${key}-http`] = { rule, entryPoints: ["web"], middlewares: [...mw, `${key}-https`], service: id };
       routers[key] = { rule, entryPoints: ["websecure"], service: id, middlewares: mw, tls: { certResolver: "le" } };
     } else {
       routers[key] = { rule, entryPoints: ["web"], service: id, middlewares: mw };
@@ -198,7 +208,7 @@ export class Edge {
   }
 
   /** Atomically writes (or removes) a service's routes. */
-  writeRoutes(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" | "trustedIngressIp">) {
+  writeRoutes(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" | "trustedIngressIp" | "rateLimitAverage" | "rateLimitBurst">) {
     mkdirSync(this.dynamicDir, { recursive: true });
     const file = path.join(this.dynamicDir, `svc-${spec.serviceId}.yml`);
     const cfg = routeConfig(spec, edge);

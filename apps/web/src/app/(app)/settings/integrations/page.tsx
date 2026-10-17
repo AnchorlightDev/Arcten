@@ -65,9 +65,10 @@ function Integrations() {
     } catch (err) { setGhErr(errorMessage(err)); setGhBusy(false); }
   }
 
-  const [e, setE] = useState({ image: "", httpPort: "80", httpsPort: "443", acmeEmail: "", acmeStaging: false });
+  const [e, setE] = useState({ image: "", httpPort: "80", httpsPort: "443", acmeEmail: "", acmeStaging: false, rateLimitAverage: "1000", rateLimitBurst: "2000" });
   useEffect(() => {
-    if (edge.data) setE({ image: edge.data.image, httpPort: String(edge.data.httpPort), httpsPort: String(edge.data.httpsPort), acmeEmail: edge.data.acmeEmail ?? "", acmeStaging: edge.data.acmeStaging });
+    if (edge.data) setE({ image: edge.data.image, httpPort: String(edge.data.httpPort), httpsPort: String(edge.data.httpsPort), acmeEmail: edge.data.acmeEmail ?? "", acmeStaging: edge.data.acmeStaging,
+      rateLimitAverage: String(edge.data.rateLimitAverage), rateLimitBurst: String(edge.data.rateLimitBurst) });
   }, [edge.data]);
   const mcq = useQuery({ queryKey: ["mc-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/minecraft")), enabled: platform });
   const [mc, setMc] = useState<{ images: Record<string, string>; start: string; end: string } | null>(null);
@@ -120,7 +121,8 @@ function Integrations() {
     ev.preventDefault();
     setEdgeErr(null); setEdgeSaved(false);
     try {
-      await unwrap(api.PUT("/api/v1/settings/edge", { body: { image: e.image, httpPort: Number(e.httpPort), httpsPort: Number(e.httpsPort), acmeEmail: e.acmeEmail.trim() || null, acmeStaging: e.acmeStaging } }));
+      await unwrap(api.PUT("/api/v1/settings/edge", { body: { image: e.image, httpPort: Number(e.httpPort), httpsPort: Number(e.httpsPort), acmeEmail: e.acmeEmail.trim() || null, acmeStaging: e.acmeStaging,
+        rateLimitAverage: Number(e.rateLimitAverage), rateLimitBurst: Number(e.rateLimitBurst) } }));
       qc.invalidateQueries({ queryKey: ["edge-settings"] });
       setEdgeSaved(true);
     } catch (err) { setEdgeErr(errorMessage(err)); }
@@ -242,6 +244,15 @@ function Integrations() {
               <Field label="HTTP port" htmlFor="e-http"><input id="e-http" className="input" value={e.httpPort} onChange={(ev) => setE({ ...e, httpPort: ev.target.value })} /></Field>
               <Field label="HTTPS port" htmlFor="e-https"><input id="e-https" className="input" value={e.httpsPort} onChange={(ev) => setE({ ...e, httpsPort: ev.target.value })} /></Field>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="HTTP requests per second per hostname" htmlFor="e-rate-average" hint="Default 1000. Set 0 to disable request limiting.">
+                <input id="e-rate-average" type="number" min="0" max="100000" className="input" value={e.rateLimitAverage} onChange={(ev) => setE({ ...e, rateLimitAverage: ev.target.value })} />
+              </Field>
+              <Field label="HTTP burst per hostname" htmlFor="e-rate-burst" hint="Default 2000 requests. Applies to both shared ingress and node edge routes.">
+                <input id="e-rate-burst" type="number" min="1" max="100000" className="input" value={e.rateLimitBurst} onChange={(ev) => setE({ ...e, rateLimitBurst: ev.target.value })} />
+              </Field>
+            </div>
+            <p className="text-2xs text-muted">Limits are shared by everyone using a hostname, not tracked per client IP. Saving updates the shared ingress; node edges receive the settings on their next route update or deployment. This only limits HTTP requests and does not mitigate network floods.</p>
             <Field label="Let's Encrypt email" htmlFor="e-acme" hint="Set this to enable automatic HTTPS. Leave blank to serve HTTP only.">
               <input id="e-acme" type="email" className="input" value={e.acmeEmail} onChange={(ev) => setE({ ...e, acmeEmail: ev.target.value })} placeholder="ops@anchorlight.dev" />
             </Field>

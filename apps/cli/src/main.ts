@@ -259,16 +259,56 @@ async function services() {
   if (subcommand === "sftp") {
     const action = argv[2];
     const serviceId = argv[3];
-    if (!serviceId || !["targets", "list", "create", "revoke"].includes(action ?? "")) {
-      throw new Error("Usage: arcten services sftp <targets|list|create|revoke> <service-id> [schedule-id] [fields]");
+    if (!serviceId || !["targets", "list", "create", "revoke", "volume-list", "volume-create", "volume-revoke"].includes(action ?? "")) {
+      throw new Error("Usage: arcten services sftp <targets|list|create|revoke|volume-list|volume-create|volume-revoke> <service-id> [schedule-id|credential-id] [fields]");
     }
     const org = await selectedOrganization();
     const serviceEndpoint = `/organizations/${org.id}/services/${encodeURIComponent(serviceId)}`;
     if (action === "targets") {
-      const result = await api<{ items: { id: string; name: string; mountPath: string }[] }>(`${serviceEndpoint}/sftp-targets`);
+      const result = await api<{ items: { id: string; name: string; mountPath: string }[]; persistentVolume: { mountPath: string } | null }>(`${serviceEndpoint}/sftp-targets`);
       console.log(`Persistent SFTP targets · ${serviceId}`);
+      if (result.persistentVolume) console.log(`Service volume\t${result.persistentVolume.mountPath}\t(use volume-list/volume-create)`);
       for (const target of result.items) console.log(`${target.name}\t${target.mountPath}\t${target.id}`);
       if (!result.items.length) console.log("No scheduled workloads have a persistent data mount.");
+      return 0;
+    }
+    if (action?.startsWith("volume-")) {
+      const endpoint = `${serviceEndpoint}/sftp-volume`;
+      if (action === "volume-list") {
+        const result = await api<{
+          host: string | null; port: number | null; fingerprint: string | null; nodeOnline: boolean; mountPath: string;
+          credentials: { id: string; label: string; username: string; readOnly: boolean; hasPassword: boolean; keyCount: number; expiresAt: string | null; lastUsedAt: string | null }[];
+          sessions: { username: string; remoteIp: string | null; startedAt: string }[];
+        }>(endpoint);
+        console.log(`SFTP · service volume · ${result.nodeOnline ? "node online" : "node offline"}`);
+        console.log(`Endpoint\t${result.host ?? "unavailable"}${result.port ? `:${result.port}` : ""}`);
+        console.log(`Host key\t${result.fingerprint ?? "unavailable"}`);
+        console.log(`Persistent path\t${result.mountPath}`);
+        for (const credential of result.credentials) console.log(`${credential.label || credential.username}\t${credential.username}\t${credential.readOnly ? "read-only" : "read-write"}\t${credential.hasPassword ? "password" : "no password"}\t${credential.keyCount} keys\t${credential.expiresAt ? `expires ${credential.expiresAt}` : "no expiry"}\t${credential.id}`);
+        if (!result.credentials.length) console.log("No SFTP credentials.");
+        for (const session of result.sessions) console.log(`Session\t${session.username}\t${session.remoteIp ?? "unknown address"}\t${session.startedAt}`);
+        return 0;
+      }
+      if (action === "volume-create") {
+        const label = flag("label") ?? "";
+        const publicKeyPath = flag("public-key");
+        const publicKeys = publicKeyPath ? [readFileSync(publicKeyPath, "utf8").trim()] : [];
+        const expiresRaw = flag("expires-days");
+        if (expiresRaw && (!/^\d+$/.test(expiresRaw) || Number(expiresRaw) < 1 || Number(expiresRaw) > 365)) throw new Error("--expires-days must be a whole number from 1 to 365.");
+        if (publicKeys.some((key) => !key)) throw new Error("--public-key must name a non-empty OpenSSH public key file.");
+        const connection = await api<{ host: string | null; port: number | null; fingerprint: string | null }>(endpoint);
+        const result = await api<{ id: string; username: string; password: string }>(`${endpoint}/credentials`, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ label, readOnly: argv.includes("--read-only"), publicKeys, ...(expiresRaw ? { expiresInDays: Number(expiresRaw) } : {}) }) });
+        console.log("SFTP credential created. The password is shown once:");
+        console.log(`Endpoint\t${connection.host ?? "unavailable"}${connection.port ? `:${connection.port}` : ""}`);
+        console.log(`Host key\t${connection.fingerprint ?? "unavailable"}`);
+        console.log(`Username\t${result.username}\nPassword\t${result.password}\nCredential ID\t${result.id}`);
+        return 0;
+      }
+      const credentialId = argv[4];
+      if (!credentialId || !argv.includes("--confirm")) throw new Error("Usage: arcten services sftp volume-revoke <service-id> <credential-id> --confirm");
+      const result = await api<{ status?: string; operationId?: string }>(`${endpoint}/credentials/${encodeURIComponent(credentialId)}`, { method: "DELETE" });
+      console.log(result.status === "revocation_pending" ? `Credential revocation queued (${result.operationId}).` : `SFTP credential ${credentialId} revoked.`);
       return 0;
     }
     const scheduleId = argv[4];
@@ -1145,7 +1185,7 @@ if (!commands[cmd]) {
   console.log("\nRecovery point protection: services schedule protect-backup|release-backup <service-id> <schedule-id> <backup-id>; databases protect-backup|release-backup <database-id> <backup-id>; minecraft protect-backup|release-backup <server-id> <backup-id>.");
   console.log("Service ports: arcten services ports list <id> | add <id> --container-port <port> [--host-port <port>] [--protocol tcp|udp] [--exposure private|public] | release <id> <port-id>");
   console.log("Service domains: arcten services domains list <id> | add <id> --hostname <domain> [--http-only] [--redirect-to <domain>] | verify <id> <domain-id> | remove <id> <domain-id>");
-  console.log("Service SFTP: arcten services sftp targets <service-id> | list <service-id> <schedule-id> | create <service-id> <schedule-id> [--read-only] [--public-key file] [--label text] [--expires-days 1-365] | revoke <service-id> <schedule-id> <credential-id> --confirm");
+  console.log("Service SFTP: arcten services sftp targets <service-id> | list|create|revoke <service-id> <schedule-id> [...] | volume-list|volume-create <service-id> [...] | volume-revoke <service-id> <credential-id> --confirm");
   console.log("Database failover: arcten databases auto-failover <database-id> <on|off>; enabling requires --accept-possible-data-loss.");
   console.log("Monitoring: arcten monitoring metrics [--org <slug|id>] prints the organisation-scoped Prometheus scrape.");
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);

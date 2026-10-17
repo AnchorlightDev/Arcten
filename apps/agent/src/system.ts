@@ -26,6 +26,9 @@ export interface Metrics {
   uptimeSeconds: number;
   netRxBytes: number;
   netTxBytes: number;
+  tcpEstablishedConnections: number;
+  tcpSynReceivedConnections: number;
+  connectionTelemetryAvailable: boolean;
 }
 
 function osName(): string {
@@ -106,6 +109,27 @@ function netCounters(): { rx: number; tx: number } {
   }
 }
 
+/** Counts host TCP states from procfs. This is a host-wide signal, not per-service attribution. */
+function tcpConnectionCounters(): { established: number; synReceived: number; available: boolean } {
+  let established = 0;
+  let synReceived = 0;
+  let readable = 0;
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    try {
+      for (const line of readFileSync(file, "utf8").split("\n").slice(1)) {
+        const fields = line.trim().split(/\s+/);
+        const state = fields[3];
+        if (state === "01") established++;
+        else if (state === "03") synReceived++;
+      }
+      readable++;
+    } catch {
+      // IPv6 may be disabled; keep useful IPv4 telemetry when available.
+    }
+  }
+  return { established, synReceived, available: readable === 2 };
+}
+
 /** Samples CPU between calls; the first call reports load since boot. */
 export function metricsSampler(diskPath: string) {
   let prev = cpuTimes();
@@ -118,6 +142,7 @@ export function metricsSampler(diskPath: string) {
     const total = os.totalmem();
     const avail = memAvailable();
     const net = netCounters();
+    const tcp = tcpConnectionCounters();
     return {
       cpuPercent: Math.round(cpuPercent * 10) / 10,
       memoryUsedBytes: total - avail,
@@ -127,6 +152,9 @@ export function metricsSampler(diskPath: string) {
       uptimeSeconds: os.uptime(),
       netRxBytes: net.rx,
       netTxBytes: net.tx,
+      tcpEstablishedConnections: tcp.established,
+      tcpSynReceivedConnections: tcp.synReceived,
+      connectionTelemetryAvailable: tcp.available,
     };
   };
 }

@@ -162,6 +162,25 @@ export class Workloads {
     return root;
   }
 
+  /** Root for credentials attached to a web service's persistent volume. */
+  sftpServiceVolumeDir(serviceId: string) {
+    if (!UUID.test(serviceId)) throw new Error("Invalid service volume identity.");
+    const volumes = path.resolve(this.stateDir, "volumes");
+    const serviceRoot = path.resolve(volumes, serviceId);
+    const volumeRoot = path.resolve(serviceRoot, serviceId);
+    mkdirSync(volumes, { recursive: true, mode: 0o700 });
+    const volumesStat = lstatSync(volumes);
+    if (!volumesStat.isDirectory() || volumesStat.isSymbolicLink()) throw new Error("The persistent service SFTP root is unsafe.");
+    mkdirSync(serviceRoot, { recursive: true, mode: 0o700 });
+    const serviceStat = lstatSync(serviceRoot);
+    if (!serviceStat.isDirectory() || serviceStat.isSymbolicLink()) throw new Error("The persistent service SFTP root is unsafe.");
+    mkdirSync(volumeRoot, { recursive: true, mode: 0o700 });
+    const volumeStat = lstatSync(volumeRoot);
+    if (!volumeStat.isDirectory() || volumeStat.isSymbolicLink()) throw new Error("The persistent service SFTP root is unsafe.");
+    if (!volumeRoot.startsWith(volumes + path.sep)) throw new Error("Service SFTP path escaped its data root.");
+    return volumeRoot;
+  }
+
   // ── Build ───────────────────────────────────────────────────────────────────
 
   async build(p: BuildParams, log: Log, signal?: AbortSignal) {

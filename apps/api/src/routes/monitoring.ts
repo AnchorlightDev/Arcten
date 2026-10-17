@@ -180,9 +180,12 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Monitoring"], summary: "Show verified network protection coverage for an organisation", params: OrgParams,
       response: { 200: z.object({
         provider: z.object({ name: z.literal("Cloudflare"), configured: z.boolean(), rangesCurrent: z.boolean(), status: z.enum(["protected", "not_configured", "degraded", "unknown"]) }),
+        httpRequestLimit: z.object({ enabled: z.boolean(), averagePerSecond: z.number().int().nonnegative(), burst: z.number().int().positive() }),
         webEndpoints: z.array(z.object({ hostname: z.string(), status: z.enum(["protected", "not_protected", "unknown"]), protocols: z.array(z.enum(["http", "https"])) })),
         gamePorts: z.array(z.object({ name: z.string(), protocol: z.enum(["tcp", "udp"]), port: z.number(), exposure: z.enum(["public", "private"]), status: z.literal("not_configured") })),
-        trafficAnalytics: z.literal("unavailable"), anomalyDetection: z.literal("unavailable"), mitigationEvents: z.array(z.never()),
+        networkTraffic: z.array(z.object({ nodeId: Id, nodeName: z.string(), receiveMbps: z.number().nullable(), transmitMbps: z.number().nullable(),
+          tcpEstablishedConnections: z.number().int().nullable(), tcpSynReceivedConnections: z.number().int().nullable(), connectionTelemetryAvailable: z.boolean(), sampledAt: z.string().nullable() })),
+        perWorkloadTrafficAnalytics: z.literal("unavailable"), generalAnomalyDetection: z.literal("unavailable"), mitigationEvents: z.array(z.never()),
       }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody },
     },
   }, async (req) => {
@@ -200,7 +203,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     ]);
     const serviceIds = visibleServices.filter((id): id is string => id !== null);
     const minecraftIds = visibleMinecraft.filter((id): id is string => id !== null);
-    const [domainRows, portRows, rangeSetting, cfg] = await Promise.all([
+    const [domainRows, portRows, rangeSetting, cfg, edgeSetting] = await Promise.all([
       serviceIds.length ? sql<{ hostname: string; proxy_requested: boolean; origin_firewall_active: boolean; node_firewall_active: boolean; node_firewall_hash: string | null; origin_ip: string | null }[]>`
         SELECT d.hostname, d.cloudflare_proxy_requested AS proxy_requested, d.origin_firewall_active,
           d.node_origin_firewall_active AS node_firewall_active, d.node_origin_firewall_hash AS node_firewall_hash,
@@ -215,7 +218,12 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         ORDER BY p.protocol, p.port` : Promise.resolve([]),
       sql<{ value: { hash?: string; ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`,
       getCloudflareConfig(sql, mk),
+      sql<{ value: { rateLimitAverage?: number; rateLimitBurst?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`,
     ]);
+    const configuredAverage = edgeSetting[0]?.value.rateLimitAverage;
+    const configuredBurst = edgeSetting[0]?.value.rateLimitBurst;
+    const averagePerSecond = Number.isSafeInteger(configuredAverage) && configuredAverage! >= 0 && configuredAverage! <= 100_000 ? configuredAverage! : 1000;
+    const burst = Number.isSafeInteger(configuredBurst) && configuredBurst! >= 1 && configuredBurst! <= 100_000 ? configuredBurst! : 2000;
     const rangeValue = rangeSetting[0]?.value;
     const rangesCurrent = !!rangeValue?.ranges?.length && rangeValue.fetchedAt != null && rangeValue.fetchedAt <= Date.now() && Date.now() - rangeValue.fetchedAt < 24 * 60 * 60_000;
     const rangeHash = rangesCurrent ? rangeValue!.hash : null;
@@ -248,8 +256,53 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       name: port.label || (port.owner_type === "service" ? "Service port" : "Minecraft server port"),
       protocol: port.protocol, port: port.port, exposure: port.exposure, status: "not_configured" as const,
     }));
-    return { provider: { name: "Cloudflare" as const, configured: !!cfg, rangesCurrent, status: providerStatus }, webEndpoints, gamePorts,
-      trafficAnalytics: "unavailable" as const, anomalyDetection: "unavailable" as const, mitigationEvents: [] as never[] };
+    const nodeIds = serviceIds.length || minecraftIds.length ? await sql<{ id: string; name: string }[]>`
+      SELECT DISTINCT n.id, n.name FROM nodes n
+      WHERE n.removed_at IS NULL AND n.id IN (
+        SELECT node_id FROM services WHERE id = ANY(${serviceIds.length ? serviceIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]) AND node_id IS NOT NULL
+        UNION SELECT node_id FROM minecraft_servers WHERE id = ANY(${minecraftIds.length ? minecraftIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]) AND node_id IS NOT NULL
+      ) ORDER BY n.name` : [];
+    const nodeTrafficRows = nodeIds.length ? await sql<{
+      node_id: string; node_name: string; sampled_at: Date | null; receive_mbps: number | null; transmit_mbps: number | null;
+      tcp_established: number | null; tcp_syn_received: number | null; connection_telemetry_available: boolean | null;
+    }[]>`
+      WITH ranked AS (
+        SELECT m.node_id, m.sampled_at, m.net_rx_bytes, m.net_tx_bytes,
+               row_number() OVER (PARTITION BY m.node_id ORDER BY m.sampled_at DESC) AS rn
+        FROM node_metrics m WHERE m.node_id = ANY(${nodeIds.map((node) => node.id)}::uuid[])
+          AND m.sampled_at > now() - interval '2 minutes'
+      ), pairs AS (
+        SELECT node_id,
+          max(sampled_at) FILTER (WHERE rn = 1) AS sampled_at,
+          max(sampled_at) FILTER (WHERE rn = 2) AS previous_at,
+          max(net_rx_bytes) FILTER (WHERE rn = 1) AS receive_bytes,
+          max(net_rx_bytes) FILTER (WHERE rn = 2) AS previous_receive_bytes,
+          max(net_tx_bytes) FILTER (WHERE rn = 1) AS transmit_bytes,
+          max(net_tx_bytes) FILTER (WHERE rn = 2) AS previous_transmit_bytes,
+          max(tcp_established_connections) FILTER (WHERE rn = 1) AS tcp_established,
+          max(tcp_syn_received_connections) FILTER (WHERE rn = 1) AS tcp_syn_received,
+          bool_or(connection_telemetry_available) FILTER (WHERE rn = 1) AS connection_telemetry_available
+        FROM ranked WHERE rn <= 2 GROUP BY node_id
+      )
+      SELECT n.id AS node_id, n.name AS node_name, p.sampled_at,
+        p.tcp_established, p.tcp_syn_received, p.connection_telemetry_available,
+        CASE WHEN p.sampled_at > now() - interval '45 seconds' AND p.previous_at IS NOT NULL AND p.sampled_at > p.previous_at
+          AND p.receive_bytes >= p.previous_receive_bytes
+          THEN round(((p.receive_bytes - p.previous_receive_bytes)::numeric * 8 / extract(epoch FROM (p.sampled_at - p.previous_at)) / 1000000), 2)::double precision END AS receive_mbps,
+        CASE WHEN p.sampled_at > now() - interval '45 seconds' AND p.previous_at IS NOT NULL AND p.sampled_at > p.previous_at
+          AND p.transmit_bytes >= p.previous_transmit_bytes
+          THEN round(((p.transmit_bytes - p.previous_transmit_bytes)::numeric * 8 / extract(epoch FROM (p.sampled_at - p.previous_at)) / 1000000), 2)::double precision END AS transmit_mbps
+      FROM nodes n LEFT JOIN pairs p ON p.node_id = n.id WHERE n.id = ANY(${nodeIds.map((node) => node.id)}::uuid[]) ORDER BY n.name` : [];
+    return { provider: { name: "Cloudflare" as const, configured: !!cfg, rangesCurrent, status: providerStatus },
+      httpRequestLimit: { enabled: averagePerSecond > 0, averagePerSecond, burst }, webEndpoints, gamePorts,
+      networkTraffic: nodeTrafficRows.map((row) => {
+        const connectionTelemetryAvailable = row.connection_telemetry_available === true && row.sampled_at != null && row.sampled_at > new Date(Date.now() - 45_000);
+        return { nodeId: row.node_id, nodeName: row.node_name, receiveMbps: row.receive_mbps, transmitMbps: row.transmit_mbps,
+          tcpEstablishedConnections: connectionTelemetryAvailable ? row.tcp_established : null,
+          tcpSynReceivedConnections: connectionTelemetryAvailable ? row.tcp_syn_received : null,
+          connectionTelemetryAvailable, sampledAt: row.sampled_at?.toISOString() ?? null };
+      }),
+      perWorkloadTrafficAnalytics: "unavailable" as const, generalAnomalyDetection: "unavailable" as const, mitigationEvents: [] as never[] };
   });
 
   app.get(
@@ -329,18 +382,21 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
             WHERE d.organization_id = ${org} AND d.deleted_at IS NULL
               AND d.server_id IN (r.primary_server_id, r.replica_server_id)
           )`,
-        sql<{ id: string; state: string; cpu: number | null; memory: string | null; memoryTotal: string | null; disk: string | null; diskTotal: string | null; cpuCores: number | null; rx: string | null; tx: string | null; load: number | null; wireguardConfigured: boolean; wireguardRoutingConfigured: boolean; wireguardHandshakeTelemetryAvailable: boolean; wireguardPeerCount: number; wireguardPeersHandshakenRecently: number; wireguardLatestHandshakeUnixSeconds: string }[]>`
+        sql<{ id: string; state: string; cpu: number | null; memory: string | null; memoryTotal: string | null; disk: string | null; diskTotal: string | null; cpuCores: number | null; rx: string | null; tx: string | null; load: number | null; tcpEstablished: number | null; tcpSynReceived: number | null; connectionTelemetryAvailable: boolean; wireguardConfigured: boolean; wireguardRoutingConfigured: boolean; wireguardHandshakeTelemetryAvailable: boolean; wireguardPeerCount: number; wireguardPeersHandshakenRecently: number; wireguardLatestHandshakeUnixSeconds: string }[]>`
           WITH used_nodes AS (
             SELECT node_id FROM services WHERE organization_id = ${org} AND deleted_at IS NULL AND node_id IS NOT NULL
             UNION SELECT node_id FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL AND node_id IS NOT NULL
             UNION SELECT node_id FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL AND node_id IS NOT NULL
           ), latest AS (
-            SELECT DISTINCT ON (m.node_id) m.node_id, m.cpu_percent, m.memory_used_bytes, m.disk_free_bytes, m.net_rx_bytes, m.net_tx_bytes, m.load1
+            SELECT DISTINCT ON (m.node_id) m.node_id, m.cpu_percent, m.memory_used_bytes, m.disk_free_bytes, m.net_rx_bytes, m.net_tx_bytes, m.load1,
+                   m.tcp_established_connections, m.tcp_syn_received_connections, m.connection_telemetry_available
             FROM node_metrics m JOIN used_nodes u ON u.node_id = m.node_id
             WHERE m.sampled_at > now() - interval '2 minutes' ORDER BY m.node_id, m.sampled_at DESC
           )
           SELECT n.id, n.connection_state AS state, l.cpu_percent AS cpu, l.memory_used_bytes AS memory, l.disk_free_bytes AS disk,
                  l.net_rx_bytes AS rx, l.net_tx_bytes AS tx, l.load1 AS load,
+                 l.tcp_established_connections AS "tcpEstablished", l.tcp_syn_received_connections AS "tcpSynReceived",
+                 coalesce(l.connection_telemetry_available, false) AS "connectionTelemetryAvailable",
                  nullif(n.facts->>'memoryTotalBytes', '')::bigint::text AS "memoryTotal",
                  nullif(n.facts->>'diskTotalBytes', '')::bigint::text AS "diskTotal",
                  nullif(n.facts->>'cpuCores', '')::int AS "cpuCores",
@@ -417,6 +473,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_node_cpu_cores", "Logical CPU cores reported by a node hosting an organisation workload.", "gauge", nodes.filter((r) => r.cpuCores != null).map((r) => promSample("arcten_node_cpu_cores", { node_id: r.id }, r.cpuCores!))),
         promFamily("arcten_node_network_receive_bytes_total", "Node network bytes received since the host counters started.", "counter", nodes.filter((r) => r.rx != null).map((r) => promSample("arcten_node_network_receive_bytes_total", { node_id: r.id }, r.rx!))),
         promFamily("arcten_node_network_transmit_bytes_total", "Node network bytes transmitted since the host counters started.", "counter", nodes.filter((r) => r.tx != null).map((r) => promSample("arcten_node_network_transmit_bytes_total", { node_id: r.id }, r.tx!))),
+        promFamily("arcten_node_tcp_established_connections", "Most recently observed host-wide established TCP socket count.", "gauge", nodes.filter((r) => r.connectionTelemetryAvailable && r.tcpEstablished != null).map((r) => promSample("arcten_node_tcp_established_connections", { node_id: r.id }, r.tcpEstablished!))),
+        promFamily("arcten_node_tcp_syn_received_connections", "Most recently observed host-wide half-open TCP socket count; an indicator, not attack attribution.", "gauge", nodes.filter((r) => r.connectionTelemetryAvailable && r.tcpSynReceived != null).map((r) => promSample("arcten_node_tcp_syn_received_connections", { node_id: r.id }, r.tcpSynReceived!))),
         promFamily("arcten_node_load1", "Most recently sampled one-minute node load average.", "gauge", nodes.filter((r) => r.load != null).map((r) => promSample("arcten_node_load1", { node_id: r.id }, r.load!))),
         promFamily("arcten_node_up", "Whether a node hosting an organisation workload is connected.", "gauge", nodes.map((r) => promSample("arcten_node_up", { node_id: r.id }, r.state === "connected" ? 1 : 0))),
         promFamily("arcten_node_wireguard_configured", "Whether the Arcten WireGuard interface is configured on a node hosting an organisation workload.", "gauge", nodes.map((r) => promSample("arcten_node_wireguard_configured", { node_id: r.id }, r.wireguardConfigured ? 1 : 0))),

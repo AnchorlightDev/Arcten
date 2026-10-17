@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for scheduled Arcten control-plane updates
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1min
+Persistent=true
+Unit=arcten-updater.service
+
+[Install]
+WantedBy=timers.target

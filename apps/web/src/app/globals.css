@@ -20,6 +20,8 @@
   --ok: 22 163 74;
   --warn: 245 158 11;
   --danger: 220 38 38;
+  --prod: 245 158 11;
+  --prod-fg: 251 191 36;
 }
 
 [data-theme="light"] {
@@ -38,6 +40,8 @@
   --ok: 22 163 74;
   --warn: 180 83 9;
   --danger: 220 38 38;
+  --prod: 217 119 6;
+  --prod-fg: 146 64 14;
 }
 
 html,
@@ -133,3 +137,10 @@ button:not(:disabled):active {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Help drawer slides in from the right. */
+@keyframes help-slide-in {
+  from { transform: translateX(100%); }
+  to { transform: none; }
+}
+.help-slide { animation: help-slide-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both; }

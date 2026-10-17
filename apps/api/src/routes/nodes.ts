@@ -66,6 +66,8 @@ const Facts = z.object({
 const Metrics = z.object({
   cpuPercent: z.number(), memoryUsedBytes: z.number(), memoryAvailableBytes: z.number(), diskFreeBytes: z.number(),
   load1: z.number(), uptimeSeconds: z.number(), netRxBytes: z.number(), netTxBytes: z.number(), runtimeAvailable: z.boolean(),
+  tcpEstablishedConnections: z.number().int().nonnegative().optional(), tcpSynReceivedConnections: z.number().int().nonnegative().optional(),
+  connectionTelemetryAvailable: z.boolean().optional(),
 }).partial();
 
 const ContainerSchema = z.object({

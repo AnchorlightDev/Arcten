@@ -6541,6 +6541,17 @@
                               },
                               "runtimeAvailable": {
                                 "type": "boolean"
+                              },
+                              "tcpEstablishedConnections": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "tcpSynReceivedConnections": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "connectionTelemetryAvailable": {
+                                "type": "boolean"
                               }
                             },
                             "additionalProperties": false
@@ -7018,6 +7029,17 @@
                           "type": "number"
                         },
                         "runtimeAvailable": {
+                          "type": "boolean"
+                        },
+                        "tcpEstablishedConnections": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "tcpSynReceivedConnections": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "connectionTelemetryAvailable": {
                           "type": "boolean"
                         }
                       },
@@ -7740,6 +7762,17 @@
                           "type": "number"
                         },
                         "runtimeAvailable": {
+                          "type": "boolean"
+                        },
+                        "tcpEstablishedConnections": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "tcpSynReceivedConnections": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "connectionTelemetryAvailable": {
                           "type": "boolean"
                         }
                       },
@@ -11749,6 +11782,18 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "confirmed",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
               "format": "uuid"
             },
             "in": "path",
@@ -14457,6 +14502,9 @@
                   "commitSha": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{40}$"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -15622,6 +15670,9 @@
                       "stop",
                       "restart"
                     ]
+                  },
+                  "confirmed": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -21404,6 +21455,16 @@
                     },
                     "acmeStaging": {
                       "type": "boolean"
+                    },
+                    "rateLimitAverage": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100000
+                    },
+                    "rateLimitBurst": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
                     }
                   },
                   "required": [
@@ -21411,7 +21472,9 @@
                     "httpPort",
                     "httpsPort",
                     "acmeEmail",
-                    "acmeStaging"
+                    "acmeStaging",
+                    "rateLimitAverage",
+                    "rateLimitBurst"
                   ],
                   "additionalProperties": false
                 }
@@ -21456,6 +21519,16 @@
                   },
                   "acmeStaging": {
                     "type": "boolean"
+                  },
+                  "rateLimitAverage": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000
+                  },
+                  "rateLimitBurst": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
                   }
                 },
                 "required": [
@@ -21463,7 +21536,9 @@
                   "httpPort",
                   "httpsPort",
                   "acmeEmail",
-                  "acmeStaging"
+                  "acmeStaging",
+                  "rateLimitAverage",
+                  "rateLimitBurst"
                 ],
                 "additionalProperties": false
               }
@@ -21502,6 +21577,16 @@
                     },
                     "acmeStaging": {
                       "type": "boolean"
+                    },
+                    "rateLimitAverage": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100000
+                    },
+                    "rateLimitBurst": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
                     }
                   },
                   "required": [
@@ -21509,7 +21594,9 @@
                     "httpPort",
                     "httpsPort",
                     "acmeEmail",
-                    "acmeStaging"
+                    "acmeStaging",
+                    "rateLimitAverage",
+                    "rateLimitBurst"
                   ],
                   "additionalProperties": false
                 }
@@ -30519,6 +30606,1134 @@
                   },
                   "required": [
                     "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform-updates": {
+      "get": {
+        "summary": "Control-plane version, available update, updater status and recent runs",
+        "tags": [
+          "Platform updates"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "repoFullName": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "githubInstallationId": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "checkIntervalMinutes": {
+                          "type": "number"
+                        },
+                        "autoImportAgentReleases": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "repoFullName",
+                        "branch",
+                        "githubInstallationId",
+                        "checkIntervalMinutes",
+                        "autoImportAgentReleases"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "installedCommit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "latest": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "commit",
+                        "message",
+                        "checkedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "lastCheckError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updater": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "lastSeenAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "online": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "lastSeenAt",
+                        "host",
+                        "online"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "branch": {
+                            "type": "string"
+                          },
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "commitMessage": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "scheduledFor": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "scheduled",
+                              "running",
+                              "succeeded",
+                              "failed",
+                              "cancelled"
+                            ]
+                          },
+                          "rollOutAgents": {
+                            "type": "boolean"
+                          },
+                          "agentRolloutId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "updaterHost": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "logTail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "finishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branch",
+                          "commitSha",
+                          "commitMessage",
+                          "scheduledFor",
+                          "status",
+                          "rollOutAgents",
+                          "agentRolloutId",
+                          "requestedBy",
+                          "updaterHost",
+                          "logTail",
+                          "error",
+                          "createdAt",
+                          "startedAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "installedCommit",
+                    "latest",
+                    "updateAvailable",
+                    "lastCheckError",
+                    "updater",
+                    "runs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform-updates/settings": {
+      "put": {
+        "summary": "Change which repository/branch the control plane tracks",
+        "tags": [
+          "Platform updates"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repoFullName": {
+                    "type": "string",
+                    "pattern": "^[\\w.-]+\\/[\\w.-]+$"
+                  },
+                  "branch": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
+                  },
+                  "githubInstallationId": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "exclusiveMinimum": true,
+                    "minimum": 0
+                  },
+                  "checkIntervalMinutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 1440
+                  },
+                  "autoImportAgentReleases": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "repoFullName",
+                  "branch",
+                  "githubInstallationId",
+                  "checkIntervalMinutes",
+                  "autoImportAgentReleases"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "repoFullName": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "githubInstallationId": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "checkIntervalMinutes": {
+                          "type": "number"
+                        },
+                        "autoImportAgentReleases": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "repoFullName",
+                        "branch",
+                        "githubInstallationId",
+                        "checkIntervalMinutes",
+                        "autoImportAgentReleases"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "installedCommit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "latest": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "commit",
+                        "message",
+                        "checkedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "lastCheckError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updater": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "lastSeenAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "online": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "lastSeenAt",
+                        "host",
+                        "online"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "branch": {
+                            "type": "string"
+                          },
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "commitMessage": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "scheduledFor": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "scheduled",
+                              "running",
+                              "succeeded",
+                              "failed",
+                              "cancelled"
+                            ]
+                          },
+                          "rollOutAgents": {
+                            "type": "boolean"
+                          },
+                          "agentRolloutId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "updaterHost": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "logTail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "finishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branch",
+                          "commitSha",
+                          "commitMessage",
+                          "scheduledFor",
+                          "status",
+                          "rollOutAgents",
+                          "agentRolloutId",
+                          "requestedBy",
+                          "updaterHost",
+                          "logTail",
+                          "error",
+                          "createdAt",
+                          "startedAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "installedCommit",
+                    "latest",
+                    "updateAvailable",
+                    "lastCheckError",
+                    "updater",
+                    "runs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform-updates/check": {
+      "post": {
+        "summary": "Check the tracked branch (and agent releases) now",
+        "tags": [
+          "Platform updates"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "settings": {
+                      "type": "object",
+                      "properties": {
+                        "repoFullName": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "githubInstallationId": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "checkIntervalMinutes": {
+                          "type": "number"
+                        },
+                        "autoImportAgentReleases": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "repoFullName",
+                        "branch",
+                        "githubInstallationId",
+                        "checkIntervalMinutes",
+                        "autoImportAgentReleases"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "installedCommit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "latest": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "commit",
+                        "message",
+                        "checkedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "lastCheckError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updater": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "lastSeenAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "online": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "lastSeenAt",
+                        "host",
+                        "online"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "branch": {
+                            "type": "string"
+                          },
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "commitMessage": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "scheduledFor": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "scheduled",
+                              "running",
+                              "succeeded",
+                              "failed",
+                              "cancelled"
+                            ]
+                          },
+                          "rollOutAgents": {
+                            "type": "boolean"
+                          },
+                          "agentRolloutId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "requestedBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "updaterHost": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "logTail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "finishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branch",
+                          "commitSha",
+                          "commitMessage",
+                          "scheduledFor",
+                          "status",
+                          "rollOutAgents",
+                          "agentRolloutId",
+                          "requestedBy",
+                          "updaterHost",
+                          "logTail",
+                          "error",
+                          "createdAt",
+                          "startedAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "settings",
+                    "installedCommit",
+                    "latest",
+                    "updateAvailable",
+                    "lastCheckError",
+                    "updater",
+                    "runs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform-updates/runs": {
+      "post": {
+        "summary": "Schedule a control-plane update (defaults: newest commit, now)",
+        "tags": [
+          "Platform updates"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "commitSha": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}$"
+                  },
+                  "scheduledFor": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rollOutAgents": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "commitMessage": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "scheduledFor": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "scheduled",
+                        "running",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "rollOutAgents": {
+                      "type": "boolean"
+                    },
+                    "agentRolloutId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "requestedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updaterHost": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "logTail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "startedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "finishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "branch",
+                    "commitSha",
+                    "commitMessage",
+                    "scheduledFor",
+                    "status",
+                    "rollOutAgents",
+                    "agentRolloutId",
+                    "requestedBy",
+                    "updaterHost",
+                    "logTail",
+                    "error",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform-updates/runs/{runId}/cancel": {
+      "post": {
+        "summary": "Cancel a scheduled update (a running one can't be stopped)",
+        "tags": [
+          "Platform updates"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "runId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "commitMessage": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "scheduledFor": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "scheduled",
+                        "running",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "rollOutAgents": {
+                      "type": "boolean"
+                    },
+                    "agentRolloutId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "requestedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updaterHost": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "logTail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "startedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "finishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "branch",
+                    "commitSha",
+                    "commitMessage",
+                    "scheduledFor",
+                    "status",
+                    "rollOutAgents",
+                    "agentRolloutId",
+                    "requestedBy",
+                    "updaterHost",
+                    "logTail",
+                    "error",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform-updates/updater-token": {
+      "post": {
+        "summary": "Create (or replace) the host updater's token. Shown once.",
+        "tags": [
+          "Platform updates"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "token"
                   ],
                   "additionalProperties": false
                 }
@@ -39811,7 +41026,7 @@
     },
     "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-targets": {
       "get": {
-        "summary": "List persistent scheduled-job directories available over SFTP",
+        "summary": "List persistent service and scheduled-job directories available over SFTP",
         "tags": [
           "SFTP"
         ],
@@ -39866,10 +41081,26 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "persistentVolume": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "mountPath": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "mountPath"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
-                    "items"
+                    "items",
+                    "persistentVolume"
                   ],
                   "additionalProperties": false
                 }
@@ -39914,6 +41145,668 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-volume": {
+      "get": {
+        "summary": "SFTP access details and credentials for a service's persistent volume",
+        "tags": [
+          "SFTP"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "nodeOnline": {
+                      "type": "boolean"
+                    },
+                    "mountPath": {
+                      "type": "string"
+                    },
+                    "credentials": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "username": {
+                            "type": "string"
+                          },
+                          "readOnly": {
+                            "type": "boolean"
+                          },
+                          "hasPassword": {
+                            "type": "boolean"
+                          },
+                          "keyCount": {
+                            "type": "number"
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label",
+                          "username",
+                          "readOnly",
+                          "hasPassword",
+                          "keyCount",
+                          "expiresAt",
+                          "lastUsedAt",
+                          "createdAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "username": {
+                            "type": "string"
+                          },
+                          "remoteIp": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "startedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "username",
+                          "remoteIp",
+                          "startedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "host",
+                    "port",
+                    "fingerprint",
+                    "nodeOnline",
+                    "mountPath",
+                    "credentials",
+                    "sessions"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-volume/credentials": {
+      "post": {
+        "summary": "Create an SFTP credential for a service's persistent volume",
+        "tags": [
+          "SFTP"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "default": ""
+                  },
+                  "readOnly": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "publicKeys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 20,
+                      "maxLength": 4000
+                    },
+                    "maxItems": 10,
+                    "default": []
+                  },
+                  "expiresInDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "password": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "username",
+                    "password"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-volume/credentials/{credId}": {
+      "delete": {
+        "summary": "Revoke a service-volume SFTP credential and close active sessions",
+        "tags": [
+          "SFTP"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "credId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "revocation_pending"
+                      ]
+                    },
+                    "operationId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "operationId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "enum": [
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -48267,6 +50160,29 @@
                       ],
                       "additionalProperties": false
                     },
+                    "httpRequestLimit": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "averagePerSecond": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "burst": {
+                          "type": "integer",
+                          "exclusiveMinimum": true,
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "averagePerSecond",
+                        "burst"
+                      ],
+                      "additionalProperties": false
+                    },
                     "webEndpoints": {
                       "type": "array",
                       "items": {
@@ -48344,13 +50260,72 @@
                         "additionalProperties": false
                       }
                     },
-                    "trafficAnalytics": {
+                    "networkTraffic": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "nodeId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "nodeName": {
+                            "type": "string"
+                          },
+                          "receiveMbps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "transmitMbps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "tcpEstablishedConnections": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "tcpSynReceivedConnections": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "connectionTelemetryAvailable": {
+                            "type": "boolean"
+                          },
+                          "sampledAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "nodeId",
+                          "nodeName",
+                          "receiveMbps",
+                          "transmitMbps",
+                          "tcpEstablishedConnections",
+                          "tcpSynReceivedConnections",
+                          "connectionTelemetryAvailable",
+                          "sampledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "perWorkloadTrafficAnalytics": {
                       "type": "string",
                       "enum": [
                         "unavailable"
                       ]
                     },
-                    "anomalyDetection": {
+                    "generalAnomalyDetection": {
                       "type": "string",
                       "enum": [
                         "unavailable"
@@ -48365,10 +50340,12 @@
                   },
                   "required": [
                     "provider",
+                    "httpRequestLimit",
                     "webEndpoints",
                     "gamePorts",
-                    "trafficAnalytics",
-                    "anomalyDetection",
+                    "networkTraffic",
+                    "perWorkloadTrafficAnalytics",
+                    "generalAnomalyDetection",
                     "mitigationEvents"
                   ],
                   "additionalProperties": false
@@ -48802,6 +50779,434 @@
                   },
                   "required": [
                     "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/overview/health": {
+      "get": {
+        "summary": "Aggregated health, items needing attention and recent deployments",
+        "tags": [
+          "Monitoring"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "services": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "failed": {
+                          "type": "number"
+                        },
+                        "degraded": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "failed",
+                        "degraded"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minecraft": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "failed": {
+                          "type": "number"
+                        },
+                        "degraded": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "failed",
+                        "degraded"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "databases": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "failed": {
+                          "type": "number"
+                        },
+                        "degraded": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "failed",
+                        "degraded"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "nodes": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "offline": {
+                          "type": "number"
+                        },
+                        "degraded": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "offline",
+                        "degraded"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "alerts": {
+                      "type": "object",
+                      "properties": {
+                        "active": {
+                          "type": "number"
+                        },
+                        "critical": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "active",
+                        "critical"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "attention": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "severity": {
+                            "type": "string",
+                            "enum": [
+                              "critical",
+                              "warning",
+                              "info"
+                            ]
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "href": {
+                            "type": "string"
+                          },
+                          "since": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "severity",
+                          "kind",
+                          "title",
+                          "reason",
+                          "href",
+                          "since"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "recentDeployments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "serviceId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "serviceName": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "number"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "trigger": {
+                            "type": "string"
+                          },
+                          "commitSha": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "commitMessage": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "finishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "serviceId",
+                          "serviceName",
+                          "number",
+                          "status",
+                          "trigger",
+                          "commitSha",
+                          "commitMessage",
+                          "error",
+                          "createdAt",
+                          "finishedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "services",
+                    "minecraft",
+                    "databases",
+                    "nodes",
+                    "alerts",
+                    "attention",
+                    "recentDeployments"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/monitoring/series": {
+      "get": {
+        "summary": "Org-wide workload CPU/memory and node network rate series over a window",
+        "tags": [
+          "Monitoring"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 10080,
+              "default": 60
+            },
+            "in": "query",
+            "name": "minutes",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bucketSeconds": {
+                      "type": "number"
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "t": {
+                            "type": "string"
+                          },
+                          "cpuPercent": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "memoryUsedBytes": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "rxBps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "txBps": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "t",
+                          "cpuPercent",
+                          "memoryUsedBytes",
+                          "rxBps",
+                          "txBps"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "network": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "bucketSeconds",
+                    "points",
+                    "network"
                   ],
                   "additionalProperties": false
                 }
@@ -51739,6 +54144,59 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/logs/stream": {
+      "get": {
+        "summary": "Live tail of runtime logs (text/event-stream)",
+        "tags": [
+          "Services"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000,
+              "default": 200
+            },
+            "in": "query",
+            "name": "tail",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "since",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
           }
         }
       }

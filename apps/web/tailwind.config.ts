@@ -22,6 +22,8 @@ export default {
         ok: v("ok"),
         warn: v("warn"),
         danger: v("danger"),
+        prod: v("prod"),
+        "prod-fg": v("prod-fg"),
       },
       fontFamily: {
         sans: ["Plus Jakarta Sans", "Inter", "var(--font-geist-sans)", "ui-sans-serif", "system-ui", "sans-serif"],

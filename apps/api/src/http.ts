@@ -71,6 +71,14 @@ export async function orgSubject(sql: Sql, auth: AuthContext, orgId: string): Pr
   return subject;
 }
 
+/**
+ * Destructive actions on production workloads need an explicit second
+ * confirmation: clients re-send with `confirmed: true` after showing `message`.
+ */
+export function requireProductionConfirmation(environment: string | null | undefined, confirmed: boolean | undefined, message: string) {
+  if (environment === "production" && confirmed !== true) throw new ApiError(409, "confirmation_required", message, { environment });
+}
+
 export function demand(s: Subject, p: Permission) {
   if (!can(s, p)) throw forbidden(p);
 }

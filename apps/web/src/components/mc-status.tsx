@@ -1,5 +1,5 @@
 import { AlertTriangle, CircleDot, CircleOff, CirclePause, Loader2, XCircle } from "lucide-react";
-import { Badge } from "./ui";
+import { StatusPill } from "./status-pill";
 
 export type McStatus = "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
 
@@ -20,9 +20,6 @@ export const MC_BUSY: McStatus[] = ["provisioning", "starting", "stopping"];
 export function McStatusBadge({ status }: { status: McStatus }) {
   const { tone, label, Icon, spin } = MC[status] ?? MC.unknown;
   return (
-    <Badge tone={tone}>
-      <Icon className={`h-3 w-3 ${spin ? "animate-spin" : ""}`} aria-hidden />
-      {label}
-    </Badge>
+    <StatusPill tone={tone} label={label} icon={Icon} spin={!!spin} />
   );
 }

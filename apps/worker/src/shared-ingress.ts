@@ -64,7 +64,7 @@ export function sharedIngressReconciler(sql: Sql, publish: (nodeId: string) => P
   const directory = process.env.ARCTEN_INGRESS_CONFIG_DIR;
   const panelHost = process.env.ARCTEN_PUBLIC_URL ? new URL(process.env.ARCTEN_PUBLIC_URL).hostname : null;
   return async function tick() {
-    const [edge] = await sql<{ value: { httpPort: number } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+    const [edge] = await sql<{ value: { httpPort: number; rateLimitAverage?: number; rateLimitBurst?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const rows = await sql<ServiceRoute[]>`
       SELECT s.id, host(n.public_ip) AS node_ip, s.health_path,
              (SELECT json_agg(json_build_object('id', d.id, 'hostname', d.hostname, 'https', d.https, 'redirectTo', d.redirect_to, 'cloudflareProxied', d.cloudflare_proxy_requested) ORDER BY d.created_at)
@@ -76,6 +76,10 @@ export function sharedIngressReconciler(sql: Sql, publish: (nodeId: string) => P
     const middlewares: Record<string, unknown> = {};
     const services: Record<string, unknown> = {};
     const activeProxyDomainIds: string[] = [];
+    const configuredRateAverage = edge?.value.rateLimitAverage;
+    const configuredRateBurst = edge?.value.rateLimitBurst;
+    const rateLimitAverage = Number.isSafeInteger(configuredRateAverage) && configuredRateAverage! >= 0 && configuredRateAverage! <= 100_000 ? configuredRateAverage! : 1000;
+    const rateLimitBurst = Number.isSafeInteger(configuredRateBurst) && configuredRateBurst! >= 1 && configuredRateBurst! <= 100_000 ? configuredRateBurst! : 2000;
     const proxiedDomains = rows.flatMap((row) => (row.domains ?? []).filter((domain) => domain.cloudflareProxied));
     let rangeSnapshot = await getCloudflareRanges(Date.now());
     if (!rangeSnapshot) {
@@ -135,10 +139,15 @@ export function sharedIngressReconciler(sql: Sql, publish: (nodeId: string) => P
     let routed = 0;
 
     if (panelHost) {
-      httpRouters["arcten-panel-http"] = { rule: hostRule(panelHost), entryPoints: ["web"], middlewares: certEmail ? ["arcten-panel-https"] : [], service: "arcten-panel" };
+      const panelMiddlewares: string[] = [];
+      if (rateLimitAverage > 0) {
+        middlewares["arcten-panel-rate-limit"] = { rateLimit: { average: rateLimitAverage, period: "1s", burst: rateLimitBurst, sourceCriterion: { requestHost: true } } };
+        panelMiddlewares.push("arcten-panel-rate-limit");
+      }
+      httpRouters["arcten-panel-http"] = { rule: hostRule(panelHost), entryPoints: ["web"], middlewares: certEmail ? [...panelMiddlewares, "arcten-panel-https"] : panelMiddlewares, service: "arcten-panel" };
       if (certEmail) {
         middlewares["arcten-panel-https"] = { redirectScheme: { scheme: "https", permanent: true } };
-        httpsRouters["arcten-panel"] = { rule: hostRule(panelHost), entryPoints: ["websecure"], service: "arcten-panel", tls: { certResolver: "le" } };
+        httpsRouters["arcten-panel"] = { rule: hostRule(panelHost), entryPoints: ["websecure"], middlewares: panelMiddlewares, service: "arcten-panel", tls: { certResolver: "le" } };
       }
       services["arcten-panel"] = { loadBalancer: { servers: [{ url: "http://web:3000" }] } };
     }
@@ -159,6 +168,11 @@ export function sharedIngressReconciler(sql: Sql, publish: (nodeId: string) => P
           middlewares[allowCloudflare] = { ipAllowList: { sourceRange: sourceRanges.length ? sourceRanges : ["0.0.0.0/32"] } };
           middlewaresForHost.push(allowCloudflare);
           if (rangeSnapshot) activeProxyDomainIds.push(d.id);
+        }
+        if (rateLimitAverage > 0) {
+          const rateLimit = `${key}-rate-limit`;
+          middlewares[rateLimit] = { rateLimit: { average: rateLimitAverage, period: "1s", burst: rateLimitBurst, sourceCriterion: { requestHost: true } } };
+          middlewaresForHost.push(rateLimit);
         }
         if (d.redirectTo) {
           const redirect = `${key}-redirect`;

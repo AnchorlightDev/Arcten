@@ -11,6 +11,7 @@ import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
 import { ServiceCtx } from "@/lib/service-context";
+import { useMarkProjectEnvironment } from "@/components/shell-environment";
 
 async function fetchService(orgId: string, serviceId: string) {
   return unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}", { params: { path: { orgId, serviceId } } }));
@@ -43,6 +44,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
     queryFn: () => fetchService(org.id, serviceId),
     refetchInterval: (query) => (query.state.data?.status === "deploying" ? 2000 : 8000),
   });
+  useMarkProjectEnvironment(q.data?.projectId);
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["service", org.id, serviceId] });
     qc.invalidateQueries({ queryKey: ["deployments", serviceId] });

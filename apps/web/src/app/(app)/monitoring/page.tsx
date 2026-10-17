@@ -92,6 +92,11 @@ export default function MonitoringPage() {
                 : protection.data.webEndpoints.length === 0 ? <p className="text-xs text-muted">No service domains are configured.</p>
                 : <ul className="space-y-1.5">{protection.data.webEndpoints.map((endpoint) => <li key={endpoint.hostname} className="flex items-center justify-between gap-3 text-xs"><span className="truncate font-mono">{endpoint.hostname}</span><Badge tone={endpoint.status === "protected" ? "ok" : endpoint.status === "unknown" ? undefined : "warn"}>{endpoint.status.replaceAll("_", " ")}</Badge></li>)}</ul>}
               {!protection.data.provider.rangesCurrent && protection.data.provider.configured && <p className="mt-2 text-2xs text-warning">Cloudflare IP ranges are stale or unavailable; protection cannot be verified.</p>}
+              <div className="mt-4 border-t border-line pt-3">
+                <div className="flex items-center justify-between gap-2 text-xs"><span className="font-medium">Configured HTTP request limit</span><Badge tone={protection.data.httpRequestLimit.enabled ? "ok" : undefined}>{protection.data.httpRequestLimit.enabled ? "enabled" : "disabled"}</Badge></div>
+                {protection.data.httpRequestLimit.enabled && <p className="mt-1 text-2xs text-muted">{protection.data.httpRequestLimit.averagePerSecond.toLocaleString()} requests/second per hostname · burst {protection.data.httpRequestLimit.burst.toLocaleString()}. Shared across clients.</p>}
+                <p className="mt-1 text-2xs text-subtle">This policy limits HTTP requests. It is not IP-based and does not protect game TCP/UDP traffic.</p>
+              </div>
             </div>
             <div className="p-4">
               <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Minecraft and other allocated ports</h3><span className="text-2xs text-subtle">TCP · UDP</span></div>
@@ -99,7 +104,19 @@ export default function MonitoringPage() {
                 : <ul className="max-h-36 space-y-1.5 overflow-auto">{protection.data.gamePorts.map((port, index) => <li key={`${port.name}-${port.protocol}-${port.port}-${index}`} className="flex items-center justify-between gap-3 text-xs"><span className="truncate">{port.name} <span className="font-mono text-muted">:{port.port}/{port.protocol}</span></span><Badge tone={port.exposure === "public" ? "warn" : undefined}>{port.exposure === "public" ? "public · unprotected" : "private · no DDoS provider"}</Badge></li>)}</ul>}
             </div>
           </div>}
-        <div className="border-t border-line px-4 py-2 text-2xs text-subtle">Traffic analytics, anomaly detection, and mitigation events are not available. Cloudflare proxy status does not protect Minecraft TCP/UDP traffic; volumetric game protection requires a compatible upstream provider.</div>
+        {!!protection.data?.networkTraffic.length && <div className="border-t border-line p-4">
+          <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Observed node traffic</h3><span className="text-2xs text-subtle">Mbps · latest agent samples</span></div>
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{protection.data.networkTraffic.map((node) => <li key={node.nodeId} className="rounded border border-line bg-bg/30 px-3 py-2 text-xs">
+            <div className="font-medium">{node.nodeName}</div>
+            <div className="mt-1 flex gap-3 text-muted"><span>↓ {node.receiveMbps == null ? "—" : node.receiveMbps.toFixed(2)}</span><span>↑ {node.transmitMbps == null ? "—" : node.transmitMbps.toFixed(2)}</span></div>
+            <div className="mt-1 text-2xs text-muted">{node.connectionTelemetryAvailable
+              ? `TCP established ${node.tcpEstablishedConnections?.toLocaleString() ?? "—"} · SYN-RECV ${node.tcpSynReceivedConnections?.toLocaleString() ?? "—"}`
+              : "TCP connection-state telemetry unavailable"}</div>
+            <div className="mt-1 text-2xs text-subtle">{node.sampledAt ? `Sampled ${new Date(node.sampledAt).toLocaleTimeString()}` : "Waiting for samples"}</div>
+          </li>)}</ul>
+          <p className="mt-2 text-2xs text-subtle">Rates are calculated from recent host interface byte counters. They are operational telemetry, can include traffic from unrelated workloads or overlay interfaces, and do not identify attacks or confirm mitigation.</p>
+        </div>}
+        <div className="border-t border-line px-4 py-2 text-2xs text-subtle">Arcten alerts on sustained host-wide SYN-RECV pressure when node telemetry is available; this is a connection-abuse signal, not attack attribution or mitigation. Per-workload analytics and provider mitigation events remain unavailable. Cloudflare proxy status does not protect Minecraft TCP/UDP traffic; volumetric game protection requires a compatible upstream provider.</div>
       </section>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

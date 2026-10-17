@@ -1,13 +1,23 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Eye, Hammer, Link2, Lock, Plus, Save, Trash2, Undo2, Unlink } from "lucide-react";
+import { Database, Eye, Hammer, Link2, Lock, Plus, Trash2, Undo2, Unlink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, cx, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
+import { ReviewChangesModal } from "@/components/line-diff";
+import { SaveBar } from "@/components/save-bar";
+
+type EnvLine = { key: string; value: string; isSecret: boolean; buildTime: boolean; secretChanged?: boolean };
+/** One `KEY=value` line per variable; secret values are masked (a changed secret shows a distinct mask). */
+function envText(items: EnvLine[]) {
+  return [...items].sort((a, b) => a.key.localeCompare(b.key))
+    .map((v) => `${v.key}=${v.isSecret ? (v.secretChanged ? "•••••••• (new value)" : "••••••••") : v.value}${v.isSecret ? "  [secret]" : ""}${v.buildTime ? "  [build]" : ""}`)
+    .join("\n");
+}
 
 type Row = { key: string; value: string; isSecret: boolean; buildTime: boolean; existing: boolean; changed: boolean; removed: boolean; revealed?: boolean; updatedAt?: string; updatedBy?: string | null };
 
@@ -43,7 +53,19 @@ export default function EnvironmentTab() {
     if (q.data) setRows(q.data.items.map((v) => ({ key: v.key, value: v.value ?? "", isSecret: v.isSecret, buildTime: v.buildTime, existing: true, changed: false, removed: false, updatedAt: v.updatedAt, updatedBy: v.updatedBy })));
   }, [q.data]);
 
-  const dirty = useMemo(() => rows.some((r) => r.changed || r.removed || !r.existing), [rows]);
+  const changeCount = useMemo(() => rows.filter((r) => r.changed || r.removed || !r.existing).length, [rows]);
+  const dirty = editable && changeCount > 0;
+  const [review, setReview] = useState(false);
+  const beforeText = useMemo(() => envText((q.data?.items ?? []).map((v) => ({ key: v.key, value: v.value ?? "", isSecret: v.isSecret, buildTime: v.buildTime }))), [q.data]);
+  const afterText = useMemo(() => {
+    const orig = new Map((q.data?.items ?? []).map((v) => [v.key, v]));
+    return envText(rows.filter((r) => !r.removed && r.key).map((r) => {
+      const o = orig.get(r.key);
+      const secretChanged = r.isSecret && (!r.existing ? true : r.revealed ? r.value !== (o?.value ?? "") : r.value !== "");
+      return { key: r.key, value: r.value, isSecret: r.isSecret, buildTime: r.buildTime, secretChanged };
+    }));
+  }, [rows, q.data]);
+  const discard = () => { if (q.data) setRows(q.data.items.map((v) => ({ key: v.key, value: v.value ?? "", isSecret: v.isSecret, buildTime: v.buildTime, existing: true, changed: false, removed: false, updatedAt: v.updatedAt, updatedBy: v.updatedBy }))); };
   const update = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch, changed: true } : r)));
 
   async function reveal(i: number) {
@@ -68,7 +90,7 @@ export default function EnvironmentTab() {
       await qc.invalidateQueries({ queryKey: ["env", s.id] });
       refresh();
       setSaved(true);
-    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+    } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); setReview(false); }
   }
 
   async function bindDatabase(event: React.FormEvent) {
@@ -189,9 +211,11 @@ export default function EnvironmentTab() {
       {editable && (
         <div className="mt-3 flex items-center justify-between">
           <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setRows([...rows, { key: "", value: "", isSecret: true, buildTime: false, existing: false, changed: true, removed: false }])}>Add variable</Button>
-          <Button variant="primary" icon={<Save className="h-3.5 w-3.5" />} disabled={!dirty} loading={busy} onClick={save}>Save changes</Button>
         </div>
       )}
+      <SaveBar dirty={dirty} count={changeCount} saving={busy} saveLabel="Review and save" onSave={() => { setError(null); setReview(true); }} onDiscard={discard} />
+      <ReviewChangesModal open={review} onOpenChange={setReview} busy={busy} onConfirm={() => void save()} before={beforeText} after={afterText}
+        description="Secret values are masked. Changes apply on the next deployment." />
       <p className="mt-4 text-2xs text-subtle">PORT is set automatically from the service's port. Build-time variables are passed as Docker build arguments and are visible in the image history, which is why they can't be secrets.</p>
     </div>
   );

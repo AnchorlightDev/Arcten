@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Claim and apply one scheduled control-plane update. Run on the host, never in a container.
+set -Eeuo pipefail
+umask 077
+
+API_URL="${ARCTEN_UPDATER_API_URL:?Set ARCTEN_UPDATER_API_URL to the public Arcten API URL}"
+API_BASE="${API_URL%/}/api/v1"
+REPO_DIR="${ARCTEN_UPDATER_REPO_DIR:-/opt/arcten}"
+TOKEN_FILE="${ARCTEN_UPDATER_TOKEN_FILE:-/etc/arcten/updater.token}"
+UPGRADE_SCRIPT="${ARCTEN_UPGRADE_SCRIPT:-$REPO_DIR/deploy/docker/upgrade-control-plane.sh}"
+LOG_DIR="${ARCTEN_UPDATER_LOG_DIR:-/var/lib/arcten-updater}"
+
+[[ "$API_URL" == https://* ]] || { echo "Updater API URL must use HTTPS." >&2; exit 2; }
+[[ -r "$TOKEN_FILE" ]] || { echo "Updater token file is not readable: $TOKEN_FILE" >&2; exit 2; }
+command -v curl >/dev/null && command -v jq >/dev/null && command -v git >/dev/null && command -v flock >/dev/null || { echo "curl, jq, git and flock are required." >&2; exit 2; }
+mkdir -p -- "$LOG_DIR"
+exec {lock_fd}>"$LOG_DIR/.updater.lock"
+flock -n "$lock_fd" || exit 0
+TOKEN="$(<"$TOKEN_FILE")"
+[[ "$TOKEN" =~ ^arcupd_[A-Za-z0-9_-]{40,60}$ ]] || { echo "Updater token file has an invalid token." >&2; exit 2; }
+CURL_CONFIG="$(mktemp "$LOG_DIR/.curl-config.XXXXXX")"
+trap 'rm -f -- "$CURL_CONFIG"' EXIT
+chmod 600 "$CURL_CONFIG"
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" >"$CURL_CONFIG"
+
+api_post() {
+  local path="$1" payload="$2"
+  curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 2 \
+    --config "$CURL_CONFIG" --url "$API_BASE/$path" --request POST \
+    --header 'Content-Type: application/json' --data-binary "$payload"
+}
+
+HOST="$(hostname -f 2>/dev/null || hostname)"
+CLAIM="$(jq -cn --arg host "$HOST" '{host:$host}')"
+RESPONSE="$(api_post updater/claim "$CLAIM")"
+RUN_ID="$(jq -r '.run.id // empty' <<<"$RESPONSE")"
+[[ -n "$RUN_ID" ]] || exit 0
+BRANCH="$(jq -r '.run.branch' <<<"$RESPONSE")"
+COMMIT="$(jq -r '.run.commitSha' <<<"$RESPONSE")"
+[[ "$RUN_ID" =~ ^[0-9a-f-]{36}$ && "$COMMIT" =~ ^[0-9a-f]{40}$ && "$BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ && "$BRANCH" != *..* ]] || { echo "Panel returned an invalid update claim." >&2; exit 2; }
+
+RUN_LOG="$LOG_DIR/$RUN_ID.log"
+STATUS=failed
+DEPLOYED=""
+ERROR="Update failed before the health gate completed. See the host log for details."
+if {
+  echo "Claimed control-plane update $RUN_ID for $COMMIT ($BRANCH)."
+  if [[ -n "$(git -C "$REPO_DIR" status --porcelain)" ]]; then
+    echo "Refusing update because the managed repository has local changes." >&2
+    exit 1
+  fi
+  git -C "$REPO_DIR" fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/arcten-update" || exit 1
+  git -C "$REPO_DIR" cat-file -e "$COMMIT^{commit}" || exit 1
+  git -C "$REPO_DIR" merge-base --is-ancestor "$COMMIT" refs/remotes/origin/arcten-update || exit 1
+  git -C "$REPO_DIR" checkout --detach "$COMMIT" || exit 1
+  [[ -f "$UPGRADE_SCRIPT" ]] || { echo "Upgrade script is missing: $UPGRADE_SCRIPT" >&2; exit 1; }
+  bash "$UPGRADE_SCRIPT" || exit 1
+} 2>&1 | tee "$RUN_LOG"; then
+  STATUS=succeeded
+  DEPLOYED="$COMMIT"
+  ERROR=""
+else
+  STATUS=failed
+fi
+
+LOG_TAIL="$(tail -c 60000 "$RUN_LOG" 2>/dev/null || true)"
+REPORT="$(jq -cn --arg status "$STATUS" --arg commit "$DEPLOYED" --arg log "$LOG_TAIL" --arg error "$ERROR" \
+  '{status:$status,deployedCommit:($commit|if .=="" then null else . end),logTail:$log,error:($error|if .=="" then null else . end)}')"
+api_post "updater/runs/$RUN_ID/report" "$REPORT"
+[[ "$STATUS" == succeeded ]]

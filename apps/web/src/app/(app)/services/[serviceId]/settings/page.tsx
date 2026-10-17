@@ -3,8 +3,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
-import { Badge, Button, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Badge, Button, DangerConfirm, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
+import { useConfirmedAction } from "@/components/confirm-action";
+import { ReviewChangesModal, toKeyValueText } from "@/components/line-diff";
+import { SaveBar } from "@/components/save-bar";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
@@ -213,6 +216,16 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
   );
 }
 
+const SETTING_LABELS: Record<string, string> = {
+  name: "Name", branch: "Branch", dockerfilePath: "Dockerfile path", port: "Port", healthPath: "Health check path",
+  healthTimeout: "Health check timeout (s)", cpu: "CPU (vCPU)", mem: "Memory (MiB)", diskGiB: "Disk reservation (GiB)",
+  persistentMountPath: "Persistent mount path", persistentDataGiB: "Persistent data limit (GiB)", persistentDataInodes: "Persistent inode limit",
+  startCommand: "Start command", autoDeploy: "Auto-deploy on push", autoUpdate: "Check for new commits (min)",
+};
+function settingsLines(f: Record<string, string | boolean>) {
+  return Object.fromEntries(Object.entries(f).map(([k, v]) => [SETTING_LABELS[k] ?? k, typeof v === "boolean" ? (v ? "on" : "off") : v === "" ? "(none)" : v]));
+}
+
 export default function SettingsTab() {
   const { service: s, refresh } = useService();
   const { org } = useOrg();
@@ -243,12 +256,20 @@ export default function SettingsTab() {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState(false);
-  const [confirm, setConfirm] = useState("");
+  const [review, setReview] = useState(false);
+  const base = useMemo(init, [s.resourceVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changedKeys = (Object.keys(f) as (keyof typeof f)[]).filter((k) => f[k] !== base[k]);
+  const dirty = editable && changedKeys.length > 0;
 
   const set = (k: keyof ReturnType<typeof init>) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  function requestSave(e?: FormEvent) {
+    e?.preventDefault();
+    if (!dirty) return;
+    setError(null); setReview(true);
+  }
+
+  async function save() {
     setBusy(true); setErrors({}); setError(null); setSaved(false);
     try {
       await unwrap(api.PATCH("/api/v1/organizations/{orgId}/services/{serviceId}", {
@@ -265,20 +286,22 @@ export default function SettingsTab() {
       }));
       refresh();
       setSaved(true);
+      setReview(false);
     } catch (err) {
+      setReview(false);
       if (err instanceof ArctenApiError && err.body.code === "validation_failed") setErrors(err.fieldErrors());
       else setError(errorMessage(err));
     } finally { setBusy(false); }
   }
 
-  async function remove() {
-    setBusy(true); setError(null);
-    try {
-      await unwrap(api.DELETE("/api/v1/organizations/{orgId}/services/{serviceId}", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { confirmSlug: confirm } }));
-      await qc.invalidateQueries({ queryKey: ["services", org.id] });
-      router.replace("/services");
-    } catch (err) { setError(errorMessage(err)); setBusy(false); }
-  }
+  const removeAction = useConfirmedAction(async ({ confirmed }) => {
+    await unwrap(api.DELETE("/api/v1/organizations/{orgId}/services/{serviceId}", {
+      params: { path: { orgId: org.id, serviceId: s.id }, query: confirmed ? { confirmed: "true" } : {} }, body: { confirmSlug: s.slug },
+    }));
+    await qc.invalidateQueries({ queryKey: ["services", org.id] });
+    setDel(false);
+    router.replace("/services");
+  }, { actionLabel: "Delete service" });
 
   async function saveFailover(enabled: boolean) {
     setFailoverBusy(true); setError(null);
@@ -324,7 +347,7 @@ export default function SettingsTab() {
       </section>}
       {s.source.type === "image" && <RegistryCredentialsCard orgId={org.id} serviceId={s.id} />}
       <PersistentVolumeBackups orgId={org.id} serviceId={s.id} nodeId={s.node?.id ?? null} persistentMountPath={s.persistentMountPath} status={s.status} />
-      <form onSubmit={save} className="card divide-y divide-line">
+      <form onSubmit={requestSave} className="card divide-y divide-line">
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>
           <legend className="sr-only">General</legend>
           <Field label="Name" htmlFor="st-name" error={errors.name}><input id="st-name" className="input" value={f.name} onChange={set("name")} /></Field>
@@ -368,8 +391,11 @@ export default function SettingsTab() {
             </div>
           </div>}
         </fieldset>
-        {editable && <div className="flex justify-end p-3"><Button variant="primary" type="submit" loading={busy}>Save settings</Button></div>}
       </form>
+      <SaveBar dirty={dirty} count={changedKeys.length} saving={busy} saveLabel="Review and save" onSave={() => requestSave()} onDiscard={() => { setF(base); setErrors({}); }} />
+      <ReviewChangesModal open={review} onOpenChange={setReview} busy={busy} onConfirm={() => void save()}
+        description="Build settings apply on the next deploy; runtime settings on the next deploy or redeploy."
+        before={toKeyValueText(settingsLines(base))} after={toKeyValueText(settingsLines(f))} />
 
       {editable && (
         <section className="card border-danger/30 p-4">
@@ -378,10 +404,9 @@ export default function SettingsTab() {
           <Button variant="danger" className="mt-3" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setDel(true)}>Delete service</Button>
         </section>
       )}
-      <Modal open={del} onOpenChange={setDel} title={`Delete ${s.name}?`} description="This can't be undone."
-        footer={<><Button variant="ghost" onClick={() => setDel(false)}>Cancel</Button><Button variant="danger" loading={busy} disabled={confirm !== s.slug} onClick={remove}>Delete</Button></>}>
-        <Field label={`Type ${s.slug} to confirm`} htmlFor="del-c"><input id="del-c" className="input font-mono" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" /></Field>
-      </Modal>
+      <DangerConfirm open={del} onOpenChange={setDel} title={`Delete ${s.name}?`} name={s.slug} confirmLabel="Delete service"
+        busy={removeAction.busy} error={removeAction.error} onConfirm={() => void removeAction.execute()} />
+      {removeAction.dialog}
     </div>
   );
 }

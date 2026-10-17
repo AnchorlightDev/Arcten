@@ -138,6 +138,9 @@ message NodeMetrics {
   double uptime_seconds = 6;
   double net_rx_bytes = 7;   // monotonically increasing counters
   double net_tx_bytes = 8;
+  uint32 tcp_established_connections = 9;
+  uint32 tcp_syn_received_connections = 10;
+  bool connection_telemetry_available = 11;
 }
 
 message ContainerState {

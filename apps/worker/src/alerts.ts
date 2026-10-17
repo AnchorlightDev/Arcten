@@ -7,6 +7,16 @@ import type postgres from "postgres";
 
 type S = postgres.Sql;
 
+function positiveIntegerSetting(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw || !/^[1-9]\d*$/.test(raw)) return fallback;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value <= 1_000_000 ? value : fallback;
+}
+
+const TCP_SYN_WARNING = positiveIntegerSetting("ARCTEN_TCP_SYN_RECV_WARNING", 256);
+const TCP_SYN_CRITICAL = Math.max(TCP_SYN_WARNING + 1, positiveIntegerSetting("ARCTEN_TCP_SYN_RECV_CRITICAL", 1024));
+
 /** Upserts alerts for current problems and resolves stale ones. */
 export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
   const t0 = new Date();
@@ -96,6 +106,24 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     HAVING count(*) >= 3 AND max(m.memory_used_bytes)::numeric / nullif((n.facts->>'memoryTotalBytes')::numeric, 0) >= 0.90
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // SYN-RECV is a host-wide backlog pressure signal. It can indicate abusive
+  // traffic, but does not identify a workload or prove a DDoS attack.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'node_tcp_syn_received_high',
+           CASE WHEN avg(m.tcp_syn_received_connections) >= ${TCP_SYN_CRITICAL} THEN 'critical' ELSE 'warning' END,
+           'node', n.id, n.name,
+           'Node ' || n.name || ' averaged ' || round(avg(m.tcp_syn_received_connections)::numeric)::text ||
+           ' half-open TCP connections over five minutes. This may indicate connection abuse; verify services and upstream traffic.',
+           'node_tcp_syn_received_high:' || n.id, now()
+    FROM nodes n JOIN node_metrics m ON m.node_id = n.id AND m.sampled_at > now() - interval '5 minutes'
+      AND m.connection_telemetry_available
+    WHERE n.removed_at IS NULL AND n.connection_state = 'connected'
+    GROUP BY n.id, n.name
+    HAVING count(*) >= 3 AND avg(m.tcp_syn_received_connections) >= ${TCP_SYN_WARNING}
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)

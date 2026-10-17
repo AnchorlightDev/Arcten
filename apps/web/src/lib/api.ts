@@ -52,3 +52,18 @@ export function errorMessage(err: unknown): string {
   if (err instanceof TypeError) return "Can't reach the Arcten API. Check that the control plane is running.";
   return "Something went wrong.";
 }
+
+/** Stable machine-readable error code from an API error, if any. */
+export function errorCode(err: unknown): string | null {
+  return err instanceof ArctenApiError ? err.body.code : null;
+}
+
+/** The server wants an explicit second confirmation (e.g. a production deploy). */
+export function isConfirmationRequired(err: unknown): err is ArctenApiError {
+  return err instanceof ArctenApiError && err.status === 409 && err.body.code === "confirmation_required";
+}
+
+/** The server wants the user to re-verify with MFA before continuing. */
+export function isStepUpRequired(err: unknown): err is ArctenApiError {
+  return err instanceof ArctenApiError && (err.status === 401 || err.status === 403) && (err.body.code === "mfa_required" || err.body.code === "step_up_required");
+}

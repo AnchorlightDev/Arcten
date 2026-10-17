@@ -40,6 +40,7 @@ type AgentMessage = {
 type Metrics = {
   cpuPercent: number; memoryUsedBytes: number; memoryAvailableBytes: number; diskFreeBytes: number;
   load1: number; uptimeSeconds: number; netRxBytes: number; netTxBytes: number;
+  tcpEstablishedConnections: number; tcpSynReceivedConnections: number; connectionTelemetryAvailable: boolean;
 };
 type McState = {
   serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
@@ -185,9 +186,18 @@ export class AgentGateway {
       if (Number.isInteger(sftpPort) && sftpPort > 0 && sftpPort <= 65535) {
         const credentials = await sql<{
           username: string; password_sha256: string | null; public_keys: string[]; server_id: string; read_only: boolean; expires_at: Date | null;
-        }[]>`SELECT c.username, c.password_sha256, c.public_keys, c.server_id, c.read_only, c.expires_at
+        }[]>`SELECT c.username, c.password_sha256, c.public_keys, c.server_id::text AS server_id, c.read_only, c.expires_at
           FROM sftp_credentials c JOIN minecraft_servers m ON m.id = c.server_id
-          WHERE m.node_id = ${s.nodeId} AND c.revoked_at IS NULL AND m.deleted_at IS NULL`;
+          WHERE m.node_id = ${s.nodeId} AND c.revoked_at IS NULL AND m.deleted_at IS NULL
+          UNION ALL
+          SELECT c.username, c.password_sha256, c.public_keys, 'service:' || c.service_id::text || ':' || c.schedule_id::text AS server_id, c.read_only, c.expires_at
+          FROM service_sftp_credentials c JOIN services s ON s.id = c.service_id
+          JOIN service_schedules j ON j.id = c.schedule_id AND j.service_id = c.service_id
+          WHERE s.node_id = ${s.nodeId} AND s.deleted_at IS NULL AND j.persistent_mount_path IS NOT NULL AND c.revoked_at IS NULL
+          UNION ALL
+          SELECT c.username, c.password_sha256, c.public_keys, 'service:' || c.service_id::text AS server_id, c.read_only, c.expires_at
+          FROM service_sftp_credentials c JOIN services s ON s.id = c.service_id
+          WHERE s.node_id = ${s.nodeId} AND s.deleted_at IS NULL AND s.persistent_mount_path IS NOT NULL AND c.schedule_id IS NULL AND c.revoked_at IS NULL`;
         const params = { credentials: credentials.map((c) => ({
           username: c.username, passwordSha256: c.password_sha256, publicKeys: c.public_keys,
           serverId: c.server_id, readOnly: c.read_only, expiresUnixMs: c.expires_at?.getTime() ?? null,
@@ -198,7 +208,13 @@ export class AgentGateway {
       await this.flush(s);
     } else if (m.heartbeat) {
       const h = m.heartbeat;
-      const metrics = { ...h.metrics, runtimeAvailable: h.runtimeAvailable };
+      const countsValid = Number.isInteger(h.metrics.tcpEstablishedConnections) && h.metrics.tcpEstablishedConnections >= 0 && h.metrics.tcpEstablishedConnections <= 2_147_483_647 &&
+        Number.isInteger(h.metrics.tcpSynReceivedConnections) && h.metrics.tcpSynReceivedConnections >= 0 && h.metrics.tcpSynReceivedConnections <= 2_147_483_647;
+      const connectionTelemetryAvailable = h.metrics.connectionTelemetryAvailable === true && countsValid;
+      const metrics = { ...h.metrics,
+        tcpEstablishedConnections: connectionTelemetryAvailable ? h.metrics.tcpEstablishedConnections : 0,
+        tcpSynReceivedConnections: connectionTelemetryAvailable ? h.metrics.tcpSynReceivedConnections : 0,
+        connectionTelemetryAvailable, runtimeAvailable: h.runtimeAvailable };
       const containers = (h.containers ?? []).slice(0, 500);
       await sql`UPDATE nodes SET last_metrics = ${sql.json(metrics as never)}, observed_containers = ${sql.json(containers as never)},
                 last_heartbeat_at = now(), connection_state = 'connected' WHERE id = ${s.nodeId}`;
@@ -216,9 +232,11 @@ export class AgentGateway {
           } as never)} WHERE id = ${s.nodeId}`;
         }
       }
-      await sql`INSERT INTO node_metrics (node_id, sampled_at, cpu_percent, memory_used_bytes, disk_free_bytes, net_rx_bytes, net_tx_bytes, load1)
+      await sql`INSERT INTO node_metrics (node_id, sampled_at, cpu_percent, memory_used_bytes, disk_free_bytes, net_rx_bytes, net_tx_bytes, load1,
+                                          tcp_established_connections, tcp_syn_received_connections, connection_telemetry_available)
                 VALUES (${s.nodeId}, now(), ${h.metrics.cpuPercent}, ${Math.round(h.metrics.memoryUsedBytes)}, ${Math.round(h.metrics.diskFreeBytes)},
-                        ${Math.round(h.metrics.netRxBytes)}, ${Math.round(h.metrics.netTxBytes)}, ${h.metrics.load1})
+                        ${Math.round(h.metrics.netRxBytes)}, ${Math.round(h.metrics.netTxBytes)}, ${h.metrics.load1},
+                        ${metrics.tcpEstablishedConnections}, ${metrics.tcpSynReceivedConnections}, ${metrics.connectionTelemetryAvailable})
                 ON CONFLICT DO NOTHING`;
       for (const metric of (h.serviceMetrics ?? []).slice(0, 24)) {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metric.serviceId) ||

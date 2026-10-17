@@ -3,7 +3,7 @@ import { promises as dns } from "node:dns";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
-import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
+import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
@@ -157,7 +157,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   }
 
   const selectServices = (where: ReturnType<typeof sql>) => sql<SvcRow[]>`
-    SELECT s.*, p.name AS project_name, n.name AS node_name, (n.connection_state = 'connected') AS node_connected,
+    SELECT s.*, p.name AS project_name, p.environment AS project_environment, n.name AS node_name, (n.connection_state = 'connected') AS node_connected,
       r.number AS rev_number, r.image_digest AS rev_digest, r.commit_sha AS rev_commit, r.commit_message AS rev_message, r.created_at AS rev_created,
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
@@ -178,9 +178,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   }
 
   async function edgeSettings() {
-    const [row] = await sql<{ value: { image: string; httpPort: number; httpsPort: number; acmeEmail: string | null; acmeStaging: boolean } }[]>`
+    const [row] = await sql<{ value: { image: string; httpPort: number; httpsPort: number; acmeEmail: string | null; acmeStaging: boolean; rateLimitAverage?: number; rateLimitBurst?: number } }[]>`
       SELECT value FROM platform_settings WHERE key = 'edge'`;
-    return { ...row!.value, acmeEmail: config.sharedIngressIp ? null : row!.value.acmeEmail, trustedIngressIp: config.ingressSourceIp };
+    return { ...row!.value, rateLimitAverage: row!.value.rateLimitAverage ?? 1000, rateLimitBurst: row!.value.rateLimitBurst ?? 2000,
+      acmeEmail: config.sharedIngressIp ? null : row!.value.acmeEmail, trustedIngressIp: config.ingressSourceIp };
   }
 
   /** Queues an agent operation and signals the gateway. Never put secret values in params. */
@@ -599,7 +600,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Services"], summary: "Delete a service: stops and removes its containers and routes, releases its capacity",
-        params: SvcParams, body: z.object({ confirmSlug: z.string() }),
+        params: SvcParams, body: z.object({ confirmSlug: z.string() }), querystring: z.object({ confirmed: z.enum(["true", "false"]).optional() }),
         response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
@@ -609,6 +610,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.delete");
       if (s.persistent_mount_path) throw new ApiError(409, "persistent_data_attached", "This service still has attached persistent data. Service deletion and explicit volume erasure are not yet supported, so no files were removed.");
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
+      requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.query.confirmed === "true", `Delete ${s.name}? It runs in a production environment and its containers and routes will be removed.`);
       await sql.begin(async (tx) => {
         const [locked] = await tx`SELECT id FROM services WHERE id = ${s.id} AND deleted_at IS NULL FOR UPDATE`;
         if (!locked) throw notFound("Service");
@@ -863,7 +865,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ["Deployments"],
         summary: "Deploy: build the latest commit of the branch, or re-run an existing revision (redeploy/rollback)",
         params: SvcParams,
-        body: z.object({ revisionId: Id.optional(), commitSha: z.string().regex(/^[0-9a-f]{40}$/).optional() }),
+        body: z.object({ revisionId: Id.optional(), commitSha: z.string().regex(/^[0-9a-f]{40}$/).optional(), confirmed: z.boolean().optional() }),
         response: { 202: DeploymentOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
@@ -877,6 +879,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!r) throw notFound("Revision");
         trigger = req.body.revisionId === s.current_revision_id ? "redeploy" : "rollback";
       }
+      requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.body.confirmed, `${trigger === "manual" ? "Deploy" : trigger === "redeploy" ? "Redeploy" : "Roll back"} ${s.name} in production?`);
       const d = await createDeployment(s.id, trigger, auth.userId, { fromRevisionId: req.body.revisionId, commitSha: req.body.commitSha });
       await audit(sql, req, { organizationId: req.params.orgId, action: `deployment.${trigger}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name, deployment: d.number } });
       const [row] = await sql<DepRow[]>`${selectDeps} WHERE d.id = ${d.id}`;
@@ -995,7 +998,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Services"], summary: "Start, stop or restart the running revision",
-        params: SvcParams, body: z.object({ action: z.enum(["start", "stop", "restart"]) }),
+        params: SvcParams, body: z.object({ action: z.enum(["start", "stop", "restart"]), confirmed: z.boolean().optional() }),
         response: { 202: z.object({ operationId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
@@ -1006,6 +1009,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await assertServiceNotRecovering(s.id);
       if (!s.node_id || !s.current_revision_id) throw new ApiError(409, "not_deployed", "Deploy this service before starting or stopping it.");
       const action = req.body.action;
+      if (action === "stop") requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.body.confirmed, `Stop ${s.name}? It runs in a production environment and will go offline.`);
       if (s.kind === "scheduled_job") {
         if (action === "restart") throw new ApiError(409, "scheduled_job_restart_unsupported", "Scheduled workloads have no persistent process to restart. Start or stop the schedule instead.");
         const operationId = newId();
@@ -1964,7 +1968,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
 
   // ── Edge settings (platform) ────────────────────────────────────────────────
 
-  const Edge = z.object({ image: z.string().min(3).max(200), httpPort: z.number().int().min(1).max(65535), httpsPort: z.number().int().min(1).max(65535), acmeEmail: z.string().email().nullable(), acmeStaging: z.boolean() });
+  const Edge = z.object({ image: z.string().min(3).max(200), httpPort: z.number().int().min(1).max(65535), httpsPort: z.number().int().min(1).max(65535),
+    acmeEmail: z.string().email().nullable(), acmeStaging: z.boolean(),
+    rateLimitAverage: z.number().int().min(0).max(100_000), rateLimitBurst: z.number().int().min(1).max(100_000) });
   app.get("/settings/edge", { schema: { tags: ["Settings"], summary: "Edge proxy settings", response: { 200: Edge } } }, async (req) => {
     const auth = requireAuth(req);
     if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");

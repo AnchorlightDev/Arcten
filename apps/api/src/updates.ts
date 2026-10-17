@@ -40,7 +40,7 @@ export function normaliseKey(pem: string): { pem: string; keyId: string } {
 }
 
 /** Verifies and stores a release package. Returns the new release's ID. */
-export async function publishRelease(sql: Sql, pkg: ReleasePackage, userId: string, notes?: string) {
+export async function publishRelease(sql: Sql, pkg: ReleasePackage, userId: string | null, notes?: string) {
   const keys = await trustedReleaseKeys(sql);
   let verified;
   try {

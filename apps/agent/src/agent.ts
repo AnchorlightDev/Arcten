@@ -100,6 +100,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       if (!o.state.read("sftp-host-key.pem")) o.state.write("sftp-host-key.pem", generateHostKey(), 0o600);
       const g = new SftpGateway({ hostKeyPem: o.state.read("sftp-host-key.pem")!, rootFor: (id) => {
         if (/^[0-9a-f-]{36}$/i.test(id)) return minecraft.dataDir(id);
+        const volumeMatch = /^service:([0-9a-f-]{36})$/i.exec(id);
+        if (volumeMatch) return workloads.sftpServiceVolumeDir(volumeMatch[1]!);
         const match = /^service:([0-9a-f-]{36}):([0-9a-f-]{36})$/i.exec(id);
         if (match) return workloads.sftpDataDir(match[1]!, match[2]!);
         throw new Error("Invalid SFTP storage target.");

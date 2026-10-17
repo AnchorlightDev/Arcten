@@ -1,10 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronLeft, Circle, Loader2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Download } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DeployPipeline, derivePipeline, groupBuildLog } from "@/components/deploy-pipeline";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
 import { Button, cx, ErrorBanner, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -13,6 +14,27 @@ import { useResourceAccess } from "@/lib/resource-access";
 import { useService } from "@/lib/service-context";
 
 type Line = { seq: number; at: string; stream: string; line: string };
+
+function useElapsed(start: string | null | undefined, end: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!start || end) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [start, end]);
+  if (!start) return null;
+  const secs = Math.max(0, Math.floor(((end ? Date.parse(end) : now) - Date.parse(start)) / 1000));
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+}
+
+function LogRow({ l }: { l: Line }) {
+  return (
+    <div className="flex gap-3 whitespace-pre-wrap break-all">
+      <span className="shrink-0 select-none text-[rgb(139_150_170)]">{l.at.slice(11, 19)}</span>
+      <span className={cx(l.stream === "stderr" && "text-[rgb(242_150_150)]", l.stream === "system" && "text-[rgb(130_175_255)]")}>{l.line}</span>
+    </div>
+  );
+}
 
 export default function DeploymentPage() {
   const { deploymentId } = useParams<{ deploymentId: string }>();
@@ -47,6 +69,10 @@ export default function DeploymentPage() {
     refetchInterval: (query) => (query.state.data && ["succeeded", "failed", "cancelled", "superseded"].includes(query.state.data.status) ? false : 1000),
   });
   const d = q.data;
+  const elapsed = useElapsed(d?.startedAt ?? d?.createdAt, d && ["succeeded", "failed", "cancelled", "superseded"].includes(d.status) ? (d.finishedAt ?? d.startedAt ?? d.createdAt) : null);
+  const [grouped, setGrouped] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const sections = useMemo(() => groupBuildLog(build), [build]);
 
   // Switch to the deploy log automatically once the build is done.
   useEffect(() => {
@@ -65,12 +91,18 @@ export default function DeploymentPage() {
   if (!d) return <Skeleton className="h-96" />;
 
   const rebuild = d.trigger !== "rollback" && d.trigger !== "redeploy";
-  const steps: { key: string; label: string; state: "done" | "active" | "failed" | "pending" | "skipped" }[] = [
-    { key: "queued", label: "Queued", state: d.status === "queued" ? "active" : "done" },
-    { key: "build", label: rebuild ? "Build image" : "Reuse image", state: !rebuild ? "skipped" : d.status === "building" ? "active" : d.status === "failed" && !d.revision ? "failed" : d.status === "queued" ? "pending" : "done" },
-    { key: "start", label: "Start & health check", state: d.status === "deploying" ? "active" : d.status === "succeeded" ? "done" : d.status === "failed" && d.revision ? "failed" : "pending" },
-    { key: "live", label: "Switch traffic", state: d.status === "succeeded" ? "done" : "pending" },
-  ];
+  const stages = derivePipeline(d, deploy.map((l) => l.line));
+  const logText = () => lines.map((l) => `${l.at} ${l.stream} ${l.line}`).join("\n");
+  async function copyLog() {
+    try { await navigator.clipboard.writeText(logText()); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* denied */ }
+  }
+  function downloadLog() {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([logText()], { type: "text/plain" }));
+    a.download = `${s.slug}-deployment-${d!.number}-${tab}.log`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
 
   async function cancel() {
     setCancelErr(null);
@@ -93,21 +125,15 @@ export default function DeploymentPage() {
             {TRIGGER_LABEL[d.trigger]}{d.fromRevisionNumber && d.trigger === "rollback" ? ` to r${d.fromRevisionNumber}` : ""}
             {d.commitSha && <> · <span className="font-mono text-xs">{shortSha(d.commitSha)}</span> {d.commitMessage}</>}
             {d.requestedBy && <> · by {d.requestedBy}</>}
+            {elapsed && <> · <span className="font-mono text-xs tabular-nums" title="Elapsed">{elapsed}</span></>}
           </p>
         </div>
         {access.has("service.deploy") && ["queued", "building"].includes(d.status) && <Button variant="danger" size="sm" onClick={cancel}>Cancel</Button>}
       </div>
       {cancelErr && <div className="mb-3"><ErrorBanner message={cancelErr} /></div>}
 
-      <ol className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Progress">
-        {steps.map((st) => (
-          <li key={st.key} className={cx("flex items-center gap-2 rounded border px-3 py-2 text-xs",
-            st.state === "active" ? "border-accent/40 bg-accent/[.07]" : st.state === "failed" ? "border-danger/40 bg-danger/[.07]" : "border-line bg-surface")}>
-            {st.state === "done" ? <Check className="h-3.5 w-3.5 text-ok" /> : st.state === "active" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" /> : st.state === "failed" ? <X className="h-3.5 w-3.5 text-danger" /> : <Circle className="h-3.5 w-3.5 text-line-strong" />}
-            <span className={cx(st.state === "pending" || st.state === "skipped" ? "text-subtle" : "text-fg", st.state === "skipped" && "line-through")}>{st.label}</span>
-          </li>
-        ))}
-      </ol>
+      <DeployPipeline stages={stages} trigger={d.trigger} status={d.status} />
+      {d.stage && !["succeeded", "failed"].includes(d.status) && <p className="-mt-2 mb-4 text-xs text-muted">{d.stage}</p>}
 
       {d.status === "failed" && (
         <div className="mb-4 rounded-md border border-danger/30 bg-danger/[.07] px-3 py-2.5 text-[13px]">
@@ -133,19 +159,34 @@ export default function DeploymentPage() {
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-1.5 px-2 text-xs text-muted">
-            <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow
-          </label>
+          <div className="flex items-center gap-1 px-1">
+            {tab === "build" && sections.length > 1 && (
+              <label className="flex items-center gap-1.5 px-2 text-xs text-muted"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> Group by step</label>
+            )}
+            <label className="flex items-center gap-1.5 px-2 text-xs text-muted">
+              <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow
+            </label>
+            <Button size="sm" variant="ghost" icon={<Copy className="h-3.5 w-3.5" />} onClick={copyLog} disabled={!lines.length}>{copied ? "Copied" : "Copy"}</Button>
+            <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={downloadLog} disabled={!lines.length}>Download</Button>
+          </div>
         </div>
         <div ref={box} className="h-[460px] overflow-auto bg-[rgb(6_9_15)] p-3 font-mono text-[11.5px] leading-[1.55] text-[rgb(205_213_226)]" role="log" aria-live="off" aria-label={`${tab} log`}>
           {lines.length === 0 ? (
             <div className="text-[rgb(120_132_154)]">{tab === "build" && !rebuild ? "This deployment reuses an existing image, so there's no build." : "Waiting for output…"}</div>
-          ) : lines.map((l) => (
-            <div key={`${tab}-${l.seq}`} className="flex gap-3 whitespace-pre-wrap break-all">
-              <span className="shrink-0 select-none text-[rgb(139_150_170)]">{l.at.slice(11, 19)}</span>
-              <span className={cx(l.stream === "stderr" && "text-[rgb(242_150_150)]", l.stream === "system" && "text-[rgb(130_175_255)]")}>{l.line}</span>
-            </div>
-          ))}
+          ) : tab === "build" && grouped && sections.length > 1 ? sections.map((sec, i) => (
+            <details key={i} open={i === sections.length - 1 || sec.lines.some((l) => l.stream === "stderr")} className="mb-1">
+              <summary className="cursor-pointer select-none py-0.5 font-semibold text-[rgb(130_175_255)]">{sec.title} <span className="font-normal text-[rgb(120_132_154)]">({sec.lines.length + sec.details.length})</span></summary>
+              <div className="pl-3">
+                {sec.lines.map((l) => <LogRow key={`b-${l.seq}`} l={l} />)}
+                {sec.details.length > 0 && (
+                  <details className="text-[rgb(120_132_154)]">
+                    <summary className="cursor-pointer select-none"><ChevronRight className="inline h-3 w-3" /> Details ({sec.details.length})</summary>
+                    {sec.details.map((l) => <LogRow key={`bd-${l.seq}`} l={l} />)}
+                  </details>
+                )}
+              </div>
+            </details>
+          )) : lines.map((l) => <LogRow key={`${tab}-${l.seq}`} l={l} />)}
         </div>
       </div>
     </>

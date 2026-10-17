@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, KeyRound, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
@@ -18,6 +19,7 @@ export default function ServiceSftpPage() {
   const jobsKey = ["service-sftp-targets", org.id, serviceId];
   const jobs = useQuery({ queryKey: jobsKey, queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/sftp-targets", { params: { path: { orgId: org.id, serviceId } } })) });
   const schedules = jobs.data?.items ?? [];
+  const persistentVolume = jobs.data?.persistentVolume ?? null;
   const [scheduleId, setScheduleId] = useState(params.get("scheduleId") ?? "");
   useEffect(() => { if (!schedules.some((job) => job.id === scheduleId)) setScheduleId(schedules[0]?.id ?? ""); }, [schedules, scheduleId]);
   const key = ["service-sftp", org.id, serviceId, scheduleId];
@@ -46,10 +48,19 @@ export default function ServiceSftpPage() {
 
   if (jobs.isError) return <ErrorBanner message={errorMessage(jobs.error)} onRetry={() => jobs.refetch()} />;
   if (!jobs.data) return <Skeleton className="h-32" />;
-  if (!schedules.length) return <EmptyState icon={<KeyRound className="h-5 w-5" />} title="No persistent scheduled-job data" body="Add a scheduled job with a persistent data path first. SFTP is limited to that job’s dedicated data directory; it cannot browse deployment images or the node filesystem." />;
+  if (!schedules.length && !persistentVolume) return <EmptyState icon={<KeyRound className="h-5 w-5" />} title="No persistent data" body="Configure a persistent service volume or add a scheduled job with a persistent data path. SFTP is confined to the selected data directory and cannot browse deployment images or node files." />;
+
+  if (!schedules.length && persistentVolume) return <section className="card flex flex-wrap items-center gap-3 p-4">
+    <KeyRound className="h-4 w-4 text-muted" /><div className="min-w-0 flex-1"><h2 className="text-[13px] font-semibold">Service persistent volume</h2><p className="mt-1 text-xs text-muted">SFTP is limited to the service’s persistent data mounted at {persistentVolume.mountPath}.</p></div>
+    <Link className="inline-flex h-9 items-center rounded border border-accent-solid bg-accent-solid px-3.5 text-sm font-medium text-accent-fg" href={`/services/${serviceId}/sftp/volume`}>Manage SFTP access</Link>
+  </section>;
 
   const selected = schedules.find((job) => job.id === scheduleId);
   return <div className="space-y-6">
+    {persistentVolume && <section className="card flex flex-wrap items-center gap-3 p-4">
+      <KeyRound className="h-4 w-4 text-muted" /><div className="min-w-0 flex-1"><h2 className="text-[13px] font-semibold">Service persistent volume</h2><p className="mt-1 text-xs text-muted">SFTP access to {persistentVolume.mountPath} is managed separately from scheduled-job directories.</p></div>
+      <Link className="inline-flex h-9 items-center rounded border border-line-strong bg-raised px-3.5 text-sm font-medium text-fg hover:border-subtle" href={`/services/${serviceId}/sftp/volume`}>Manage volume SFTP</Link>
+    </section>}
     <section className="card p-4">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Persistent data directory" htmlFor="sftp-schedule">

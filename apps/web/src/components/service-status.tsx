@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, CircleDot, CircleOff, CirclePause, Loader2, XCircle, Ban } from "lucide-react";
-import { Badge } from "./ui";
+import { StatusPill } from "./status-pill";
 
 export type ServiceStatus = "deploying" | "running" | "stopped" | "failed" | "unknown" | "never_deployed" | "node_offline";
 
@@ -14,12 +14,9 @@ const SVC: Record<ServiceStatus, { tone: "ok" | "danger" | "warn" | "neutral" | 
 };
 
 export function ServiceStatusBadge({ status }: { status: ServiceStatus }) {
-  const { tone, label, Icon, spin } = SVC[status];
+  const { tone, label, Icon, spin } = SVC[status] ?? SVC.unknown;
   return (
-    <Badge tone={tone}>
-      <Icon className={`h-3 w-3 ${spin ? "animate-spin" : ""}`} aria-hidden />
-      {label}
-    </Badge>
+    <StatusPill tone={tone} label={label} icon={Icon} spin={!!spin} />
   );
 }
 
@@ -37,10 +34,7 @@ export function DeploymentStatusBadge({ status, live = true }: { status: string;
   const d = DEP[status] ?? DEP.queued!;
   const label = status === "succeeded" && !live ? "Succeeded" : d.label;
   return (
-    <Badge tone={d.tone}>
-      <d.Icon className={`h-3 w-3 ${d.spin ? "animate-spin" : ""}`} aria-hidden />
-      {label}
-    </Badge>
+    <StatusPill tone={d.tone} label={label} icon={d.Icon} spin={!!d.spin} />
   );
 }
 

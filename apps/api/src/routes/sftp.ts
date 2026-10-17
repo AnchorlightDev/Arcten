@@ -45,6 +45,16 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
     return row;
   }
 
+  async function serviceVolumeTarget(orgId: string, serviceId: string) {
+    const [row] = await sql<{ id: string; node_id: string | null; node_ip: string | null; connected: boolean | null; facts: { sftpPort?: number; sftpFingerprint?: string } | null; persistent_mount_path: string | null }[]>`
+      SELECT s.id, s.node_id, host(n.public_ip) AS node_ip, n.connection_state = 'connected' AS connected, n.facts, s.persistent_mount_path
+      FROM services s LEFT JOIN nodes n ON n.id = s.node_id
+      WHERE s.id = ${serviceId} AND s.organization_id = ${orgId} AND s.deleted_at IS NULL`;
+    if (!row) throw notFound("Service");
+    if (!row.persistent_mount_path) throw new ApiError(409, "persistent_storage_required", "This service has no persistent data volume. Configure persistent storage before using SFTP.");
+    return row;
+  }
+
   async function sftpOperation<T>(nodeId: string, kind: string, params: Record<string, unknown>, userId: string) {
     const opId = await queueOp(nodeId, kind, params, userId, 30);
     for (let i = 0; i < 200; i++) {
@@ -73,6 +83,13 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM service_sftp_credentials WHERE service_id = ${serviceId} AND schedule_id = ${scheduleId} AND revoked_at IS NULL ORDER BY created_at DESC`;
   }
 
+  async function serviceVolumeCredentialList(serviceId: string) {
+    return sql<{ id: string; label: string; username: string; read_only: boolean; has_password: boolean; key_count: number; expires_at: Date | null; last_used_at: Date | null; created_at: Date }[]>`
+      SELECT id, label, username, read_only, password_sha256 IS NOT NULL AS has_password,
+             coalesce(array_length(public_keys, 1), 0) AS key_count, expires_at, last_used_at, created_at
+      FROM service_sftp_credentials WHERE service_id = ${serviceId} AND schedule_id IS NULL AND revoked_at IS NULL ORDER BY created_at DESC`;
+  }
+
   /** Pushes the node's full active credential set to its SFTP gateway. */
   async function syncNode(nodeId: string, userId: string | null) {
     const creds = await sql<
@@ -84,7 +101,11 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT c.username, c.password_sha256, c.public_keys, 'service:' || c.service_id::text || ':' || c.schedule_id::text AS server_id, c.read_only, c.expires_at
       FROM service_sftp_credentials c JOIN services s ON s.id = c.service_id
       JOIN service_schedules j ON j.id = c.schedule_id AND j.service_id = c.service_id
-      WHERE s.node_id = ${nodeId} AND s.deleted_at IS NULL AND j.persistent_mount_path IS NOT NULL AND c.revoked_at IS NULL`;
+      WHERE s.node_id = ${nodeId} AND s.deleted_at IS NULL AND j.persistent_mount_path IS NOT NULL AND c.revoked_at IS NULL
+      UNION ALL
+      SELECT c.username, c.password_sha256, c.public_keys, 'service:' || c.service_id::text AS server_id, c.read_only, c.expires_at
+      FROM service_sftp_credentials c JOIN services s ON s.id = c.service_id
+      WHERE s.node_id = ${nodeId} AND s.deleted_at IS NULL AND s.persistent_mount_path IS NOT NULL AND c.schedule_id IS NULL AND c.revoked_at IS NULL`;
     return queueOp(nodeId, "sftp.sync", {
       credentials: creds.map((c) => ({
         username: c.username, passwordSha256: c.password_sha256, publicKeys: c.public_keys,
@@ -103,7 +124,11 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT c.username, c.password_sha256, c.public_keys, 'service:' || c.service_id::text || ':' || c.schedule_id::text AS server_id, c.read_only, c.expires_at
       FROM service_sftp_credentials c JOIN services s ON s.id = c.service_id
       JOIN service_schedules j ON j.id = c.schedule_id AND j.service_id = c.service_id
-      WHERE s.node_id = ${r.node_id} AND s.deleted_at IS NULL AND j.persistent_mount_path IS NOT NULL AND c.revoked_at IS NULL`;
+      WHERE s.node_id = ${r.node_id} AND s.deleted_at IS NULL AND j.persistent_mount_path IS NOT NULL AND c.revoked_at IS NULL
+      UNION ALL
+      SELECT c.username, c.password_sha256, c.public_keys, 'service:' || c.service_id::text AS server_id, c.read_only, c.expires_at
+      FROM service_sftp_credentials c JOIN services s ON s.id = c.service_id
+      WHERE s.node_id = ${r.node_id} AND s.deleted_at IS NULL AND s.persistent_mount_path IS NOT NULL AND c.schedule_id IS NULL AND c.revoked_at IS NULL`;
     await runOp(r, "sftp.sync", {
       credentials: creds.map((c) => ({
         username: c.username, passwordSha256: c.password_sha256, publicKeys: c.public_keys,
@@ -234,17 +259,97 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     "/organizations/:orgId/services/:serviceId/sftp-targets",
-    { schema: { tags: ["SFTP"], summary: "List persistent scheduled-job directories available over SFTP", params: z.object({ orgId: Id, serviceId: Id }),
-      response: { 200: z.object({ items: z.array(z.object({ id: Id, name: z.string(), mountPath: z.string() })) }), 403: ErrorBody, 404: ErrorBody } } },
+    { schema: { tags: ["SFTP"], summary: "List persistent service and scheduled-job directories available over SFTP", params: z.object({ orgId: Id, serviceId: Id }),
+      response: { 200: z.object({ items: z.array(z.object({ id: Id, name: z.string(), mountPath: z.string() })), persistentVolume: z.object({ mountPath: z.string() }).nullable() }), 403: ErrorBody, 404: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
       await requireServiceSftp(sql, auth, req.params.orgId, req.params.serviceId, "sftp.access");
-      const [service] = await sql`SELECT id FROM services WHERE id = ${req.params.serviceId} AND organization_id = ${req.params.orgId} AND deleted_at IS NULL`;
+      const [service] = await sql<{ persistent_mount_path: string | null }[]>`SELECT persistent_mount_path FROM services WHERE id = ${req.params.serviceId} AND organization_id = ${req.params.orgId} AND deleted_at IS NULL`;
       if (!service) throw notFound("Service");
       const items = await sql<{ id: string; name: string; persistent_mount_path: string }[]>`SELECT id, name, persistent_mount_path FROM service_schedules WHERE service_id = ${req.params.serviceId} AND persistent_mount_path IS NOT NULL ORDER BY name`;
-      return { items: items.map((item) => ({ id: item.id, name: item.name, mountPath: item.persistent_mount_path })) };
+      return { items: items.map((item) => ({ id: item.id, name: item.name, mountPath: item.persistent_mount_path })), persistentVolume: service.persistent_mount_path ? { mountPath: service.persistent_mount_path } : null };
     },
   );
+
+  app.get("/organizations/:orgId/services/:serviceId/sftp-volume", {
+    schema: { tags: ["SFTP"], summary: "SFTP access details and credentials for a service's persistent volume", params: z.object({ orgId: Id, serviceId: Id }),
+      response: { 200: z.object({ host: z.string().nullable(), port: z.number().nullable(), fingerprint: z.string().nullable(), nodeOnline: z.boolean(), mountPath: z.string(),
+        credentials: z.array(z.object({ id: Id, label: z.string(), username: z.string(), readOnly: z.boolean(), hasPassword: z.boolean(), keyCount: z.number(), expiresAt: z.string().nullable(), lastUsedAt: z.string().nullable(), createdAt: z.string() })),
+        sessions: z.array(z.object({ username: z.string(), remoteIp: z.string().nullable(), startedAt: z.string() })) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await requireServiceSftp(sql, auth, req.params.orgId, req.params.serviceId, "sftp.access");
+    const target = await serviceVolumeTarget(req.params.orgId, req.params.serviceId);
+    const credentials = await serviceVolumeCredentialList(req.params.serviceId);
+    const targetKey = `service:${req.params.serviceId}`;
+    let sessions: { username: string; remoteIp: string | null; startedAt: string }[] = [];
+    if (target.node_id && target.connected) {
+      await syncNode(target.node_id, auth.userId).catch(() => {});
+      try {
+        const status = await sftpOperation<{ sessions: { username: string; remoteIp: string | null; startedUnixMs: number }[] }>(target.node_id, "sftp.status", { serverId: targetKey }, auth.userId);
+        sessions = status.sessions.map((session) => ({ username: session.username, remoteIp: session.remoteIp, startedAt: new Date(session.startedUnixMs).toISOString() }));
+      } catch { /* a busy or reconnecting node can still show endpoint information */ }
+    }
+    const facts = target.facts ?? {};
+    return { host: target.node_ip, port: facts.sftpPort && facts.sftpPort > 0 ? facts.sftpPort : null, fingerprint: facts.sftpFingerprint || null,
+      nodeOnline: !!target.connected, mountPath: target.persistent_mount_path!,
+      credentials: credentials.map((credential) => ({ id: credential.id, label: credential.label, username: credential.username, readOnly: credential.read_only,
+        hasPassword: credential.has_password, keyCount: Number(credential.key_count), expiresAt: iso(credential.expires_at), lastUsedAt: iso(credential.last_used_at), createdAt: isoReq(credential.created_at) })),
+      sessions };
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/sftp-volume/credentials", {
+    schema: { tags: ["SFTP"], summary: "Create an SFTP credential for a service's persistent volume", params: z.object({ orgId: Id, serviceId: Id }),
+      body: z.object({ label: z.string().max(80).default(""), readOnly: z.boolean().default(false), publicKeys: z.array(z.string().min(20).max(4000)).max(10).default([]), expiresInDays: z.number().int().min(1).max(365).optional() }),
+      response: { 201: z.object({ id: Id, username: z.string(), password: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    await requireServiceSftp(sql, auth, req.params.orgId, req.params.serviceId, "sftp.manage");
+    const target = await serviceVolumeTarget(req.params.orgId, req.params.serviceId);
+    if (!target.node_id) throw new ApiError(409, "not_placed", "Deploy this service on a node before creating an SFTP credential.");
+    const id = newId();
+    const username = "ls-" + randomBytes(12).toString("hex");
+    const password = randomBytes(18).toString("base64url");
+    const expiresAt = req.body.expiresInDays ? new Date(Date.now() + req.body.expiresInDays * 86_400_000) : null;
+    await sql`INSERT INTO service_sftp_credentials (id, organization_id, service_id, schedule_id, label, username, password_sha256, public_keys, read_only, expires_at, created_by)
+      VALUES (${id}, ${req.params.orgId}, ${req.params.serviceId}, NULL, ${req.body.label}, ${username}, ${sha256hex(password)}, ${req.body.publicKeys}, ${req.body.readOnly}, ${expiresAt}, ${auth.userId})`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "sftp.credential.create", targetType: "service_sftp_credential", targetId: id, outcome: "success", metadata: { username, readOnly: req.body.readOnly, serviceId: req.params.serviceId, scope: "persistent_volume" } });
+    if (target.connected) {
+      try {
+        const operationId = await syncNode(target.node_id, auth.userId);
+        await waitForOperation(operationId);
+      } catch (error) {
+        await sql`UPDATE service_sftp_credentials SET revoked_at = now() WHERE id = ${id} AND revoked_at IS NULL`;
+        await syncNode(target.node_id, auth.userId).catch(() => {});
+        throw error;
+      }
+    } else await syncNode(target.node_id, auth.userId);
+    return reply.code(201).send({ id, username, password });
+  });
+
+  app.delete("/organizations/:orgId/services/:serviceId/sftp-volume/credentials/:credId", {
+    schema: { tags: ["SFTP"], summary: "Revoke a service-volume SFTP credential and close active sessions", params: z.object({ orgId: Id, serviceId: Id, credId: Id }),
+      response: { 202: z.object({ status: z.literal("revocation_pending"), operationId: Id }), 204: z.null(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    await requireServiceSftp(sql, auth, req.params.orgId, req.params.serviceId, "sftp.manage");
+    const target = await serviceVolumeTarget(req.params.orgId, req.params.serviceId);
+    const revoked = await sql`UPDATE service_sftp_credentials SET revoked_at = now() WHERE id = ${req.params.credId} AND service_id = ${req.params.serviceId} AND schedule_id IS NULL AND revoked_at IS NULL RETURNING username`;
+    if (!revoked.length) throw notFound("Credential");
+    await audit(sql, req, { organizationId: req.params.orgId, action: "sftp.credential.revoke", targetType: "service_sftp_credential", targetId: req.params.credId, outcome: "success", metadata: { username: revoked[0]!.username, scope: "persistent_volume" } });
+    if (target.node_id && target.connected) {
+      const operationId = await syncNode(target.node_id, auth.userId);
+      try { await waitForOperation(operationId); }
+      catch {
+        const retryOperationId = await syncNode(target.node_id, auth.userId);
+        return reply.code(202).send({ status: "revocation_pending" as const, operationId: retryOperationId });
+      }
+    } else if (target.node_id) {
+      const operationId = await syncNode(target.node_id, auth.userId);
+      return reply.code(202).send({ status: "revocation_pending" as const, operationId });
+    }
+    return noContent(reply);
+  });
 
   app.get(
     "/organizations/:orgId/services/:serviceId/schedules/:scheduleId/sftp",

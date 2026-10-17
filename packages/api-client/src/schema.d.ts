@@ -3371,6 +3371,9 @@ export interface paths {
                                     netRxBytes?: number;
                                     netTxBytes?: number;
                                     runtimeAvailable?: boolean;
+                                    tcpEstablishedConnections?: number;
+                                    tcpSynReceivedConnections?: number;
+                                    connectionTelemetryAvailable?: boolean;
                                 } | null;
                                 containers: {
                                     total: number;
@@ -3522,6 +3525,9 @@ export interface paths {
                                 netRxBytes?: number;
                                 netTxBytes?: number;
                                 runtimeAvailable?: boolean;
+                                tcpEstablishedConnections?: number;
+                                tcpSynReceivedConnections?: number;
+                                connectionTelemetryAvailable?: boolean;
                             } | null;
                             containers: {
                                 total: number;
@@ -3815,6 +3821,9 @@ export interface paths {
                                 netRxBytes?: number;
                                 netTxBytes?: number;
                                 runtimeAvailable?: boolean;
+                                tcpEstablishedConnections?: number;
+                                tcpSynReceivedConnections?: number;
+                                connectionTelemetryAvailable?: boolean;
                             } | null;
                             containers: {
                                 total: number;
@@ -4886,6 +4895,9 @@ export interface paths {
                                     dockerfilePath: string;
                                     buildContext: string;
                                     autoDeploy: boolean;
+                                    autoUpdateIntervalMinutes: number | null;
+                                    autoUpdateCheckedAt: string | null;
+                                    autoUpdateLastError: string | null;
                                     /** @enum {string} */
                                     builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
                                     buildCommand: string | null;
@@ -5013,6 +5025,9 @@ export interface paths {
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
+                                autoUpdateIntervalMinutes: number | null;
+                                autoUpdateCheckedAt: string | null;
+                                autoUpdateLastError: string | null;
                                 /** @enum {string} */
                                 builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
                                 buildCommand: string | null;
@@ -5078,7 +5093,9 @@ export interface paths {
         /** Delete a service: stops and removes its containers and routes, releases its capacity */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    confirmed?: "true" | "false";
+                };
                 header?: never;
                 path: {
                     orgId: string;
@@ -5191,6 +5208,7 @@ export interface paths {
                         dockerfilePath?: string;
                         buildContext?: string;
                         autoDeploy?: boolean;
+                        autoUpdateIntervalMinutes?: number | null;
                         port?: number;
                         startCommand?: string | null;
                         healthPath?: string;
@@ -5243,6 +5261,9 @@ export interface paths {
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
+                                autoUpdateIntervalMinutes: number | null;
+                                autoUpdateCheckedAt: string | null;
+                                autoUpdateLastError: string | null;
                                 /** @enum {string} */
                                 builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
                                 buildCommand: string | null;
@@ -5555,6 +5576,9 @@ export interface paths {
                                 dockerfilePath: string;
                                 buildContext: string;
                                 autoDeploy: boolean;
+                                autoUpdateIntervalMinutes: number | null;
+                                autoUpdateCheckedAt: string | null;
+                                autoUpdateLastError: string | null;
                                 /** @enum {string} */
                                 builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet";
                                 buildCommand: string | null;
@@ -6339,6 +6363,7 @@ export interface paths {
                         /** Format: uuid */
                         revisionId?: string;
                         commitSha?: string;
+                        confirmed?: boolean;
                     };
                 };
             };
@@ -6779,6 +6804,7 @@ export interface paths {
                     "application/json": {
                         /** @enum {string} */
                         action: "start" | "stop" | "restart";
+                        confirmed?: boolean;
                     };
                 };
             };
@@ -9348,6 +9374,8 @@ export interface paths {
                             /** Format: email */
                             acmeEmail: string | null;
                             acmeStaging: boolean;
+                            rateLimitAverage: number;
+                            rateLimitBurst: number;
                         };
                     };
                 };
@@ -9370,6 +9398,8 @@ export interface paths {
                         /** Format: email */
                         acmeEmail: string | null;
                         acmeStaging: boolean;
+                        rateLimitAverage: number;
+                        rateLimitBurst: number;
                     };
                 };
             };
@@ -9387,6 +9417,8 @@ export interface paths {
                             /** Format: email */
                             acmeEmail: string | null;
                             acmeStaging: boolean;
+                            rateLimitAverage: number;
+                            rateLimitBurst: number;
                         };
                     };
                 };
@@ -13472,6 +13504,437 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Control-plane version, available update, updater status and recent runs */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            settings: {
+                                repoFullName: string;
+                                branch: string;
+                                githubInstallationId: number | null;
+                                checkIntervalMinutes: number;
+                                autoImportAgentReleases: boolean;
+                            };
+                            installedCommit: string | null;
+                            latest: {
+                                commit: string;
+                                message: string | null;
+                                checkedAt: string;
+                            } | null;
+                            updateAvailable: boolean;
+                            lastCheckError: string | null;
+                            updater: {
+                                configured: boolean;
+                                lastSeenAt: string | null;
+                                host: string | null;
+                                online: boolean;
+                            };
+                            runs: {
+                                /** Format: uuid */
+                                id: string;
+                                branch: string;
+                                commitSha: string;
+                                commitMessage: string | null;
+                                scheduledFor: string;
+                                /** @enum {string} */
+                                status: "scheduled" | "running" | "succeeded" | "failed" | "cancelled";
+                                rollOutAgents: boolean;
+                                agentRolloutId: string | null;
+                                requestedBy: string | null;
+                                updaterHost: string | null;
+                                logTail: string | null;
+                                error: string | null;
+                                createdAt: string;
+                                startedAt: string | null;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform-updates/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change which repository/branch the control plane tracks */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        repoFullName: string;
+                        branch: string;
+                        githubInstallationId: number | null;
+                        checkIntervalMinutes: number;
+                        autoImportAgentReleases: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            settings: {
+                                repoFullName: string;
+                                branch: string;
+                                githubInstallationId: number | null;
+                                checkIntervalMinutes: number;
+                                autoImportAgentReleases: boolean;
+                            };
+                            installedCommit: string | null;
+                            latest: {
+                                commit: string;
+                                message: string | null;
+                                checkedAt: string;
+                            } | null;
+                            updateAvailable: boolean;
+                            lastCheckError: string | null;
+                            updater: {
+                                configured: boolean;
+                                lastSeenAt: string | null;
+                                host: string | null;
+                                online: boolean;
+                            };
+                            runs: {
+                                /** Format: uuid */
+                                id: string;
+                                branch: string;
+                                commitSha: string;
+                                commitMessage: string | null;
+                                scheduledFor: string;
+                                /** @enum {string} */
+                                status: "scheduled" | "running" | "succeeded" | "failed" | "cancelled";
+                                rollOutAgents: boolean;
+                                agentRolloutId: string | null;
+                                requestedBy: string | null;
+                                updaterHost: string | null;
+                                logTail: string | null;
+                                error: string | null;
+                                createdAt: string;
+                                startedAt: string | null;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform-updates/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the tracked branch (and agent releases) now */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            settings: {
+                                repoFullName: string;
+                                branch: string;
+                                githubInstallationId: number | null;
+                                checkIntervalMinutes: number;
+                                autoImportAgentReleases: boolean;
+                            };
+                            installedCommit: string | null;
+                            latest: {
+                                commit: string;
+                                message: string | null;
+                                checkedAt: string;
+                            } | null;
+                            updateAvailable: boolean;
+                            lastCheckError: string | null;
+                            updater: {
+                                configured: boolean;
+                                lastSeenAt: string | null;
+                                host: string | null;
+                                online: boolean;
+                            };
+                            runs: {
+                                /** Format: uuid */
+                                id: string;
+                                branch: string;
+                                commitSha: string;
+                                commitMessage: string | null;
+                                scheduledFor: string;
+                                /** @enum {string} */
+                                status: "scheduled" | "running" | "succeeded" | "failed" | "cancelled";
+                                rollOutAgents: boolean;
+                                agentRolloutId: string | null;
+                                requestedBy: string | null;
+                                updaterHost: string | null;
+                                logTail: string | null;
+                                error: string | null;
+                                createdAt: string;
+                                startedAt: string | null;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform-updates/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule a control-plane update (defaults: newest commit, now) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        commitSha?: string;
+                        /** Format: date-time */
+                        scheduledFor?: string;
+                        /** @default true */
+                        rollOutAgents?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            branch: string;
+                            commitSha: string;
+                            commitMessage: string | null;
+                            scheduledFor: string;
+                            /** @enum {string} */
+                            status: "scheduled" | "running" | "succeeded" | "failed" | "cancelled";
+                            rollOutAgents: boolean;
+                            agentRolloutId: string | null;
+                            requestedBy: string | null;
+                            updaterHost: string | null;
+                            logTail: string | null;
+                            error: string | null;
+                            createdAt: string;
+                            startedAt: string | null;
+                            finishedAt: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform-updates/runs/{runId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a scheduled update (a running one can't be stopped) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    runId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            branch: string;
+                            commitSha: string;
+                            commitMessage: string | null;
+                            scheduledFor: string;
+                            /** @enum {string} */
+                            status: "scheduled" | "running" | "succeeded" | "failed" | "cancelled";
+                            rollOutAgents: boolean;
+                            agentRolloutId: string | null;
+                            requestedBy: string | null;
+                            updaterHost: string | null;
+                            logTail: string | null;
+                            error: string | null;
+                            createdAt: string;
+                            startedAt: string | null;
+                            finishedAt: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform-updates/updater-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create (or replace) the host updater's token. Shown once. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            token: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/minecraft/networks": {
         parameters: {
             query?: never;
@@ -16944,7 +17407,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List persistent scheduled-job directories available over SFTP */
+        /** List persistent service and scheduled-job directories available over SFTP */
         get: {
             parameters: {
                 query?: never;
@@ -16970,6 +17433,9 @@ export interface paths {
                                 name: string;
                                 mountPath: string;
                             }[];
+                            persistentVolume: {
+                                mountPath: string;
+                            } | null;
                         };
                     };
                 };
@@ -17010,6 +17476,322 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-volume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** SFTP access details and credentials for a service's persistent volume */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            host: string | null;
+                            port: number | null;
+                            fingerprint: string | null;
+                            nodeOnline: boolean;
+                            mountPath: string;
+                            credentials: {
+                                /** Format: uuid */
+                                id: string;
+                                label: string;
+                                username: string;
+                                readOnly: boolean;
+                                hasPassword: boolean;
+                                keyCount: number;
+                                expiresAt: string | null;
+                                lastUsedAt: string | null;
+                                createdAt: string;
+                            }[];
+                            sessions: {
+                                username: string;
+                                remoteIp: string | null;
+                                startedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-volume/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create an SFTP credential for a service's persistent volume */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @default  */
+                        label?: string;
+                        /** @default false */
+                        readOnly?: boolean;
+                        /** @default [] */
+                        publicKeys?: string[];
+                        expiresInDays?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            username: string;
+                            password: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/sftp-volume/credentials/{credId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a service-volume SFTP credential and close active sessions */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                    credId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "revocation_pending";
+                            /** Format: uuid */
+                            operationId: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -20803,6 +21585,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/monitoring/protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show verified network protection coverage for an organisation */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            provider: {
+                                /** @enum {string} */
+                                name: "Cloudflare";
+                                configured: boolean;
+                                rangesCurrent: boolean;
+                                /** @enum {string} */
+                                status: "protected" | "not_configured" | "degraded" | "unknown";
+                            };
+                            httpRequestLimit: {
+                                enabled: boolean;
+                                averagePerSecond: number;
+                                burst: number;
+                            };
+                            webEndpoints: {
+                                hostname: string;
+                                /** @enum {string} */
+                                status: "protected" | "not_protected" | "unknown";
+                                protocols: ("http" | "https")[];
+                            }[];
+                            gamePorts: {
+                                name: string;
+                                /** @enum {string} */
+                                protocol: "tcp" | "udp";
+                                port: number;
+                                /** @enum {string} */
+                                exposure: "public" | "private";
+                                /** @enum {string} */
+                                status: "not_configured";
+                            }[];
+                            networkTraffic: {
+                                /** Format: uuid */
+                                nodeId: string;
+                                nodeName: string;
+                                receiveMbps: number | null;
+                                transmitMbps: number | null;
+                                tcpEstablishedConnections: number | null;
+                                tcpSynReceivedConnections: number | null;
+                                connectionTelemetryAvailable: boolean;
+                                sampledAt: string | null;
+                            }[];
+                            /** @enum {string} */
+                            perWorkloadTrafficAnalytics: "unavailable";
+                            /** @enum {string} */
+                            generalAnomalyDetection: "unavailable";
+                            mitigationEvents: unknown[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/monitoring/metrics": {
         parameters: {
             query?: never;
@@ -20998,6 +21912,176 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/overview/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregated health, items needing attention and recent deployments */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            services: {
+                                total: number;
+                                failed: number;
+                                degraded: number;
+                            };
+                            minecraft: {
+                                total: number;
+                                failed: number;
+                                degraded: number;
+                            };
+                            databases: {
+                                total: number;
+                                failed: number;
+                                degraded: number;
+                            };
+                            nodes: {
+                                total: number;
+                                offline: number;
+                                degraded: number;
+                            };
+                            alerts: {
+                                active: number;
+                                critical: number;
+                            };
+                            attention: {
+                                id: string;
+                                /** @enum {string} */
+                                severity: "critical" | "warning" | "info";
+                                kind: string;
+                                title: string;
+                                reason: string;
+                                href: string;
+                                since: string | null;
+                            }[];
+                            recentDeployments: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                serviceId: string;
+                                serviceName: string;
+                                number: number;
+                                status: string;
+                                trigger: string;
+                                commitSha: string | null;
+                                commitMessage: string | null;
+                                error: string | null;
+                                createdAt: string;
+                                finishedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/monitoring/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Org-wide workload CPU/memory and node network rate series over a window */
+        get: {
+            parameters: {
+                query?: {
+                    minutes?: number;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            bucketSeconds: number;
+                            points: {
+                                t: string;
+                                cpuPercent: number | null;
+                                memoryUsedBytes: number | null;
+                                rxBps: number | null;
+                                txBps: number | null;
+                            }[];
+                            network: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -22513,6 +23597,46 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/logs/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live tail of runtime logs (text/event-stream) */
+        get: {
+            parameters: {
+                query?: {
+                    tail?: number;
+                    since?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

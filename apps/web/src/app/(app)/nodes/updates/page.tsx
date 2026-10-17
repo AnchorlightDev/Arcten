@@ -39,6 +39,7 @@ export default function AgentUpdatesPage() {
     <>
       <nav className="mb-4 flex items-center gap-1 text-xs text-subtle" aria-label="Breadcrumb">
         <Link href="/nodes" className="hover:text-fg">Nodes</Link><ChevronRight className="h-3 w-3" /><span className="text-muted">Agent updates</span>
+        <Link href="/platform-updates" className="ml-auto text-accent hover:underline">Platform (control-plane) updates →</Link>
       </nav>
       <PageHeader title="Agent updates" description="Publish a signed agent release and Arcten rolls it out: one canary node first, then in batches. Each node must reconnect on the new version before the next batch starts. A node that can't puts its previous version back on its own." />
 

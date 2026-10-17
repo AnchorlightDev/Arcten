@@ -32,7 +32,7 @@ export function parsePublicReleaseUrl(input: string): { owner: string; repo: str
   return { owner: parts[1]!, repo: parts[2]!, tag };
 }
 
-async function apiJson(url: string): Promise<any> {
+export async function apiJson(url: string): Promise<any> {
   let res: Response;
   try {
     res = await fetch(url, {

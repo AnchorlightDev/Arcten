@@ -102,6 +102,7 @@ pnpm test:e2e                           # 13 Playwright tests incl. a real agent
 - [Architecture decisions](docs/adr/0001-architecture.md)
 - [Development setup](docs/development.md)
 - [Production installation](docs/installation.md)
+- [Control-plane updates](docs/platform-updates.md)
 - [Configuration reference](docs/configuration.md)
 - [Web build providers](docs/build-providers.md)
 - [Security](docs/security.md)

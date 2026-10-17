@@ -1,5 +1,5 @@
 import { CircleDashed, CircleDot, CircleOff, Hammer, LogOut } from "lucide-react";
-import { Badge } from "./ui";
+import { StatusPill } from "./status-pill";
 
 export type NodeStatus = "pending" | "online" | "offline" | "maintenance" | "draining";
 
@@ -15,10 +15,7 @@ const MAP: Record<NodeStatus, { tone: "ok" | "danger" | "warn" | "neutral"; labe
 export function NodeStatusBadge({ status }: { status: NodeStatus }) {
   const { tone, label, Icon } = MAP[status];
   return (
-    <Badge tone={tone}>
-      <Icon className="h-3 w-3" aria-hidden />
-      {label}
-    </Badge>
+    <StatusPill tone={tone} label={label} icon={Icon} />
   );
 }
 
