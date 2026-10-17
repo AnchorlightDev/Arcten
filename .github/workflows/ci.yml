@@ -1,7 +1,9 @@
 name: CI
 
 on:
-  push: { branches: [main] }
+  push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -243,3 +245,60 @@ jobs:
           gh release create "$TAG" "arcten-agent-$VERSION.arcten-release.json" \
             --target "$GITHUB_SHA" --title "Arcten Agent $VERSION" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  release-control-plane:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [check, e2e, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: api
+            image: arcten-api
+          - target: worker
+            image: arcten-worker
+          - target: web
+            image: arcten-web
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify release tag matches the pinned app version
+        id: release
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a stable vMAJOR.MINOR.PATCH tag, got $GITHUB_REF_NAME." >&2; exit 1; }
+          [[ "$VERSION" == "$PACKAGE_VERSION" ]] || { echo "Tag version $VERSION does not match package.json version $PACKAGE_VERSION." >&2; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish API, worker and web images
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64
+          target: ${{ matrix.target }}
+          push: true
+          build-args: |
+            ARCTEN_API_ORIGIN=http://api:8080
+          tags: |
+            ghcr.io/anchorlightdev/${{ matrix.image }}:${{ steps.release.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,scope=${{ matrix.target }},mode=max

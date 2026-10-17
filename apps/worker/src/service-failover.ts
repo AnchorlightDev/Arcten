@@ -297,8 +297,63 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
       }
     }
 
-    const done = await sql<{ id: string; service_id: string; deployment_id: string; source_node_id: string; target_node_id: string; source_connected: boolean; deploy_status: string; deploy_error: string | null }[]>`
-      SELECT f.id, f.service_id, f.deployment_id, f.source_node_id, f.target_node_id, sn.connection_state = 'connected' AS source_connected,
+    const volumeRestores = await sql<{ id: string; service_id: string; source_node_id: string; target_node_id: string; revision_id: string;
+      operation_status: string | null; operation_error: string | null }[]>`
+      SELECT f.id, f.service_id, f.source_node_id, f.target_node_id, f.revision_id,
+             o.status AS operation_status, o.error AS operation_error
+      FROM service_failovers f LEFT JOIN operations o ON o.id = f.restore_operation_id
+      WHERE f.mode = 'persistent_recovery' AND f.status = 'queued' AND f.stage = 'Restoring persistent volume from recovery point'
+      ORDER BY f.started_at LIMIT 20`;
+    for (const f of volumeRestores) {
+      if (!f.operation_status || !["succeeded", "failed", "timed_out", "cancelled"].includes(f.operation_status)) continue;
+      if (f.operation_status === "succeeded") {
+        const deploymentId = randomUUID();
+        const queued = await sql.begin(async (tx) => {
+          const [locked] = await tx<{ target_node_id: string; revision_id: string }[]>`
+            SELECT target_node_id, revision_id FROM service_failovers
+            WHERE id = ${f.id} AND mode = 'persistent_recovery' AND status = 'queued' AND stage = 'Restoring persistent volume from recovery point' FOR UPDATE`;
+          if (!locked?.target_node_id || !locked.revision_id) return false;
+          const [service] = await tx<{ node_id: string | null; current_revision_id: string | null; deleted_at: Date | null }[]>`
+            SELECT node_id, current_revision_id, deleted_at FROM services WHERE id = ${f.service_id} FOR UPDATE`;
+          const [node] = await tx<{ connection_state: string; removed_at: Date | null; maintenance: boolean; draining: boolean }[]>`
+            SELECT connection_state, removed_at, maintenance, draining FROM nodes WHERE id = ${f.target_node_id} FOR UPDATE`;
+          if (!service || service.deleted_at || service.node_id !== f.source_node_id || service.current_revision_id !== f.revision_id ||
+              !node || node.connection_state !== "connected" || node.removed_at || node.maintenance || node.draining) {
+            await tx`DELETE FROM resource_reservations WHERE owner_type = 'service_failover' AND owner_id = ${f.id}`;
+            await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${f.service_id} AND node_id = ${f.target_node_id}`;
+            await tx`UPDATE service_failovers SET status = 'needs_operator', stage = 'Restored volume; deployment needs operator review',
+              error = 'The service revision or recovery node changed after the volume was restored. The source volume remains untouched; review the restored target before deploying.', finished_at = now()
+              WHERE id = ${f.id} AND status = 'queued'`;
+            return false;
+          }
+          await tx`INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, node_id, status, stage)
+            VALUES (${deploymentId}, ${f.service_id}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${f.service_id}),
+              'failover', ${f.revision_id}, ${f.target_node_id}, 'queued', 'Persistent recovery: starting the last healthy revision')`;
+          await tx`UPDATE service_failovers SET deployment_id = ${deploymentId}, status = 'deploying', stage = 'Starting the last healthy revision'
+            WHERE id = ${f.id} AND status = 'queued'`;
+          return true;
+        });
+        if (queued) {
+          await publish(f.target_node_id).catch((error) => log("persistent recovery deployment dispatch failed", { service: f.service_id, nodeId: f.target_node_id, error: (error as Error).message }));
+          started++;
+        }
+      } else {
+        await sql.begin(async (tx) => {
+          await tx`DELETE FROM resource_reservations WHERE owner_type = 'service_failover' AND owner_id = ${f.id}`;
+          await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${f.service_id} AND node_id = ${f.target_node_id}`;
+          const message = f.operation_error ?? "The off-node backup could not be restored. The source volume was left untouched.";
+          await tx`UPDATE service_failovers SET status = 'needs_operator', stage = 'Persistent-volume restore failed', error = ${message}, finished_at = now()
+            WHERE id = ${f.id} AND mode = 'persistent_recovery' AND status = 'queued'`;
+          const [org] = await tx<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${f.service_id}`;
+          if (org) await tx`INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
+            VALUES (${randomUUID()}, ${org.organization_id}, 'Arcten worker', 'service.failover.blocked', 'service', ${f.service_id}, 'failure',
+              ${tx.json({ attemptId: f.id, sourceNodeId: f.source_node_id, targetNodeId: f.target_node_id, reason: message } as never)})`;
+        });
+      }
+    }
+
+    const done = await sql<{ id: string; service_id: string; deployment_id: string; source_node_id: string; target_node_id: string; source_connected: boolean; mode: string; deploy_status: string; deploy_error: string | null }[]>`
+      SELECT f.id, f.service_id, f.deployment_id, f.source_node_id, f.target_node_id, f.mode, sn.connection_state = 'connected' AS source_connected,
              d.status AS deploy_status, d.error AS deploy_error
       FROM service_failovers f JOIN deployments d ON d.id = f.deployment_id LEFT JOIN nodes sn ON sn.id = f.source_node_id
       WHERE f.status = 'deploying' AND d.status IN ('succeeded', 'failed', 'cancelled')`;
@@ -327,13 +382,17 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           await tx`DELETE FROM resource_reservations WHERE owner_type = 'service_failover' AND owner_id = ${f.id}`;
           await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${f.service_id} AND node_id = ${f.target_node_id}`;
           const reason = f.deploy_error ?? "The recovery node did not complete the deployment.";
-          if (f.source_connected) {
+          if (f.source_connected && f.mode !== "persistent_recovery") {
             const operationId = randomUUID();
             await tx`UPDATE service_failovers SET status = 'queued', stage = 'Restoring source after failed recovery', source_stop_operation_id = NULL,
                      error = ${reason}, finished_at = NULL WHERE id = ${f.id} AND status = 'deploying'`;
             await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
                      VALUES (${operationId}, ${f.source_node_id}, 'service.failover.start', ${tx.json({ serviceId: f.service_id, failoverAttemptId: f.id } as never)}, NULL, now() + interval '2 minutes')`;
             await tx`UPDATE service_failovers SET source_stop_operation_id = ${operationId} WHERE id = ${f.id} AND status = 'queued'`;
+          } else if (f.mode === "persistent_recovery") {
+            await tx`UPDATE service_failovers SET status = 'needs_operator', stage = 'Recovery deployment failed; source remains fenced',
+                     error = ${`${reason} The source volume was not changed and the service was not restarted there.`}, finished_at = now()
+                     WHERE id = ${f.id} AND status = 'deploying'`;
           } else {
             await tx`UPDATE service_failovers SET status = 'needs_operator', stage = 'Recovery deployment failed; source node is offline',
                      error = ${`${reason} The source node is disconnected, so Arcten could not safely restart the original service.`}, finished_at = now()

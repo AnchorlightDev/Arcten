@@ -4567,7 +4567,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get stateless service failover policy and recent recovery attempts */
+        /** Get service failover policy, persistent recovery options, and recent attempts */
         get: {
             parameters: {
                 query?: never;
@@ -4591,11 +4591,25 @@ export interface paths {
                             delayMinutes: number;
                             eligible: boolean;
                             reasons: string[];
+                            volumeRecovery: {
+                                backupScheduleEnabled: boolean;
+                                intervalHours: number | null;
+                                latestBackupAt: string | null;
+                                withinSchedule: boolean;
+                            } | null;
+                            recoveryNodes: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                roles: string[];
+                            }[];
                             attempts: {
                                 /** Format: uuid */
                                 id: string;
                                 sourceNode: string | null;
                                 targetNode: string | null;
+                                /** @enum {string} */
+                                mode: "stateless" | "persistent_recovery";
                                 /** @enum {string} */
                                 status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator";
                                 stage: string;
@@ -4775,6 +4789,111 @@ export interface paths {
                     content: {
                         "application/json": {
                             queued: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/failover/restore-from-backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recover a persistent service volume onto another node from an off-node backup */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        backupId: string;
+                        /** Format: uuid */
+                        targetNodeId: string;
+                        /** @enum {boolean} */
+                        confirm: true;
+                        /** @enum {boolean} */
+                        sourceFenced: true;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            attemptId: string;
+                            /** Format: uuid */
+                            restoreId: string;
                         };
                     };
                 };

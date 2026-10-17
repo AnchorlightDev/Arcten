@@ -252,8 +252,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   }
 
   app.get("/organizations/:orgId/services/:serviceId/failover", {
-    schema: { tags: ["Services"], summary: "Get stateless service failover policy and recent recovery attempts", params: SvcParams,
-      response: { 200: z.object({ enabled: z.boolean(), delayMinutes: z.number(), eligible: z.boolean(), reasons: z.array(z.string()), attempts: z.array(z.object({ id: Id, sourceNode: z.string().nullable(), targetNode: z.string().nullable(), status: z.enum(["queued", "deploying", "succeeded", "failed", "needs_operator"]), stage: z.string(), error: z.string().nullable(), startedAt: z.string(), finishedAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody } },
+    schema: { tags: ["Services"], summary: "Get service failover policy, persistent recovery options, and recent attempts", params: SvcParams,
+      response: { 200: z.object({ enabled: z.boolean(), delayMinutes: z.number(), eligible: z.boolean(), reasons: z.array(z.string()), volumeRecovery: z.object({ backupScheduleEnabled: z.boolean(), intervalHours: z.number().nullable(), latestBackupAt: z.string().nullable(), withinSchedule: z.boolean() }).nullable(), recoveryNodes: z.array(z.object({ id: Id, name: z.string(), roles: z.array(z.string()) })), attempts: z.array(z.object({ id: Id, sourceNode: z.string().nullable(), targetNode: z.string().nullable(), mode: z.enum(["stateless", "persistent_recovery"]), status: z.enum(["queued", "deploying", "succeeded", "failed", "needs_operator"]), stage: z.string(), error: z.string().nullable(), startedAt: z.string(), finishedAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
     const s = await load(req.params.orgId, req.params.serviceId);
@@ -276,12 +276,35 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!details?.image_ref?.includes("@sha256:")) reasons.push("Use an immutable image in a registry reachable from the recovery nodes.");
     if (details?.placement_node_id) reasons.push("Clear this service's node placement pin before enabling cross-node failover.");
     if (details?.active_deployment) reasons.push("Wait for the current deployment to finish.");
-    const attempts = await sql<{ id: string; source_node: string | null; target_node: string | null; status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator"; stage: string; error: string | null; started_at: Date; finished_at: Date | null }[]>`
-      SELECT f.id, sn.name AS source_node, tn.name AS target_node, f.status, f.stage, f.error, f.started_at, f.finished_at
+    const [volumeState] = details?.persistent_mount_path ? await sql<{
+      schedule_enabled: boolean; interval_hours: number | null; latest_backup_at: Date | null; within_schedule: boolean;
+    }[]>`
+      SELECT coalesce(schedule.enabled, false) AS schedule_enabled, schedule.interval_hours, backup.finished_at AS latest_backup_at,
+        coalesce(schedule.enabled AND backup.finished_at >= now() - make_interval(hours => schedule.interval_hours + CASE WHEN schedule.interval_hours = 24 THEN 6 ELSE 24 END), false) AS within_schedule
+      FROM services service
+      LEFT JOIN service_volume_backup_schedules schedule ON schedule.service_id = service.id
+      LEFT JOIN LATERAL (
+        SELECT finished_at FROM service_volume_backups
+        WHERE service_id = service.id AND status = 'succeeded' AND storage_key IS NOT NULL AND sha256 IS NOT NULL
+        ORDER BY finished_at DESC LIMIT 1
+      ) backup ON true
+      WHERE service.id = ${s.id}` : [];
+    const requiresIngressFence = (details?.domain_count ?? 0) > 0;
+    const recoveryNodes = details?.persistent_mount_path && (!requiresIngressFence || config.ingressSourceIp) ? await sql<{ id: string; name: string; roles: string[] }[]>`
+      SELECT id, name, roles FROM nodes
+      WHERE id <> ${s.node_id} AND removed_at IS NULL AND connection_state = 'connected' AND NOT maintenance AND NOT draining
+        AND roles && ARRAY['web','general']::text[] AND coalesce((facts->>'persistentVolumeQuotaSupported')::boolean, false)
+        AND (${!requiresIngressFence} OR (ingress_fenced AND ingress_fenced_source_ip = ${config.ingressSourceIp ?? null}::inet))
+      ORDER BY name` : [];
+    const attempts = await sql<{ id: string; source_node: string | null; target_node: string | null; mode: "stateless" | "persistent_recovery"; status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator"; stage: string; error: string | null; started_at: Date; finished_at: Date | null }[]>`
+      SELECT f.id, sn.name AS source_node, tn.name AS target_node, f.mode, f.status, f.stage, f.error, f.started_at, f.finished_at
       FROM service_failovers f LEFT JOIN nodes sn ON sn.id = f.source_node_id LEFT JOIN nodes tn ON tn.id = f.target_node_id
       WHERE f.service_id = ${s.id} ORDER BY f.started_at DESC LIMIT 5`;
     return { enabled: details?.failover_enabled ?? false, delayMinutes: details?.failover_delay_minutes ?? 2, eligible: reasons.length === 0, reasons,
-      attempts: attempts.map((a) => ({ id: a.id, sourceNode: a.source_node, targetNode: a.target_node, status: a.status, stage: a.stage, error: a.error, startedAt: isoReq(a.started_at), finishedAt: iso(a.finished_at) })) };
+      volumeRecovery: volumeState ? { backupScheduleEnabled: volumeState.schedule_enabled, intervalHours: volumeState.interval_hours,
+        latestBackupAt: iso(volumeState.latest_backup_at), withinSchedule: volumeState.within_schedule } : null,
+      recoveryNodes,
+      attempts: attempts.map((a) => ({ id: a.id, sourceNode: a.source_node, targetNode: a.target_node, mode: a.mode, status: a.status, stage: a.stage, error: a.error, startedAt: isoReq(a.started_at), finishedAt: iso(a.finished_at) })) };
   });
 
   app.put("/organizations/:orgId/services/:serviceId/failover", {
@@ -316,11 +339,109 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
     if (!s.node_id || !config.sharedIngressIp || !config.ingressSourceIp) throw new ApiError(409, "failover_not_ready", "The service or shared ingress is not ready for recovery.");
     const changed = await sql`UPDATE service_failovers SET status = 'failed', stage = 'Operator requested retry', error = NULL, retry_requested = true, finished_at = now()
-      WHERE id = (SELECT id FROM service_failovers WHERE service_id = ${s.id} AND source_node_id = ${s.node_id} AND status IN ('needs_operator', 'failed') AND NOT retry_requested ORDER BY started_at DESC LIMIT 1)
+      WHERE id = (SELECT id FROM service_failovers WHERE service_id = ${s.id} AND source_node_id = ${s.node_id} AND mode = 'stateless' AND status IN ('needs_operator', 'failed') AND NOT retry_requested ORDER BY started_at DESC LIMIT 1)
         AND status IN ('needs_operator', 'failed') AND NOT retry_requested RETURNING id`;
     if (!changed.length) throw new ApiError(409, "no_blocked_failover", "There isn't a blocked recovery attempt to retry. The worker will handle active recovery attempts automatically.");
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.failover.retry", targetType: "service", targetId: s.id, outcome: "success" });
     return reply.code(202).send({ queued: true });
+  });
+
+  app.post("/organizations/:orgId/services/:serviceId/failover/restore-from-backup", {
+    schema: { tags: ["Services"], summary: "Recover a persistent service volume onto another node from an off-node backup", params: SvcParams,
+      body: z.object({ backupId: Id, targetNodeId: Id, confirm: z.literal(true), sourceFenced: z.literal(true) }),
+      response: { 202: z.object({ attemptId: Id, restoreId: Id }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "service.deploy");
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.restore");
+    if (!service.persistent_mount_path || service.persistent_data_limit_bytes == null || service.persistent_data_limit_inodes == null) {
+      throw new ApiError(409, "service_has_no_data", "Configure persistent storage and byte and inode limits before recovering this service.");
+    }
+    if (!["web_application", "background_worker"].includes(service.kind)) throw new ApiError(409, "unsupported_service", "Persistent recovery is available for web applications and background workers.");
+    if (!service.node_id || service.node_id === req.body.targetNodeId) throw new ApiError(409, "recovery_target_same_node", "Choose a connected recovery node different from the service's current node.");
+    const requiresIngressFence = !!service.domains?.length;
+    if (requiresIngressFence && (!config.ingressSourceIp || !config.sharedIngressIp)) throw new ApiError(409, "ingress_not_configured", "Configure and attest the shared ingress source IP before moving this public service to another node.");
+    if (requiresIngressFence && !(await domainsResolveToIngress(service.id))) throw new ApiError(409, "domain_not_on_ingress", "Every public service domain must resolve only to the configured shared ingress before recovery.");
+    const [revision] = service.current_revision_id ? await sql<{ image_ref: string }[]>`SELECT image_ref FROM service_revisions WHERE id = ${service.current_revision_id} AND service_id = ${service.id}` : [];
+    if (!service.current_revision_id || !revision?.image_ref.includes("@sha256:")) throw new ApiError(409, "immutable_revision_required", "Deploy an immutable image revision before starting recovery.");
+    const [sourceNode] = await sql<{ connection_state: string; ingress_fenced: boolean; ingress_source_ip: string | null }[]>`
+      SELECT connection_state, ingress_fenced, host(ingress_fenced_source_ip) AS ingress_source_ip FROM nodes WHERE id = ${service.node_id}`;
+    if (!sourceNode) throw notFound("Source node");
+    if (sourceNode.connection_state === "connected" && (service.desired_state !== "stopped" || service.observed_state !== "stopped")) {
+      throw new ApiError(409, "source_must_be_stopped", "Stop the source service and wait for the node to confirm it is stopped before recovering its data.");
+    }
+    if (sourceNode.connection_state !== "connected" && sourceNode.connection_state !== "disconnected") throw new ApiError(409, "source_state_unknown", "The source node must be connected and stopped, or disconnected and explicitly fenced, before recovery.");
+
+    const [backup] = await sql<{ id: string; service_id: string; size_bytes: string | null; sha256: string | null; storage_key: string | null }[]>`
+      SELECT id, service_id, size_bytes::text, sha256, storage_key FROM service_volume_backups
+      WHERE id = ${req.body.backupId} AND service_id = ${service.id} AND status = 'succeeded'`;
+    if (!backup?.sha256 || !backup.storage_key || !backup.size_bytes) throw notFound("Completed off-node service-volume backup");
+
+    const nodes = (await sql`
+      SELECT n.*,
+        coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
+        coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
+        coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+        (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
+      FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
+    const ports = await sql<{ port: number; protocol: "tcp" | "udp" }[]>`SELECT port, protocol FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${service.id} AND node_id = ${service.node_id} AND NOT pending_delete`;
+    const diskBytes = await sql<{ disk_bytes: string }[]>`SELECT disk_bytes::text FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ${service.id} AND node_id = ${service.node_id}`;
+    const placement = place({ cpuMillis: service.cpu_millis, memoryBytes: Number(service.memory_bytes), diskBytes: Number(diskBytes[0]?.disk_bytes ?? service.persistent_data_limit_bytes), ports,
+      preferredRoles: service.kind === "web_application" ? ["web", "general"] : ["general", "web"], nodeIds: [req.body.targetNodeId], requiresPersistentVolumeQuota: true }, nodes);
+    if (!placement.chosen) throw new ApiError(409, "recovery_node_unavailable", placement.summary);
+    await ensurePersistentQuotaSupport(req.body.targetNodeId);
+
+    const attemptId = newId();
+    const restoreId = newId();
+    const operationId = newId();
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${service.id}`}))`;
+      const [locked] = await tx<{ desired_state: string; observed_state: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; node_id: string | null; current_revision_id: string | null; deleted_at: Date | null }[]>`
+        SELECT desired_state, observed_state, persistent_mount_path, persistent_data_limit_bytes::text, persistent_data_limit_inodes, node_id, current_revision_id, deleted_at
+        FROM services WHERE id = ${service.id} FOR UPDATE`;
+      if (!locked || locked.deleted_at || locked.node_id !== service.node_id || locked.current_revision_id !== service.current_revision_id ||
+          !locked.persistent_mount_path || locked.persistent_data_limit_bytes == null || locked.persistent_data_limit_inodes == null) {
+        throw new ApiError(409, "service_changed", "The service configuration changed while recovery was being prepared.");
+      }
+      const [source] = await tx<{ connection_state: string }[]>`SELECT connection_state FROM nodes WHERE id = ${service.node_id} FOR UPDATE`;
+      if (!source || source.connection_state !== sourceNode.connection_state || (source.connection_state === "connected" && (locked.desired_state !== "stopped" || locked.observed_state !== "stopped"))) {
+        throw new ApiError(409, "source_state_changed", "The source must remain stopped, or remain disconnected, until recovery completes.");
+      }
+      const [target] = await tx<{ id: string }[]>`SELECT id FROM nodes WHERE id = ${req.body.targetNodeId} AND connection_state = 'connected' AND removed_at IS NULL AND NOT maintenance AND NOT draining
+        AND (${!requiresIngressFence} OR (ingress_fenced AND ingress_fenced_source_ip = ${config.ingressSourceIp ?? null}::inet)) FOR UPDATE`;
+      if (!target) throw new ApiError(409, "recovery_node_unavailable", "Keep the recovery node connected and available until recovery finishes.");
+      const [currentBackup] = await tx<{ size_bytes: string; sha256: string; storage_key: string }[]>`
+        SELECT size_bytes::text, sha256, storage_key FROM service_volume_backups WHERE id = ${backup.id} AND service_id = ${service.id} AND status = 'succeeded' FOR UPDATE`;
+      if (!currentBackup?.sha256 || !currentBackup.storage_key) throw new ApiError(409, "backup_changed", "The selected recovery point is no longer available.");
+      const [active] = await tx`SELECT 1 FROM service_failovers WHERE service_id = ${service.id} AND status IN ('queued','deploying')
+        UNION ALL SELECT 1 FROM service_volume_restores WHERE target_service_id = ${service.id} AND status = 'pending'
+        UNION ALL SELECT 1 FROM deployments WHERE service_id = ${service.id} AND status IN ('queued','building','deploying') LIMIT 1`;
+      if (active) throw new ApiError(409, "service_recovery_active", "Wait for the active deployment, restore, or recovery attempt to finish.");
+      if (source.connection_state === "connected") {
+        const [operation] = await tx`SELECT 1 FROM operations WHERE node_id = ${service.node_id} AND status IN ('queued','dispatched') AND params->>'serviceId' = ${service.id}::text LIMIT 1`;
+        if (operation) throw new ApiError(409, "service_operation_active", "Wait for active service operations on the source node.");
+      }
+      await tx`INSERT INTO service_failovers (id, service_id, source_node_id, target_node_id, revision_id, status, stage, mode, backup_id)
+        VALUES (${attemptId}, ${service.id}, ${service.node_id}, ${req.body.targetNodeId}, ${service.current_revision_id}, 'queued', 'Restoring persistent volume from recovery point', 'persistent_recovery', ${backup.id})`;
+      await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+        VALUES (${newId()}, ${req.body.targetNodeId}, 'service_failover', ${attemptId}, ${service.cpu_millis}, ${service.memory_bytes}, ${Number(diskBytes[0]?.disk_bytes ?? service.persistent_data_limit_bytes)})`;
+      for (const port of ports) {
+        await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id, label, container_port, exposure)
+          SELECT ${newId()}, ${req.body.targetNodeId}, port, protocol, 'service', ${service.id}, label, container_port, exposure
+          FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${service.id} AND node_id = ${service.node_id} AND port = ${port.port} AND protocol = ${port.protocol} AND NOT pending_delete`;
+      }
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at) VALUES (${operationId}, ${req.body.targetNodeId}, 'service.volume.restore',
+        ${tx.json({ serviceId: service.id, backupId: backup.id, sha256: currentBackup.sha256, sizeBytes: Number(currentBackup.size_bytes),
+          persistentDataLimitBytes: Number(locked.persistent_data_limit_bytes), persistentDataLimitInodes: locked.persistent_data_limit_inodes,
+          $inject: { backupStorage: { serviceId: service.id, backupId: backup.id, action: "download", storageKey: currentBackup.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
+      await tx`INSERT INTO service_volume_restores (id, target_service_id, backup_id, operation_id) VALUES (${restoreId}, ${service.id}, ${backup.id}, ${operationId})`;
+      await tx`UPDATE service_failovers SET restore_operation_id = ${operationId} WHERE id = ${attemptId}`;
+    });
+    await bus().publish(req.body.targetNodeId, { type: "dispatch" });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.failover.restore-from-backup", targetType: "service", targetId: service.id, outcome: "success",
+      metadata: { attemptId, restoreId, backupId: backup.id, targetNodeId: req.body.targetNodeId, sourceNodeState: sourceNode.connection_state, sourceFenced: req.body.sourceFenced } });
+    return reply.code(202).send({ attemptId, restoreId });
   });
 
   // ── Listing ─────────────────────────────────────────────────────────────────

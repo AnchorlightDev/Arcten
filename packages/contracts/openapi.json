@@ -9649,7 +9649,7 @@
     },
     "/api/v1/organizations/{orgId}/services/{serviceId}/failover": {
       "get": {
-        "summary": "Get stateless service failover policy and recent recovery attempts",
+        "summary": "Get service failover policy, persistent recovery options, and recent attempts",
         "tags": [
           "Services"
         ],
@@ -9696,6 +9696,66 @@
                         "type": "string"
                       }
                     },
+                    "volumeRecovery": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "backupScheduleEnabled": {
+                          "type": "boolean"
+                        },
+                        "intervalHours": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "latestBackupAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "withinSchedule": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "backupScheduleEnabled",
+                        "intervalHours",
+                        "latestBackupAt",
+                        "withinSchedule"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "recoveryNodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "roles"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "attempts": {
                       "type": "array",
                       "items": {
@@ -9715,6 +9775,13 @@
                             "type": [
                               "string",
                               "null"
+                            ]
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "stateless",
+                              "persistent_recovery"
                             ]
                           },
                           "status": {
@@ -9750,6 +9817,7 @@
                           "id",
                           "sourceNode",
                           "targetNode",
+                          "mode",
                           "status",
                           "stage",
                           "error",
@@ -9765,6 +9833,8 @@
                     "delayMinutes",
                     "eligible",
                     "reasons",
+                    "volumeRecovery",
+                    "recoveryNodes",
                     "attempts"
                   ],
                   "additionalProperties": false
@@ -10113,6 +10183,211 @@
                   },
                   "required": [
                     "queued"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/failover/restore-from-backup": {
+      "post": {
+        "summary": "Recover a persistent service volume onto another node from an off-node backup",
+        "tags": [
+          "Services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "backupId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "targetNodeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "sourceFenced": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "backupId",
+                  "targetNodeId",
+                  "confirm",
+                  "sourceFenced"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "attemptId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "restoreId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "attemptId",
+                    "restoreId"
                   ],
                   "additionalProperties": false
                 }

@@ -44,7 +44,9 @@ The restore script checks archive members and the matching master key, imports i
 
 Use the opt-in service failover workflow only when the source is disconnected or persistently unhealthy, the source and target have the required firewall attestations, DNS points through the shared ingress, and an immutable registry image is available on the target. The health-gated path stops a connected unhealthy source before starting its replacement. It does not recover the control plane or shared ingress.
 
-For manual recovery, deploy the last known-good immutable revision to a healthy node, verify the health check, then move traffic through the configured ingress. Persistent volumes are not copied by stateless failover.
+For a stateful web application or background worker, choose a verified off-node volume backup under **Service → Settings → Persistent data backups → Recover service**. Arcten reserves capacity and matching ports, restores the backup to an empty persistent volume on a connected quota-capable node, then starts the last healthy immutable revision. A connected source must report stopped; if it is disconnected, the operator must attest that it has been externally fenced. Arcten never starts the old source after a failed stateful recovery, and it leaves the original source volume untouched. Verify the recovered workload before arranging removal of the old source data. This is a manual cutover; stateful workloads are not eligible for automatic cold failover or continuous replication.
+
+For stateless services without persistent data, deploy the last known-good immutable revision to a healthy node, verify the health check, then move traffic through the configured ingress.
 
 ### Minecraft server
 

@@ -159,7 +159,7 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
            'minecraft_tick_performance:' || m.id, now()
     FROM minecraft_servers m JOIN minecraft_metrics x ON x.server_id = m.id AND x.tick_sampled_at > now() - interval '5 minutes'
     LEFT JOIN organization_alert_thresholds t ON t.organization_id = m.organization_id
-    WHERE m.deleted_at IS NULL AND m.edition = 'java' AND m.kind = 'server' AND m.software IN ('paper', 'purpur', 'custom') AND m.observed_state = 'running'
+    WHERE m.deleted_at IS NULL AND m.edition = 'java' AND m.kind = 'server' AND m.software IN ('paper', 'purpur', 'fabric', 'forge', 'neoforge', 'custom') AND m.observed_state = 'running'
     GROUP BY m.id, m.organization_id, m.name
     HAVING (count(x.tps_1m) >= least(coalesce(max(t.minecraft_minimum_samples), 3), 5) AND avg(x.tps_1m) < coalesce(max(t.minecraft_tps_min), 18))
         OR (count(x.mspt_mean) >= least(coalesce(max(t.minecraft_minimum_samples), 3), 5) AND avg(x.mspt_mean) > coalesce(max(t.minecraft_mspt_mean_max), 50))
@@ -253,6 +253,24 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     WHERE latest.status = 'failed' AND latest.created_at > now() - interval '24 hours'
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), s.organization_id, 'service_volume_backup_stale', 'warning', 'service', s.id, s.name,
+           'The off-node recovery point for ' || s.name || ' is older than its backup schedule. Check the node, schedule status, and latest backup before relying on this volume for disaster recovery.',
+           'service_volume_backup_stale:' || s.id, now()
+    FROM service_volume_backup_schedules schedule
+    JOIN services s ON s.id = schedule.service_id
+    LEFT JOIN LATERAL (
+      SELECT max(finished_at) AS last_success_at
+      FROM service_volume_backups
+      WHERE service_id = s.id AND status = 'succeeded' AND storage_key IS NOT NULL AND sha256 IS NOT NULL
+    ) latest ON true
+    WHERE schedule.enabled AND s.deleted_at IS NULL AND s.persistent_mount_path IS NOT NULL
+      AND coalesce(latest.last_success_at, schedule.updated_at) < now() - make_interval(hours => schedule.interval_hours + CASE WHEN schedule.interval_hours = 24 THEN 6 ELSE 24 END)
+      AND NOT EXISTS (SELECT 1 FROM service_volume_backups b WHERE b.service_id = s.id AND b.status = 'running')
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)

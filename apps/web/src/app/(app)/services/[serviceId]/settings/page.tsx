@@ -82,6 +82,8 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
   const qc = useQueryClient();
   const access = useResourceAccess("service", serviceId);
   const [targetId, setTargetId] = useState("");
+  const [recoveryNodeId, setRecoveryNodeId] = useState("");
+  const [sourceFenced, setSourceFenced] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleSettings, setScheduleSettings] = useState({ enabled: false, intervalHours: 24 as 24 | 168, retentionCount: 7 });
@@ -99,6 +101,11 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
   const services = useQuery({
     queryKey: ["services", orgId],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services", { params: { path: { orgId }, query: {} } })),
+    enabled: !!persistentMountPath && access.has("backups.restore"),
+  });
+  const failover = useQuery({
+    queryKey: ["service-failover", orgId, serviceId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/failover", { params: { path: { orgId, serviceId } } })),
     enabled: !!persistentMountPath && access.has("backups.restore"),
   });
   const targets = (services.data?.items ?? []).filter((target) => target.id !== serviceId && !!target.persistentMountPath && target.status === "stopped" && !!target.node?.connected && target.node.id !== nodeId);
@@ -153,6 +160,23 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
     } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
   }
 
+  async function recoverServiceOnNode(backupId: string) {
+    const target = failover.data?.recoveryNodes.find((item) => item.id === recoveryNodeId);
+    if (!target || !sourceFenced || !window.confirm(`Restore this recovery point and start the service on ${target.name}? The source volume will be preserved.`)) return;
+    setBusyId(`failover:${backupId}`); setError(null); setNotice(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/failover/restore-from-backup", {
+        params: { path: { orgId, serviceId } }, body: { backupId, targetNodeId: target.id, confirm: true, sourceFenced: true },
+      }));
+      setNotice(`Recovery queued for ${target.name}. Arcten will restore the volume before starting the last healthy revision.`);
+      setSourceFenced(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] }),
+        qc.invalidateQueries({ queryKey: ["service-failover", orgId, serviceId] }),
+      ]);
+    } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
+  }
+
   if (!persistentMountPath) return null;
   return (
     <section className="card p-4">
@@ -183,6 +207,21 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
         </Field>
         {services.isError && <p className="text-xs text-danger">{errorMessage(services.error)}</p>}
       </div>
+      {failover.data?.recoveryNodes.length ? <div className="mt-4 rounded border border-amber-500/30 bg-amber-500/[.04] p-3">
+        <h3 className="text-xs font-medium">Recover this service onto another node</h3>
+        <p className="mt-1 text-xs text-muted">Arcten restores onto the recovery node before starting the last healthy revision. This is a manual cutover; automatic failover does not replicate persistent data.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr]">
+          <Field label="Recovery node" htmlFor="service-recovery-node">
+            <select id="service-recovery-node" className="input" value={recoveryNodeId} onChange={(event) => setRecoveryNodeId(event.target.value)}>
+              <option value="">Select a connected node</option>
+              {failover.data.recoveryNodes.map((target) => <option key={target.id} value={target.id}>{target.name} · {target.roles.filter((role) => role === "web" || role === "general").join(", ")}</option>)}
+            </select>
+          </Field>
+          <label className="flex items-center gap-2 self-end pb-2 text-xs"><input type="checkbox" checked={sourceFenced} onChange={(event) => setSourceFenced(event.target.checked)} /> I have stopped or externally fenced the source.</label>
+        </div>
+        <p className="mt-2 text-2xs text-subtle">For a connected source, Arcten verifies the service is stopped. For a disconnected source, this records your external fencing attestation. The original volume remains in place.</p>
+      </div> : null}
+      {failover.isError && <div className="mt-3"><ErrorBanner message={errorMessage(failover.error)} /></div>}
       <div className="mt-3 divide-y divide-line rounded border border-line">
         {!access.has("backups.view") ? <p className="px-3 py-4 text-center text-xs text-muted">You need backup view access to see recovery points.</p>
           : !backups.data ? <p className="px-3 py-4 text-center text-xs text-muted">Loading backups…</p>
@@ -198,6 +237,7 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
               {backup.error && <span className="basis-full text-danger">{backup.error}</span>}
               <span className="flex-1" />
               {backup.status === "succeeded" && access.has("backups.restore") && <Button size="sm" variant="secondary" disabled={!targetId || busyId === backup.id} loading={busyId === backup.id} onClick={() => void restoreBackup(backup.id)}>Recover</Button>}
+              {backup.status === "succeeded" && access.has("backups.restore") && !!failover.data?.recoveryNodes.length && <Button size="sm" variant="primary" disabled={!recoveryNodeId || !sourceFenced || busyId === `failover:${backup.id}`} loading={busyId === `failover:${backup.id}`} onClick={() => void recoverServiceOnNode(backup.id)}>Recover service</Button>}
               {backup.status === "succeeded" && backup.source === "scheduled" && access.has("backups.manage") && <Button size="sm" variant="ghost" disabled={busyId === backup.id} loading={busyId === backup.id} onClick={() => void protectBackup(backup.id, !backup.protectedAt)}>{backup.protectedAt ? "Release" : "Protect"}</Button>}
               {backup.status === "succeeded" && access.has("backups.manage") && <Button size="sm" variant="ghost" disabled={busyId === backup.id || !!backup.protectedAt} loading={busyId === backup.id} onClick={() => void deleteBackup(backup.id)}>Delete</Button>}
             </div>
@@ -339,9 +379,23 @@ export default function SettingsTab() {
             {editable && <Button variant={failover.data.enabled ? "secondary" : "primary"} loading={failoverBusy} disabled={!failover.data.enabled && !failover.data.eligible} onClick={() => void saveFailover(!failover.data!.enabled)}>{failover.data.enabled ? "Disable failover" : "Enable failover"}</Button>}
           </div>
           {!failover.data.eligible && !failover.data.enabled && <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted">{failover.data.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+          {failover.data.volumeRecovery && <div className="mt-3 rounded border border-line bg-surface-2 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">Persistent-volume recovery point</span>
+              <Badge tone={!failover.data.volumeRecovery.backupScheduleEnabled ? "neutral" : failover.data.volumeRecovery.withinSchedule ? "ok" : "danger"}>
+                {!failover.data.volumeRecovery.backupScheduleEnabled ? "Schedule disabled" : failover.data.volumeRecovery.withinSchedule ? "Within schedule" : "Stale or missing"}
+              </Badge>
+            </div>
+            <p className="mt-1 text-muted">
+              {failover.data.volumeRecovery.latestBackupAt ? `Last verified off-node copy ${timeAgo(failover.data.volumeRecovery.latestBackupAt)}.` : "No verified off-node copy yet."}
+              {failover.data.volumeRecovery.backupScheduleEnabled && failover.data.volumeRecovery.intervalHours != null
+                ? ` Scheduled every ${failover.data.volumeRecovery.intervalHours === 24 ? "day" : "week"}.`
+                : " Automatic backups are not enabled."}
+              {" Automatic cold failover still does not restore persistent volumes."}
+            </p>
+          </div>}
           {failover.data.attempts.length > 0 && <div className="mt-4 space-y-2 border-t border-line pt-3">
             <h3 className="text-xs font-medium">Recent recovery attempts</h3>
-            {failover.data.attempts.map((attempt) => <div key={attempt.id} className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={attempt.status === "succeeded" ? "ok" : attempt.status === "failed" || attempt.status === "needs_operator" ? "danger" : "neutral"}>{attempt.status.replace("_", " ")}</Badge><span>{attempt.stage}</span><span className="text-subtle">{attempt.sourceNode ?? "Unknown source"} → {attempt.targetNode ?? "No target"} · {timeAgo(attempt.startedAt)}</span>{attempt.error && <span className="basis-full text-danger">{attempt.error}</span>}{(attempt.status === "needs_operator" || attempt.status === "failed") && canRetryFailover && <Button size="sm" variant="secondary" loading={failoverBusy} onClick={() => void retryFailover()}>Retry after fixing</Button>}</div>)}
+            {failover.data.attempts.map((attempt) => <div key={attempt.id} className="flex flex-wrap items-center gap-2 text-xs"><Badge tone={attempt.status === "succeeded" ? "ok" : attempt.status === "failed" || attempt.status === "needs_operator" ? "danger" : "neutral"}>{attempt.status.replace("_", " ")}</Badge><Badge tone="neutral">{attempt.mode === "persistent_recovery" ? "volume recovery" : "stateless"}</Badge><span>{attempt.stage}</span><span className="text-subtle">{attempt.sourceNode ?? "Unknown source"} → {attempt.targetNode ?? "No target"} · {timeAgo(attempt.startedAt)}</span>{attempt.error && <span className="basis-full text-danger">{attempt.error}</span>}{attempt.mode === "stateless" && (attempt.status === "needs_operator" || attempt.status === "failed") && canRetryFailover && <Button size="sm" variant="secondary" loading={failoverBusy} onClick={() => void retryFailover()}>Retry after fixing</Button>}</div>)}
           </div>}
         </>}
       </section>}

@@ -8,9 +8,16 @@ COMPOSE_FILE="$SCRIPT_DIR/compose.yml"
 ENV_FILE="${ARCTEN_ENV_FILE:-$SCRIPT_DIR/.env}"
 BACKUP_DIR="${ARCTEN_UPDATE_BACKUP_DIR:-$SCRIPT_DIR/backups}"
 HEALTH_TIMEOUT_SECONDS="${ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS:-120}"
+UPDATE_SOURCE="${ARCTEN_UPDATE_SOURCE:-build}"
 
 [[ -f "$ENV_FILE" ]] || { echo "Environment file not found: $ENV_FILE (set ARCTEN_ENV_FILE to override)." >&2; exit 1; }
 [[ "$HEALTH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] && (( 10#$HEALTH_TIMEOUT_SECONDS <= 1800 )) || { echo "ARCTEN_UPDATE_HEALTH_TIMEOUT_SECONDS must be between 1 and 1800." >&2; exit 1; }
+[[ "$UPDATE_SOURCE" == "build" || "$UPDATE_SOURCE" == "published" ]] || { echo "ARCTEN_UPDATE_SOURCE must be build or published." >&2; exit 1; }
+if [[ "$UPDATE_SOURCE" == "published" ]]; then
+  ARCTEN_VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SCRIPT_DIR/../../package.json" | head -n 1)"
+  [[ "$ARCTEN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Could not read a stable package version from the managed checkout." >&2; exit 1; }
+  export ARCTEN_VERSION
+fi
 command -v docker >/dev/null || { echo "docker is required." >&2; exit 1; }
 command -v flock >/dev/null || { echo "flock is required to prevent concurrent control-plane upgrades." >&2; exit 1; }
 mkdir -p -- "$BACKUP_DIR"
@@ -20,8 +27,13 @@ flock -n "$upgrade_lock_fd" || { echo "Another control-plane upgrade is already 
 compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 "${compose[@]}" config --quiet
 
-echo "Building API, worker, and web images before changing the running stack..."
-"${compose[@]}" build api worker web
+if [[ "$UPDATE_SOURCE" == "published" ]]; then
+  echo "Pulling published Arcten ${ARCTEN_VERSION} images before changing the running stack..."
+  "${compose[@]}" pull api worker web
+else
+  echo "Building API, worker, and web images before changing the running stack..."
+  "${compose[@]}" build api worker web
+fi
 
 echo "Creating a control-plane backup before starting the upgrade..."
 ARCTEN_ENV_FILE="$ENV_FILE" bash "$SCRIPT_DIR/backup-control-plane.sh" "$BACKUP_DIR"
@@ -30,7 +42,11 @@ echo "Ensuring stateful dependencies are running..."
 "${compose[@]}" up -d postgres redis
 
 echo "Starting the API first; database migrations run during API startup..."
-"${compose[@]}" up -d --no-deps api
+if [[ "$UPDATE_SOURCE" == "published" ]]; then
+  "${compose[@]}" up -d --no-deps --no-build api
+else
+  "${compose[@]}" up -d --no-deps --build api
+fi
 
 deadline=$((SECONDS + 10#$HEALTH_TIMEOUT_SECONDS))
 api_id=""
@@ -56,7 +72,11 @@ if [[ "$health" != "healthy" ]]; then
 fi
 
 echo "API is healthy. Updating worker and web..."
-"${compose[@]}" up -d --no-deps worker web
+if [[ "$UPDATE_SOURCE" == "published" ]]; then
+  "${compose[@]}" up -d --no-deps --no-build worker web
+else
+  "${compose[@]}" up -d --no-deps --build worker web
+fi
 
 wait_ready() {
   local service="$1"
