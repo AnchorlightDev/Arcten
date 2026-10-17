@@ -1312,6 +1312,222 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How Arcten sends email */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            provider: "smtp" | "microsoft_graph";
+                            sender: string | null;
+                            entraAvailable: boolean;
+                            entraReason: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Choose SMTP or Microsoft 365 (Graph, via the Entra SSO app) for email */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        provider: "smtp" | "microsoft_graph";
+                        /** Format: email */
+                        sender: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            provider: "smtp" | "microsoft_graph";
+                            sender: string | null;
+                            entraAvailable: boolean;
+                            entraReason: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/email/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a test email through Microsoft 365 */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: email */
+                        to: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": "null";
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/oidc": {
         parameters: {
             query?: never;
@@ -5036,6 +5252,8 @@ export interface paths {
                                 /** @enum {string} */
                                 deployStrategy: "blue_green" | "recreate";
                                 stabilisationSeconds: number;
+                                /** @enum {string} */
+                                imageScanPolicy: "block" | "warn";
                                 currentRevision: {
                                     /** Format: uuid */
                                     id: string;
@@ -5169,6 +5387,8 @@ export interface paths {
                             /** @enum {string} */
                             deployStrategy: "blue_green" | "recreate";
                             stabilisationSeconds: number;
+                            /** @enum {string} */
+                            imageScanPolicy: "block" | "warn";
                             currentRevision: {
                                 /** Format: uuid */
                                 id: string;
@@ -5341,6 +5561,8 @@ export interface paths {
                         /** @enum {string} */
                         deployStrategy?: "blue_green" | "recreate";
                         stabilisationSeconds?: number;
+                        /** @enum {string} */
+                        imageScanPolicy?: "block" | "warn";
                         cpuMillis?: number;
                         memoryBytes?: number;
                         diskBytes?: number;
@@ -5411,6 +5633,8 @@ export interface paths {
                             /** @enum {string} */
                             deployStrategy: "blue_green" | "recreate";
                             stabilisationSeconds: number;
+                            /** @enum {string} */
+                            imageScanPolicy: "block" | "warn";
                             currentRevision: {
                                 /** Format: uuid */
                                 id: string;
@@ -5731,6 +5955,8 @@ export interface paths {
                             /** @enum {string} */
                             deployStrategy: "blue_green" | "recreate";
                             stabilisationSeconds: number;
+                            /** @enum {string} */
+                            imageScanPolicy: "block" | "warn";
                             currentRevision: {
                                 /** Format: uuid */
                                 id: string;

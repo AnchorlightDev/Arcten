@@ -86,6 +86,8 @@ export interface DeployParams {
   stabilisationSeconds?: number;
   /** blue_green (default) starts the new revision beside the old; recreate stops the old one first. */
   strategy?: "blue_green" | "recreate";
+  /** block (default): fixable critical CVEs / critical misconfigurations stop the deploy. warn: logged only. Secrets always block. */
+  scanPolicy?: "block" | "warn";
   domains: RouteDomain[];
   edge: EdgeConfig;
   ports?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp: string }[];
@@ -345,7 +347,7 @@ export class Workloads {
       }
     }
 
-    await this.scanImage(p.image, safeLog);
+    await this.scanImage(p.image, safeLog, p.scanPolicy ?? "block");
 
     // Scheduled-only workloads prepare an immutable revision on this node,
     // but don't keep an idle container running between isolated job runs.
@@ -483,7 +485,7 @@ export class Workloads {
     return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name) };
   }
 
-  private async scanImage(image: string, log: Log) {
+  private async scanImage(image: string, log: Log, policy: "block" | "warn" = "block") {
     const cacheDir = path.join(this.stateDir, "trivy-cache");
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     log(`Scanning image ${image} for vulnerabilities, embedded secrets, and image configuration issues`, "system");
@@ -525,12 +527,14 @@ export class Workloads {
       // Keep diagnostics to stable scanner metadata; don't echo config-derived messages into deployment logs.
       log(`${finding.Severity ?? "UNKNOWN"} image configuration ${finding.ID ?? "unknown"} · ${finding.target}`, finding.Severity === "CRITICAL" ? "stderr" : "system");
     }
-    if (fixableCritical.length) throw new Error(`Image scan blocked deployment: found ${fixableCritical.length} fixable critical vulnerabilities. Review the findings above, update the image, and deploy again.`);
+    if (fixableCritical.length && policy === "warn") log(`Image scan policy is warn: deploying despite ${fixableCritical.length} fixable critical vulnerabilities. Update the affected packages soon.`, "stderr");
+    else if (fixableCritical.length) throw new Error(`Image scan blocked deployment: found ${fixableCritical.length} fixable critical vulnerabilities. Review the findings above, update the image, and deploy again, or set the service's image scan policy to warn.`);
     if (findings.length > 20) log(`Additional scan findings omitted from deployment log: ${findings.length - 20}`, "system");
     if (secretFindings.length > 20) log(`Additional secret findings omitted from deployment log: ${secretFindings.length - 20}`, "system");
     if (misconfigFindings.length > 20) log(`Additional image configuration findings omitted from deployment log: ${misconfigFindings.length - 20}`, "system");
     if (blockedSecrets.length) throw new Error(`Image scan blocked deployment: found ${blockedSecrets.length} high or critical secret findings. Remove embedded credentials and rotate any exposed secrets before deploying again.`);
-    if (criticalMisconfigurations.length) throw new Error(`Image scan blocked deployment: found ${criticalMisconfigurations.length} critical image configuration findings. Review the findings above and correct the image before deploying again.`);
+    if (criticalMisconfigurations.length && policy === "warn") log(`Image scan policy is warn: deploying despite ${criticalMisconfigurations.length} critical image configuration findings.`, "stderr");
+    else if (criticalMisconfigurations.length) throw new Error(`Image scan blocked deployment: found ${criticalMisconfigurations.length} critical image configuration findings. Review the findings above and correct the image before deploying again.`);
   }
 
   private dockerConfigDir() {

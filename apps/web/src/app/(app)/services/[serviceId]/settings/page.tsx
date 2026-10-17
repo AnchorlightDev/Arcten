@@ -284,7 +284,7 @@ export default function SettingsTab() {
   useEffect(() => { if (failover.data) setFailoverDelay(String(failover.data.delayMinutes)); }, [failover.data?.delayMinutes]);
   const init = () => ({
     name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000),
-    healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), strategy: s.deployStrategy, stabilisation: String(s.stabilisationSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
+    healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), strategy: s.deployStrategy, stabilisation: String(s.stabilisationSeconds), scanPolicy: s.imageScanPolicy, cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
     persistentMountPath: s.persistentMountPath ?? "", persistentDataGiB: String((s.persistentDataLimitBytes ?? 10 * 1024 ** 3) / 1024 ** 3), persistentDataInodes: String(s.persistentDataLimitInodes ?? 100000),
     startCommand: s.startCommand ?? "", autoDeploy: s.source.autoDeploy,
     autoUpdate: s.source.autoUpdateIntervalMinutes == null ? "" : String(s.source.autoUpdateIntervalMinutes),
@@ -316,7 +316,7 @@ export default function SettingsTab() {
         params: { path: { orgId: org.id, serviceId: s.id } },
         body: {
           resourceVersion: s.resourceVersion, name: f.name, branch: f.branch, dockerfilePath: f.dockerfilePath, port: Number(f.port),
-          healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), deployStrategy: f.strategy, stabilisationSeconds: Number(f.stabilisation), cpuMillis: Math.round(Number(f.cpu) * 1000),
+          healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), deployStrategy: f.strategy, stabilisationSeconds: Number(f.stabilisation), imageScanPolicy: f.scanPolicy, cpuMillis: Math.round(Number(f.cpu) * 1000),
           memoryBytes: Math.round(Number(f.mem) * 1048576), startCommand: f.startCommand.trim() || null, autoDeploy: f.autoDeploy,
           ...(s.source.type !== "image" ? { autoUpdateIntervalMinutes: f.autoUpdate ? Number(f.autoUpdate) : null } : {}),
           diskBytes: Math.round(Number(f.diskGiB) * 1024 ** 3),
@@ -440,6 +440,12 @@ export default function SettingsTab() {
               </select>
             </Field>
             <Field label="Monitoring window (seconds)" htmlFor="st-stab" error={errors.stabilisationSeconds} hint="After the switch, the new revision is watched this long while the previous one stays ready. A restart or 3 failed health checks rolls back automatically. 0 turns it off."><input id="st-stab" className="input" inputMode="numeric" value={f.stabilisation} onChange={set("stabilisation")} /></Field>
+            <Field label="Image scan policy" htmlFor="st-scan" hint={f.scanPolicy === "warn" ? "Fixable critical vulnerabilities and critical image misconfigurations are logged but don't stop the deploy. Embedded secrets still block." : "Fixable critical vulnerabilities, critical image misconfigurations and embedded secrets stop the deploy."}>
+              <select id="st-scan" className="input" value={f.scanPolicy} onChange={(e) => setF({ ...f, scanPolicy: e.target.value as "block" | "warn" })}>
+                <option value="block">Block (recommended)</option>
+                <option value="warn">Warn only</option>
+              </select>
+            </Field>
           </>}
           <Field label="CPU (vCPU)" htmlFor="st-cpu" error={errors.cpuMillis}><input id="st-cpu" className="input" inputMode="decimal" value={f.cpu} onChange={set("cpu")} /></Field>
           <Field label="Memory (MiB)" htmlFor="st-mem" error={errors.memoryBytes} hint="Must fit on the node."><input id="st-mem" className="input" inputMode="numeric" value={f.mem} onChange={set("mem")} /></Field>

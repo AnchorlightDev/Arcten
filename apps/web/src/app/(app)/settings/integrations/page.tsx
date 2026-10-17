@@ -8,6 +8,7 @@ import { Badge, Button, ErrorBanner, Field } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { CloudflareSettings } from "@/components/cloudflare-settings";
+import { EmailSettings } from "@/components/email-settings";
 
 function Integrations() {
   const { org, user, can } = useOrg();
@@ -219,6 +220,8 @@ function Integrations() {
       )}
 
       {platform && <CloudflareSettings />}
+
+      {platform && <EmailSettings />}
 
       {platform && (
         <section className="card">

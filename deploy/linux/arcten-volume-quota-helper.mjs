@@ -69,11 +69,15 @@ function atomicWrite(file, value, mode = 0o644) {
 }
 
 function projectUsage(projectId, mountPath, kind) {
-  const result = spawnSync("xfs_quota", ["-x", "-c", `quota -p -${kind} -n -N ${projectId}`, mountPath], { encoding: "utf8", timeout: 10_000 });
+  // `report` prints one row per project ("#<id> used soft hard ..."); `quota` prints a filesystem
+  // column first instead, and nothing at all for a project with no usage yet.
+  const result = spawnSync("xfs_quota", ["-x", "-c", `report -p -${kind} -n -N`, mountPath], { encoding: "utf8", timeout: 10_000 });
   if (result.error || result.status !== 0) throw new Error(`Could not read XFS ${kind === "b" ? "byte" : "inode"} quota usage: ${(result.stderr || result.error?.message || "xfs_quota failed").trim()}`);
-  const row = (result.stdout || "").split(/\r?\n/).map((line) => line.trim().split(/\s+/)).find((fields) => fields[0] === String(projectId));
-  const used = Number(row?.[1]);
-  if (!row || !Number.isSafeInteger(used) || used < 0) throw new Error("XFS quota usage output did not contain a valid numeric project row.");
+  const row = (result.stdout || "").split(/\r?\n/).map((line) => line.trim().split(/\s+/))
+    .find((fields) => fields[0] === `#${projectId}` || fields[0] === String(projectId));
+  if (!row) return 0; // No accounting row yet: nothing written under this project.
+  const used = Number(row[1]);
+  if (!Number.isSafeInteger(used) || used < 0) throw new Error(`XFS quota report had an unreadable row for project ${projectId}: ${row.join(" ").slice(0, 200)}`);
   return used;
 }
 

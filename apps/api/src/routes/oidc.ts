@@ -5,6 +5,7 @@ import { audit } from "../audit.js";
 import { ApiError, ErrorBody, noContent, requireAuth } from "../http.js";
 import { authorizeUrl, discover, exchangeCode, fetchJwks, getOidcConfig, pkce, saveOidcConfig, verifyIdToken } from "../oidc.js";
 import { hashPassword, newId } from "../security.js";
+import { entraTenant, sendGraphMail } from "../graph-mail.js";
 import { openValue, sealValue } from "../secrets.js";
 import { startSession } from "../sessions.js";
 
@@ -13,6 +14,57 @@ const safeNext = (n: string | undefined) => (n && n.startsWith("/") && !n.starts
 
 export const oidcRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk, config } = app.deps;
+
+  // ── Email delivery: SMTP (worker environment) or Microsoft 365 through the Entra SSO app ──
+  type EmailSetting = { provider: "smtp" | "microsoft_graph"; sender: string | null };
+  const emailSetting = async (): Promise<EmailSetting> => {
+    const [row] = await sql<{ value: EmailSetting }[]>`SELECT value FROM platform_settings WHERE key = 'email'`;
+    return { provider: row?.value.provider === "microsoft_graph" ? "microsoft_graph" : "smtp", sender: row?.value.sender ?? null };
+  };
+  const EmailOut = z.object({ provider: z.enum(["smtp", "microsoft_graph"]), sender: z.string().nullable(), entraAvailable: z.boolean(), entraReason: z.string().nullable() });
+  async function entraStatus() {
+    const cfg = await getOidcConfig(sql, mk);
+    if (!cfg) return { cfg: null, tenant: null, reason: "Set up Microsoft Entra single sign-on first." };
+    const tenant = entraTenant(cfg.issuer);
+    if (!tenant) return { cfg, tenant: null, reason: "The SSO issuer must name your tenant (a tenant ID or domain), not 'common' or 'organizations'." };
+    return { cfg, tenant, reason: null };
+  }
+  app.get("/settings/email", { schema: { tags: ["Settings"], summary: "How Arcten sends email", response: { 200: EmailOut, 403: ErrorBody } } }, async (req) => {
+    const auth = requireAuth(req);
+    if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+    const st = await entraStatus();
+    return { ...(await emailSetting()), entraAvailable: !!st.tenant, entraReason: st.reason };
+  });
+  app.put("/settings/email", {
+    schema: { tags: ["Settings"], summary: "Choose SMTP or Microsoft 365 (Graph, via the Entra SSO app) for email",
+      body: z.object({ provider: z.enum(["smtp", "microsoft_graph"]), sender: z.string().email().max(254).nullable() }), response: { 200: EmailOut, 400: ErrorBody, 403: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+    const st = await entraStatus();
+    if (req.body.provider === "microsoft_graph") {
+      if (!st.tenant) throw new ApiError(400, "entra_unavailable", st.reason ?? "Microsoft Entra SSO isn't configured.");
+      if (!req.body.sender) throw new ApiError(400, "sender_required", "Enter the mailbox to send from, e.g. noreply@yourdomain.com.");
+    }
+    const value = { provider: req.body.provider, sender: req.body.sender };
+    await sql`INSERT INTO platform_settings (key, value) VALUES ('email', ${sql.json(value as never)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+    await audit(sql, req, { action: "settings.email.update", targetType: "platform", outcome: "success", metadata: value });
+    return { ...value, entraAvailable: !!st.tenant, entraReason: st.reason };
+  });
+  app.post("/settings/email/test", {
+    schema: { tags: ["Settings"], summary: "Send a test email through Microsoft 365", body: z.object({ to: z.string().email().max(254) }), response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 502: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+    const setting = await emailSetting();
+    if (setting.provider !== "microsoft_graph" || !setting.sender) throw new ApiError(400, "graph_not_selected", "Save Microsoft 365 as the email method first. SMTP is configured in the worker environment.");
+    const st = await entraStatus();
+    if (!st.cfg || !st.tenant) throw new ApiError(400, "entra_unavailable", st.reason ?? "Microsoft Entra SSO isn't configured.");
+    await sendGraphMail({ tenant: st.tenant, clientId: st.cfg.clientId, clientSecret: st.cfg.clientSecret, sender: setting.sender }, req.body.to,
+      "Arcten test email", `This is a test email from Arcten, sent through Microsoft 365 as ${setting.sender}.\n\nIf you received it, email delivery is working.\n`);
+    await audit(sql, req, { action: "settings.email.test", targetType: "platform", outcome: "success", metadata: { to: req.body.to } });
+    return noContent(reply);
+  });
   const redirectUri = `${config.publicUrl}/api/v1/auth/oidc/callback`;
 
   // Public: does the login page show an SSO button?

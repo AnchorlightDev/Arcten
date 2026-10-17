@@ -88,6 +88,44 @@ for i in $(seq 1 60); do
 done
 $C ps
 
+# Self-updates: install the host updater once so Platform updates in the panel can deploy new
+# commits (backup, rebuild, health-gated swap). Re-runs keep the existing token and key.
+if [ "${ARCTEN_SKIP_UPDATER:-}" != 1 ] && [ -d "$DIR/.git" ]; then
+  step "Host updater"
+  id arcten >/dev/null 2>&1 || useradd -r -m -d /var/lib/arcten -s /usr/sbin/nologin arcten
+  usermod -aG docker arcten
+  chown -R arcten:arcten "$DIR"
+  install -d -o root -g arcten -m 0750 /etc/arcten
+  if [ ! -s /etc/arcten/updater.token ]; then
+    UPD_TOKEN="$(openssl rand -hex 32)"
+    UPD_HASH="$(printf '%s' "$UPD_TOKEN" | sha256sum | cut -d' ' -f1)"
+    PG="$($C ps -q postgres)"
+    PGUSER_IN="$(docker exec "$PG" printenv POSTGRES_USER)"; PGDB_IN="$(docker exec "$PG" printenv POSTGRES_DB || echo "$PGUSER_IN")"
+    docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -U "$PGUSER_IN" -d "$PGDB_IN" -q >/dev/null <<SQL
+INSERT INTO platform_settings (key, value) VALUES ('platform_updater', jsonb_build_object('tokenHash', '$UPD_HASH', 'lastSeenAt', NULL, 'host', NULL, 'createdAt', now()))
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+SQL
+    printf '%s' "$UPD_TOKEN" > /etc/arcten/updater.token
+    unset UPD_TOKEN
+  fi
+  if [ ! -s /etc/arcten/updater.env ]; then
+    command -v age-keygen >/dev/null || { apt-get install -yq age >/dev/null 2>&1 || true; }
+    RECIPIENT=""
+    if command -v age-keygen >/dev/null; then
+      [ -s /etc/arcten/backup-age.key ] || age-keygen -o /etc/arcten/backup-age.key 2>/dev/null
+      chmod 600 /etc/arcten/backup-age.key
+      RECIPIENT="$(age-keygen -y /etc/arcten/backup-age.key)"
+    fi
+    printf 'ARCTEN_UPDATER_API_URL=https://%s\nARCTEN_AGE_RECIPIENT=%s\n' "$DOMAIN" "$RECIPIENT" > /etc/arcten/updater.env
+  fi
+  chown root:arcten /etc/arcten/updater.token /etc/arcten/updater.env
+  chmod 0640 /etc/arcten/updater.token /etc/arcten/updater.env
+  install -m 0644 deploy/docker/arcten-updater.service deploy/docker/arcten-updater.timer /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now arcten-updater.timer >/dev/null
+  echo "Host updater enabled. Backup key: /etc/arcten/backup-age.key (copy it somewhere safe; it decrypts update backups)."
+fi
+
 echo
 echo "=============================================================="
 echo " Arcten is up."

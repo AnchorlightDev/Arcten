@@ -78,11 +78,25 @@ export async function checkForPlatformUpdate(sql: Sql, mk: MasterKey): Promise<P
   const now = new Date().toISOString();
   try {
     let head: { sha: string; message: string | null };
-    if (s.githubInstallationId) {
-      const cfg = await getAppConfig(sql, mk);
-      if (!cfg) throw new Error("The GitHub App isn't configured, so the private repository can't be read.");
-      const h = await branchHead(cfg, s.githubInstallationId, s.repoFullName, s.branch);
-      head = { sha: h.sha, message: h.message.split("\n")[0]!.slice(0, 300) };
+    // Private repos are read through the panel's GitHub App. Use the configured installation, else
+    // (or if that one is gone, e.g. after a reinstall) any linked installation on the repo's owner.
+    const owner = s.repoFullName.split("/")[0]!;
+    const linked = (await sql<{ id: string }[]>`SELECT id::text FROM github_installations WHERE lower(account_login) = lower(${owner}) ORDER BY updated_at DESC NULLS LAST`).map((r) => Number(r.id));
+    const candidates = [...new Set([...(s.githubInstallationId ? [s.githubInstallationId] : []), ...linked])];
+    const appCfg = candidates.length ? await getAppConfig(sql, mk) : null;
+    let viaApp: { sha: string; message: string } | null = null;
+    let appError: Error | null = null;
+    for (const id of appCfg ? candidates : []) {
+      try {
+        viaApp = await branchHead(appCfg!, id, s.repoFullName, s.branch);
+        if (id !== s.githubInstallationId) await patchPlatformUpdateSettings(sql, { githubInstallationId: id });
+        break;
+      } catch (err) { appError = err as Error; }
+    }
+    if (viaApp) {
+      head = { sha: viaApp.sha, message: viaApp.message.split("\n")[0]!.slice(0, 300) };
+    } else if (s.githubInstallationId || appError) {
+      throw appError ?? new Error("The GitHub App isn't configured, so the private repository can't be read.");
     } else {
       const sha = await lsRemoteHead(`https://github.com/${s.repoFullName}.git`, s.branch);
       let message = s.latest?.commit === sha ? s.latest.message : null;

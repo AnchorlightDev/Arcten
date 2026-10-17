@@ -2235,6 +2235,403 @@
         }
       }
     },
+    "/api/v1/settings/email": {
+      "get": {
+        "summary": "How Arcten sends email",
+        "tags": [
+          "Settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "smtp",
+                        "microsoft_graph"
+                      ]
+                    },
+                    "sender": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "entraAvailable": {
+                      "type": "boolean"
+                    },
+                    "entraReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "sender",
+                    "entraAvailable",
+                    "entraReason"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Choose SMTP or Microsoft 365 (Graph, via the Entra SSO app) for email",
+        "tags": [
+          "Settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "smtp",
+                      "microsoft_graph"
+                    ]
+                  },
+                  "sender": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "email",
+                    "maxLength": 254
+                  }
+                },
+                "required": [
+                  "provider",
+                  "sender"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "smtp",
+                        "microsoft_graph"
+                      ]
+                    },
+                    "sender": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "entraAvailable": {
+                      "type": "boolean"
+                    },
+                    "entraReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "sender",
+                    "entraAvailable",
+                    "entraReason"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/email/test": {
+      "post": {
+        "summary": "Send a test email through Microsoft 365",
+        "tags": [
+          "Settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "enum": [
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/oidc": {
       "get": {
         "summary": "OIDC availability for the login page",
@@ -10797,6 +11194,13 @@
                           "stabilisationSeconds": {
                             "type": "integer"
                           },
+                          "imageScanPolicy": {
+                            "type": "string",
+                            "enum": [
+                              "block",
+                              "warn"
+                            ]
+                          },
                           "currentRevision": {
                             "type": [
                               "object",
@@ -10922,6 +11326,7 @@
                           "healthTimeoutSeconds",
                           "deployStrategy",
                           "stabilisationSeconds",
+                          "imageScanPolicy",
                           "currentRevision",
                           "lastDeployment",
                           "domains",
@@ -11257,6 +11662,13 @@
                     "stabilisationSeconds": {
                       "type": "integer"
                     },
+                    "imageScanPolicy": {
+                      "type": "string",
+                      "enum": [
+                        "block",
+                        "warn"
+                      ]
+                    },
                     "currentRevision": {
                       "type": [
                         "object",
@@ -11382,6 +11794,7 @@
                     "healthTimeoutSeconds",
                     "deployStrategy",
                     "stabilisationSeconds",
+                    "imageScanPolicy",
                     "currentRevision",
                     "lastDeployment",
                     "domains",
@@ -11513,6 +11926,13 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 1800
+                  },
+                  "imageScanPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "warn"
+                    ]
                   },
                   "cpuMillis": {
                     "type": "integer",
@@ -11829,6 +12249,13 @@
                     "stabilisationSeconds": {
                       "type": "integer"
                     },
+                    "imageScanPolicy": {
+                      "type": "string",
+                      "enum": [
+                        "block",
+                        "warn"
+                      ]
+                    },
                     "currentRevision": {
                       "type": [
                         "object",
@@ -11954,6 +12381,7 @@
                     "healthTimeoutSeconds",
                     "deployStrategy",
                     "stabilisationSeconds",
+                    "imageScanPolicy",
                     "currentRevision",
                     "lastDeployment",
                     "domains",
@@ -13040,6 +13468,13 @@
                     "stabilisationSeconds": {
                       "type": "integer"
                     },
+                    "imageScanPolicy": {
+                      "type": "string",
+                      "enum": [
+                        "block",
+                        "warn"
+                      ]
+                    },
                     "currentRevision": {
                       "type": [
                         "object",
@@ -13165,6 +13600,7 @@
                     "healthTimeoutSeconds",
                     "deployStrategy",
                     "stabilisationSeconds",
+                    "imageScanPolicy",
                     "currentRevision",
                     "lastDeployment",
                     "domains",

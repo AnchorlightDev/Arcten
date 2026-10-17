@@ -53,7 +53,7 @@ const ServiceOut = z.object({
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
-  deployStrategy: z.enum(["blue_green", "recreate"]), stabilisationSeconds: z.number().int(),
+  deployStrategy: z.enum(["blue_green", "recreate"]), stabilisationSeconds: z.number().int(), imageScanPolicy: z.enum(["block", "warn"]),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
   lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable() }).nullable(),
   domains: z.array(z.string()),
@@ -90,7 +90,7 @@ type SvcRow = {
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; auto_update_interval_minutes: number | null; auto_update_checked_at: Date | null; auto_update_last_error: string | null; port: number | null; start_command: string | null;
   image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null;
-  persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; deploy_strategy: "blue_green" | "recreate"; stabilisation_s: number; resource_version: string;
+  persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; deploy_strategy: "blue_green" | "recreate"; stabilisation_s: number; image_scan_policy: "block" | "warn"; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
   dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null;
@@ -116,7 +116,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
     persistentMountPath: r.persistent_mount_path, persistentDataLimitBytes: r.persistent_data_limit_bytes == null ? null : Number(r.persistent_data_limit_bytes),
     persistentDataLimitInodes: r.persistent_data_limit_inodes, healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
-    deployStrategy: r.deploy_strategy, stabilisationSeconds: r.stabilisation_s,
+    deployStrategy: r.deploy_strategy, stabilisationSeconds: r.stabilisation_s, imageScanPolicy: r.image_scan_policy,
     currentRevision: r.current_revision_id && r.rev_number != null
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
       : null,
@@ -678,6 +678,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           healthTimeoutSeconds: z.number().int().min(5).max(900).optional(),
           deployStrategy: z.enum(["blue_green", "recreate"]).optional(),
           stabilisationSeconds: z.number().int().min(0).max(1800).optional(),
+          imageScanPolicy: z.enum(["block", "warn"]).optional(),
           cpuMillis: z.number().int().min(50).max(64000).optional(),
           memoryBytes: z.number().int().min(32 * 1024 * 1024).optional(),
           diskBytes: z.number().int().min(256 * 1024 * 1024).max(2 * 1024 * 1024 * 1024 * 1024).optional(),
@@ -740,6 +741,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           start_command = ${b.startCommand !== undefined ? sql`${b.startCommand}` : sql`start_command`},
           health_path = coalesce(${b.healthPath ?? null}, health_path), health_timeout_s = coalesce(${b.healthTimeoutSeconds ?? null}, health_timeout_s),
           deploy_strategy = coalesce(${b.deployStrategy ?? null}, deploy_strategy), stabilisation_s = coalesce(${b.stabilisationSeconds ?? null}, stabilisation_s),
+          image_scan_policy = coalesce(${b.imageScanPolicy ?? null}, image_scan_policy),
           cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes),
           writable_layer_bytes = ${writableLayerBytes}, persistent_mount_path = ${persistentMountPath},
           persistent_data_limit_bytes = ${persistentBytes}, persistent_data_limit_inodes = ${persistentInodes},

@@ -5,6 +5,7 @@ import { request } from "node:https";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import { createDecipheriv, createECDH, createHmac, createPrivateKey, sign as signJwt } from "node:crypto";
 import type postgres from "postgres";
+import { graphMailer, sendViaGraph } from "./graph-mail.js";
 
 type Sql = postgres.Sql;
 
@@ -117,7 +118,31 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
   });
 }
 
-async function sendEmail(to: string, eventId: string, event: string, payload: unknown) {
+/** Subject and plain-text body for an email event. */
+function composeEmail(eventId: string, event: string, payload: unknown): { subject: string; message: string } {
+  const data = payload && typeof payload === "object" ? payload as Record<string, unknown> : { payload };
+  const resetUrl = typeof data.resetUrl === "string" ? data.resetUrl : "";
+  const subject = (event === "auth.password_reset" ? "Reset your Arcten password" : event === "auth.invitation" ? `You're invited to ${String(data.organizationName ?? "Arcten")}` : event === "email.test" ? "Arcten test email" : `Arcten: ${event}`).replace(/[\r\n]/g, " ");
+  const inviteUrl = typeof data.inviteUrl === "string" ? data.inviteUrl : "";
+  const message = event === "auth.password_reset"
+    ? `We received a request to reset your Arcten password.\n\nUse this link within one hour:\n${resetUrl}\n\nIf you did not request this, you can ignore this email. Your password will not change.\n`
+    : event === "auth.invitation"
+      ? `${String(data.inviterName ?? "An organisation administrator").replace(/[\r\n\u0000-\u001f]/g, " ")} invited you to join ${String(data.organizationName ?? "an Arcten organisation").replace(/[\r\n\u0000-\u001f]/g, " ")} as ${String(data.role ?? "a member").replace(/[\r\n\u0000-\u001f]/g, " ")}.\n\nAccept the invitation using this link:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.\n`
+      : JSON.stringify({ id: eventId, type: event, occurredAt: new Date().toISOString(), data }, null, 2);
+  return { subject, message };
+}
+
+/** Deliver through Microsoft Graph when email is set to Microsoft 365, otherwise through SMTP. */
+async function sendEmail(sql: Sql, mk: Buffer | null, to: string, eventId: string, event: string, payload: unknown) {
+  const graph = await graphMailer(sql, mk);
+  if (graph) {
+    const { subject, message } = composeEmail(eventId, event, payload);
+    return sendViaGraph(graph, to, subject, message);
+  }
+  return sendSmtpEmail(to, eventId, event, payload);
+}
+
+async function sendSmtpEmail(to: string, eventId: string, event: string, payload: unknown) {
   const host = process.env.ARCTEN_SMTP_HOST;
   const user = process.env.ARCTEN_SMTP_USER;
   const password = process.env.ARCTEN_SMTP_PASSWORD;
@@ -177,15 +202,7 @@ async function sendEmail(to: string, eventId: string, event: string, payload: un
     await command(`MAIL FROM:<${from}>`, [250]);
     await command(`RCPT TO:<${to}>`, [250, 251]);
     await command("DATA", [354]);
-    const data = payload && typeof payload === "object" ? payload as Record<string, unknown> : { payload };
-    const resetUrl = typeof data.resetUrl === "string" ? data.resetUrl : "";
-    const subject = (event === "auth.password_reset" ? "Reset your Arcten password" : event === "auth.invitation" ? `You're invited to ${String(data.organizationName ?? "Arcten")}` : `Arcten: ${event}`).replace(/[\r\n]/g, " ");
-    const inviteUrl = typeof data.inviteUrl === "string" ? data.inviteUrl : "";
-    const message = event === "auth.password_reset"
-      ? `We received a request to reset your Arcten password.\n\nUse this link within one hour:\n${resetUrl}\n\nIf you did not request this, you can ignore this email. Your password will not change.\n`
-      : event === "auth.invitation"
-        ? `${String(data.inviterName ?? "An organisation administrator").replace(/[\r\n\u0000-\u001f]/g, " ")} invited you to join ${String(data.organizationName ?? "an Arcten organisation").replace(/[\r\n\u0000-\u001f]/g, " ")} as ${String(data.role ?? "a member").replace(/[\r\n\u0000-\u001f]/g, " ")}.\n\nAccept the invitation using this link:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.\n`
-        : JSON.stringify({ id: eventId, type: event, occurredAt: new Date().toISOString(), data }, null, 2);
+    const { subject, message } = composeEmail(eventId, event, payload);
     const body = message.replace(/^\./gm, "..");
     socket.write(`From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${eventId.replace(/[^a-zA-Z0-9.-]/g, "-")}@arcten>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n.\r\n`);
     const accepted = await response();
@@ -242,7 +259,7 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
         try {
           const url = openSecret(masterKey, d.url_cipher, d.key_version, `alert-webhook:${d.webhook_id}`);
           const signingSecret = openSecret(masterKey, d.signing_cipher, d.key_version, `alert-webhook-signature:${d.webhook_id}`);
-          if (d.channel_type === "email") await sendEmail(url, d.event_id, d.event, d.payload);
+          if (d.channel_type === "email") await sendEmail(sql, masterKey, url, d.event_id, d.event, d.payload);
           else await postWebhook(url, signingSecret, d.event_id, d.event, d.payload, d.channel_type);
           await sql`UPDATE alert_deliveries SET status = 'delivered', delivered_at = now(), last_error = NULL WHERE id = ${d.id}`;
           delivered++;
@@ -398,7 +415,7 @@ export function passwordResetDelivery(sql: Sql, masterKey: Buffer | null, public
         const token = openSecret(masterKey, request.token_cipher, request.key_version, `password-reset:${request.id}`);
         const url = new URL(base);
         url.searchParams.set("token", token);
-        await sendEmail(request.email, request.id, "auth.password_reset", { resetUrl: url.toString() });
+        await sendEmail(sql, masterKey, request.email, request.id, "auth.password_reset", { resetUrl: url.toString() });
         await sql`UPDATE password_reset_requests SET status = 'delivered', token_cipher = NULL, delivered_at = now(), last_error = NULL
           WHERE id = ${request.id} AND status = 'pending'`;
         delivered++;
@@ -453,7 +470,7 @@ export function invitationEmailDelivery(sql: Sql, masterKey: Buffer | null, publ
         const token = openSecret(masterKey, item.token_cipher, item.key_version, `invitation-email:${item.invitation_id}`);
         const url = new URL(base);
         url.pathname = `${base.pathname}/${encodeURIComponent(token)}`;
-        await sendEmail(item.email, item.id, "auth.invitation", {
+        await sendEmail(sql, masterKey, item.email, item.id, "auth.invitation", {
           inviteUrl: url.toString(), organizationName: item.organization_name,
           inviterName: item.inviter_name, role: item.role,
         });
