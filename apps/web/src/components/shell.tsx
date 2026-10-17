@@ -199,6 +199,23 @@ function UserMenu() {
   );
 }
 
+const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "0.1.0";
+const ARCTEN_COMMIT = process.env.NEXT_PUBLIC_ARCTEN_COMMIT || "";
+const COPYRIGHT_YEAR = new Date().getFullYear();
+
+/** Version, short commit and copyright, stamped in at build time. */
+function BuildInfo() {
+  return (
+    <div className="min-w-0 leading-tight" title={ARCTEN_COMMIT ? `Arcten ${ARCTEN_VERSION} (commit ${ARCTEN_COMMIT})` : `Arcten ${ARCTEN_VERSION}`}>
+      <div className="truncate">
+        Arcten v{ARCTEN_VERSION}
+        {ARCTEN_COMMIT && <> · <a href={`https://github.com/AnchorlightDev/Arcten/commit/${ARCTEN_COMMIT}`} target="_blank" rel="noreferrer" className="font-mono hover:text-fg hover:underline">{ARCTEN_COMMIT.slice(0, 7)}</a></>}
+      </div>
+      <div className="truncate">© {COPYRIGHT_YEAR} Anchorlight</div>
+    </div>
+  );
+}
+
 function SidebarBody({ onNavigate, collapsed, onToggleCollapsed }: { onNavigate?: () => void; collapsed?: boolean; onToggleCollapsed?: () => void }) {
   return (
     <>
@@ -216,7 +233,7 @@ function SidebarBody({ onNavigate, collapsed, onToggleCollapsed }: { onNavigate?
         <NavLinks onNavigate={onNavigate} collapsed={collapsed} />
       </div>
       <div className={cx("flex items-center border-t border-line py-2 text-2xs text-subtle", collapsed ? "justify-center px-2" : "justify-between px-4")}>
-        {!collapsed && <span>Arcten 0.1.0</span>}
+        {!collapsed && <BuildInfo />}
         {onToggleCollapsed && (
           <button onClick={onToggleCollapsed} className="grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised hover:text-fg"
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}>

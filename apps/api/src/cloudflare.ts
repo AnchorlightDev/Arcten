@@ -151,7 +151,16 @@ export class Cloudflare {
   async verify(): Promise<boolean> {
     try {
       const r = await this.call<{ status: string }>("GET", "/user/tokens/verify");
-      return r?.status === "active";
+      if (r?.status === "active") return true;
+    } catch { /* fall through: account-owned tokens verify per account */ }
+    try {
+      // Account API tokens (created under Manage Account → API Tokens) don't verify at /user/tokens/verify.
+      const accounts = await this.call<{ id: string }[]>("GET", "/accounts?per_page=50");
+      for (const a of accounts ?? []) {
+        const r = await this.call<{ status: string }>("GET", `/accounts/${encodeURIComponent(a.id)}/tokens/verify`).catch(() => null);
+        if (r?.status === "active") return true;
+      }
+      return false;
     } catch (error) {
       if (error instanceof ApiError && error.code === "cloudflare_error") {
         const upstreamStatus = (error.details as { upstreamStatus?: number } | undefined)?.upstreamStatus;
@@ -182,6 +191,14 @@ export class Cloudflare {
   }
   async tunnels(accountId: string): Promise<{ id: string; name: string; status: string; remote_config: boolean }[]> {
     return (await this.call<{ id: string; name: string; status: string; remote_config: boolean }[]>("GET", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel?is_deleted=false&per_page=100`)) ?? [];
+  }
+  /** Create a remotely managed tunnel (routes are configured from Cloudflare, not a local config.yml). */
+  async createTunnel(accountId: string, name: string): Promise<{ id: string; name: string }> {
+    return this.call<{ id: string; name: string }>("POST", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel`, { name, config_src: "cloudflare" });
+  }
+  /** The connector token used by `cloudflared service install <token>`. */
+  async tunnelToken(accountId: string, tunnelId: string): Promise<string> {
+    return this.call<string>("GET", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel/${encodeURIComponent(tunnelId)}/token`);
   }
   async tunnelConfig(accountId: string, tunnelId: string): Promise<TunnelConfig> {
     const r = await this.call<{ config?: TunnelConfig | null }>("GET", `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel/${encodeURIComponent(tunnelId)}/configurations`);

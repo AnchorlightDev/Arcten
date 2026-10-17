@@ -76,7 +76,7 @@ services:
     networks: [internal]
 
   web:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}", NEXT_PUBLIC_ARCTEN_COMMIT: "${ARCTEN_COMMIT:-}" } }
     image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}web:${ARCTEN_VERSION:-0.1.0}
     restart: unless-stopped
     environment:

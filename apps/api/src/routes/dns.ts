@@ -96,9 +96,9 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const auth = requireAuth(req);
       if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
-      const ok = await new Cloudflare(req.body.apiToken).verify();
-      if (!ok) throw new ApiError(400, "bad_token", "Cloudflare rejected that token. It needs Zone:Read and DNS:Edit on your zones.");
-      await saveCloudflareConfig(sql, mk, { apiToken: req.body.apiToken });
+      const ok = await new Cloudflare(req.body.apiToken.trim()).verify();
+      if (!ok) throw new ApiError(400, "bad_token", "Cloudflare didn't accept that token as active. Copy the token value itself (shown once after Create Token), not its ID or the Global API Key, and check it hasn't expired or been IP-restricted.");
+      await saveCloudflareConfig(sql, mk, { apiToken: req.body.apiToken.trim() });
       await audit(sql, req, { action: "cloudflare.configure", targetType: "platform", outcome: "success" });
       return noContent(reply);
     },
@@ -127,6 +127,27 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
         tunnels: (await cf.tunnels(a.id).catch(() => [])).map((t) => ({ id: t.id, name: t.name, status: t.status, remoteConfig: !!t.remote_config })) }))) };
     },
   );
+  app.post(
+    "/settings/cloudflare/tunnels",
+    {
+      schema: {
+        tags: ["DNS"], summary: "Create a new remotely managed Cloudflare Tunnel and return its connector install command (shown once)",
+        body: z.object({ accountId: z.string().min(1).max(64), name: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/, "Letters, digits, spaces, dots, dashes and underscores") }),
+        response: { 201: z.object({ id: z.string(), name: z.string(), installCommand: z.string() }), 400: ErrorBody, 403: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
+      const cf = await client();
+      const created = await cf.createTunnel(req.body.accountId, req.body.name);
+      const token = await cf.tunnelToken(req.body.accountId, created.id);
+      await audit(sql, req, { action: "cloudflare.tunnel.create", targetType: "platform", outcome: "success", metadata: { tunnel: created.name, id: created.id } });
+      // The token is never stored: it's only needed once, to install the connector.
+      return reply.code(201).send({ id: created.id, name: created.name, installCommand: `sudo cloudflared service install ${token}` });
+    },
+  );
+
   app.put(
     "/settings/cloudflare/tunnel",
     {

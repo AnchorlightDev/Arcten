@@ -25,6 +25,9 @@ exec {upgrade_lock_fd}>"$BACKUP_DIR/.control-plane-upgrade.lock"
 flock -n "$upgrade_lock_fd" || { echo "Another control-plane upgrade is already running (lock: $BACKUP_DIR/.control-plane-upgrade.lock)." >&2; exit 1; }
 
 compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
+# Stamp the build with the checked-out commit (shown in the panel footer).
+ARCTEN_COMMIT="$(git -c safe.directory="$SCRIPT_DIR/../.." -C "$SCRIPT_DIR/../.." rev-parse --short=12 HEAD 2>/dev/null || true)"
+export ARCTEN_COMMIT
 "${compose[@]}" config --quiet
 
 if [[ "$UPDATE_SOURCE" == "published" ]]; then

@@ -30,6 +30,9 @@ step(){ echo; echo "==> $*"; }
 trap 'echo; echo "!!! INSTALL FAILED (line $LINENO). Paste the last 40 lines of this log."' ERR
 cd "$DIR"
 C="docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env"
+# Stamp the build with the checked-out commit (shown in the panel footer).
+ARCTEN_COMMIT="$(git -c safe.directory="$DIR" -C "$DIR" rev-parse --short=12 HEAD 2>/dev/null || true)"
+export ARCTEN_COMMIT
 
 step "Checking prerequisites"
 command -v docker >/dev/null || { echo "Installing Docker"; curl -fsSL https://get.docker.com | sh; }

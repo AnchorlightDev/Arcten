@@ -24,7 +24,11 @@ FROM deps AS build
 COPY . .
 ARG ARCTEN_API_ORIGIN=http://api:8080
 ARG NEXT_PUBLIC_ARCTEN_SENTRY_DSN=
-ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUBLIC_ARCTEN_SENTRY_DSN NEXT_TELEMETRY_DISABLED=1
+# Shown in the panel footer. The commit is passed in because .git isn't part of the build context.
+ARG NEXT_PUBLIC_ARCTEN_VERSION=0.1.0
+ARG NEXT_PUBLIC_ARCTEN_COMMIT=
+ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUBLIC_ARCTEN_SENTRY_DSN NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_ARCTEN_VERSION=$NEXT_PUBLIC_ARCTEN_VERSION NEXT_PUBLIC_ARCTEN_COMMIT=$NEXT_PUBLIC_ARCTEN_COMMIT
 RUN pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
 RUN pnpm --filter @arcten/api deploy --prod --legacy /out/api && pnpm --filter @arcten/worker deploy --prod --legacy /out/worker
 

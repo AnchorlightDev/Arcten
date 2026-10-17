@@ -6,7 +6,21 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 
-const TOKEN_HELP = "https://dash.cloudflare.com/profile/api-tokens";
+/** The API token's permissions, as Cloudflare's Create Token page names them (same set ReliStack uses). */
+const TOKEN_PERMISSIONS = [
+  { scope: "Account", group: "Cloudflare Tunnel", access: "Edit", key: "argotunnel", type: "edit", why: "List and create tunnels, and add or remove the routes Arcten manages." },
+  { scope: "Account", group: "Account Settings", access: "Read", key: "account_settings", type: "read", why: "Find your accounts so you can pick from a list." },
+  { scope: "Zone", group: "Zone", access: "Read", key: "zone", type: "read", why: "List your domains." },
+  { scope: "Zone", group: "DNS", access: "Edit", key: "dns", type: "edit", why: "Create and remove the DNS record for each published domain." },
+] as const;
+
+/** Cloudflare's Create Token page with the permissions filled in. You still review and create the token there. */
+const TOKEN_TEMPLATE_URL = `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=${encodeURIComponent(
+  JSON.stringify(TOKEN_PERMISSIONS.map((p) => ({ key: p.key, type: p.type }))),
+)}&accountId=*&zoneId=all&name=${encodeURIComponent("Arcten")}`;
+
+/** The Global API Key gives full control of the account; Arcten only accepts scoped API tokens. */
+const looksLikeGlobalKey = (v: string) => /^[0-9a-f]{37}$/i.test(v.trim()) || v.trim().startsWith("cfk_");
 
 /**
  * Platform settings for Cloudflare: the scoped API token, and the remotely managed tunnel
@@ -27,6 +41,8 @@ export function CloudflareSettings() {
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [newName, setNewName] = useState("arcten");
+  const [install, setInstall] = useState<{ name: string; command: string } | null>(null);
 
   useEffect(() => {
     const t = status.data?.tunnel;
@@ -42,7 +58,9 @@ export function CloudflareSettings() {
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["cf-tunnel-settings"] }); void qc.invalidateQueries({ queryKey: ["cf-tunnels"] }); };
 
   async function saveToken(e: FormEvent) {
-    e.preventDefault(); setBusy("token"); setErr(null); setSaved(null);
+    e.preventDefault(); setErr(null); setSaved(null);
+    if (looksLikeGlobalKey(token)) { setErr("That looks like your Global API Key, which gives full control of the account. Create a scoped API token instead."); return; }
+    setBusy("token");
     try {
       await unwrap(api.PUT("/api/v1/settings/cloudflare", { body: { apiToken: token.trim() } }));
       setToken(""); setSaved("Cloudflare token saved."); refresh();
@@ -53,6 +71,15 @@ export function CloudflareSettings() {
     try {
       const r = await unwrap(api.PUT("/api/v1/settings/cloudflare/tunnel", { body: { accountId, tunnelId, origin: origin.trim() } }));
       setSaved(`Domains can now be published through ${r.tunnelName}.`); refresh();
+    } catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
+  }
+  async function createTunnel() {
+    setBusy("create"); setErr(null); setSaved(null); setInstall(null);
+    try {
+      const r = await unwrap(api.POST("/api/v1/settings/cloudflare/tunnels", { body: { accountId, name: newName.trim() } }));
+      await qc.invalidateQueries({ queryKey: ["cf-tunnels"] });
+      setTunnelId(r.id);
+      setInstall({ name: r.name, command: r.installCommand });
     } catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
   }
   async function removeTunnel() {
@@ -78,13 +105,28 @@ export function CloudflareSettings() {
         {err && <ErrorBanner message={err} />}
         {saved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">{saved}</div>}
 
-        <form onSubmit={saveToken} className="space-y-2">
+        <form onSubmit={saveToken} className="space-y-3">
+          {!configured && (
+            <div className="space-y-2 rounded border border-line p-3">
+              <p className="text-xs font-medium">1. Create the token on Cloudflare</p>
+              <p className="text-2xs text-muted">The button opens Cloudflare&apos;s Create Token page with these permissions filled in. Check <span className="font-medium text-fg">Cloudflare Tunnel › Edit</span> is there (Cloudflare sometimes leaves it out), optionally narrow it to your account and domain, then choose <span className="font-medium text-fg">Continue to summary → Create Token</span> and copy it.</p>
+              <ul className="grid gap-1 sm:grid-cols-2">
+                {TOKEN_PERMISSIONS.map((p) => (
+                  <li key={p.key} className="rounded bg-raised/50 px-2 py-1 text-2xs"><span className="font-medium">{p.scope} › {p.group} › {p.access}</span><span className="block text-muted">{p.why}</span></li>
+                ))}
+              </ul>
+              <a href={TOKEN_TEMPLATE_URL} target="_blank" rel="noreferrer" className="btn btn-primary inline-flex items-center gap-1.5 rounded bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90">
+                Create token on Cloudflare <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <p className="pt-1 text-xs font-medium">2. Paste it here</p>
+            </div>
+          )}
           <Field label={configured ? "Replace API token" : "API token"} htmlFor="cf-token"
-            hint="Create a token with Account › Cloudflare Tunnel › Edit, Account › Account Settings › Read, Zone › Zone › Read and Zone › DNS › Edit. Arcten stores it encrypted.">
+            hint="Arcten verifies the token, stores it encrypted and never shows it again.">
             <input id="cf-token" type="password" autoComplete="off" className="input font-mono text-xs" value={token} onChange={(e) => setToken(e.target.value)} placeholder={configured ? "•••••••• (saved)" : ""} />
           </Field>
           <div className="flex items-center justify-between">
-            <a href={TOKEN_HELP} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-accent-text hover:underline">Open Cloudflare&apos;s token page <ExternalLink className="h-3 w-3" /></a>
+            <a href={TOKEN_TEMPLATE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-accent-text hover:underline">{configured ? "Create a new token on Cloudflare" : "Open the token page again"} <ExternalLink className="h-3 w-3" /></a>
             <Button type="submit" variant="primary" loading={busy === "token"} disabled={token.trim().length < 10}>{configured ? "Replace token" : "Connect"}</Button>
           </div>
         </form>
@@ -102,16 +144,30 @@ export function CloudflareSettings() {
               <Field label="Tunnel" htmlFor="cf-tunnel" hint="Must be remotely managed (created in the dashboard and installed with a token).">
                 <select id="cf-tunnel" className="input" value={tunnelId} onChange={(e) => setTunnelId(e.target.value)} disabled={!accountId}>
                   <option value="">Choose…</option>
+                  <option value="__new__">+ Create a new tunnel…</option>
                   {tunnels.map((t) => <option key={t.id} value={t.id} disabled={!t.remoteConfig}>{t.name} · {t.status}{t.remoteConfig ? "" : " (local config, not supported)"}</option>)}
                 </select>
               </Field>
             </div>
+            {tunnelId === "__new__" && (
+              <div className="flex items-end gap-2 rounded border border-line p-3">
+                <div className="flex-1"><Field label="New tunnel name" htmlFor="cf-new"><input id="cf-new" className="input" value={newName} onChange={(e) => setNewName(e.target.value)} /></Field></div>
+                <Button type="button" variant="primary" loading={busy === "create"} disabled={!newName.trim()} onClick={() => void createTunnel()}>Create tunnel</Button>
+              </div>
+            )}
+            {install && (
+              <div className="space-y-1 rounded border border-accent/30 bg-accent/[.06] p-3">
+                <p className="text-xs font-medium">Tunnel “{install.name}” created. Install its connector on the machine that should run it (for example the control-plane host):</p>
+                <code className="block select-all break-all rounded bg-raised px-2 py-1.5 font-mono text-2xs">{install.command}</code>
+                <p className="text-2xs text-muted">This command contains the connector&apos;s secret and is shown only now. Install cloudflared first if needed. The tunnel shows as healthy once the connector is running, then save it below.</p>
+              </div>
+            )}
             <Field label="Origin" htmlFor="cf-origin" hint="Where cloudflared reaches Arcten's shared ingress. Use http://localhost:80 when cloudflared runs on the control-plane host, otherwise that host's LAN address.">
               <input id="cf-origin" className="input font-mono text-xs" value={origin} onChange={(e) => setOrigin(e.target.value)} />
             </Field>
             <div className="flex justify-end gap-2">
               {current && <Button type="button" variant="secondary" loading={busy === "remove"} onClick={() => void removeTunnel()}>Stop using tunnel</Button>}
-              <Button type="submit" variant="primary" loading={busy === "tunnel"} disabled={!accountId || !tunnelId || !origin.trim()}>Save tunnel</Button>
+              <Button type="submit" variant="primary" loading={busy === "tunnel"} disabled={!accountId || !tunnelId || tunnelId === "__new__" || !origin.trim()}>Save tunnel</Button>
             </div>
           </form>
         )}
