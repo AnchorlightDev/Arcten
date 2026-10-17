@@ -5,6 +5,7 @@ import { Pickaxe, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
+import { MinecraftTabs } from "@/components/minecraft-tabs";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -21,7 +22,8 @@ export default function MinecraftServersPage() {
 
   return (
     <>
-      <PageHeader title="Minecraft Servers" description="Paper, Purpur and Vanilla servers on your nodes, with console, files and backups." actions={actions} />
+      <PageHeader title="Minecraft" description="Paper, Purpur and Vanilla servers on your nodes, with console, files and backups." actions={actions} />
+      <MinecraftTabs />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       <div className="card overflow-x-auto">
         {!list.data ? (

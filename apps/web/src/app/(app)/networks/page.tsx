@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Network, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
+import { MinecraftTabs } from "@/components/minecraft-tabs";
 import { Button, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -18,7 +19,8 @@ export default function NetworksPage() {
   const create = <Link href="/networks/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New network</Button></Link>;
   return (
     <>
-      <PageHeader title="Minecraft Networks" description="A Velocity proxy in front of your servers: one address for players, private backends, secure forwarding." actions={create} />
+      <PageHeader title="Minecraft" description="A Velocity proxy in front of your servers: one address for players, private backends, secure forwarding." actions={create} />
+      <MinecraftTabs />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       {!list.data ? <Skeleton className="h-40" /> : list.data.items.length === 0 ? (
         <div className="card"><EmptyState icon={<Network className="h-5 w-5" />} title="No networks yet" body="Create a network to put a Velocity proxy in front of a lobby and game servers. Arcten generates the forwarding secret and keeps the backends private." action={create} /></div>

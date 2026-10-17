@@ -62,6 +62,16 @@ message NodeFacts {
   uint32 wireguard_peers_handshaken_recently = 23; // peer handshakes within the agent's 180-second window
   uint64 wireguard_latest_handshake_unix_seconds = 24; // zero means no successful handshake observed
   bool wireguard_handshake_telemetry_available = 25;
+  bool buildx_available = 26;
+  string buildx_version = 27;
+  bool storage_quota_supported = 28;           // Docker writable-layer size limits can be enforced
+  string storage_quota_reason = 29;
+  bool persistent_volume_quota_supported = 30; // XFS project quotas on the agent state filesystem
+  string persistent_volume_quota_reason = 31;
+  bool database_volume_quota_supported = 32;   // XFS project quotas on Docker's data root
+  string database_volume_quota_reason = 33;
+  uint32 sftp_port = 34;
+  string sftp_fingerprint = 35;
 }
 
 message Heartbeat {

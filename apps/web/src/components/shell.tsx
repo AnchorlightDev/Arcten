@@ -5,7 +5,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity, Archive, Boxes, Check, ChevronsUpDown, FolderKanban, Gauge, LayoutDashboard, LogOut, Menu as MenuIcon,
-  Monitor, Moon, Network, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp } from "lucide-react";
+  Monitor, Moon, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -32,8 +32,7 @@ const NAV: { group?: string; items: NavItem[] }[] = [
     group: "Hosting",
     items: [
       { href: "/services", label: "Services", icon: Boxes },
-      { href: "/minecraft", label: "Minecraft Servers", icon: Pickaxe },
-      { href: "/networks", label: "Minecraft Networks", icon: Network },
+      { href: "/minecraft", label: "Minecraft", icon: Pickaxe, also: ["/networks"] },
       { href: "/databases", label: "Databases", icon: Database },
       { href: "/nodes", label: "Nodes", icon: Server },
       { href: "/deployments", label: "Deployments", icon: Rocket },
@@ -60,7 +59,7 @@ function NavLinks({ onNavigate, collapsed }: { onNavigate?: () => void; collapse
           {section.group && (collapsed ? <div className="mx-auto mb-1.5 h-px w-6 bg-nav-line" aria-hidden /> : <div className="mb-1.5 px-2.5 text-2xs font-semibold uppercase tracking-wider text-nav-muted">{section.group}</div>)}
           <ul className="flex flex-col gap-px">
             {section.items.map((item) => {
-              const active = pathname === item.href || pathname.startsWith(item.href + "/");
+              const active = [item.href, ...("also" in item && item.also ? item.also : [])].some((h) => pathname === h || pathname.startsWith(h + "/"));
               return (
                 <li key={item.href}>
                   <Link
