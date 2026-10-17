@@ -7,6 +7,7 @@ import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
+import { diagnoseMinecraftFailure } from "../minecraft-diagnostics.js";
 import { cloudflareSourceRanges } from "../cloudflare.js";
 import { toCapacity } from "./nodes.js";
 import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
@@ -433,6 +434,26 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
           SELECT seq, at, stream, line FROM minecraft_console_lines WHERE server_id = ${r.id} AND seq > ${req.query.after} ORDER BY seq LIMIT ${req.query.limit}`;
     const lines = rows.map((x) => ({ seq: Number(x.seq), at: isoReq(x.at), stream: x.stream, text: x.line }));
     return { lines, nextSeq: lines.length ? lines[lines.length - 1]!.seq : (req.query.after ?? 0) };
+  });
+
+  app.get("/organizations/:orgId/minecraft/servers/:serverId/diagnostics", {
+    schema: {
+      tags: ["Minecraft"], summary: "Return advisory diagnostics for a stopped Minecraft server", params: SrvParams,
+      response: { 200: z.object({ analyzedAt: z.string(), findings: z.array(z.object({ code: z.string(), title: z.string(), confidence: z.enum(["high", "medium"]), explanation: z.string(), actions: z.array(z.string()), evidence: z.array(z.string()) })) }), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    await requireServerAccess(auth, req.params.orgId, req.params.serverId, "service.logs.view");
+    const server = await load(req.params.orgId, req.params.serverId);
+    const rows = await sql<{ line: string }[]>`
+      SELECT line FROM (SELECT seq, line FROM minecraft_console_lines WHERE server_id = ${server.id} ORDER BY seq DESC LIMIT 2500) recent ORDER BY seq`;
+    return {
+      analyzedAt: new Date().toISOString(),
+      findings: diagnoseMinecraftFailure({
+        lines: rows.map((row) => row.line), lastError: server.last_error, edition: server.edition,
+        software: server.software, version: server.mc_version, configuredJavaVersion: server.java_version,
+      }),
+    };
   });
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/console", {

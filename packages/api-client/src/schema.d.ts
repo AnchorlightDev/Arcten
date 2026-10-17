@@ -10527,8 +10527,6 @@ export interface paths {
                                 serverName: string;
                                 sourceDeleted: boolean;
                                 /** @enum {string} */
-                                edition: "java" | "bedrock";
-                                /** @enum {string} */
                                 kind: "server" | "proxy";
                                 software: string;
                                 version: string;
@@ -10702,8 +10700,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -10844,8 +10840,6 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
-                            /** @enum {string} */
-                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -11008,8 +11002,6 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
-                            /** @enum {string} */
-                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -11213,8 +11205,6 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
-                            /** @enum {string} */
-                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -11376,8 +11366,6 @@ export interface paths {
                             slug: string;
                             /** @enum {string} */
                             kind: "server" | "proxy";
-                            /** @enum {string} */
-                            edition: "java" | "bedrock";
                             network: {
                                 /** Format: uuid */
                                 id: string;
@@ -11577,6 +11565,88 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return advisory diagnostics for a stopped Minecraft server */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            analyzedAt: string;
+                            findings: {
+                                code: string;
+                                title: string;
+                                /** @enum {string} */
+                                confidence: "high" | "medium";
+                                explanation: string;
+                                actions: string[];
+                                evidence: string[];
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -14326,8 +14396,6 @@ export interface paths {
                                     slug: string;
                                     /** @enum {string} */
                                     kind: "server" | "proxy";
-                                    /** @enum {string} */
-                                    edition: "java" | "bedrock";
                                     network: {
                                         /** Format: uuid */
                                         id: string;
@@ -14390,8 +14458,6 @@ export interface paths {
                                     slug: string;
                                     /** @enum {string} */
                                     kind: "server" | "proxy";
-                                    /** @enum {string} */
-                                    edition: "java" | "bedrock";
                                     network: {
                                         /** Format: uuid */
                                         id: string;
@@ -14579,8 +14645,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -14643,8 +14707,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -14846,8 +14908,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -14910,8 +14970,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -15136,8 +15194,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -15200,8 +15256,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -15423,8 +15477,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -15487,8 +15539,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -15679,8 +15729,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -15743,8 +15791,6 @@ export interface paths {
                                 slug: string;
                                 /** @enum {string} */
                                 kind: "server" | "proxy";
-                                /** @enum {string} */
-                                edition: "java" | "bedrock";
                                 network: {
                                     /** Format: uuid */
                                     id: string;
@@ -18716,303 +18762,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/settings/bedrock/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Fetch the latest official Bedrock Linux release and catalogue its checksum */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Default Response */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            version: string;
-                            /** Format: uri */
-                            url: string;
-                            sha256: string;
-                            alreadyCatalogued: boolean;
-                        };
-                    };
-                };
-                /** @description Default Response */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                code: string;
-                                message: string;
-                                correlationId: string;
-                                details?: unknown;
-                            };
-                        };
-                    };
-                };
-                /** @description Default Response */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                code: string;
-                                message: string;
-                                correlationId: string;
-                                details?: unknown;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Bedrock versions available to install and automatic catalogue refresh status */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    orgId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Default Response */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            versions: string[];
-                            image: string;
-                            refresh: {
-                                /** @enum {string} */
-                                state: "current" | "refreshing" | "unavailable";
-                                checkedAt: string | null;
-                                latestVersion: string | null;
-                                error: string | null;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/projects/{projectId}/minecraft/bedrock": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create a native Bedrock server (UDP; downloads and verifies the Bedrock server, then starts it) */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    orgId: string;
-                    projectId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        name: string;
-                        version?: string;
-                        customDownload?: {
-                            /** Format: uri */
-                            url: string;
-                            sha256: string;
-                        };
-                        memoryBytes: number;
-                        /** @default 10737418240 */
-                        diskBytes?: number;
-                        cpuMillis: number;
-                        port?: number;
-                        /** Format: uuid */
-                        nodeId?: string;
-                        /** @default {} */
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        /** @enum {boolean} */
-                        acceptEula: true;
-                    };
-                };
-            };
-            responses: {
-                /** @description Default Response */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** Format: uuid */
-                            id: string;
-                            /** Format: uuid */
-                            organizationId: string;
-                            /** Format: uuid */
-                            projectId: string;
-                            projectName: string;
-                            name: string;
-                            slug: string;
-                            /** @enum {string} */
-                            kind: "server" | "proxy";
-                            /** @enum {string} */
-                            edition: "java" | "bedrock";
-                            network: {
-                                /** Format: uuid */
-                                id: string;
-                                name: string;
-                                backendName: string | null;
-                            } | null;
-                            jar: {
-                                /** Format: uuid */
-                                id: string;
-                                name: string;
-                            } | null;
-                            software: string;
-                            softwareName: string;
-                            version: string;
-                            build: string | null;
-                            javaVersion: number | null;
-                            /** @enum {string} */
-                            status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
-                            /** @enum {string} */
-                            desiredState: "running" | "stopped";
-                            pendingAction: string | null;
-                            node: {
-                                /** Format: uuid */
-                                id: string;
-                                name: string;
-                                connected: boolean;
-                                publicIp: string | null;
-                            } | null;
-                            port: number | null;
-                            address: string | null;
-                            memoryBytes: number;
-                            cpuMillis: number;
-                            diskBytes: number;
-                            /** @enum {string} */
-                            jvmPreset: "aikar" | "none";
-                            jvmExtraArgs: string;
-                            properties: {
-                                [key: string]: string;
-                            };
-                            playersOnline: number | null;
-                            playersMax: number | null;
-                            reportedVersion: string | null;
-                            lastError: string | null;
-                            startedAt: string | null;
-                            restartRequired: boolean;
-                            eulaAcceptedAt: string;
-                            resourceVersion: number;
-                            createdAt: string;
-                            updatedAt: string;
-                        };
-                    };
-                };
-                /** @description Default Response */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                code: string;
-                                message: string;
-                                correlationId: string;
-                                details?: unknown;
-                            };
-                        };
-                    };
-                };
-                /** @description Default Response */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                code: string;
-                                message: string;
-                                correlationId: string;
-                                details?: unknown;
-                            };
-                        };
-                    };
-                };
-                /** @description Default Response */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                code: string;
-                                message: string;
-                                correlationId: string;
-                                details?: unknown;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/plugins": {
         parameters: {
             query?: never;
@@ -21875,7 +21624,6 @@ export interface paths {
                             minecraftPerformance: {
                                 id: string;
                                 name: string;
-                                edition: string;
                                 state: string;
                                 sampledAt: string | null;
                                 tps1m: number | null;

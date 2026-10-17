@@ -54,7 +54,7 @@ A self-hosted platform for websites, APIs, Minecraft servers, Velocity networks 
 | Production control-plane releases | ✅ (stable version tags publish versioned API, worker and web GHCR images after CI, browser E2E and image scans; host updater can pull the matching images behind its existing backup and health gates; first GHCR package visibility/authentication setup is operator-managed) |
 | Agent release publishing from CI + verified public GitHub Release import | ✅ |
 | MFA (TOTP + recovery codes) | ✅ |
-| Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft servers; connected-node revocation closes active sessions and offline revocation is queued) |
+| Managed SFTP (§16): per-node gateway, scoped credentials, read-only, host-key fingerprint | ✅ (Minecraft files, web/worker persistent volumes, and scheduled-job data; connected-node revocation closes active sessions and offline revocation is queued) |
 | Additional ports (§17): TCP/UDP allocations, conflict prevention, quotas, auto/manual | ✅ (Minecraft servers and deployed services; service ports apply through a config deployment) |
 | OIDC / Microsoft Entra ID single sign-on (PKCE, JWKS-verified) | ✅ |
 

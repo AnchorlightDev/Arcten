@@ -5,7 +5,7 @@ import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
-import { place } from "../scheduler.js";
+import { diskSafetyReserveBytes, place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 import { openValue, sealValue } from "../secrets.js";
@@ -290,11 +290,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       ) backup ON true
       WHERE service.id = ${s.id}` : [];
     const requiresIngressFence = (details?.domain_count ?? 0) > 0;
+    const recoveryRoles = details?.kind === "web_application" ? ["web", "general"] : ["general", "build", "web"];
     const recoveryNodes = details?.persistent_mount_path && (!requiresIngressFence || config.ingressSourceIp) ? await sql<{ id: string; name: string; roles: string[] }[]>`
       SELECT id, name, roles FROM nodes
       WHERE id <> ${s.node_id} AND removed_at IS NULL AND connection_state = 'connected' AND NOT maintenance AND NOT draining
-        AND roles && ARRAY['web','general']::text[] AND coalesce((facts->>'persistentVolumeQuotaSupported')::boolean, false)
+        AND roles && ${recoveryRoles}::text[] AND coalesce((facts->>'persistentVolumeQuotaSupported')::boolean, false)
         AND (${!requiresIngressFence} OR (ingress_fenced AND ingress_fenced_source_ip = ${config.ingressSourceIp ?? null}::inet))
+        AND (NOT EXISTS (SELECT 1 FROM port_allocations p WHERE p.owner_type = 'service' AND p.owner_id = ${s.id} AND p.node_id = ${s.node_id} AND p.exposure = 'private' AND NOT p.pending_delete) OR wireguard_address IS NOT NULL)
       ORDER BY name` : [];
     const attempts = await sql<{ id: string; source_node: string | null; target_node: string | null; mode: "stateless" | "persistent_recovery"; status: "queued" | "deploying" | "succeeded" | "failed" | "needs_operator"; stage: string; error: string | null; started_at: Date; finished_at: Date | null }[]>`
       SELECT f.id, sn.name AS source_node, tn.name AS target_node, f.mode, f.status, f.stage, f.error, f.started_at, f.finished_at
@@ -387,8 +389,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
     const ports = await sql<{ port: number; protocol: "tcp" | "udp" }[]>`SELECT port, protocol FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${service.id} AND node_id = ${service.node_id} AND NOT pending_delete`;
     const diskBytes = await sql<{ disk_bytes: string }[]>`SELECT disk_bytes::text FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ${service.id} AND node_id = ${service.node_id}`;
+    const recoveryRoles = service.kind === "web_application" ? ["web", "general"] : ["general", "build", "web"];
     const placement = place({ cpuMillis: service.cpu_millis, memoryBytes: Number(service.memory_bytes), diskBytes: Number(diskBytes[0]?.disk_bytes ?? service.persistent_data_limit_bytes), ports,
-      preferredRoles: service.kind === "web_application" ? ["web", "general"] : ["general", "web"], nodeIds: [req.body.targetNodeId], requiresPersistentVolumeQuota: true }, nodes);
+      preferredRoles: recoveryRoles as ("web" | "general" | "build")[], nodeIds: [req.body.targetNodeId], requiresPersistentVolumeQuota: true }, nodes);
     if (!placement.chosen) throw new ApiError(409, "recovery_node_unavailable", placement.summary);
     await ensurePersistentQuotaSupport(req.body.targetNodeId);
 
@@ -408,9 +411,35 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!source || source.connection_state !== sourceNode.connection_state || (source.connection_state === "connected" && (locked.desired_state !== "stopped" || locked.observed_state !== "stopped"))) {
         throw new ApiError(409, "source_state_changed", "The source must remain stopped, or remain disconnected, until recovery completes.");
       }
-      const [target] = await tx<{ id: string }[]>`SELECT id FROM nodes WHERE id = ${req.body.targetNodeId} AND connection_state = 'connected' AND removed_at IS NULL AND NOT maintenance AND NOT draining
-        AND (${!requiresIngressFence} OR (ingress_fenced AND ingress_fenced_source_ip = ${config.ingressSourceIp ?? null}::inet)) FOR UPDATE`;
+      const [target] = await tx<{ id: string; cpu_cores: string | null; memory_total: string | null; disk_total: string | null; disk_free: string | null;
+        system_cpu: number; system_memory: string; cpu_overcommit: string; memory_overcommit: string; reserved_cpu: number; reserved_memory: string; reserved_disk: string }[]>`
+        SELECT n.id, (n.facts->>'cpuCores')::text AS cpu_cores, (n.facts->>'memoryTotalBytes')::text AS memory_total,
+          (n.facts->>'diskTotalBytes')::text AS disk_total,
+          (SELECT disk_free_bytes::text FROM node_metrics m WHERE m.node_id = n.id AND m.sampled_at > now() - interval '2 minutes' ORDER BY m.sampled_at DESC LIMIT 1) AS disk_free,
+          n.system_reserved_cpu_millis AS system_cpu, n.system_reserved_memory_bytes::text AS system_memory,
+          n.cpu_overcommit_ratio::text AS cpu_overcommit, n.memory_overcommit_ratio::text AS memory_overcommit,
+          coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
+          coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_memory,
+          coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_disk
+        FROM nodes n WHERE n.id = ${req.body.targetNodeId} AND n.connection_state = 'connected' AND n.removed_at IS NULL AND NOT n.maintenance AND NOT n.draining
+          AND n.roles && ${recoveryRoles}::text[] AND coalesce((n.facts->>'persistentVolumeQuotaSupported')::boolean, false)
+          AND (${!requiresIngressFence} OR (n.ingress_fenced AND n.ingress_fenced_source_ip = ${config.ingressSourceIp ?? null}::inet))
+          AND (NOT EXISTS (SELECT 1 FROM port_allocations p WHERE p.owner_type = 'service' AND p.owner_id = ${service.id} AND p.node_id = ${service.node_id} AND p.exposure = 'private' AND NOT p.pending_delete) OR n.wireguard_address IS NOT NULL)
+        FOR UPDATE OF n`;
       if (!target) throw new ApiError(409, "recovery_node_unavailable", "Keep the recovery node connected and available until recovery finishes.");
+      const requiredCpu = service.cpu_millis;
+      const requiredMemory = Number(service.memory_bytes);
+      const requiredDisk = Number(diskBytes[0]?.disk_bytes ?? service.persistent_data_limit_bytes);
+      const availableCpu = target.cpu_cores == null ? -1 : Math.floor((Number(target.cpu_cores) * 1000 - target.system_cpu) * Number(target.cpu_overcommit)) - target.reserved_cpu;
+      const availableMemory = target.memory_total == null ? -1 : Math.floor((Number(target.memory_total) - Number(target.system_memory)) * Number(target.memory_overcommit)) - Number(target.reserved_memory);
+      const availableDisk = target.disk_free == null ? -1 : Number(target.disk_free) - Number(target.reserved_disk) - diskSafetyReserveBytes(target.disk_total == null ? null : Number(target.disk_total));
+      if (availableCpu < requiredCpu || availableMemory < requiredMemory || availableDisk < requiredDisk) {
+        throw new ApiError(409, "recovery_capacity_changed", "The recovery node no longer has enough reserved CPU, memory, or disk. Choose another node or free capacity.");
+      }
+      const [portConflict] = await tx`SELECT 1 FROM port_allocations target_port JOIN port_allocations source_port ON source_port.owner_type = 'service' AND source_port.owner_id = ${service.id} AND source_port.node_id = ${service.node_id} AND NOT source_port.pending_delete
+        AND source_port.port = target_port.port AND source_port.protocol = target_port.protocol
+        WHERE target_port.node_id = ${req.body.targetNodeId} AND NOT target_port.pending_delete LIMIT 1`;
+      if (portConflict) throw new ApiError(409, "recovery_ports_unavailable", "One or more service ports were allocated on the recovery node while recovery was being prepared.");
       const [currentBackup] = await tx<{ size_bytes: string; sha256: string; storage_key: string }[]>`
         SELECT size_bytes::text, sha256, storage_key FROM service_volume_backups WHERE id = ${backup.id} AND service_id = ${service.id} AND status = 'succeeded' FOR UPDATE`;
       if (!currentBackup?.sha256 || !currentBackup.storage_key) throw new ApiError(409, "backup_changed", "The selected recovery point is no longer available.");
@@ -437,6 +466,11 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           $inject: { backupStorage: { serviceId: service.id, backupId: backup.id, action: "download", storageKey: currentBackup.storage_key } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
       await tx`INSERT INTO service_volume_restores (id, target_service_id, backup_id, operation_id) VALUES (${restoreId}, ${service.id}, ${backup.id}, ${operationId})`;
       await tx`UPDATE service_failovers SET restore_operation_id = ${operationId} WHERE id = ${attemptId}`;
+    }).catch((error: unknown) => {
+      const code = (error as { code?: string }).code;
+      if (code === "23505") throw new ApiError(409, "recovery_allocation_conflict", "A target port or active recovery allocation changed while the recovery was being queued.");
+      if (code === "23514") throw new ApiError(409, "service_recovery_active", "A deployment or service action started while recovery was being queued. Try again after it finishes.");
+      throw error;
     });
     await bus().publish(req.body.targetNodeId, { type: "dispatch" });
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.failover.restore-from-backup", targetType: "service", targetId: service.id, outcome: "success",
