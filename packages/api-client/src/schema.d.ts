@@ -18678,7 +18678,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Bedrock versions available to install (catalogued by an administrator) */
+        /** Bedrock versions available to install and automatic catalogue refresh status */
         get: {
             parameters: {
                 query?: never;
@@ -18699,6 +18699,13 @@ export interface paths {
                         "application/json": {
                             versions: string[];
                             image: string;
+                            refresh: {
+                                /** @enum {string} */
+                                state: "current" | "refreshing" | "unavailable";
+                                checkedAt: string | null;
+                                latestVersion: string | null;
+                                error: string | null;
+                            };
                         };
                     };
                 };

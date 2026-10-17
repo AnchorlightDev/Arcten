@@ -43698,7 +43698,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue": {
       "get": {
-        "summary": "Bedrock versions available to install (catalogued by an administrator)",
+        "summary": "Bedrock versions available to install and automatic catalogue refresh status",
         "tags": [
           "Minecraft"
         ],
@@ -43729,11 +43729,50 @@
                     },
                     "image": {
                       "type": "string"
+                    },
+                    "refresh": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "current",
+                            "refreshing",
+                            "unavailable"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "latestVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "checkedAt",
+                        "latestVersion",
+                        "error"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "versions",
-                    "image"
+                    "image",
+                    "refresh"
                   ],
                   "additionalProperties": false
                 }

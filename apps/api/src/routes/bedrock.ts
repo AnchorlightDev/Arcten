@@ -110,6 +110,10 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
         if (error instanceof ApiError) throw error;
         throw new ApiError(502, "bedrock_refresh_failed", "Arcten couldn't refresh the official Bedrock release. Check control-plane internet access and try again.");
       }
+      const refreshedAt = Date.now();
+      await sql`INSERT INTO platform_settings (key, value) VALUES ('bedrock_catalogue_state', ${sql.json({
+        lastAttemptAt: refreshedAt, lastSuccessAt: refreshedAt, latestVersion: current.version, lastError: null,
+      } as never)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
       if (current.alreadyCatalogued) return current;
       const versionEntry = { versions: { [current.version]: { url: current.url, sha256: current.sha256 } } };
       await app.deps.sql`INSERT INTO platform_settings (key, value) VALUES ('bedrock', ${app.deps.sql.json(versionEntry as never)})
@@ -126,15 +130,24 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Minecraft"],
-        summary: "Bedrock versions available to install (catalogued by an administrator)",
+        summary: "Bedrock versions available to install and automatic catalogue refresh status",
         params: z.object({ orgId: Id }),
-        response: { 200: z.object({ versions: z.array(z.string()), image: z.string() }) },
+        response: { 200: z.object({ versions: z.array(z.string()), image: z.string(), refresh: z.object({ state: z.enum(["current", "refreshing", "unavailable"]), checkedAt: z.string().nullable(), latestVersion: z.string().nullable(), error: z.string().nullable() }) }) },
       },
     },
     async (req) => {
       demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "project.read");
       const bs = await h.settingsBedrock();
-      return { versions: Object.keys(bs.versions).sort().reverse(), image: bs.image };
+      const [state] = await sql<{ value: { lastAttemptAt?: number; lastSuccessAt?: number; latestVersion?: string; lastError?: string | null } }[]>`
+        SELECT value FROM platform_settings WHERE key = 'bedrock_catalogue_state'`;
+      const value = state?.value;
+      const checkedAtMs = value?.lastAttemptAt ?? value?.lastSuccessAt;
+      const current = typeof value?.lastSuccessAt === "number" && Date.now() - value.lastSuccessAt < 6 * 60 * 60_000;
+      return { versions: Object.keys(bs.versions).sort().reverse(), image: bs.image,
+        refresh: { state: value?.lastError ? "unavailable" as const : current ? "current" as const : "refreshing" as const,
+          checkedAt: typeof checkedAtMs === "number" && checkedAtMs > 0 ? new Date(checkedAtMs).toISOString() : null,
+          latestVersion: typeof value?.latestVersion === "string" ? value.latestVersion : null,
+          error: typeof value?.lastError === "string" ? value.lastError.slice(0, 240) : null } };
     },
   );
 

@@ -30,7 +30,7 @@ export default function NewMinecraftServerPage() {
   const qc = useQueryClient();
   const projects = useQuery({ queryKey: ["projects", org.id, "all"], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })) });
   const software = useQuery({ queryKey: ["mc-software", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/software", { params: { path: { orgId: org.id } } })) });
-  const bedrock = useQuery({ queryKey: ["mc-bedrock-cat", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue", { params: { path: { orgId: org.id } } })) });
+  const bedrock = useQuery({ queryKey: ["mc-bedrock-cat", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/bedrock/catalogue", { params: { path: { orgId: org.id } } })), refetchInterval: (query) => query.state.data?.versions.length ? false : 30_000 });
 
   const [projectId, setProjectId] = useState("");
   const [name, setName] = useState("");
@@ -157,7 +157,11 @@ export default function NewMinecraftServerPage() {
         </Section>
 
         {edition === "bedrock" ? (
-        <Section n={2} title="Bedrock server" desc="Pick a version catalogued by a platform administrator, or provide a download URL and its SHA-256.">
+        <Section n={2} title="Bedrock server" desc="Arcten keeps the latest official Linux server release in the install catalogue. Use a verified custom download if the official release is unavailable.">
+          {bedrock.isLoading || (bedrock.isFetching && bedVersions.length === 0)
+            ? <p className="text-xs text-muted" role="status">Checking the official Bedrock install catalogue…</p>
+            : bedVersions.length === 0 && <p className="text-xs text-warn">No official release is catalogued yet. The worker will retry automatically; you can use a custom URL and SHA-256 meanwhile.</p>}
+          {bedrock.data?.refresh.state === "unavailable" && <p className="text-xs text-warn" role="status">The automatic catalogue refresh failed{bedrock.data.refresh.checkedAt ? ` at ${new Date(bedrock.data.refresh.checkedAt).toLocaleString()}` : ""}: {bedrock.data.refresh.error ?? "Unknown error"}. {bedVersions.length ? "Previously catalogued releases remain available." : "Use a custom URL and SHA-256 or try again later."}</p>}
           <div className="flex gap-2" role="radiogroup" aria-label="Bedrock source">
             {([["catalogue", "Catalogue"], ["custom", "Custom download"]] as const).map(([v, t]) => (
               <button type="button" key={v} role="radio" aria-checked={useBedCustom === (v === "custom")} disabled={v === "catalogue" && bedVersions.length === 0}
