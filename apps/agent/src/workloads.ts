@@ -238,7 +238,8 @@ export class Workloads {
       writeFileSync(buildkitConfig, "[worker.oci]\n  max-parallelism = 1\n", { mode: 0o600 });
       const args = [
         "build", "--builder", builderName, "--progress=plain", "--pull=false", "--load",
-        "--resource", `memory=${memoryBytes},cpu-quota=${cpuMillis * 100},cpu-period=100000`,
+        // One key=value per --resource flag: buildx parses each value as a single number.
+        "--resource", `memory=${memoryBytes}`, "--resource", `cpu-quota=${cpuMillis * 100}`, "--resource", "cpu-period=100000",
         "-f", dockerfile, "-t", tag, "--iidfile", iid,
         "--label", "arcten.managed=true", "--label", `arcten.service=${p.serviceId}`, "--label", `arcten.commit=${commitSha}`,
         ...Object.entries(p.buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
