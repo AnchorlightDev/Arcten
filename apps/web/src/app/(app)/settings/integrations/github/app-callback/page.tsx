@@ -19,7 +19,8 @@ function Callback() {
     const state = params.get("state");
     // GitHub sends installs back here (setup_url) with installation_id instead of a manifest code.
     if (params.get("installation_id") && !code) {
-      router.replace("/settings/integrations?ghinstall=1");
+      // Hand the install back to the API so it links the installation to this organisation.
+      window.location.replace(`/api/v1/github/callback?${params.toString()}`);
       return;
     }
     if (!code || !state) {
