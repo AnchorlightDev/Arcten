@@ -67,7 +67,7 @@ export default function ProjectPage() {
       ) : (
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3.5">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-md border border-line-strong bg-raised text-sm font-semibold text-muted">{initials(p.name)}</span>
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-accent-soft text-sm font-bold text-accent-soft-fg">{initials(p.name)}</span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>

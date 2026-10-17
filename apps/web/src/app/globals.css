@@ -26,17 +26,17 @@
   --slate-100: 241 244 249;
   --slate-50: 246 248 251;
 
-  --bg: 246 248 251;
-  --bg-subtle: 240 243 248;
+  --bg: 246 249 255;          /* #F6F9FF, brand light background */
+  --bg-subtle: 238 244 253;
   --surface: 255 255 255;
   --panel: 255 255 255;
-  --raised: 241 244 249;
-  --sunken: 245 247 250;
-  --hover: 241 244 249;
+  --raised: 238 244 253;
+  --sunken: 243 247 254;
+  --hover: 238 244 253;
   --selected: 232 241 255;
-  --line: 226 232 240;
-  --line-strong: 203 213 225;
-  --fg: 9 23 44;
+  --line: 223 232 245;        /* #DFE8F5, brand card border */
+  --line-strong: 199 213 233;
+  --fg: 11 31 68;             /* Midnight Navy carries body text */
   --muted: 71 85 105;
   --subtle: 91 107 130;
   --disabled: 148 163 184;
@@ -51,13 +51,13 @@
   --accent-soft-fg: 8 66 152;
   --focus: 13 110 253;
   --ok: 21 128 61;
-  --ok-dot: 34 197 94;
+  --ok-dot: 22 163 74;        /* #16A34A brand success */
   --ok-soft: 233 248 238;
   --warn: 180 83 9;
   --warn-dot: 245 158 11;
   --warn-soft: 254 245 226;
   --danger: 185 28 28;
-  --danger-dot: 239 68 68;
+  --danger-dot: 220 38 38;    /* #DC2626 brand danger */
   --danger-soft: 253 236 236;
   --info: 10 88 202;
   --info-dot: 13 110 253;
@@ -68,15 +68,15 @@
   --prod-line: 245 158 11;
 
   /* Fixed dark surfaces (identical in both themes unless overridden below) */
-  --nav-bg: 9 23 44;
-  --nav-bg-2: 12 30 56;
-  --nav-hover: 19 42 78;
-  --nav-active: 24 52 96;
+  --nav-bg: 11 31 68;         /* Midnight Navy */
+  --nav-bg-2: 14 37 79;
+  --nav-hover: 20 47 94;
+  --nav-active: 23 56 112;
   --nav-fg: 203 213 225;
   --nav-fg-strong: 248 250 252;
   --nav-muted: 139 157 184;
-  --nav-line: 24 45 77;
-  --nav-indicator: 77 148 255;
+  --nav-line: 27 52 95;
+  --nav-indicator: 56 217 255; /* Arctic Cyan: the sparing highlight */
   --term-bg: 6 17 33;
   --term-panel: 10 27 51;
   --term-line: 23 48 79;
@@ -87,18 +87,19 @@
   --term-warn: 252 211 77;
   --term-info: 147 180 255;
   --term-ok: 134 239 172;
-  --hero-bg: 9 23 44;
-  --hero-line: 27 51 84;
-  --hero-hover: 17 39 67;
+  --hero-bg: 11 31 68;
+  --hero-line: 32 61 108;
+  --hero-hover: 18 44 89;
+  --cyan: 56 217 255;
 
   --radius-xs: 4px;
   --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-md: 6px;   /* brand scale: 6 / 10 / 16 */
+  --radius-lg: 10px;
   --radius-xl: 16px;
-  --shadow-1: 0 1px 2px rgb(9 23 44 / 0.06);
-  --shadow-2: 0 2px 6px rgb(9 23 44 / 0.08), 0 1px 2px rgb(9 23 44 / 0.05);
-  --shadow-pop: 0 12px 32px rgb(9 23 44 / 0.16), 0 2px 6px rgb(9 23 44 / 0.08);
+  --shadow-1: 0 1px 2px rgb(11 31 68 / 0.05);
+  --shadow-2: 0 4px 12px rgb(11 31 68 / 0.07), 0 1px 2px rgb(11 31 68 / 0.05);
+  --shadow-pop: 0 16px 40px rgb(11 31 68 / 0.16), 0 2px 6px rgb(11 31 68 / 0.08);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -268,20 +269,17 @@ body {
 .theme-nav .brand-lockup-light,
 .theme-hero .brand-lockup-light { display: none; }
 
+/* Brand typography: Plus Jakarta Sans for headlines, body and product UI;
+   Inter is the fallback. Numbers are tabular so metrics don't jitter. */
 body {
-  font-family: var(--font-inter), "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-feature-settings: "cv11", "ss01";
+  font-family: var(--font-jakarta), "Plus Jakarta Sans", var(--font-inter), "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-
-/* Plus Jakarta Sans for headings and controls; Inter carries body copy. */
-h1, h2, h3, h4,
-button, [role="tab"], [role="menuitem"], nav a, th {
-  font-family: var(--font-jakarta), "Plus Jakarta Sans", var(--font-inter), system-ui, sans-serif;
-}
-h1, h2, h3 { letter-spacing: -0.01em; }
+h1, h2, h3, h4 { letter-spacing: -0.015em; }
+h1 { letter-spacing: -0.025em; }
+.tabular, td, [data-metric] { font-variant-numeric: tabular-nums; }
 code, kbd, pre, samp { font-family: var(--font-jetbrains), "JetBrains Mono", ui-monospace, Consolas, monospace; }
 a { text-underline-offset: 2px; }
 
@@ -319,7 +317,7 @@ a { text-underline-offset: 2px; }
     @apply w-full border-collapse text-[13px];
   }
   .table th {
-    @apply h-9 border-b border-line bg-sunken px-3 text-left text-2xs font-semibold uppercase tracking-wider text-subtle;
+    @apply h-9 border-b border-line bg-sunken px-3 text-left text-xs font-semibold text-muted;
   }
   .table td {
     @apply h-10 border-b border-line px-3 align-middle;

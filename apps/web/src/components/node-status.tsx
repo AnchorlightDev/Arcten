@@ -11,7 +11,7 @@ const MAP: Record<NodeStatus, { tone: "ok" | "danger" | "warn" | "neutral"; labe
   pending: { tone: "neutral", label: "Awaiting agent", Icon: CircleDashed },
 };
 
-/** Status always pairs colour with an icon and a word. */
+/** Status always pairs colour with a word (brand status chip). */
 export function NodeStatusBadge({ status }: { status: NodeStatus }) {
   const { tone, label, Icon } = MAP[status];
   return (

@@ -54,7 +54,7 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthFrame title="Sign in" subtitle="Manage your hosting infrastructure." footer="Access is by invitation. Ask an administrator for an invite.">
+    <AuthFrame title="Welcome back" subtitle="Sign in to manage your hosting infrastructure." footer="Access is by invitation. Ask an administrator for an invite.">
       <form onSubmit={submit} className="space-y-4">
         {error && <ErrorBanner message={error} />}
         <Field label="Email address" htmlFor="email">

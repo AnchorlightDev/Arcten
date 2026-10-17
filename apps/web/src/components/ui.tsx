@@ -9,8 +9,9 @@ export const cx = clsx;
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 const variants: Record<Variant, string> = {
-  primary: "bg-accent-solid text-accent-fg border border-accent-solid hover:bg-accent-hover hover:border-accent-hover active:bg-accent-press shadow-1",
-  secondary: "bg-surface text-fg border border-line-strong hover:bg-hover shadow-1",
+  primary: "bg-accent-solid text-accent-fg border border-accent-solid hover:bg-accent-hover hover:border-accent-hover active:bg-accent-press shadow-[0_1px_2px_rgb(13_110_253/.25)]",
+  // Brand secondary: quiet outline that takes the Cobalt edge on hover.
+  secondary: "bg-surface text-fg border border-line-strong hover:border-accent/60 hover:text-accent-text hover:bg-accent-soft/40 shadow-1",
   ghost: "text-muted hover:text-fg hover:bg-hover border border-transparent",
   danger: "bg-danger-soft text-danger border border-danger/30 hover:border-danger/60",
 };
@@ -113,9 +114,9 @@ export function EmptyState({ icon, title, body, action }: { icon: ReactNode; tit
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 className="font-display text-[22px] font-bold leading-tight tracking-tight">{title}</h1>
-        {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+      <div className="min-w-0">
+        <h1 className="font-display text-2xl font-bold leading-tight">{title}</h1>
+        {description && <p className="mt-1.5 max-w-3xl text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>

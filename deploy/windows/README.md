@@ -7,6 +7,9 @@ it runs inside a **WSL2 Linux distro** using **Docker Desktop's Linux engine**.
 This is intended for **development and testing**. Production nodes should be
 native Linux hosts — see [`../linux/install-agent.sh`](../linux/install-agent.sh).
 
+> To run the **whole stack** (control plane + agent) on this Windows machine, see
+> [`../all-in-one/deploy-windows.ps1`](../all-in-one/README.md#windows).
+
 ## Quick start
 
 Open **PowerShell as Administrator** on the Windows machine and run:

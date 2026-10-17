@@ -1,5 +1,7 @@
 # Production installation (control plane)
 
+> **Single box?** To run the control plane and a node agent on one machine in one step, see [deploy/all-in-one](../deploy/all-in-one/README.md) (`deploy-linux.sh`, or `deploy-windows.ps1` for dev/test).
+
 > This installs the **control plane** (panel, shared Traefik ingress, API with agent gateway, worker, Postgres, Redis). Then add hosting nodes (below).
 
 > The API, worker, and web Docker images are built and vulnerability-scanned in CI. CI does not boot the complete Compose stack or verify real DNS, firewall, and ACME certificate issuance. Validate those deployment-specific pieces in a staging environment before relying on a production install.

@@ -12,14 +12,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, ROLE_LABEL, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { getThemePref, resolveTheme, setThemePref, THEME_EVENT, type ThemePref } from "@/lib/theme";
-import { Wordmark } from "./brand";
+import { ArctenMark, Wordmark } from "./brand";
 import { Avatar, cx } from "./ui";
 import { CommandPalette } from "./command-palette";
 import { HelpDrawer } from "./help-drawer";
 import { useMarkProjectEnvironment, useShellEnvironment } from "./shell-environment";
 import { ShellMobileTabs } from "./shell-mobile-tabs";
 
-type NavItem = { href: string; label: string; icon: typeof Gauge; milestone?: number };
+type NavItem = { href: string; label: string; icon: typeof Gauge; milestone?: number; also?: string[] };
 
 const NAV: { group?: string; items: NavItem[] }[] = [
   {
@@ -56,10 +56,10 @@ function NavLinks({ onNavigate, collapsed }: { onNavigate?: () => void; collapse
     <nav className="flex flex-col gap-5" aria-label="Main">
       {NAV.map((section, i) => (
         <div key={i}>
-          {section.group && (collapsed ? <div className="mx-auto mb-1.5 h-px w-6 bg-nav-line" aria-hidden /> : <div className="mb-1.5 px-2.5 text-2xs font-semibold uppercase tracking-wider text-nav-muted">{section.group}</div>)}
+          {section.group && (collapsed ? <div className="mx-auto mb-1.5 h-px w-6 bg-nav-line" aria-hidden /> : <div className="mb-1.5 px-2.5 text-2xs font-semibold uppercase tracking-[.14em] text-nav-muted">{section.group}</div>)}
           <ul className="flex flex-col gap-px">
             {section.items.map((item) => {
-              const active = [item.href, ...("also" in item && item.also ? item.also : [])].some((h) => pathname === h || pathname.startsWith(h + "/"));
+              const active = [item.href, ...(item.also ?? [])].some((h) => pathname === h || pathname.startsWith(h + "/"));
               return (
                 <li key={item.href}>
                   <Link
@@ -69,16 +69,16 @@ function NavLinks({ onNavigate, collapsed }: { onNavigate?: () => void; collapse
                     title={collapsed ? item.label : undefined}
                     aria-label={collapsed ? item.label : undefined}
                     className={cx(
-                      "group relative flex h-9 items-center gap-2.5 rounded-md px-2.5", collapsed && "justify-center px-0", " text-[13px] font-medium transition-colors",
+                      "group relative flex h-9 items-center gap-2.5 rounded-md px-2.5", collapsed && "justify-center px-0 before:!-left-2", " text-[13px] font-medium transition-colors",
                       active
-                        ? "bg-nav-active text-nav-fg-strong before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-nav-indicator"
+                        ? "bg-nav-active text-nav-fg-strong shadow-[inset_0_0_0_1px_rgb(var(--nav-indicator)/.12)] before:absolute before:inset-y-2 before:-left-3 before:w-[3px] before:rounded-r-full before:bg-nav-indicator"
                         : "text-nav-fg hover:bg-nav-hover hover:text-nav-fg-strong",
                     )}
                   >
                     <item.icon className={cx("h-4 w-4 shrink-0", active ? "text-nav-indicator" : "text-nav-muted group-hover:text-nav-fg")} aria-hidden />
                     {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
                     {item.milestone && !collapsed && (
-                      <span className="rounded border border-line px-1 font-mono text-[10px] leading-4 text-subtle" title={`Arrives in Milestone ${item.milestone}`}>
+                      <span className="rounded border border-nav-line bg-nav-bg px-1.5 text-[10px] font-semibold leading-4 text-nav-muted" title={`Arrives in Milestone ${item.milestone}`}>
                         M{item.milestone}
                       </span>
                     )}
@@ -204,7 +204,7 @@ function SidebarBody({ onNavigate, collapsed, onToggleCollapsed }: { onNavigate?
     <>
       <div className={cx("flex h-14 items-center", collapsed ? "justify-center px-2" : "px-4")}>
         {collapsed
-          ? <span className="grid h-8 w-8 place-items-center rounded-md bg-accent/20 font-display text-sm font-bold text-accent-text" aria-label="Arcten">A</span>
+          ? <span className="grid h-9 w-9 place-items-center rounded-lg bg-nav-bg-2 ring-1 ring-nav-line" aria-label="Arcten"><ArctenMark className="h-6 w-6" /></span>
           : <Wordmark />}
       </div>
       {!collapsed && (
@@ -273,7 +273,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Dialog.Root>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className={cx("sticky top-0 z-30 flex h-14 items-center gap-3 bg-surface/90", prod ? "border-b-2 border-prod-line" : "border-b border-line", " px-4 backdrop-blur sm:px-6")} data-environment={env ?? undefined}>
+        <header className={cx("sticky top-0 z-30 flex h-14 items-center gap-3 bg-surface/85 shadow-[0_1px_0_rgb(var(--line))]", prod && "border-b-2 border-prod-line", " px-4 backdrop-blur-md sm:px-6")} data-environment={env ?? undefined}>
           <button onClick={() => setOpen(true)} className="-ml-1 grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-hover lg:hidden" aria-label="Open navigation">
             <MenuIcon className="h-4 w-4" />
           </button>

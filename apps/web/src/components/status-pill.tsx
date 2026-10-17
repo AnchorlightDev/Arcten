@@ -14,9 +14,12 @@ const TONES: Record<StatusTone, string> = {
 };
 
 /**
- * Status always carries a word and an icon as well as colour. When the status
- * changes after first render the pill gives a short "pop" so the change is
- * noticed; skipped entirely under prefers-reduced-motion.
+ * Brand status chip: a coloured dot and a word (Online, Deploying,
+ * Maintenance, Incident), never colour alone. Work in progress (spin) swaps
+ * the dot for the spinning icon so motion marks it. The icon is otherwise
+ * kept as the accessible title, not drawn twice. When the status changes after
+ * first render the pill gives a short "pop" so the change is noticed; skipped
+ * entirely under prefers-reduced-motion.
  */
 export function StatusPill({ tone, label, icon: Icon, spin = false, title, className = "" }: {
   tone: StatusTone; label: string; icon: LucideIcon; spin?: boolean; title?: string; className?: string;
@@ -36,8 +39,9 @@ export function StatusPill({ tone, label, icon: Icon, spin = false, title, class
   }, [label]);
   return (
     <span ref={ref} title={title} className={`inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-2xs font-semibold ${TONES[tone]} ${className}`}>
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[rgb(var(--dot))]" aria-hidden />
-      <Icon className={`h-3 w-3 shrink-0 ${spin ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden />
+      {spin
+        ? <Icon className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+        : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[rgb(var(--dot))]" aria-hidden />}
       {label}
     </span>
   );

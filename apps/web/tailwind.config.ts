@@ -70,19 +70,21 @@ export default {
         "hero-bg": v("hero-bg"),
         "hero-line": v("hero-line"),
         "hero-hover": v("hero-hover"),
+        "cyan": v("cyan"),
         hero: v("hero-bg"),
         nav: v("nav-bg"),
         term: v("term-bg"),
       },
       fontFamily: {
-        sans: ["var(--font-inter)", "Inter", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        sans: ["var(--font-jakarta)", "Plus Jakarta Sans", "var(--font-inter)", "Inter", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
         display: ["var(--font-jakarta)", "Plus Jakarta Sans", "var(--font-inter)", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["var(--font-jetbrains)", "JetBrains Mono", "ui-monospace", "SFMono-Regular", "Consolas", "monospace"],
       },
       boxShadow: { 1: "var(--shadow-1)", 2: "var(--shadow-2)", pop: "var(--shadow-pop)" },
       ringColor: { DEFAULT: "rgb(var(--focus) / 0.2)" },
       fontSize: { "2xs": ["0.6875rem", "1rem"] },
-      borderRadius: { DEFAULT: "6px", md: "8px", lg: "12px", xl: "16px", "2xl": "16px" },
+      // Brand radius scale (6 / 10 / 16): controls, cards, large surfaces.
+      borderRadius: { DEFAULT: "6px", md: "6px", lg: "10px", xl: "16px", "2xl": "16px" },
       keyframes: {
         in: { from: { opacity: "0", transform: "translateY(4px) scale(.98)" }, to: { opacity: "1", transform: "none" } },
         fade: { from: { opacity: "0" }, to: { opacity: "1" } },
