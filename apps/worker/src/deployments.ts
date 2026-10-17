@@ -24,7 +24,7 @@ interface DepRow {
   branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
   builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null;
-  persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deploy_strategy: string; stabilisation_s: number; deleted_at: Date | null; current_revision_id: string | null;
+  persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deploy_strategy: string; stabilisation_s: number; node_connection_state: string | null; node_name: string | null; deleted_at: Date | null; current_revision_id: string | null;
   wireguard_address: string | null;
 }
 
@@ -37,7 +37,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
            s.cpu_millis, s.memory_bytes, s.writable_layer_bytes, s.persistent_mount_path,
            s.persistent_data_limit_bytes, s.persistent_data_limit_inodes,
            s.health_path, s.health_timeout_s, s.deploy_strategy, s.stabilisation_s, s.deleted_at, s.current_revision_id,
-           host(n.wireguard_address) AS wireguard_address
+           host(n.wireguard_address) AS wireguard_address, n.connection_state AS node_connection_state, n.name AS node_name
     FROM deployments d JOIN services s ON s.id = d.service_id LEFT JOIN nodes n ON n.id = coalesce(d.node_id, s.node_id)`;
 
   async function op(nodeId: string, kind: string, params: Record<string, unknown>, deadlineS: number) {
@@ -116,6 +116,12 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       }
       if (!d.target_node_id) {
         await finish(d, "failed", "No node", { error: "This service isn't placed on a node.", previousKept: !!d.current_revision_id });
+        continue;
+      }
+      if (d.node_connection_state !== "connected") {
+        // Never start a build or deploy against an offline node: wait in the queue until it reconnects.
+        const stage = `Waiting for ${d.node_name ?? "the node"} to come online`;
+        await sql`UPDATE deployments SET stage = ${stage} WHERE id = ${d.id} AND status = 'queued' AND stage IS DISTINCT FROM ${stage}`;
         continue;
       }
       try {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Coffee, Download, ExternalLink, GitBranch, KeyRound, Network } from "lucide-react";
+import { CheckCircle2, Coffee, ExternalLink, GitBranch, KeyRound, Network } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field } from "@/components/ui";
@@ -77,16 +77,6 @@ function Integrations() {
   }, [mcq.data]);
   const [mcErr, setMcErr] = useState<string | null>(null);
   const [mcSaved, setMcSaved] = useState(false);
-  const [bedrockBusy, setBedrockBusy] = useState(false);
-  const [bedrockErr, setBedrockErr] = useState<string | null>(null);
-  const [bedrockResult, setBedrockResult] = useState<{ version: string; alreadyCatalogued: boolean } | null>(null);
-  async function refreshBedrock() {
-    setBedrockBusy(true); setBedrockErr(null); setBedrockResult(null);
-    try {
-      const result = await unwrap(api.POST("/api/v1/settings/bedrock/refresh", {}));
-      setBedrockResult({ version: result.version, alreadyCatalogued: result.alreadyCatalogued });
-    } catch (err) { setBedrockErr(errorMessage(err)); } finally { setBedrockBusy(false); }
-  }
   async function saveMc(ev: FormEvent) {
     ev.preventDefault();
     if (!mc) return;
@@ -290,23 +280,6 @@ function Integrations() {
         </section>
       )}
 
-      {platform && (
-        <section className="card">
-          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
-            <Download className="mt-0.5 h-4 w-4 text-subtle" />
-            <div>
-              <h2 className="text-[13px] font-semibold">Bedrock Dedicated Server</h2>
-              <p className="mt-0.5 text-xs text-muted">Fetch the latest Linux release from Minecraft’s official catalogue. Arcten downloads the archive once on the control plane to calculate its SHA-256, then nodes verify that digest when installing it.</p>
-            </div>
-          </div>
-          <div className="space-y-3 p-4">
-            {bedrockErr && <ErrorBanner message={bedrockErr} />}
-            {bedrockResult && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Bedrock {bedrockResult.version} {bedrockResult.alreadyCatalogued ? "is already in" : "was added to"} the install catalogue.</div>}
-            <p className="text-xs text-muted">This control-plane download is limited to 512 MiB and is cached in platform settings. The server archive itself is still downloaded by each node during provisioning.</p>
-            <div className="flex justify-end"><Button variant="primary" loading={bedrockBusy} onClick={() => void refreshBedrock()}>Fetch latest Bedrock release</Button></div>
-          </div>
-        </section>
-      )}
     </div>
   );
 }

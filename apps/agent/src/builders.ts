@@ -35,6 +35,8 @@ export interface Detected {
   hasMavenWrapper: boolean;
   hasGradleWrapper: boolean;
   hasStaticEntry: boolean;
+  /** A binding.gyp somewhere in the tree: native addons need python3, make and a C++ compiler to build. */
+  needsNativeToolchain: boolean;
 }
 
 /** Inspects a build context for the package manager and npm scripts. */
@@ -55,6 +57,7 @@ export function detectNode(contextDir: string): Detected {
       ? "yarn"
       : "npm";
   const projectFiles: string[] = [];
+  let needsNativeToolchain = false;
   const walkProjects = (dir: string, relative = "", depth = 0) => {
     if (depth > 5 || projectFiles.length > 100) return;
     let entries;
@@ -63,6 +66,8 @@ export function detectNode(contextDir: string): Detected {
     for (const entry of entries) {
       if (entry.isDirectory()) {
         if (!new Set([".git", "node_modules", "bin", "obj", "dist", "build", ".next"]).has(entry.name)) walkProjects(path.join(dir, entry.name), path.posix.join(relative, entry.name), depth + 1);
+      } else if (entry.isFile() && entry.name === "binding.gyp") {
+        needsNativeToolchain = true;
       } else if (entry.isFile() && /\.(?:cs|fs|vb)proj$/i.test(entry.name)) {
         projectFiles.push(path.posix.join(relative, entry.name));
       }
@@ -103,6 +108,7 @@ export function detectNode(contextDir: string): Detected {
     dotnetProject, dotnetWeb, dotnetAssemblyName, rustBinary,
     hasMavenWrapper: existsSync(path.join(contextDir, "mvnw")), hasGradleWrapper: existsSync(path.join(contextDir, "gradlew")),
     hasStaticEntry: existsSync(path.join(contextDir, "index.html")) || existsSync(path.join(contextDir, "public", "index.html")),
+    needsNativeToolchain,
   };
 }
 
@@ -156,6 +162,7 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
     if (!start) throw new Error('No start command. Add a "start" script to package.json or set a start command.');
     return [
       `FROM node:${tag}-alpine`,
+      ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),
       "WORKDIR /app",
       "COPY . .",
       `RUN ${install}`,
@@ -324,6 +331,7 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
   if (!build) throw new Error('No build command. Add a "build" script to package.json or set a build command (static sites need a build step unless they are plain files).');
   return [
     `FROM node:${tag}-alpine AS build`,
+    ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),
     "WORKDIR /app",
     "COPY . .",
     `RUN ${install}`,

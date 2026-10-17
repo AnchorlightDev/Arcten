@@ -234,6 +234,14 @@ export async function buildApp(deps: Deps) {
     if (!row || row.n === 0) {
       throw new ApiError(409, "no_nodes", "Add a node before deploying. Go to Nodes → Add node to enrol a server.");
     }
+    const serviceId = (req.params as { serviceId?: string }).serviceId;
+    if (serviceId) {
+      const [svc] = await sql<{ name: string | null; state: string | null }[]>`
+        SELECT n.name, n.connection_state AS state FROM services s LEFT JOIN nodes n ON n.id = s.node_id WHERE s.id = ${serviceId}`;
+      if (svc && svc.state !== "connected") {
+        throw new ApiError(409, "node_offline", `${svc.name ?? "This service's node"} is offline. Deploy again once it reconnects.`);
+      }
+    }
   });
 
   app.setNotFoundHandler((req, reply) =>

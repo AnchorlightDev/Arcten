@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { detectNode, generateDockerfile, type Detected } from "../src/builders.js";
 
-const node = (over: Partial<Detected> = {}): Detected => ({ hasPackageJson: true, packageManager: "npm", hasBuildScript: false, hasStartScript: true, ...over });
+const node = (over: Partial<Detected> = {}): Detected => ({ hasPackageJson: true, packageManager: "npm", hasBuildScript: false, hasStartScript: true, needsNativeToolchain: false, ...over } as Detected);
 
 describe("generateDockerfile — node", () => {
   it("installs, builds (when a script exists) and starts via the package manager", () => {

@@ -5,7 +5,7 @@
  */
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { fileURLToPath } from "node:url";
 import type { Bus } from "./bus.js";
@@ -65,6 +65,8 @@ interface Session {
   stream: Stream;
   unsubscribe: () => void;
   closed: boolean;
+  /** Set once desired-running workloads have been restored after this connection's first heartbeat. */
+  reconciled?: boolean;
 }
 
 export function loadAgentProto() {
@@ -172,6 +174,37 @@ export class AgentGateway {
     call.on("end", end);
     call.on("error", end);
     call.on("cancelled", end);
+  }
+
+  /**
+   * After a node (re)connects, bring back everything that should be running but isn't:
+   * services are redeployed from their current revision (no rebuild) and Minecraft servers are started.
+   */
+  private async restoreDesiredState(nodeId: string, runningServiceIds: string[]) {
+    const { sql, bus } = this.deps;
+    const services = await sql<{ id: string; current_revision_id: string }[]>`
+      SELECT s.id, s.current_revision_id FROM services s
+      WHERE s.node_id = ${nodeId} AND s.deleted_at IS NULL AND s.desired_state = 'running'
+        AND s.current_revision_id IS NOT NULL AND s.kind <> 'scheduled_job'
+        AND NOT (s.id = ANY(${runningServiceIds}::uuid[]))
+        AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.service_id = s.id AND d.status IN ('queued', 'building', 'deploying'))`;
+    for (const svc of services) {
+      await sql`INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, stage)
+                VALUES (${randomUUID()}, ${svc.id}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${svc.id}),
+                        'redeploy', ${svc.current_revision_id}, 'Queued: node reconnected')`;
+    }
+    const servers = await sql<{ id: string }[]>`
+      SELECT id FROM minecraft_servers
+      WHERE node_id = ${nodeId} AND deleted_at IS NULL AND desired_state = 'running' AND pending_operation_id IS NULL
+        AND observed_state NOT IN ('running', 'starting')`;
+    for (const srv of servers) {
+      const opId = randomUUID();
+      await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${opId}, ${nodeId}, 'mc.start', ${sql.json({ serverId: srv.id } as never)}, now() + interval '300 seconds')`;
+      await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'start', observed_state = 'starting', updated_at = now() WHERE id = ${srv.id}`;
+    }
+    if (servers.length) await bus.publish(nodeId, { type: "dispatch" });
+    if (services.length || servers.length) this.deps.log.info({ nodeId, services: services.length, minecraft: servers.length }, "restoring workloads after node reconnect");
   }
 
   private async onMessage(s: Session, m: AgentMessage) {
@@ -309,6 +342,10 @@ export class AgentGateway {
             HAVING count(*) = 3 AND bool_and(health_check_ok = true)
           )`;
       await this.minecraftHeartbeat(s.nodeId, h.minecraft ?? []);
+      if (!s.reconciled && h.runtimeAvailable) {
+        s.reconciled = true;
+        await this.restoreDesiredState(s.nodeId, running).catch((err) => this.deps.log.error({ err, nodeId: s.nodeId }, "restoring workloads after reconnect failed"));
+      }
     } else if (m.consoleOutput) {
       const lines = (m.consoleOutput.lines ?? []).slice(0, 500);
       if (lines.length) {
