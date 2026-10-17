@@ -5700,9 +5700,12 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 /** @enum {string} */
+                                source: "manual" | "scheduled";
+                                /** @enum {string} */
                                 status: "running" | "succeeded" | "failed" | "deleting" | "deleted";
                                 sizeBytes: number | null;
                                 sha256: string | null;
+                                protectedAt: string | null;
                                 error: string | null;
                                 createdAt: string;
                                 finishedAt: string | null;
@@ -5719,6 +5722,13 @@ export interface paths {
                                 createdAt: string;
                                 finishedAt: string | null;
                             }[];
+                            backupSchedule: {
+                                enabled: boolean;
+                                intervalHours: number;
+                                retentionCount: number;
+                                nextRunAt: string | null;
+                                lastError: string | null;
+                            } | null;
                         };
                     };
                 };
@@ -5797,9 +5807,12 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 /** @enum {string} */
+                                source: "manual" | "scheduled";
+                                /** @enum {string} */
                                 status: "running" | "succeeded" | "failed" | "deleting" | "deleted";
                                 sizeBytes: number | null;
                                 sha256: string | null;
+                                protectedAt: string | null;
                                 error: string | null;
                                 createdAt: string;
                                 finishedAt: string | null;
@@ -5857,6 +5870,107 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backup-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Configure automatic off-node backups of persistent service data */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        intervalHours: 24 | 168;
+                        retentionCount: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                            intervalHours: number;
+                            retentionCount: number;
+                            nextRunAt: string | null;
+                            lastError: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6045,6 +6159,102 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}/protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Protect or release a service-volume recovery point from automatic retention */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                    backupId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        protected: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            protectedAt: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7487,6 +7697,9 @@ export interface paths {
                                 /** Format: uuid */
                                 nodeId: string | null;
                                 nodeName: string | null;
+                                /** @enum {string} */
+                                source: "manual" | "scheduled";
+                                protectedAt: string | null;
                                 sizeBytes: number | null;
                                 createdAt: string;
                             }[];
@@ -20547,8 +20760,10 @@ export interface paths {
                                 tps5m: number | null;
                                 tps15m: number | null;
                                 msptMean: number | null;
+                                msptMin: number | null;
                                 msptMedian: number | null;
                                 msptP95: number | null;
+                                msptMax: number | null;
                             }[];
                             nodes: {
                                 total: number;

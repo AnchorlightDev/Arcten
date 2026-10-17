@@ -152,3 +152,12 @@ export function verifyState(secret: Buffer, state: string): { orgId: string; use
   const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as { orgId: string; userId: string; exp: number };
   return data.exp > Date.now() ? { orgId: data.orgId, userId: data.userId } : null;
 }
+
+/** Latest commit on a branch, read with a repo-scoped installation token (used by scheduled auto-update). */
+export async function branchHead(cfg: GitHubAppConfig, installationId: number, repoFullName: string, branch: string): Promise<{ sha: string; message: string; author: string | null }> {
+  const token = await installationToken(cfg, installationId, repoFullName);
+  const c = await gh<{ sha: string; commit: { message: string; author: { name?: string } | null } }>(
+    `/repos/${repoFullName}/commits/${encodeURIComponent(branch)}`, { token },
+  );
+  return { sha: c.sha, message: c.commit.message, author: c.commit.author?.name ?? null };
+}

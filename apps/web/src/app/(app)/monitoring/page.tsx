@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, Boxes, CheckCircle2, Database, Pickaxe, Server } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, Boxes, CheckCircle2, Database, Pickaxe, Server, Shield } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton, timeAgo } from "@/components/ui";
 import { browserAlertNotificationsAvailable, browserAlertNotificationsEnabled, browserBackgroundPushAvailable, disableBrowserAlertNotifications, enableBrowserAlertNotifications } from "@/components/browser-alert-notifications";
@@ -29,6 +29,7 @@ export default function MonitoringPage() {
     return () => { window.removeEventListener("arcten:browser-alert-notifications-changed", sync); window.removeEventListener("storage", sync); };
   }, []);
   const overview = useQuery({ queryKey: ["monitoring", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/monitoring/overview", { params: { path: { orgId: org.id } } })), refetchInterval: 10_000 });
+  const protection = useQuery({ queryKey: ["monitoring-protection", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/monitoring/protection", { params: { path: { orgId: org.id } } })), refetchInterval: 30_000, retry: false });
   const alerts = useQuery({
     queryKey: ["alerts", org.id, alertStatus],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/alerts", { params: { path: { orgId: org.id }, query: { status: alertStatus } } })),
@@ -76,6 +77,31 @@ export default function MonitoringPage() {
         {browserAlertError && <p className="basis-full text-xs text-danger">{browserAlertError}</p>}
       </section>
 
+      <section className="card mt-4 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
+          <Shield className="h-4 w-4 text-muted" aria-hidden />
+          <div className="min-w-0 flex-1"><h2 className="text-[13px] font-semibold">Network protection</h2><p className="mt-0.5 text-xs text-muted">Verified provider coverage and exposed game ports.</p></div>
+          {protection.data && <Badge tone={protection.data.provider.status === "protected" ? "ok" : protection.data.provider.status === "degraded" ? "warn" : undefined}>{protection.data.provider.status.replaceAll("_", " ")}</Badge>}
+        </div>
+        {protection.isError ? <div className="p-4 text-xs text-muted">Protection status is temporarily unavailable.</div>
+          : !protection.data ? <div className="p-4"><Skeleton className="h-10" /></div>
+          : <div className="grid gap-0 lg:grid-cols-2">
+            <div className="border-b border-line p-4 lg:border-b-0 lg:border-r">
+              <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Cloudflare web proxy</h3><span className="text-2xs text-subtle">HTTP · HTTPS only</span></div>
+              {!protection.data.provider.configured ? <p className="text-xs text-muted">Not configured. No provider protection is claimed.</p>
+                : protection.data.webEndpoints.length === 0 ? <p className="text-xs text-muted">No service domains are configured.</p>
+                : <ul className="space-y-1.5">{protection.data.webEndpoints.map((endpoint) => <li key={endpoint.hostname} className="flex items-center justify-between gap-3 text-xs"><span className="truncate font-mono">{endpoint.hostname}</span><Badge tone={endpoint.status === "protected" ? "ok" : endpoint.status === "unknown" ? undefined : "warn"}>{endpoint.status.replaceAll("_", " ")}</Badge></li>)}</ul>}
+              {!protection.data.provider.rangesCurrent && protection.data.provider.configured && <p className="mt-2 text-2xs text-warning">Cloudflare IP ranges are stale or unavailable; protection cannot be verified.</p>}
+            </div>
+            <div className="p-4">
+              <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-xs font-medium">Minecraft and other allocated ports</h3><span className="text-2xs text-subtle">TCP · UDP</span></div>
+              {protection.data.gamePorts.length === 0 ? <p className="text-xs text-muted">No allocated ports found for workloads you can view.</p>
+                : <ul className="max-h-36 space-y-1.5 overflow-auto">{protection.data.gamePorts.map((port, index) => <li key={`${port.name}-${port.protocol}-${port.port}-${index}`} className="flex items-center justify-between gap-3 text-xs"><span className="truncate">{port.name} <span className="font-mono text-muted">:{port.port}/{port.protocol}</span></span><Badge tone={port.exposure === "public" ? "warn" : undefined}>{port.exposure === "public" ? "public · unprotected" : "private · no DDoS provider"}</Badge></li>)}</ul>}
+            </div>
+          </div>}
+        <div className="border-t border-line px-4 py-2 text-2xs text-subtle">Traffic analytics, anomaly detection, and mitigation events are not available. Cloudflare proxy status does not protect Minecraft TCP/UDP traffic; volumetric game protection requires a compatible upstream provider.</div>
+      </section>
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {tiles.map((tl) => (
           <div key={tl.label} className="card p-4">
@@ -97,9 +123,9 @@ export default function MonitoringPage() {
             <span className="text-2xs text-subtle">Spark readings, when available</span>
           </div>
           <div className="card overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-xs">
+            <table className="w-full min-w-[900px] text-left text-xs">
               <thead className="border-b border-line text-muted">
-                <tr>{["Server", "State", "TPS 1m", "TPS 5m", "TPS 15m", "Mean MSPT", "Median MSPT", "P95 MSPT", "Sample"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr>
+                <tr>{["Server", "State", "TPS 1m", "TPS 5m", "TPS 15m", "Mean MSPT", "Min MSPT", "Median MSPT", "P95 MSPT", "Max MSPT", "Sample"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {o.minecraftPerformance.map((server) => (
@@ -110,8 +136,10 @@ export default function MonitoringPage() {
                     <td className="px-3 py-2 tabular-nums">{server.tps5m?.toFixed(1) ?? "—"}</td>
                     <td className="px-3 py-2 tabular-nums">{server.tps15m?.toFixed(1) ?? "—"}</td>
                     <td className="px-3 py-2 tabular-nums">{server.msptMean == null ? "—" : `${server.msptMean.toFixed(1)} ms`}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.msptMin == null ? "—" : `${server.msptMin.toFixed(1)} ms`}</td>
                     <td className="px-3 py-2 tabular-nums">{server.msptMedian == null ? "—" : `${server.msptMedian.toFixed(1)} ms`}</td>
                     <td className="px-3 py-2 tabular-nums">{server.msptP95 == null ? "—" : `${server.msptP95.toFixed(1)} ms`}</td>
+                    <td className="px-3 py-2 tabular-nums">{server.msptMax == null ? "—" : `${server.msptMax.toFixed(1)} ms`}</td>
                     <td className="px-3 py-2 text-subtle">{server.sampledAt ? timeAgo(server.sampledAt) : "No recent sample"}</td>
                   </tr>
                 ))}

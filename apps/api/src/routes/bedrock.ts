@@ -1,9 +1,11 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import { DEFAULT_BEDROCK, resolveBedrock, type BedrockSettings } from "../bedrock.js";
-import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth } from "../http.js";
+import type { Sql } from "../db.js";
+import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { place } from "../scheduler.js";
 import { Id } from "../schemas.js";
 import { newId, slugify } from "../security.js";
@@ -17,6 +19,15 @@ const PropKey = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "Bedrock property
 const BEDROCK_LINKS_API = "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links";
 const MAX_BEDROCK_ARCHIVE_BYTES = 512 * 1024 * 1024;
 const ALLOWED_DOWNLOAD_HOSTS = new Set(["www.minecraft.net", "minecraft.net", "minecraft.azureedge.net"]);
+
+async function requireProjectPermission(sql: Sql, auth: AuthContext, orgId: string, projectId: string, permission: string) {
+  const subject = await orgSubject(sql, auth, orgId);
+  if ((subject.platformRole !== "none" || subject.orgRole === "org_admin")
+    && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return;
+  if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes,
+    tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "project", id: projectId }, permission })) return;
+  throw new ApiError(403, "forbidden", `You don't have ${permission} access to this project.`);
+}
 
 interface BedrockRefresh { version: string; url: string; sha256: string; alreadyCatalogued: boolean }
 let latestRefresh: Promise<BedrockRefresh> | undefined;
@@ -156,10 +167,10 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
       const b = req.body;
       const [project] = await sql`SELECT id FROM projects WHERE id = ${req.params.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
       if (!project) throw notFound("Project");
+      await requireProjectPermission(sql, auth, req.params.orgId, project.id, "service.deploy");
       const slug = slugify(b.name).slice(0, 40).replace(/-$/, "");
       if (!slug) throw new ApiError(400, "validation_failed", "Choose a name with letters or numbers.");
 

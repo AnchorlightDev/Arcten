@@ -10362,6 +10362,24 @@
                               "autoDeploy": {
                                 "type": "boolean"
                               },
+                              "autoUpdateIntervalMinutes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "autoUpdateCheckedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "autoUpdateLastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "builder": {
                                 "type": "string",
                                 "enum": [
@@ -10405,6 +10423,9 @@
                               "dockerfilePath",
                               "buildContext",
                               "autoDeploy",
+                              "autoUpdateIntervalMinutes",
+                              "autoUpdateCheckedAt",
+                              "autoUpdateLastError",
                               "builder",
                               "buildCommand",
                               "outputDir",
@@ -10788,6 +10809,24 @@
                         "autoDeploy": {
                           "type": "boolean"
                         },
+                        "autoUpdateIntervalMinutes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "autoUpdateCheckedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "autoUpdateLastError": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "builder": {
                           "type": "string",
                           "enum": [
@@ -10831,6 +10870,9 @@
                         "dockerfilePath",
                         "buildContext",
                         "autoDeploy",
+                        "autoUpdateIntervalMinutes",
+                        "autoUpdateCheckedAt",
+                        "autoUpdateLastError",
                         "builder",
                         "buildCommand",
                         "outputDir",
@@ -11097,6 +11139,14 @@
                   "autoDeploy": {
                     "type": "boolean"
                   },
+                  "autoUpdateIntervalMinutes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 5,
+                    "maximum": 10080
+                  },
                   "port": {
                     "type": "integer",
                     "minimum": 1,
@@ -11306,6 +11356,24 @@
                         "autoDeploy": {
                           "type": "boolean"
                         },
+                        "autoUpdateIntervalMinutes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "autoUpdateCheckedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "autoUpdateLastError": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "builder": {
                           "type": "string",
                           "enum": [
@@ -11349,6 +11417,9 @@
                         "dockerfilePath",
                         "buildContext",
                         "autoDeploy",
+                        "autoUpdateIntervalMinutes",
+                        "autoUpdateCheckedAt",
+                        "autoUpdateLastError",
                         "builder",
                         "buildCommand",
                         "outputDir",
@@ -12456,6 +12527,24 @@
                         "autoDeploy": {
                           "type": "boolean"
                         },
+                        "autoUpdateIntervalMinutes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "autoUpdateCheckedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "autoUpdateLastError": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "builder": {
                           "type": "string",
                           "enum": [
@@ -12499,6 +12588,9 @@
                         "dockerfilePath",
                         "buildContext",
                         "autoDeploy",
+                        "autoUpdateIntervalMinutes",
+                        "autoUpdateCheckedAt",
+                        "autoUpdateLastError",
                         "builder",
                         "buildCommand",
                         "outputDir",
@@ -12881,6 +12973,13 @@
                             "type": "string",
                             "format": "uuid"
                           },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "manual",
+                              "scheduled"
+                            ]
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -12898,6 +12997,12 @@
                             ]
                           },
                           "sha256": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "protectedAt": {
                             "type": [
                               "string",
                               "null"
@@ -12921,9 +13026,11 @@
                         },
                         "required": [
                           "id",
+                          "source",
                           "status",
                           "sizeBytes",
                           "sha256",
+                          "protectedAt",
                           "error",
                           "createdAt",
                           "finishedAt"
@@ -12982,11 +13089,49 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "backupSchedule": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "intervalHours": {
+                          "type": "integer"
+                        },
+                        "retentionCount": {
+                          "type": "integer"
+                        },
+                        "nextRunAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastError": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "intervalHours",
+                        "retentionCount",
+                        "nextRunAt",
+                        "lastError"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "items",
-                    "restores"
+                    "restores",
+                    "backupSchedule"
                   ],
                   "additionalProperties": false
                 }
@@ -13146,6 +13291,13 @@
                           "type": "string",
                           "format": "uuid"
                         },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "manual",
+                            "scheduled"
+                          ]
+                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -13163,6 +13315,12 @@
                           ]
                         },
                         "sha256": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "protectedAt": {
                           "type": [
                             "string",
                             "null"
@@ -13186,9 +13344,11 @@
                       },
                       "required": [
                         "id",
+                        "source",
                         "status",
                         "sizeBytes",
                         "sha256",
+                        "protectedAt",
                         "error",
                         "createdAt",
                         "finishedAt"
@@ -13198,6 +13358,230 @@
                   },
                   "required": [
                     "backup"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backup-schedule": {
+      "put": {
+        "summary": "Configure automatic off-node backups of persistent service data",
+        "tags": [
+          "Services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "intervalHours": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "enum": [
+                          24
+                        ]
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          168
+                        ]
+                      }
+                    ]
+                  },
+                  "retentionCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "intervalHours",
+                  "retentionCount"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "intervalHours": {
+                      "type": "integer"
+                    },
+                    "retentionCount": {
+                      "type": "integer"
+                    },
+                    "nextRunAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "lastError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "intervalHours",
+                    "retentionCount",
+                    "nextRunAt",
+                    "lastError"
                   ],
                   "additionalProperties": false
                 }
@@ -13550,6 +13934,197 @@
                   "enum": [
                     "null"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}/protection": {
+      "put": {
+        "summary": "Protect or release a service-volume recovery point from automatic retention",
+        "tags": [
+          "Services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "protected": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "protected"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "backupId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "protectedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "protectedAt"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -17017,6 +17592,19 @@
                               "null"
                             ]
                           },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "manual",
+                              "scheduled"
+                            ]
+                          },
+                          "protectedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "sizeBytes": {
                             "type": [
                               "number",
@@ -17033,6 +17621,8 @@
                           "serviceName",
                           "nodeId",
                           "nodeName",
+                          "source",
+                          "protectedAt",
                           "sizeBytes",
                           "createdAt"
                         ],
@@ -47486,6 +48076,12 @@
                               "null"
                             ]
                           },
+                          "msptMin": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
                           "msptMedian": {
                             "type": [
                               "number",
@@ -47493,6 +48089,12 @@
                             ]
                           },
                           "msptP95": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "msptMax": {
                             "type": [
                               "number",
                               "null"
@@ -47509,8 +48111,10 @@
                           "tps5m",
                           "tps15m",
                           "msptMean",
+                          "msptMin",
                           "msptMedian",
-                          "msptP95"
+                          "msptP95",
+                          "msptMax"
                         ],
                         "additionalProperties": false
                       }
@@ -47566,6 +48170,287 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/monitoring/protection": {
+      "get": {
+        "summary": "Show verified network protection coverage for an organisation",
+        "tags": [
+          "Monitoring"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "enum": [
+                            "Cloudflare"
+                          ]
+                        },
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "rangesCurrent": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "protected",
+                            "not_configured",
+                            "degraded",
+                            "unknown"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "configured",
+                        "rangesCurrent",
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "webEndpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "hostname": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "protected",
+                              "not_protected",
+                              "unknown"
+                            ]
+                          },
+                          "protocols": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "http",
+                                "https"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "hostname",
+                          "status",
+                          "protocols"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "gamePorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "protocol": {
+                            "type": "string",
+                            "enum": [
+                              "tcp",
+                              "udp"
+                            ]
+                          },
+                          "port": {
+                            "type": "number"
+                          },
+                          "exposure": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "private"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "not_configured"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "protocol",
+                          "port",
+                          "exposure",
+                          "status"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "trafficAnalytics": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable"
+                      ]
+                    },
+                    "anomalyDetection": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable"
+                      ]
+                    },
+                    "mitigationEvents": {
+                      "type": "array",
+                      "items": {
+                        "not": {}
+                      }
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "webEndpoints",
+                    "gamePorts",
+                    "trafficAnalytics",
+                    "anomalyDetection",
+                    "mitigationEvents"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "502": {
             "description": "Default Response",
             "content": {
               "application/json": {

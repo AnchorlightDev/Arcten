@@ -81,7 +81,7 @@ export default function BackupsPage() {
                         <li key={backup.backupId} className="flex items-center gap-3 px-4 py-3">
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[13px] font-medium">{backup.serviceName}</p>
-                            <p className="mt-0.5 truncate text-2xs text-muted">{backup.nodeName ?? "source node unavailable"} · {timeAgo(backup.createdAt)}</p>
+                            <p className="mt-0.5 truncate text-2xs text-muted">{backup.source} · {backup.nodeName ?? "source node unavailable"} · {timeAgo(backup.createdAt)}{backup.protectedAt ? " · protected" : ""}</p>
                           </div>
                           <span className="shrink-0 text-2xs text-subtle">{backup.sizeBytes == null ? "—" : fmtBytes(backup.sizeBytes)}</span>
                           <Link href={`/services/${backup.serviceId}/settings`} className="shrink-0 text-xs font-medium text-accent hover:underline">Open</Link>

@@ -252,7 +252,7 @@ export default function NewServicePage() {
           </div>
           {(workloadType === "web_application" || workloadType === "background_worker") && builder !== "static" && <fieldset className="rounded border border-line p-3">
             <label className="flex items-start gap-2 text-[13px] font-medium"><input type="checkbox" checked={persistentData} onChange={(e) => setPersistentData(e.target.checked)} /><span>Attach persistent data</span></label>
-            <p className="ml-6 mt-1 text-xs text-muted">Mounts a node-local data directory that survives deploys. It is XFS quota-limited and included in the node disk reservation. Cross-node backup and recovery are not available yet.</p>
+            <p className="ml-6 mt-1 text-xs text-muted">Mounts a node-local data directory that survives deploys. It is XFS quota-limited and included in the node disk reservation. After deployment, manage manual or scheduled off-node backups and cross-node recovery from Settings; backups wait for the service to be stopped.</p>
             {persistentData && <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <Field label="Container mount path" htmlFor="s-persist-path" hint="For example /app/data."><input id="s-persist-path" className="input font-mono text-xs" value={persistentMountPath} onChange={(e) => setPersistentMountPath(e.target.value)} /></Field>
               <Field label="Data limit (GiB)" htmlFor="s-persist-size"><input id="s-persist-size" className="input" type="number" min={0.0625} max={1024} step="0.5" value={persistentDataGiB} onChange={(e) => setPersistentDataGiB(e.target.value)} /></Field>

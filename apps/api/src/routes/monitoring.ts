@@ -1,7 +1,9 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { hasAccess, type Scope } from "../access.js";
+import { Cloudflare, getCloudflareConfig, zoneForDomain } from "../cloudflare.js";
+import { demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id, isoReq } from "../schemas.js";
 
 const OrgParams = z.object({ orgId: Id });
@@ -37,7 +39,24 @@ function promFamily(name: string, help: string, type: "gauge" | "counter", sampl
 }
 
 export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { sql } = app.deps;
+  const { sql, mk } = app.deps;
+
+  async function canReadResource(auth: AuthContext, orgId: string, subject: Awaited<ReturnType<typeof orgSubject>>, target: Scope, permission = "service.view") {
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return true;
+    return hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes,
+      tokenOrganizationId: auth.tokenOrganizationId, orgId, target, permission });
+  }
+
+  async function canReadAlert(auth: AuthContext, orgId: string, subject: Awaited<ReturnType<typeof orgSubject>>, alert: { target_type: string; target_id: string; organization_id: string | null }) {
+    if (alert.organization_id === null) return subject.platformRole !== "none";
+    if (alert.target_type === "service") return canReadResource(auth, orgId, subject, { type: "service", id: alert.target_id });
+    if (alert.target_type === "minecraft_server") return canReadResource(auth, orgId, subject, { type: "minecraft_server", id: alert.target_id });
+    if (alert.target_type === "database") {
+      const [database] = await sql<{ project_id: string }[]>`SELECT project_id FROM managed_databases WHERE id = ${alert.target_id} AND organization_id = ${orgId} AND deleted_at IS NULL`;
+      return database ? canReadResource(auth, orgId, subject, { type: "project", id: database.project_id }) : false;
+    }
+    return false;
+  }
 
   app.get("/organizations/:orgId/monitoring/thresholds", {
     schema: { tags: ["Monitoring"], summary: "Read organisation Minecraft alert thresholds", params: OrgParams,
@@ -85,7 +104,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
             minecraftPerformance: z.array(z.object({
               id: z.string(), name: z.string(), edition: z.string(), state: z.string(),
               sampledAt: z.string().nullable(), tps1m: z.number().nullable(), tps5m: z.number().nullable(), tps15m: z.number().nullable(),
-              msptMean: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(),
+              msptMean: z.number().nullable(), msptMin: z.number().nullable(), msptMedian: z.number().nullable(), msptP95: z.number().nullable(), msptMax: z.number().nullable(),
             })),
             nodes: z.object({ total: z.number(), online: z.number(), offline: z.number() }),
             alerts: z.object({ active: z.number(), critical: z.number() }),
@@ -96,54 +115,142 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
+      const subject = await orgSubject(sql, auth, req.params.orgId);
+      demand(subject, "project.read");
       const org = req.params.orgId;
-      const [svc] = await sql<{ total: number; unhealthy: number }[]>`
-        SELECT count(*)::int AS total, count(*) FILTER (WHERE observed_state IN ('failed', 'unhealthy'))::int AS unhealthy
-        FROM services WHERE organization_id = ${org} AND deleted_at IS NULL`;
-      const [mc] = await sql<{ total: number; unhealthy: number }[]>`
-        SELECT count(*)::int AS total, count(*) FILTER (WHERE observed_state IN ('crashed', 'failed'))::int AS unhealthy
-        FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL`;
+      const [serviceRows, minecraftRows, databaseRows] = await Promise.all([
+        sql<{ id: string; node_id: string | null; observed_state: string }[]>`SELECT id, node_id, observed_state FROM services WHERE organization_id = ${org} AND deleted_at IS NULL`,
+        sql<{ id: string; node_id: string | null; observed_state: string }[]>`SELECT id, node_id, observed_state FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL`,
+        sql<{ id: string; project_id: string; node_id: string | null; observed_state: string }[]>`SELECT id, project_id, node_id, observed_state FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL`,
+      ]);
+      const [visibleServices, visibleMinecraft, visibleDatabases] = await Promise.all([
+        Promise.all(serviceRows.map(async (row) => await canReadResource(auth, org, subject, { type: "service", id: row.id }) ? row : null)),
+        Promise.all(minecraftRows.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }) ? row : null)),
+        Promise.all(databaseRows.map(async (row) => await canReadResource(auth, org, subject, { type: "project", id: row.project_id }) ? row : null)),
+      ]).then((groups) => groups.map((rows) => rows.filter((row) => row !== null)) as [typeof serviceRows, typeof minecraftRows, typeof databaseRows]);
+      const visibleMinecraftIds = new Set(visibleMinecraft.map((row) => row.id));
+      const metricsMinecraftRows = await Promise.all(visibleMinecraft.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }, "service.metrics.view") ? row : null));
+      const visibleMinecraftMetricsIds = new Set(metricsMinecraftRows.filter((row) => row !== null).map((row) => row!.id));
       const minecraftPerformance = await sql<{
         id: string; name: string; edition: string; state: string; sampled_at: Date | null;
         tps_1m: number | null; tps_5m: number | null; tps_15m: number | null;
-        mspt_mean: number | null; mspt_median: number | null; mspt_p95: number | null;
+        mspt_mean: number | null; mspt_min: number | null; mspt_median: number | null; mspt_p95: number | null; mspt_max: number | null;
       }[]>`
         SELECT s.id, s.name, s.edition, s.observed_state AS state, m.tick_sampled_at AS sampled_at,
-               m.tps_1m, m.tps_5m, m.tps_15m, m.mspt_mean, m.mspt_median, m.mspt_p95
+               m.tps_1m, m.tps_5m, m.tps_15m, m.mspt_mean, m.mspt_min, m.mspt_median, m.mspt_p95, m.mspt_max
         FROM minecraft_servers s LEFT JOIN LATERAL (
-          SELECT tick_sampled_at, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_median, mspt_p95
+          SELECT tick_sampled_at, tps_1m, tps_5m, tps_15m, mspt_mean, mspt_min, mspt_median, mspt_p95, mspt_max
           FROM minecraft_metrics
           WHERE server_id = s.id AND tick_sampled_at > now() - interval '5 minutes'
           ORDER BY tick_sampled_at DESC LIMIT 1
         ) m ON true
-        WHERE s.organization_id = ${org} AND s.deleted_at IS NULL
+        WHERE s.organization_id = ${org} AND s.deleted_at IS NULL AND s.id = ANY(${[...visibleMinecraftMetricsIds]})
         ORDER BY s.name, s.id`;
-      const [db] = await sql<{ total: number; unhealthy: number }[]>`
-        SELECT count(*)::int AS total, count(*) FILTER (WHERE observed_state = 'failed')::int AS unhealthy
-        FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL`;
-      const [nodes] = await sql<{ total: number; online: number; offline: number }[]>`
-        SELECT count(*)::int AS total,
-               count(*) FILTER (WHERE connection_state = 'connected')::int AS online,
-               count(*) FILTER (WHERE connection_state = 'disconnected')::int AS offline
-        FROM nodes WHERE removed_at IS NULL`;
-      const [al] = await sql<{ active: number; critical: number }[]>`
-        SELECT count(*) FILTER (WHERE status <> 'resolved')::int AS active,
-               count(*) FILTER (WHERE status <> 'resolved' AND severity = 'critical')::int AS critical
-        FROM alerts WHERE organization_id = ${org} OR organization_id IS NULL`;
+      const visibleServiceIds = new Set(visibleServices.map((row) => row.id));
+      const visibleDatabaseIds = new Set(visibleDatabases.map((row) => row.id));
+      const alertRows = await sql<{ severity: string; status: string; target_type: string; target_id: string; organization_id: string | null }[]>`
+        SELECT severity, status, target_type, target_id, organization_id FROM alerts WHERE organization_id = ${org} OR organization_id IS NULL`;
+      const visibleAlerts = await Promise.all(alertRows.map(async (row) => {
+        if (row.organization_id === null) return subject.platformRole !== "none" ? row : null;
+        if (row.target_type === "service") return visibleServiceIds.has(row.target_id) ? row : null;
+        if (row.target_type === "minecraft_server") return visibleMinecraftIds.has(row.target_id) ? row : null;
+        if (row.target_type === "database") return visibleDatabaseIds.has(row.target_id) ? row : null;
+        return null;
+      }));
+      const visibleNodeIds = [...new Set([...visibleServices, ...visibleMinecraft, ...visibleDatabases].flatMap((row) => row.node_id ? [row.node_id] : []))];
+      const nodeRows = visibleNodeIds.length ? await sql<{ connection_state: string }[]>`SELECT connection_state FROM nodes WHERE id = ANY(${visibleNodeIds}) AND removed_at IS NULL` : [];
+      const summary = (rows: { observed_state: string }[], unhealthy: string[]) => ({ total: rows.length, unhealthy: rows.filter((row) => unhealthy.includes(row.observed_state)).length });
       return {
-        services: svc!, minecraft: mc!,
+        services: summary(visibleServices, ["failed", "unhealthy"]), minecraft: summary(visibleMinecraft, ["crashed", "failed"]),
         minecraftPerformance: minecraftPerformance.map((row) => ({
           id: row.id, name: row.name, edition: row.edition, state: row.state,
           sampledAt: row.sampled_at?.toISOString() ?? null,
           tps1m: row.tps_1m, tps5m: row.tps_5m, tps15m: row.tps_15m,
-          msptMean: row.mspt_mean, msptMedian: row.mspt_median, msptP95: row.mspt_p95,
+          msptMean: row.mspt_mean, msptMin: row.mspt_min, msptMedian: row.mspt_median, msptP95: row.mspt_p95, msptMax: row.mspt_max,
         })),
-        databases: db!,
-        nodes: nodes!, alerts: al!,
+        databases: summary(visibleDatabases, ["failed"]),
+        nodes: { total: nodeRows.length, online: nodeRows.filter((row) => row.connection_state === "connected").length, offline: nodeRows.filter((row) => row.connection_state === "disconnected").length },
+        alerts: { active: visibleAlerts.filter((row) => row && row.status !== "resolved").length, critical: visibleAlerts.filter((row) => row && row.status !== "resolved" && row.severity === "critical").length },
       };
     },
   );
+
+  app.get("/organizations/:orgId/monitoring/protection", {
+    schema: {
+      tags: ["Monitoring"], summary: "Show verified network protection coverage for an organisation", params: OrgParams,
+      response: { 200: z.object({
+        provider: z.object({ name: z.literal("Cloudflare"), configured: z.boolean(), rangesCurrent: z.boolean(), status: z.enum(["protected", "not_configured", "degraded", "unknown"]) }),
+        webEndpoints: z.array(z.object({ hostname: z.string(), status: z.enum(["protected", "not_protected", "unknown"]), protocols: z.array(z.enum(["http", "https"])) })),
+        gamePorts: z.array(z.object({ name: z.string(), protocol: z.enum(["tcp", "udp"]), port: z.number(), exposure: z.enum(["public", "private"]), status: z.literal("not_configured") })),
+        trafficAnalytics: z.literal("unavailable"), anomalyDetection: z.literal("unavailable"), mitigationEvents: z.array(z.never()),
+      }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "project.read");
+    const org = req.params.orgId;
+    const [serviceRows, minecraftRows] = await Promise.all([
+      sql<{ id: string }[]>`SELECT id FROM services WHERE organization_id = ${org} AND deleted_at IS NULL`,
+      sql<{ id: string }[]>`SELECT id FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL`,
+    ]);
+    const [visibleServices, visibleMinecraft] = await Promise.all([
+      Promise.all(serviceRows.map(async (row) => await canReadResource(auth, org, subject, { type: "service", id: row.id }) ? row.id : null)),
+      Promise.all(minecraftRows.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }) ? row.id : null)),
+    ]);
+    const serviceIds = visibleServices.filter((id): id is string => id !== null);
+    const minecraftIds = visibleMinecraft.filter((id): id is string => id !== null);
+    const [domainRows, portRows, rangeSetting, cfg] = await Promise.all([
+      serviceIds.length ? sql<{ hostname: string; proxy_requested: boolean; origin_firewall_active: boolean; node_firewall_active: boolean; node_firewall_hash: string | null; origin_ip: string | null }[]>`
+        SELECT d.hostname, d.cloudflare_proxy_requested AS proxy_requested, d.origin_firewall_active,
+          d.node_origin_firewall_active AS node_firewall_active, d.node_origin_firewall_hash AS node_firewall_hash,
+          host(coalesce(${process.env.ARCTEN_SHARED_INGRESS_IP?.trim() || null}::inet, n.public_ip)) AS origin_ip
+        FROM domains d JOIN services s ON s.id = d.service_id LEFT JOIN nodes n ON n.id = s.node_id
+        WHERE s.id = ANY(${serviceIds}) AND s.organization_id = ${org} AND s.deleted_at IS NULL ORDER BY d.hostname` : Promise.resolve([]),
+      (serviceIds.length || minecraftIds.length) ? sql<{ owner_type: string; owner_id: string; label: string; protocol: "tcp" | "udp"; port: number; exposure: "public" | "private" }[]>`
+        SELECT p.owner_type, p.owner_id, p.label, p.protocol, p.port, p.exposure
+        FROM port_allocations p
+        WHERE (p.owner_type = 'service' AND p.owner_id = ANY(${serviceIds.length ? serviceIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]))
+           OR (p.owner_type IN ('minecraft_server', 'mc_extra') AND p.owner_id = ANY(${minecraftIds.length ? minecraftIds : ["00000000-0000-0000-0000-000000000000"]}::uuid[]))
+        ORDER BY p.protocol, p.port` : Promise.resolve([]),
+      sql<{ value: { hash?: string; ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`,
+      getCloudflareConfig(sql, mk),
+    ]);
+    const rangeValue = rangeSetting[0]?.value;
+    const rangesCurrent = !!rangeValue?.ranges?.length && rangeValue.fetchedAt != null && rangeValue.fetchedAt <= Date.now() && Date.now() - rangeValue.fetchedAt < 24 * 60 * 60_000;
+    const rangeHash = rangesCurrent ? rangeValue!.hash : null;
+    let webEndpoints: { hostname: string; status: "protected" | "not_protected" | "unknown"; protocols: ("http" | "https")[] }[] = domainRows.map((row) => ({ hostname: row.hostname, status: "unknown", protocols: ["http", "https"] }));
+    if (!cfg) {
+      // Keep every endpoint explicitly unknown until a provider account can be verified.
+    } else {
+      const cf = new Cloudflare(cfg.apiToken);
+      const zones = await cf.zones();
+      webEndpoints = await Promise.all(domainRows.map(async (row) => {
+        const common = { hostname: row.hostname, protocols: ["http", "https"] as ("http" | "https")[] };
+        const zoneName = zoneForDomain(row.hostname, zones.map((zone) => zone.name));
+        if (!zoneName) return { ...common, status: "not_protected" as const };
+        const zone = zones.find((item) => item.name === zoneName)!;
+        const record = (await cf.records(zone.id, "A", row.hostname)).find((item) => item.name.toLowerCase() === row.hostname.toLowerCase());
+        if (!record) return { ...common, status: "not_protected" as const };
+        const originMatches = !!row.origin_ip && record.content === row.origin_ip;
+        const nodeFirewallCurrent = row.node_firewall_active && row.node_firewall_hash === rangeHash;
+        const protectedNow = rangesCurrent && row.proxy_requested && record.proxied === true && originMatches
+          && (!process.env.ARCTEN_SHARED_INGRESS_IP?.trim() || row.origin_firewall_active) && nodeFirewallCurrent;
+        return { ...common, status: protectedNow ? "protected" as const : "not_protected" as const };
+      }));
+    }
+    const protectedCount = webEndpoints.filter((endpoint) => endpoint.status === "protected").length;
+    const providerStatus = !cfg ? "not_configured" as const
+      : !rangesCurrent || webEndpoints.some((endpoint) => endpoint.status === "unknown") ? "degraded" as const
+      : webEndpoints.length > 0 && protectedCount === webEndpoints.length ? "protected" as const
+      : webEndpoints.length > 0 ? "degraded" as const : "unknown" as const;
+    const gamePorts = portRows.filter((port) => port.protocol === "tcp" || port.protocol === "udp").map((port) => ({
+      name: port.label || (port.owner_type === "service" ? "Service port" : "Minecraft server port"),
+      protocol: port.protocol, port: port.port, exposure: port.exposure, status: "not_configured" as const,
+    }));
+    return { provider: { name: "Cloudflare" as const, configured: !!cfg, rangesCurrent, status: providerStatus }, webEndpoints, gamePorts,
+      trafficAnalytics: "unavailable" as const, anomalyDetection: "unavailable" as const, mitigationEvents: [] as never[] };
+  });
 
   app.get(
     "/organizations/:orgId/monitoring/metrics",
@@ -156,12 +263,36 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
+      const subject = await orgSubject(sql, auth, req.params.orgId);
+      demand(subject, "project.read");
       const org = req.params.orgId;
-      const [workloads, serviceUsage, scheduledDataUsage, game, databases, replications, nodes, alerts] = await Promise.all([
-        sql<{ kind: string; state: string; count: number }[]>`
-          SELECT kind, observed_state AS state, count(*)::int AS count FROM services
-          WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY kind, observed_state`,
+      const [serviceVisibilityRows, minecraftVisibilityRows, databaseVisibilityRows] = await Promise.all([
+        sql<{ id: string; kind: string; state: string; node_id: string | null }[]>`SELECT id, kind, observed_state AS state, node_id FROM services WHERE organization_id = ${org} AND deleted_at IS NULL`,
+        sql<{ id: string; state: string; node_id: string | null }[]>`SELECT id, observed_state AS state, node_id FROM minecraft_servers WHERE organization_id = ${org} AND deleted_at IS NULL`,
+        sql<{ id: string; project_id: string; engine: string; state: string; server_id: string; node_id: string | null }[]>`SELECT id, project_id, engine, observed_state AS state, server_id, node_id FROM managed_databases WHERE organization_id = ${org} AND deleted_at IS NULL`,
+      ]);
+      const [visibleServiceRows, visibleMinecraftRows, visibleDatabaseRows] = await Promise.all([
+        Promise.all(serviceVisibilityRows.map(async (row) => await canReadResource(auth, org, subject, { type: "service", id: row.id }) ? row : null)),
+        Promise.all(minecraftVisibilityRows.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }) ? row : null)),
+        Promise.all(databaseVisibilityRows.map(async (row) => await canReadResource(auth, org, subject, { type: "project", id: row.project_id }) ? row : null)),
+      ]).then((groups) => groups.map((rows) => rows.filter((row) => row !== null)) as [typeof serviceVisibilityRows, typeof minecraftVisibilityRows, typeof databaseVisibilityRows]);
+      const visibleServiceIds = new Set(visibleServiceRows.map((row) => row.id));
+      const visibleMinecraftIds = new Set(visibleMinecraftRows.map((row) => row.id));
+      const visibleDatabaseIds = new Set(visibleDatabaseRows.map((row) => row.id));
+      const [metricServiceRows, metricMinecraftRows, metricDatabaseRows] = await Promise.all([
+        Promise.all(visibleServiceRows.map(async (row) => await canReadResource(auth, org, subject, { type: "service", id: row.id }, "service.metrics.view") ? row : null)),
+        Promise.all(visibleMinecraftRows.map(async (row) => await canReadResource(auth, org, subject, { type: "minecraft_server", id: row.id }, "service.metrics.view") ? row : null)),
+        Promise.all(visibleDatabaseRows.map(async (row) => await canReadResource(auth, org, subject, { type: "project", id: row.project_id }, "service.metrics.view") ? row : null)),
+      ]);
+      const metricServiceIds = new Set(metricServiceRows.filter((row) => row !== null).map((row) => row!.id));
+      const metricMinecraftIds = new Set(metricMinecraftRows.filter((row) => row !== null).map((row) => row!.id));
+      const metricDatabaseServerIds = new Set(metricDatabaseRows.filter((row) => row !== null).map((row) => row!.server_id));
+      const visibleMetricNodeIds = new Set([
+        ...metricServiceRows.filter((row) => row !== null),
+        ...metricMinecraftRows.filter((row) => row !== null),
+        ...metricDatabaseRows.filter((row) => row !== null),
+      ].flatMap((row) => row!.node_id ? [row!.node_id] : []));
+      const [serviceUsageRows, scheduledDataUsageRows, gameRows, replicationRows, nodeRows, alertRows] = await Promise.all([
         sql<{ id: string; cpu: number; memory: string; cpuLimit: number; memoryLimit: string; healthCheckOk: boolean | null }[]>`
           SELECT s.id, m.cpu_percent AS cpu, m.memory_used_bytes::text AS memory, s.cpu_millis AS "cpuLimit", s.memory_bytes::text AS "memoryLimit", m.health_check_ok AS "healthCheckOk"
           FROM services s JOIN service_revisions r ON r.id = s.current_revision_id
@@ -189,11 +320,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
             SELECT used_bytes::text AS used_bytes, inode_count::text AS inode_count, sampled_at FROM minecraft_data_usage_samples
             WHERE server_id = s.id AND sampled_at > now() - interval '2 minutes' ORDER BY sampled_at DESC LIMIT 1
           ) d ON true WHERE s.organization_id = ${org} AND s.deleted_at IS NULL`,
-        sql<{ engine: string; state: string; count: number }[]>`
-          SELECT engine, observed_state AS state, count(*)::int AS count FROM managed_databases
-          WHERE organization_id = ${org} AND deleted_at IS NULL GROUP BY engine, observed_state`,
-        sql<{ id: string; engine: string; status: string; lag_bytes: string | null; auto_failover_enabled: boolean; auto_failover_state: string }[]>`
-          SELECT r.id, p.engine, r.status, r.lag_bytes::text, r.auto_failover_enabled, r.auto_failover_state
+        sql<{ id: string; engine: string; status: string; lag_bytes: string | null; auto_failover_enabled: boolean; auto_failover_state: string; primary_server_id: string; replica_server_id: string }[]>`
+          SELECT r.id, p.engine, r.status, r.lag_bytes::text, r.auto_failover_enabled, r.auto_failover_state, r.primary_server_id, r.replica_server_id
           FROM database_server_replications r
           JOIN database_servers p ON p.id = r.primary_server_id
           WHERE EXISTS (
@@ -223,13 +351,32 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
                  coalesce(nullif(n.facts->>'wireguardLatestHandshakeUnixSeconds', '')::bigint, 0)::text AS "wireguardLatestHandshakeUnixSeconds",
                  coalesce((n.facts->>'wireguardHandshakeTelemetryAvailable')::boolean, false) AS "wireguardHandshakeTelemetryAvailable"
           FROM nodes n JOIN used_nodes u ON u.node_id = n.id LEFT JOIN latest l ON l.node_id = n.id WHERE n.removed_at IS NULL`,
-        sql<{ severity: string; status: string; count: number }[]>`
-          SELECT severity, status, count(*)::int AS count FROM alerts
-          WHERE (organization_id = ${org} OR organization_id IS NULL) GROUP BY severity, status`,
+        sql<{ severity: string; status: string; target_type: string; target_id: string; organization_id: string | null }[]>`
+          SELECT severity, status, target_type, target_id, organization_id FROM alerts WHERE organization_id = ${org} OR organization_id IS NULL`,
       ]);
 
+      const serviceUsage = serviceUsageRows.filter((row) => metricServiceIds.has(row.id));
+      const scheduledDataUsage = scheduledDataUsageRows.filter((row) => metricServiceIds.has(row.service_id));
+      const game = gameRows.filter((row) => metricMinecraftIds.has(row.id));
+      const databases = new Map<string, number>();
+      for (const row of visibleDatabaseRows) databases.set(`${row.engine}\0${row.state}`, (databases.get(`${row.engine}\0${row.state}`) ?? 0) + 1);
+      const databaseMetrics = [...databases].map(([key, count]) => { const [engine, state] = key.split("\0"); return { engine: engine!, state: state!, count }; });
+      const replications = replicationRows.filter((row) => metricDatabaseServerIds.has(row.primary_server_id) || metricDatabaseServerIds.has(row.replica_server_id));
+      const nodes = nodeRows.filter((row) => visibleMetricNodeIds.has(row.id));
+      const visibleAlertRows = alertRows.filter((row) => row.organization_id === null
+        ? subject.platformRole !== "none"
+        : row.target_type === "service" ? visibleServiceIds.has(row.target_id)
+          : row.target_type === "minecraft_server" ? visibleMinecraftIds.has(row.target_id)
+            : row.target_type === "database" ? visibleDatabaseIds.has(row.target_id) : false);
+      const alertCounts = new Map<string, number>();
+      for (const row of visibleAlertRows) alertCounts.set(`${row.severity}\0${row.status}`, (alertCounts.get(`${row.severity}\0${row.status}`) ?? 0) + 1);
+      const alerts = [...alertCounts].map(([key, count]) => { const [severity, status] = key.split("\0"); return { severity: severity!, status: status!, count }; });
+      const workloads = new Map<string, number>();
+      for (const row of visibleServiceRows) workloads.set(`${row.kind}\0${row.state}`, (workloads.get(`${row.kind}\0${row.state}`) ?? 0) + 1);
+      const workloadMetrics = [...workloads].map(([key, count]) => { const [kind, state] = key.split("\0"); return { kind: kind!, state: state!, count }; });
+
       const out = [
-        promFamily("arcten_workloads", "Arcten workloads grouped by type and observed state.", "gauge", workloads.map((r) => promSample("arcten_workloads", { kind: r.kind, state: r.state }, r.count))),
+        promFamily("arcten_workloads", "Arcten workloads grouped by type and observed state.", "gauge", workloadMetrics.map((r) => promSample("arcten_workloads", { kind: r.kind, state: r.state }, r.count))),
         promFamily("arcten_service_cpu_percent", "CPU usage of one host core for the active service revision.", "gauge", serviceUsage.map((r) => promSample("arcten_service_cpu_percent", { service_id: r.id }, r.cpu))),
         promFamily("arcten_service_memory_used_bytes", "Memory used by the active service revision.", "gauge", serviceUsage.map((r) => promSample("arcten_service_memory_used_bytes", { service_id: r.id }, r.memory))),
         promFamily("arcten_service_cpu_limit_utilization_ratio", "CPU usage divided by the configured service CPU limit; 1.0 means the limit is reached.", "gauge", serviceUsage.map((r) => promSample("arcten_service_cpu_limit_utilization_ratio", { service_id: r.id }, r.cpu / (r.cpuLimit / 10)))),
@@ -238,7 +385,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         promFamily("arcten_scheduled_workload_data_allocated_bytes", "Allocated persistent data bytes from the latest on-demand scheduled-workload usage sample.", "gauge", scheduledDataUsage.map((r) => promSample("arcten_scheduled_workload_data_allocated_bytes", { service_id: r.service_id, schedule_id: r.schedule_id }, r.allocated_bytes))),
         promFamily("arcten_scheduled_workload_data_inode_count", "Persistent data inode count from the latest on-demand scheduled-workload usage sample.", "gauge", scheduledDataUsage.map((r) => promSample("arcten_scheduled_workload_data_inode_count", { service_id: r.service_id, schedule_id: r.schedule_id }, r.inode_count))),
         promFamily("arcten_scheduled_workload_data_sample_timestamp_seconds", "Unix timestamp of the latest on-demand scheduled-workload persistent data usage sample.", "gauge", scheduledDataUsage.map((r) => promSample("arcten_scheduled_workload_data_sample_timestamp_seconds", { service_id: r.service_id, schedule_id: r.schedule_id }, r.sampled_at_unix))),
-        promFamily("arcten_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databases.map((r) => promSample("arcten_databases", { engine: r.engine, state: r.state }, r.count))),
+        promFamily("arcten_databases", "Managed logical databases grouped by engine and observed state.", "gauge", databaseMetrics.map((r) => promSample("arcten_databases", { engine: r.engine, state: r.state }, r.count))),
         promFamily("arcten_database_replication_status", "Database server replication state; the active state has value 1.", "gauge", replications.map((r) => promSample("arcten_database_replication_status", { replication_id: r.id, engine: r.engine, status: r.status }, 1))),
         promFamily("arcten_database_replication_lag_bytes", "Bytes of replication lag reported by the primary, when available.", "gauge", replications.filter((r) => r.lag_bytes != null).map((r) => promSample("arcten_database_replication_lag_bytes", { replication_id: r.id, engine: r.engine }, r.lag_bytes!))),
         promFamily("arcten_database_auto_failover_enabled", "Whether automatic database standby promotion is armed.", "gauge", replications.map((r) => promSample("arcten_database_auto_failover_enabled", { replication_id: r.id, engine: r.engine }, r.auto_failover_enabled ? 1 : 0))),
@@ -297,15 +444,33 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "project.read");
+      const subject = await orgSubject(sql, auth, req.params.orgId);
+      demand(subject, "project.read");
       const { status } = req.query;
+      const [serviceRows, minecraftRows, databaseRows] = await Promise.all([
+        sql<{ id: string }[]>`SELECT id FROM services WHERE organization_id = ${req.params.orgId} AND deleted_at IS NULL`,
+        sql<{ id: string }[]>`SELECT id FROM minecraft_servers WHERE organization_id = ${req.params.orgId} AND deleted_at IS NULL`,
+        sql<{ id: string; project_id: string }[]>`SELECT id, project_id FROM managed_databases WHERE organization_id = ${req.params.orgId} AND deleted_at IS NULL`,
+      ]);
+      const [visibleServices, visibleMinecraft, visibleDatabases] = await Promise.all([
+        Promise.all(serviceRows.map(async (row) => await canReadResource(auth, req.params.orgId, subject, { type: "service", id: row.id }) ? row.id : null)),
+        Promise.all(minecraftRows.map(async (row) => await canReadResource(auth, req.params.orgId, subject, { type: "minecraft_server", id: row.id }) ? row.id : null)),
+        Promise.all(databaseRows.map(async (row) => await canReadResource(auth, req.params.orgId, subject, { type: "project", id: row.project_id }) ? row.id : null)),
+      ]);
+      const visibleServiceIds = visibleServices.filter((id): id is string => id !== null);
+      const visibleMinecraftIds = visibleMinecraft.filter((id): id is string => id !== null);
+      const visibleDatabaseIds = visibleDatabases.filter((id): id is string => id !== null);
       const rows = await sql<
         { id: string; kind: string; severity: "info" | "warning" | "critical"; status: "active" | "acknowledged" | "resolved"; target_type: string; target_id: string; target_label: string; message: string; organization_id: string | null; first_seen_at: Date; last_seen_at: Date; acknowledged_at: Date | null }[]
       >`SELECT id, kind, severity, status, target_type, target_id, target_label, message, organization_id, first_seen_at, last_seen_at, acknowledged_at
         FROM alerts
-        WHERE (organization_id = ${req.params.orgId} OR organization_id IS NULL)
+        WHERE ((organization_id = ${req.params.orgId} AND (
+                 (target_type = 'service' AND target_id = ANY(${visibleServiceIds})) OR
+                 (target_type = 'minecraft_server' AND target_id = ANY(${visibleMinecraftIds})) OR
+                 (target_type = 'database' AND target_id = ANY(${visibleDatabaseIds}))))
+               OR (organization_id IS NULL AND ${subject.platformRole !== "none"}))
           ${status === "all" ? sql`` : status === "resolved" ? sql`AND status = 'resolved'` : sql`AND status <> 'resolved'`}
-        ORDER BY (severity = 'critical') DESC, last_seen_at DESC LIMIT 200`;
+        ORDER BY (severity = 'critical') DESC, last_seen_at DESC, id DESC LIMIT 200`;
       return {
         items: rows.map((r) => ({
           id: r.id, kind: r.kind, severity: r.severity, status: r.status, targetType: r.target_type, targetId: r.target_id,
@@ -330,6 +495,10 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await orgSubject(sql, auth, req.params.orgId);
       demand(s, "service.operate");
+      const [alert] = await sql<{ target_type: string; target_id: string; organization_id: string | null }[]>`
+        SELECT target_type, target_id, organization_id FROM alerts WHERE id = ${req.params.alertId}
+          AND (organization_id = ${req.params.orgId} OR (organization_id IS NULL AND ${s.platformRole !== "none"}))`;
+      if (!alert || !(await canReadAlert(auth, req.params.orgId, s, alert))) throw notFound("Alert");
       // Node (platform-wide) alerts can only be actioned by platform admins.
       const scope = s.platformRole !== "none" ? sql`(organization_id = ${req.params.orgId} OR organization_id IS NULL)` : sql`organization_id = ${req.params.orgId}`;
       const set = req.params.action === "acknowledge"

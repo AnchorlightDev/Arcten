@@ -1,6 +1,7 @@
 import { Redis } from "ioredis";
 import path from "node:path";
 import { buildApp } from "./app.js";
+import { startAutoUpdatePoller } from "./auto-update.js";
 import { issueBootstrapToken, printBootstrapBanner } from "./bootstrap.js";
 import { localBus, redisBus } from "./bus.js";
 import { loadConfig } from "./config.js";
@@ -31,6 +32,7 @@ async function main() {
 
   const app = await buildApp({ config, sql, redis, agent: { ca, bus }, mk });
   await app.listen({ host: config.host, port: config.port });
+  const stopAutoUpdate = startAutoUpdatePoller({ sql, mk, redis: redisUp ? redis : null, log: app.log });
 
   const gateway = new AgentGateway({ sql, config, bus, ca, log: app.log, mk });
   const gwPort = await gateway.start();
@@ -42,6 +44,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "shutting down");
     await gateway.stop();
+    stopAutoUpdate();
     await app.close();
     await bus.close();
     redis.disconnect();

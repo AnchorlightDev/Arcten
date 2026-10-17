@@ -399,6 +399,65 @@ async function services() {
     console.log(`Database ${result.databaseName} (${result.engine}) bound to ${envKey}${result.needsRedeploy ? "; runtime update pending" : ""}.`);
     return 0;
   }
+  if (subcommand === "volume") {
+    const action = argv[2];
+    const serviceId = argv[3];
+    if (!serviceId || !["backups", "backup", "backup-schedule", "protect-backup", "release-backup", "delete-backup", "recover-from-backup"].includes(action ?? "")) {
+      throw new Error("Usage: arcten services volume <backups|backup|backup-schedule|protect-backup|release-backup|delete-backup|recover-from-backup> <service-id> [backup-id] [fields]");
+    }
+    const org = await selectedOrganization();
+    const endpoint = `/organizations/${org.id}/services/${encodeURIComponent(serviceId)}/volume`;
+    if (action === "backups") {
+      const result = await api<{ items: { id: string; source: string; status: string; sizeBytes: number | null; sha256: string | null; protectedAt: string | null; error: string | null; createdAt: string; finishedAt: string | null }[]; restores: { id: string; targetServiceId: string; targetServiceName: string; status: string; error: string | null; createdAt: string; finishedAt: string | null }[] }>(`${endpoint}/backups`);
+      console.log(`Persistent volume backups · ${serviceId}`);
+      for (const backup of result.items) console.log(`${backup.createdAt}\t${backup.source}\t${backup.status}${backup.protectedAt ? "\tprotected" : ""}${backup.sizeBytes == null ? "" : `\t${backup.sizeBytes} bytes`}${backup.sha256 ? `\tsha256 ${backup.sha256}` : ""}${backup.error ? `\t${backup.error}` : ""}\t${backup.id}`);
+      for (const restore of result.restores) console.log(`Recovery ${restore.createdAt}\t${restore.status}\t→ ${restore.targetServiceName} (${restore.targetServiceId})${restore.error ? `\t${restore.error}` : ""}\t${restore.id}`);
+      if (!result.items.length && !result.restores.length) console.log("No persistent volume backups or recoveries.");
+      return 0;
+    }
+    if (action === "backup") {
+      const result = await api<{ backup: { id: string; status: string } }>(`${endpoint}/backups`, { method: "POST" });
+      console.log(`Persistent service-volume backup queued (${result.backup.status}, ${result.backup.id}). The service must be stopped and off-node backup storage configured.`);
+      return 0;
+    }
+    if (action === "backup-schedule") {
+      const enabled = argv.includes("--enabled"), disabled = argv.includes("--disabled");
+      if (enabled === disabled) throw new Error("Choose exactly one of --enabled or --disabled.");
+      const interval = flag("interval"), retentionRaw = flag("retention");
+      if (!(interval === "daily" || interval === "weekly")) throw new Error("Choose --interval daily or --interval weekly.");
+      if (!retentionRaw || !/^\d+$/.test(retentionRaw) || Number(retentionRaw) < 1 || Number(retentionRaw) > 100) throw new Error("--retention must be a whole number from 1 to 100.");
+      const result = await api<{ enabled: boolean; intervalHours: number; retentionCount: number; nextRunAt: string | null; lastError: string | null }>(`${endpoint}/backup-schedule`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled, intervalHours: interval === "weekly" ? 168 : 24, retentionCount: Number(retentionRaw) }),
+      });
+      console.log(`Automatic persistent-volume backups ${result.enabled ? "enabled" : "paused"} (${result.intervalHours === 168 ? "weekly" : "daily"}, keep ${result.retentionCount})${result.nextRunAt ? `; next eligible backup ${result.nextRunAt}` : ""}. Backups wait until the service is stopped.`);
+      if (result.lastError) console.log(`Latest schedule status: ${result.lastError}`);
+      return 0;
+    }
+    const backupId = argv[4];
+    if (!backupId) throw new Error(`Usage: arcten services volume ${action} <service-id> <backup-id> [--confirm --target-stopped-and-empty]`);
+    if (action === "protect-backup" || action === "release-backup") {
+      const result = await api<{ protectedAt: string | null }>(`${endpoint}/backups/${encodeURIComponent(backupId)}/protection`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ protected: action === "protect-backup" }),
+      });
+      console.log(result.protectedAt ? `Recovery point ${backupId} is protected from automatic retention.` : `Recovery point ${backupId} is released from retention protection.`);
+      return 0;
+    }
+    if (action === "delete-backup") {
+      if (!argv.includes("--confirm")) throw new Error("Deleting a persistent volume backup removes its off-node recovery copy. Pass --confirm.");
+      await api(`${endpoint}/backups/${encodeURIComponent(backupId)}`, { method: "DELETE" });
+      console.log(`Persistent service-volume backup ${backupId} deletion queued.`);
+      return 0;
+    }
+    if (!argv.includes("--confirm") || !argv.includes("--target-stopped-and-empty")) {
+      throw new Error("Usage: arcten services volume recover-from-backup <target-service-id> <source-backup-id> --confirm --target-stopped-and-empty (target must be stopped with an empty volume on another node)");
+    }
+    const result = await api<{ restoreId: string }>(`${endpoint}/restore`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backupId, confirm: true }),
+    });
+    console.log(`Cross-node persistent volume recovery queued (${result.restoreId}). The target must remain stopped while Arcten verifies and extracts the backup.`);
+    return 0;
+  }
   if (subcommand === "schedule") {
     const action = argv[2];
     const serviceId = argv[3];
@@ -758,6 +817,66 @@ async function databases() {
 }
 
 async function minecraft() {
+  if (["backups", "backup", "backup-schedule", "restore-backup", "recover-from-backup", "delete-backup"].includes(argv[1] ?? "")) {
+    const action = argv[1]!;
+    const serverId = argv[2];
+    if (!serverId) throw new Error(`Usage: arcten minecraft ${action} <server-id> [fields] [--org <slug|id>]`);
+    const org = await selectedOrganization();
+    const endpoint = `/organizations/${org.id}/minecraft/servers/${encodeURIComponent(serverId)}`;
+    if (action === "backups") {
+      const result = await api<{ items: { id: string; kind: string; status: string; note: string | null; sizeBytes: number | null; sha256: string | null; offsite: boolean; protectedAt: string | null; error: string | null; createdAt: string; finishedAt: string | null; restoring: boolean }[];
+        schedule: { enabled: boolean; intervalHours: number; retentionCount: number; nextRunAt: string | null } | null;
+        lastRestore: { status: string; error: string | null; createdAt: string; finishedAt: string | null } | null }>(`${endpoint}/backups`);
+      console.log(`Minecraft backups · ${serverId}`);
+      if (result.schedule) console.log(`Automatic backups ${result.schedule.enabled ? `enabled (${result.schedule.intervalHours === 168 ? "weekly" : "daily"})` : "paused"} · keep ${result.schedule.retentionCount}${result.schedule.nextRunAt ? ` · next ${result.schedule.nextRunAt}` : ""}`);
+      for (const item of result.items) console.log(`${item.createdAt}\t${item.kind}\t${item.status}${item.offsite ? "\tnode + off-node" : "\tlocal only"}${item.sizeBytes == null ? "" : `\t${item.sizeBytes} bytes`}${item.protectedAt ? "\tprotected" : ""}${item.restoring ? "\trestoring" : ""}${item.error ? `\t${item.error}` : ""}\t${item.id}`);
+      if (!result.items.length) console.log("No Minecraft backups.");
+      if (result.lastRestore) console.log(`Latest restore ${result.lastRestore.createdAt}\t${result.lastRestore.status}${result.lastRestore.error ? `\t${result.lastRestore.error}` : ""}`);
+      return 0;
+    }
+    if (action === "backup-schedule") {
+      const enabled = argv.includes("--enabled"), disabled = argv.includes("--disabled");
+      if (enabled === disabled) throw new Error("Choose exactly one of --enabled or --disabled.");
+      const interval = flag("interval"), retentionRaw = flag("retention");
+      if (!(interval === "daily" || interval === "weekly")) throw new Error("Choose --interval daily or --interval weekly.");
+      if (!retentionRaw || !/^\d+$/.test(retentionRaw) || Number(retentionRaw) < 1 || Number(retentionRaw) > 100) throw new Error("--retention must be a whole number from 1 to 100.");
+      const result = await api<{ enabled: boolean; intervalHours: number; retentionCount: number; nextRunAt: string | null }>(`${endpoint}/backup-schedule`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, intervalHours: interval === "weekly" ? 168 : 24, retentionCount: Number(retentionRaw) }),
+      });
+      console.log(`Automatic Minecraft backups ${result.enabled ? "enabled" : "paused"} (${result.intervalHours === 168 ? "weekly" : "daily"}, keep ${result.retentionCount})${result.nextRunAt ? `; next ${result.nextRunAt}` : ""}. Configure S3-compatible backup storage for off-node recovery copies.`);
+      return 0;
+    }
+    if (action === "backup") {
+      const note = flag("note");
+      const result = await api<{ id: string; status: string }>(`${endpoint}/backups`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(note ? { note } : {}),
+      });
+      console.log(`Minecraft backup queued (${result.status}, ${result.id}). A live Java server briefly pauses autosave and flushes the world; a live Bedrock server is stopped cleanly during capture.`);
+      return 0;
+    }
+    const backupId = argv[3];
+    if (!backupId) throw new Error(`Usage: arcten minecraft ${action} <server-id> <backup-id> [confirmation flags]`);
+    if (action === "restore-backup") {
+      if (!argv.includes("--confirm") || !argv.includes("--target-consumers-stopped")) throw new Error("Usage: arcten minecraft restore-backup <server-id> <backup-id> --confirm --target-consumers-stopped");
+      const result = await api<{ restoreId: string }>(`${endpoint}/backups/${encodeURIComponent(backupId)}/restore`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: true, targetConsumersStopped: true }),
+      });
+      console.log(`Minecraft restore queued (${result.restoreId}). This replaces the target server files; keep player traffic away until recovery is verified.`);
+      return 0;
+    }
+    if (action === "recover-from-backup") {
+      if (!argv.includes("--confirm") || !argv.includes("--source-fenced")) throw new Error("Usage: arcten minecraft recover-from-backup <target-server-id> <source-backup-id> --confirm --source-fenced");
+      const result = await api<{ restoreId: string }>(`${endpoint}/restore-from-backup`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceBackupId: backupId, confirm: true, sourceFenced: true }),
+      });
+      console.log(`Cross-node Minecraft recovery queued (${result.restoreId}). Keep the source externally fenced, keep the prepared target stopped, and redirect player traffic only after verifying recovery.`);
+      return 0;
+    }
+    if (!argv.includes("--confirm")) throw new Error("Deleting a Minecraft backup removes its local archive and any off-node copy. Pass --confirm.");
+    await api(`${endpoint}/backups/${encodeURIComponent(backupId)}`, { method: "DELETE" });
+    console.log(`Minecraft backup ${backupId} deletion queued.`);
+    return 0;
+  }
   if (argv[1] === "protect-backup" || argv[1] === "release-backup") {
     const serverId = argv[2], backupId = argv[3];
     if (!serverId || !backupId) throw new Error(`Usage: arcten minecraft ${argv[1]} <server-id> <backup-id> [--org <slug|id>]`);
@@ -818,7 +937,7 @@ async function minecraft() {
     }
     return 0;
   }
-  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft <list|metrics|player-action|protect-backup|release-backup> …");
+  if (argv[1] !== "list") throw new Error("Usage: arcten minecraft <list|metrics|player-action|backups|backup|backup-schedule|restore-backup|recover-from-backup|delete-backup|protect-backup|release-backup> …");
   const org = await selectedOrganization();
   const result = await api<{ items: { id: string; name: string; kind: string; edition: string; softwareName: string; version: string; status: string; node: { name: string } | null; address: string | null; playersOnline: number | null; playersMax: number | null }[] }>("/organizations/" + org.id + "/minecraft/servers");
   console.log("Minecraft servers · " + org.name);
@@ -1022,7 +1141,7 @@ if (!commands[cmd]) {
   services failover status <id>  Show cold-failover eligibility and attempts
   services failover on <id> --delay-minutes 1-60  Enable stateless web failover
   services failover off <id>  Disable service failover
-  services failover retry <id>  Retry after fixing a blocked failover\n  services schedule list <id>  List schedules and recent run output\n  services schedule usage <service-id> <schedule-id>  Sample persistent data usage (requires files.view)\n  services schedule create <id>  Create a scheduled command (--max-concurrent 1-10)\n  services schedule update <id> <schedule-id>  Update a schedule\n  services schedule run <id> <schedule-id>  Run a scheduled command now\n  services schedule delete <id> <schedule-id> --confirm  Delete schedule and run history\n  services schedule backup-schedule <id> <schedule-id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure data backups\n  services schedule backup <id> <schedule-id>  Create a manual off-node data backup\n  services schedule restore <id> <schedule-id> <backup-id> --confirm  Restore schedule data\n  services schedule delete-backup <id> <schedule-id> <backup-id> --confirm  Delete an off-node copy\n  services schedule recover-from-backup <target-id> <schedule-id> <backup-id> --confirm --source-quiesced  Recover onto another node\n  services database-bindings list <id>  List managed database bindings\n  services database-bindings set <id> <env-key> <database-id>  Bind a database endpoint\n  services database-bindings remove <id> <env-key>  Disable a database binding\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  databases replication <id>  Show PostgreSQL standby status and lag\n  databases replicate <id> <node-id>  Create a PostgreSQL standby on another node\n  databases promote-replica <id> --confirm-source-fenced --accept-possible-data-loss  Promote a standby\n  databases discard-replica <id> --confirm  Remove a failed standby\n  databases backups <id>  List backups and restore history\n  databases backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic backups\n  databases backup <id>  Create a manual off-node backup\n  databases restore-backup <id> <backup-id> --confirm --target-consumers-stopped  Restore over a database\n  databases recover-from-backup <target-id> <backup-id> --confirm --target-consumers-stopped --source-fenced  Recover onto another node\n  databases delete-backup <id> <backup-id> --confirm  Delete a backup copy\n  minecraft list           List Minecraft servers\n  minecraft metrics <id>   Show TPS, mean/median MSPT and Spark p95 (--minutes 5-1440)\n  minecraft player-action <id> <action> <username>  Run an audited Java player action\n  networks list            List Minecraft networks\n  networks diagnose <id>   Verify proxy and backend connectivity and security (requires network.manage)\n  backups list             List off-node backups\n  alerts list              List current alerts (--status active|resolved|all)\n  alerts acknowledge <id>  Acknowledge an alert\n  alerts resolve <id>      Resolve an alert\n  nodes list               List nodes\n  nodes wireguard reconcile  Allocate addresses and queue opted-in mesh peers\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nLogin defaults to read-only scopes. Set --scopes org.read,project.read,service.view,service.deploy to choose a permission set. Use --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
+  services failover retry <id>  Retry after fixing a blocked failover\n  services volume backups <id>  List persistent volume backups and recoveries\n  services volume backup <id>  Create an off-node backup (service must be stopped)\n  services volume backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic copies\n  services volume protect-backup|release-backup <id> <backup-id>  Preserve or release a recovery point\n  services volume delete-backup <id> <backup-id> --confirm  Delete a recovery copy\n  services volume recover-from-backup <target-id> <backup-id> --confirm --target-stopped-and-empty  Recover onto another node\n  services schedule list <id>  List schedules and recent run output\n  services schedule usage <service-id> <schedule-id>  Sample persistent data usage (requires files.view)\n  services schedule create <id>  Create a scheduled command (--max-concurrent 1-10)\n  services schedule update <id> <schedule-id>  Update a schedule\n  services schedule run <id> <schedule-id>  Run a scheduled command now\n  services schedule delete <id> <schedule-id> --confirm  Delete schedule and run history\n  services schedule backup-schedule <id> <schedule-id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure data backups\n  services schedule backup <id> <schedule-id>  Create a manual off-node data backup\n  services schedule restore <id> <schedule-id> <backup-id> --confirm  Restore schedule data\n  services schedule delete-backup <id> <schedule-id> <backup-id> --confirm  Delete an off-node copy\n  services schedule recover-from-backup <target-id> <schedule-id> <backup-id> --confirm --source-quiesced  Recover onto another node\n  services database-bindings list <id>  List managed database bindings\n  services database-bindings set <id> <env-key> <database-id>  Bind a database endpoint\n  services database-bindings remove <id> <env-key>  Disable a database binding\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  databases replication <id>  Show PostgreSQL standby status and lag\n  databases replicate <id> <node-id>  Create a PostgreSQL standby on another node\n  databases promote-replica <id> --confirm-source-fenced --accept-possible-data-loss  Promote a standby\n  databases discard-replica <id> --confirm  Remove a failed standby\n  databases backups <id>  List backups and restore history\n  databases backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic backups\n  databases backup <id>  Create a manual off-node backup\n  databases restore-backup <id> <backup-id> --confirm --target-consumers-stopped  Restore over a database\n  databases recover-from-backup <target-id> <backup-id> --confirm --target-consumers-stopped --source-fenced  Recover onto another node\n  databases delete-backup <id> <backup-id> --confirm  Delete a backup copy\n  minecraft list           List Minecraft servers\n  minecraft metrics <id>   Show TPS and Spark MSPT distribution (--minutes 5-1440)\n  minecraft backups <id>  List archives and schedule\n  minecraft backup <id>  Queue a consistent backup (--note <text>)\n  minecraft backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100\n  minecraft restore-backup <id> <backup-id> --confirm --target-consumers-stopped\n  minecraft recover-from-backup <target-id> <source-backup-id> --confirm --source-fenced\n  minecraft delete-backup <id> <backup-id> --confirm\n  minecraft player-action <id> <action> <username>  Run an audited Java player action\n  networks list            List Minecraft networks\n  networks diagnose <id>   Verify proxy and backend connectivity and security (requires network.manage)\n  backups list             List off-node backups\n  alerts list              List current alerts (--status active|resolved|all)\n  alerts acknowledge <id>  Acknowledge an alert\n  alerts resolve <id>      Resolve an alert\n  nodes list               List nodes\n  nodes wireguard reconcile  Allocate addresses and queue opted-in mesh peers\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nLogin defaults to read-only scopes. Set --scopes org.read,project.read,service.view,service.deploy to choose a permission set. Use --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
   console.log("\nRecovery point protection: services schedule protect-backup|release-backup <service-id> <schedule-id> <backup-id>; databases protect-backup|release-backup <database-id> <backup-id>; minecraft protect-backup|release-backup <server-id> <backup-id>.");
   console.log("Service ports: arcten services ports list <id> | add <id> --container-port <port> [--host-port <port>] [--protocol tcp|udp] [--exposure private|public] | release <id> <port-id>");
   console.log("Service domains: arcten services domains list <id> | add <id> --hostname <domain> [--http-only] [--redirect-to <domain>] | verify <id> <domain-id> | remove <id> <domain-id>");

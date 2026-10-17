@@ -258,7 +258,7 @@ async function main() {
   const databaseBackupTick = scheduledDatabaseBackups(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const serviceJobTick = scheduledServiceJobs(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const serviceBackupTick = scheduledServiceBackupReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
-  const serviceVolumeBackupTick = serviceVolumeBackupReconciler(sql, log);
+  const serviceVolumeBackupTick = serviceVolumeBackupReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclTick = sharedRedisAclReconciler(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);
   const redisAclJob: Job = { name: "reconcile-shared-redis-acls", everyMs: 60_000, timeoutMs: 50_000, run: redisAclTick };
   const replicationMonitorTick = databaseReplicationMonitor(sql, async (nodeId) => { await redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })); }, log);

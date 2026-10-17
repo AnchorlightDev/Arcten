@@ -48,7 +48,7 @@ const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
@@ -85,7 +85,7 @@ type SvcRow = {
   id: string; project_id: string; project_name: string; organization_id: string; kind: string; name: string; slug: string;
   desired_state: "running" | "stopped"; observed_state: string; node_id: string | null; node_name: string | null; node_connected: boolean | null;
   source_type: "github" | "git" | "image"; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
-  branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; port: number | null; start_command: string | null;
+  branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; auto_update_interval_minutes: number | null; auto_update_checked_at: Date | null; auto_update_last_error: string | null; port: number | null; start_command: string | null;
   image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null;
   persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; resource_version: string;
@@ -110,7 +110,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, kind: r.kind, name: r.name, slug: r.slug,
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
-    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
+    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, autoUpdateIntervalMinutes: r.auto_update_interval_minutes, autoUpdateCheckedAt: r.auto_update_checked_at ? r.auto_update_checked_at.toISOString() : null, autoUpdateLastError: r.auto_update_last_error, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
     port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
     persistentMountPath: r.persistent_mount_path, persistentDataLimitBytes: r.persistent_data_limit_bytes == null ? null : Number(r.persistent_data_limit_bytes),
     persistentDataLimitInodes: r.persistent_data_limit_inodes, healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
@@ -217,23 +217,35 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     if (active) throw new ApiError(409, "service_failover_active", "A cold failover is in progress. Wait for it to finish before changing or operating this service.");
   }
 
+  async function lockServiceVolume(tx: import("postgres").TransactionSql, serviceId: string, requireIdle: boolean) {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${serviceId}`}))`;
+    const [service] = await tx<{ persistent_mount_path: string | null }[]>`SELECT persistent_mount_path FROM services WHERE id = ${serviceId} FOR UPDATE`;
+    if (requireIdle && service?.persistent_mount_path) {
+      const [busy] = await tx`SELECT 1 FROM service_volume_backups WHERE service_id = ${serviceId} AND status IN ('running','deleting')
+        UNION ALL SELECT 1 FROM service_volume_restores WHERE target_service_id = ${serviceId} AND status = 'pending' LIMIT 1`;
+      if (busy) throw new ApiError(409, "service_volume_busy", "A persistent-volume backup or recovery is in progress. Wait for it to finish before starting, restarting, or deploying the service.");
+    }
+  }
+
   async function createDeployment(serviceId: string, trigger: string, userId: string | null, opts: { fromRevisionId?: string; commitSha?: string; commitMessage?: string; commitAuthor?: string } = {}) {
     await assertServiceNotRecovering(serviceId);
     const id = newId();
     let d: { number: number } | undefined;
     try {
-      [d] = await sql<{ number: number }[]>`
-        INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, commit_sha, commit_message, commit_author, requested_by, stage)
-        VALUES (${id}, ${serviceId}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${serviceId}), ${trigger},
-                ${opts.fromRevisionId ?? null}, ${opts.commitSha ?? null}, ${opts.commitMessage ?? null}, ${opts.commitAuthor ?? null}, ${userId}, 'Queued')
-        RETURNING number`;
+      await sql.begin(async (tx) => {
+        await lockServiceVolume(tx, serviceId, true);
+        [d] = await tx<{ number: number }[]>`
+          INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, commit_sha, commit_message, commit_author, requested_by, stage)
+          VALUES (${id}, ${serviceId}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${serviceId}), ${trigger},
+                  ${opts.fromRevisionId ?? null}, ${opts.commitSha ?? null}, ${opts.commitMessage ?? null}, ${opts.commitAuthor ?? null}, ${userId}, 'Queued')
+          RETURNING number`;
+        await tx`UPDATE deployments SET status = 'superseded', finished_at = now(), stage = 'Superseded by a newer deployment'
+                  WHERE service_id = ${serviceId} AND status = 'queued' AND id <> ${id}`;
+      });
     } catch (error) {
       if ((error as { code?: string }).code === "23514") throw new ApiError(409, "service_failover_active", "A cold failover started while this deployment was being queued.");
       throw error;
     }
-    // Newer queued deployments supersede older queued ones (only the latest intent runs).
-    await sql`UPDATE deployments SET status = 'superseded', finished_at = now(), stage = 'Superseded by a newer deployment'
-              WHERE service_id = ${serviceId} AND status = 'queued' AND id <> ${id}`;
     await app.deps.redis?.publish("arcten:deployments", id).catch(() => {});
     return { id, number: d!.number };
   }
@@ -255,7 +267,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const reasons: string[] = [];
     if (!config.sharedIngressIp || !config.ingressSourceIp) reasons.push("Configure the shared ingress public IP and source IP on the control plane.");
     if (!details || !["web_application", "static_site"].includes(details.kind)) reasons.push("Only web applications and static sites can fail over.");
-    if (details?.persistent_mount_path) reasons.push("Disable persistent service data before enabling cold failover; persistent-volume recovery is not available yet.");
+    if (details?.persistent_mount_path) reasons.push("Persistent service data is not supported by automatic cold failover. Manual or scheduled off-node backups can be recovered to an empty volume on another node.");
     if (details?.internal_only || !details?.domain_count) reasons.push("Add at least one public domain to this service.");
     else if (details.verified_domain_count < details.domain_count) reasons.push("Point every domain at the shared ingress and verify its DNS.");
     else if (!(await domainsResolveToIngress(s.id))) reasons.push("Every domain must resolve only to the configured shared ingress IPv4 address.");
@@ -500,6 +512,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           dockerfilePath: RelPath.optional(),
           buildContext: z.string().trim().max(200).optional(),
           autoDeploy: z.boolean().optional(),
+          autoUpdateIntervalMinutes: z.number().int().min(5).max(10080).nullable().optional(),
           port: z.number().int().min(1).max(65535).optional(),
           startCommand: z.string().trim().max(500).nullable().optional(),
           healthPath: z.string().regex(/^\/[^\s]{0,199}$/).optional(),
@@ -522,7 +535,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const b = req.body;
       const persistentMountPath = b.persistentMountPath !== undefined ? b.persistentMountPath : s.persistent_mount_path;
       if (s.persistent_mount_path && !persistentMountPath) throw new ApiError(409, "persistent_data_attached", "A configured persistent volume cannot yet be detached through service settings. Off-node backups preserve recovery options but do not remove the source volume.");
-      if (persistentMountPath && s.failover_enabled) throw new ApiError(409, "persistent_volume_failover_conflict", "Disable cold failover before adding persistent data; cross-node volume recovery is not available yet.");
+      if (persistentMountPath && s.failover_enabled) throw new ApiError(409, "persistent_volume_failover_conflict", "Disable cold failover before adding persistent data; automatic failover does not yet restore service volumes.");
       validatePersistentMountPath(persistentMountPath);
       if (persistentMountPath && !["web_application", "background_worker"].includes(s.kind)) throw new ApiError(409, "persistent_storage_unsupported", "Persistent service volumes are available for web applications and background workers, not static sites or scheduled workloads.");
       const persistentBytes = persistentMountPath
@@ -560,7 +573,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         UPDATE services SET
           name = coalesce(${b.name ?? null}, name), branch = coalesce(${b.branch ?? null}, branch),
           dockerfile_path = coalesce(${b.dockerfilePath ?? null}, dockerfile_path), build_context = coalesce(${b.buildContext ?? null}, build_context),
-          auto_deploy = coalesce(${b.autoDeploy ?? null}, auto_deploy), port = coalesce(${b.port ?? null}, port),
+          auto_deploy = coalesce(${b.autoDeploy ?? null}, auto_deploy),
+          auto_update_interval_minutes = ${b.autoUpdateIntervalMinutes !== undefined ? sql`${b.autoUpdateIntervalMinutes}` : sql`auto_update_interval_minutes`},
+          auto_update_checked_at = ${b.autoUpdateIntervalMinutes !== undefined ? sql`NULL` : sql`auto_update_checked_at`}, port = coalesce(${b.port ?? null}, port),
           start_command = ${b.startCommand !== undefined ? sql`${b.startCommand}` : sql`start_command`},
           health_path = coalesce(${b.healthPath ?? null}, health_path), health_timeout_s = coalesce(${b.healthTimeoutSeconds ?? null}, health_timeout_s),
           cpu_millis = coalesce(${b.cpuMillis ?? null}, cpu_millis), memory_bytes = coalesce(${b.memoryBytes ?? null}, memory_bytes),
@@ -614,18 +629,20 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
-  const ServiceVolumeBackupOut = z.object({ id: Id, status: z.enum(["running", "succeeded", "failed", "deleting", "deleted"]), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
+  const ServiceVolumeBackupOut = z.object({ id: Id, source: z.enum(["manual", "scheduled"]), status: z.enum(["running", "succeeded", "failed", "deleting", "deleted"]), sizeBytes: z.number().nullable(), sha256: z.string().nullable(), protectedAt: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
   app.get("/organizations/:orgId/services/:serviceId/volume/backups", {
     schema: { tags: ["Services"], summary: "List off-node backups of persistent service data", params: SvcParams,
-      response: { 200: z.object({ items: z.array(ServiceVolumeBackupOut), restores: z.array(z.object({ id: Id, targetServiceId: Id, targetServiceName: z.string(), status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() })) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+      response: { 200: z.object({ items: z.array(ServiceVolumeBackupOut), restores: z.array(z.object({ id: Id, targetServiceId: Id, targetServiceName: z.string(), status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() })), backupSchedule: z.object({ enabled: z.boolean(), intervalHours: z.number().int(), retentionCount: z.number().int(), nextRunAt: z.string().nullable(), lastError: z.string().nullable() }).nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
     const service = await load(req.params.orgId, req.params.serviceId);
     await requireServiceAccess(auth, req.params.orgId, service.id, "backups.view");
     if (!service.persistent_mount_path) throw new ApiError(409, "service_has_no_data", "This service has no persistent data volume.");
-    const rows = await sql<{ id: string; status: "running" | "succeeded" | "failed" | "deleting" | "deleted"; size_bytes: string | null; sha256: string | null; error: string | null; created_at: Date; finished_at: Date | null }[]>`
-      SELECT id, status, size_bytes, sha256, error, created_at, finished_at FROM service_volume_backups
-      WHERE service_id = ${service.id} ORDER BY created_at DESC LIMIT 20`;
+    const rows = await sql<{ id: string; source: "manual" | "scheduled"; status: "running" | "succeeded" | "failed" | "deleting" | "deleted"; size_bytes: string | null; sha256: string | null; protected_at: Date | null; error: string | null; created_at: Date; finished_at: Date | null }[]>`
+      SELECT id, source, status, size_bytes, sha256, protected_at, error, created_at, finished_at FROM service_volume_backups
+      WHERE service_id = ${service.id} ORDER BY created_at DESC LIMIT 100`;
+    const [backupSchedule] = await sql<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null; last_error: string | null }[]>`
+      SELECT enabled, interval_hours, retention_count, next_run_at, last_error FROM service_volume_backup_schedules WHERE service_id = ${service.id}`;
     const restores = await sql<{ id: string; target_service_id: string; target_service_name: string; status: "pending" | "succeeded" | "failed"; error: string | null; created_at: Date; finished_at: Date | null }[]>`
       SELECT r.id, r.target_service_id, s.name AS target_service_name, r.status, r.error, r.created_at, r.finished_at
       FROM service_volume_restores r JOIN service_volume_backups b ON b.id = r.backup_id JOIN services s ON s.id = r.target_service_id
@@ -633,9 +650,43 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const visibleRestores = (await Promise.all(restores.map(async (row) => await serviceAccessAllowed(auth, req.params.orgId, row.target_service_id, "service.view") ? row : null)))
       .filter((row): row is (typeof restores)[number] => row !== null);
     return {
-      items: rows.map((row) => ({ id: row.id, status: row.status, sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), sha256: row.sha256, error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })),
+      items: rows.map((row) => ({ id: row.id, source: row.source, status: row.status, sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), sha256: row.sha256, protectedAt: iso(row.protected_at), error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })),
       restores: visibleRestores.map((row) => ({ id: row.id, targetServiceId: row.target_service_id, targetServiceName: row.target_service_name, status: row.status, error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })),
+      backupSchedule: backupSchedule ? { enabled: backupSchedule.enabled, intervalHours: backupSchedule.interval_hours, retentionCount: backupSchedule.retention_count, nextRunAt: iso(backupSchedule.next_run_at), lastError: backupSchedule.last_error } : null,
     };
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/volume/backup-schedule", {
+    schema: { tags: ["Services"], summary: "Configure automatic off-node backups of persistent service data", params: SvcParams,
+      body: z.object({ enabled: z.boolean(), intervalHours: z.union([z.literal(24), z.literal(168)]), retentionCount: z.number().int().min(1).max(100) }),
+      response: { 200: z.object({ enabled: z.boolean(), intervalHours: z.number().int(), retentionCount: z.number().int(), nextRunAt: z.string().nullable(), lastError: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    const backupConfig = req.body.enabled ? await getBackupStorage(sql, mk) : null;
+    if (req.body.enabled && !backupConfig) throw new ApiError(409, "backup_storage_missing", "Configure off-node backup storage in Settings → Backup storage first.");
+    const updated = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('arcten-scheduled-service-volume-backups'))`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${service.id}`}))`;
+      const [locked] = await tx<{ persistent_mount_path: string | null; kind: string; deleted_at: Date | null }[]>`
+        SELECT persistent_mount_path, kind, deleted_at FROM services WHERE id = ${service.id} FOR UPDATE`;
+      if (!locked || locked.deleted_at) throw notFound("Service");
+      if (req.body.enabled && (!locked.persistent_mount_path || !["web_application", "background_worker"].includes(locked.kind))) {
+        throw new ApiError(409, "service_has_no_volume", "Automatic volume backups require a web application or background worker with persistent data attached.");
+      }
+      const nextRunAt = req.body.enabled ? new Date(Date.now() + req.body.intervalHours * 60 * 60 * 1000) : null;
+      const [row] = await tx<{ enabled: boolean; interval_hours: number; retention_count: number; next_run_at: Date | null; last_error: string | null }[]>`
+        INSERT INTO service_volume_backup_schedules (service_id, enabled, interval_hours, retention_count, storage_prefix, next_run_at, last_error, updated_by)
+        VALUES (${service.id}, ${req.body.enabled}, ${req.body.intervalHours}, ${req.body.retentionCount}, ${backupConfig?.prefix ?? ""}, ${nextRunAt}, NULL, ${auth.userId})
+        ON CONFLICT (service_id) DO UPDATE SET enabled = EXCLUDED.enabled, interval_hours = EXCLUDED.interval_hours,
+          retention_count = EXCLUDED.retention_count, storage_prefix = CASE WHEN EXCLUDED.enabled THEN EXCLUDED.storage_prefix ELSE service_volume_backup_schedules.storage_prefix END,
+          next_run_at = EXCLUDED.next_run_at, last_error = NULL, updated_by = EXCLUDED.updated_by, updated_at = now()
+        RETURNING enabled, interval_hours, retention_count, next_run_at, last_error`;
+      return row!;
+    });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "service.volume.backup_schedule.update", targetType: "service", targetId: service.id, outcome: "success", metadata: { enabled: updated.enabled, intervalHours: updated.interval_hours, retentionCount: updated.retention_count } });
+    return { enabled: updated.enabled, intervalHours: updated.interval_hours, retentionCount: updated.retention_count, nextRunAt: iso(updated.next_run_at), lastError: updated.last_error };
   });
 
   app.post("/organizations/:orgId/services/:serviceId/volume/backups", {
@@ -663,8 +714,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const [busy] = await tx`SELECT 1 FROM service_volume_backups WHERE service_id = ${service.id} AND status IN ('running','deleting')
         UNION ALL SELECT 1 FROM service_volume_restores WHERE target_service_id = ${service.id} AND status = 'pending' LIMIT 1`;
       if (active || busy) throw new ApiError(409, "service_volume_busy", "Wait for deployments, backups, and restores to finish before creating a backup.");
-      const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_volume_backups WHERE service_id = ${service.id} AND status <> 'deleted'`;
-      if ((count?.count ?? 0) >= 20) throw new ApiError(409, "service_volume_backup_limit", "Delete an older backup before creating another; up to 20 backup records are retained.");
+      const [count] = await tx<{ count: number }[]>`SELECT count(*)::int AS count FROM service_volume_backups WHERE service_id = ${service.id} AND source = 'manual' AND status <> 'deleted'`;
+      if ((count?.count ?? 0) >= 20) throw new ApiError(409, "service_volume_backup_limit", "Delete an older manual backup before creating another; up to 20 manual backup records are retained.");
       await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
         VALUES (${operationId}, ${service.node_id!}, 'service.volume.backup', ${tx.json({ serviceId: service.id, backupId,
           $inject: { backupStorage: { serviceId: service.id, backupId, action: "upload", storageKey } } } as never)}, ${auth.userId}, now() + interval '4 hours')`;
@@ -673,7 +724,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     });
     await bus().publish(service.node_id, { type: "dispatch" });
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.volume.backup", targetType: "service", targetId: service.id, outcome: "success", metadata: { backupId } });
-    return reply.code(202).send({ backup: { id: backupId, status: "running", sizeBytes: null, sha256: null, error: null, createdAt: new Date().toISOString(), finishedAt: null } });
+    return reply.code(202).send({ backup: { id: backupId, source: "manual", status: "running", sizeBytes: null, sha256: null, protectedAt: null, error: null, createdAt: new Date().toISOString(), finishedAt: null } });
   });
 
   app.post("/organizations/:orgId/services/:serviceId/volume/restore", {
@@ -728,9 +779,10 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const operationId = newId();
     const [backup] = await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-volume-backups:${service.id}`}))`;
-      const [row] = await tx<{ id: string; status: string; storage_key: string | null }[]>`SELECT id, status, storage_key FROM service_volume_backups WHERE id = ${req.params.backupId} AND service_id = ${service.id} FOR UPDATE`;
+      const [row] = await tx<{ id: string; status: string; storage_key: string | null; protected_at: Date | null }[]>`SELECT id, status, storage_key, protected_at FROM service_volume_backups WHERE id = ${req.params.backupId} AND service_id = ${service.id} FOR UPDATE`;
       if (!row || row.status === "deleted") throw notFound("Backup");
       if (row.status !== "succeeded" || !row.storage_key) throw new ApiError(409, "backup_not_deletable", "Only completed backups with a known remote object can be deleted.");
+      if (row.protected_at) throw new ApiError(409, "backup_protected", "Release this recovery point's retention protection before deleting it.");
       const [restore] = await tx`SELECT 1 FROM service_volume_restores WHERE backup_id = ${row.id} AND status = 'pending' LIMIT 1`;
       if (restore) throw new ApiError(409, "restore_in_progress", "This backup is currently being restored.");
       await tx`UPDATE service_volume_backups SET status = 'deleting', cleanup_operation_id = ${operationId} WHERE id = ${row.id}`;
@@ -742,6 +794,27 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     await bus().publish(service.node_id, { type: "dispatch" });
     await audit(sql, req, { organizationId: req.params.orgId, action: "service.volume.backup.delete", targetType: "service", targetId: service.id, outcome: "success", metadata: { backupId: backup!.id } });
     return noContent(reply);
+  });
+
+  app.put("/organizations/:orgId/services/:serviceId/volume/backups/:backupId/protection", {
+    schema: { tags: ["Services"], summary: "Protect or release a service-volume recovery point from automatic retention", params: SvcParams.extend({ backupId: Id }),
+      body: z.object({ protected: z.boolean() }), response: { 200: z.object({ protectedAt: z.string().nullable() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const service = await load(req.params.orgId, req.params.serviceId);
+    await requireServiceAccess(auth, req.params.orgId, service.id, "backups.manage");
+    const [backup] = await sql<{ id: string; status: string; protected_at: Date | null }[]>`
+      UPDATE service_volume_backups SET protected_at = CASE WHEN ${req.body.protected} THEN now() ELSE NULL END,
+        protected_by = ${req.body.protected ? auth.userId : null}
+      WHERE id = ${req.params.backupId} AND service_id = ${service.id} AND status = 'succeeded'
+      RETURNING id, status, protected_at`;
+    if (!backup) {
+      const [exists] = await sql`SELECT 1 FROM service_volume_backups WHERE id = ${req.params.backupId} AND service_id = ${service.id}`;
+      if (!exists) throw notFound("Backup");
+      throw new ApiError(409, "backup_not_ready", "Only a completed service-volume recovery point can be protected.");
+    }
+    await audit(sql, req, { organizationId: req.params.orgId, action: req.body.protected ? "service.volume.backup.protect" : "service.volume.backup.release", targetType: "service", targetId: service.id, outcome: "success", metadata: { backupId: backup.id } });
+    return { protectedAt: iso(backup.protected_at) };
   });
 
   // ── Deployments ─────────────────────────────────────────────────────────────
@@ -965,8 +1038,11 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         });
         return reply.code(202).send({ operationId });
       }
-      await sql`UPDATE services SET desired_state = ${action === "stop" ? "stopped" : "running"}, observed_state = ${action === "stop" ? "stopping" : "starting"},
-                updated_at = now() WHERE id = ${s.id}`;
+      await sql.begin(async (tx) => {
+        await lockServiceVolume(tx, s.id, action !== "stop");
+        await tx`UPDATE services SET desired_state = ${action === "stop" ? "stopped" : "running"}, observed_state = ${action === "stop" ? "stopping" : "starting"},
+                  updated_at = now() WHERE id = ${s.id}`;
+      });
       const operationId = await queueOp(s.node_id, `service.${action}`, { serviceId: s.id }, auth.userId);
       await audit(sql, req, { organizationId: req.params.orgId, action: `service.${action}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name } });
       return reply.code(202).send({ operationId });
@@ -1252,19 +1328,19 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   const ScheduleRestoreOut = z.object({ id: Id, backupId: Id, status: z.enum(["pending", "succeeded", "failed"]), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable() });
   app.get("/organizations/:orgId/service-volume-backups", {
     schema: { tags: ["Services"], summary: "List completed off-node persistent service-volume backups", params: OrgParams,
-      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serviceId: Id, serviceName: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }), 403: ErrorBody } },
+      response: { 200: z.object({ items: z.array(z.object({ backupId: Id, serviceId: Id, serviceName: z.string(), nodeId: Id.nullable(), nodeName: z.string().nullable(), source: z.enum(["manual", "scheduled"]), protectedAt: z.string().nullable(), sizeBytes: z.number().nullable(), createdAt: z.string() })) }), 403: ErrorBody } },
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    const rows = await sql<{ backup_id: string; service_id: string; service_name: string; node_id: string | null; node_name: string | null; size_bytes: string | null; created_at: Date }[]>`
-      SELECT b.id AS backup_id, s.id AS service_id, s.name AS service_name, s.node_id, n.name AS node_name, b.size_bytes::text, b.created_at
+    const rows = await sql<{ backup_id: string; service_id: string; service_name: string; node_id: string | null; node_name: string | null; source: "manual" | "scheduled"; protected_at: Date | null; size_bytes: string | null; created_at: Date }[]>`
+      SELECT b.id AS backup_id, s.id AS service_id, s.name AS service_name, s.node_id, n.name AS node_name, b.source, b.protected_at, b.size_bytes::text, b.created_at
       FROM service_volume_backups b JOIN services s ON s.id = b.service_id LEFT JOIN nodes n ON n.id = s.node_id
       WHERE s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL AND b.status = 'succeeded' AND b.storage_key IS NOT NULL
       ORDER BY b.created_at DESC LIMIT 200`;
     const visible = (await Promise.all(rows.map(async (row) => await serviceAccessAllowed(auth, req.params.orgId, row.service_id, "service.view", subject) ? row : null)))
       .filter((row): row is (typeof rows)[number] => row !== null);
     return { items: visible.map((row) => ({ backupId: row.backup_id, serviceId: row.service_id, serviceName: row.service_name,
-      nodeId: row.node_id, nodeName: row.node_name, sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), createdAt: isoReq(row.created_at) })) };
+      nodeId: row.node_id, nodeName: row.node_name, source: row.source, protectedAt: iso(row.protected_at), sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes), createdAt: isoReq(row.created_at) })) };
   });
   app.get("/organizations/:orgId/scheduled-job-backups", {
     schema: { tags: ["Scheduled jobs"], summary: "List off-node backups for persistent scheduled-workload data", params: z.object({ orgId: Id }),

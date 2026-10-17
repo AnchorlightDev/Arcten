@@ -80,6 +80,8 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
   const access = useResourceAccess("service", serviceId);
   const [targetId, setTargetId] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [scheduleSettings, setScheduleSettings] = useState({ enabled: false, intervalHours: 24 as 24 | 168, retentionCount: 7 });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const backups = useQuery({
@@ -88,6 +90,9 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
     enabled: !!persistentMountPath && access.has("backups.view"),
     refetchInterval: (query) => query.state.data?.items.some((backup) => backup.status === "running" || backup.status === "deleting") || query.state.data?.restores.some((restore) => restore.status === "pending") ? 5000 : false,
   });
+  useEffect(() => {
+    if (backups.data?.backupSchedule) setScheduleSettings({ enabled: backups.data.backupSchedule.enabled, intervalHours: backups.data.backupSchedule.intervalHours === 168 ? 168 : 24, retentionCount: backups.data.backupSchedule.retentionCount });
+  }, [backups.data?.backupSchedule]);
   const services = useQuery({
     queryKey: ["services", orgId],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services", { params: { path: { orgId }, query: {} } })),
@@ -104,10 +109,32 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
     } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
   }
 
+  async function saveSchedule(enabled = scheduleSettings.enabled) {
+    setScheduleBusy(true); setError(null); setNotice(null);
+    try {
+      const result = await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/volume/backup-schedule", {
+        params: { path: { orgId, serviceId } }, body: { ...scheduleSettings, enabled },
+      }));
+      setScheduleSettings({ enabled: result.enabled, intervalHours: result.intervalHours === 168 ? 168 : 24, retentionCount: result.retentionCount });
+      setNotice(result.enabled ? "Automatic backups enabled. Arcten creates the next recovery point when the service is stopped." : "Automatic backups paused.");
+      await qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] });
+    } catch (cause) { setError(errorMessage(cause)); } finally { setScheduleBusy(false); }
+  }
+
   async function deleteBackup(backupId: string) {
     setBusyId(backupId); setError(null); setNotice(null);
     try {
       await unwrap(api.DELETE("/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}", { params: { path: { orgId, serviceId, backupId } } }));
+      await qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] });
+    } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
+  }
+
+  async function protectBackup(backupId: string, protect: boolean) {
+    setBusyId(backupId); setError(null); setNotice(null);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/volume/backups/{backupId}/protection", {
+        params: { path: { orgId, serviceId, backupId } }, body: { protected: protect },
+      }));
       await qc.invalidateQueries({ queryKey: ["service-volume-backups", orgId, serviceId] });
     } catch (cause) { setError(errorMessage(cause)); } finally { setBusyId(""); }
   }
@@ -130,6 +157,17 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
         <div><h2 className="text-[13px] font-semibold">Persistent data backups</h2><p className="mt-1 max-w-2xl text-xs text-muted">Create a checksum-verified off-node copy while this service is stopped, then recover it to an empty persistent volume on another node. Recovery leaves the source volume untouched.</p></div>
         {access.has("backups.manage") && <Button size="sm" variant="secondary" loading={busyId === "create"} disabled={status !== "stopped" || backups.isLoading || backups.isError} onClick={() => void createBackup()}>Back up data</Button>}
       </div>
+      {access.has("backups.manage") && <div className="mt-4 rounded border border-line p-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex items-center gap-2 pb-2 text-xs"><input type="checkbox" checked={scheduleSettings.enabled} onChange={(event) => setScheduleSettings((current) => ({ ...current, enabled: event.target.checked }))} /> Enable automatic backups</label>
+          <Field label="Frequency" htmlFor="volume-backup-frequency"><select id="volume-backup-frequency" className="input" value={scheduleSettings.intervalHours} onChange={(event) => setScheduleSettings((current) => ({ ...current, intervalHours: Number(event.target.value) as 24 | 168 }))}><option value={24}>Daily</option><option value={168}>Weekly</option></select></Field>
+          <Field label="Keep recovery points" htmlFor="volume-backup-retention"><input id="volume-backup-retention" className="input w-24" type="number" min={1} max={100} value={scheduleSettings.retentionCount} onChange={(event) => setScheduleSettings((current) => ({ ...current, retentionCount: Number(event.target.value) }))} /></Field>
+          <Button size="sm" variant="secondary" loading={scheduleBusy} disabled={backups.isLoading || backups.isError || scheduleSettings.retentionCount < 1 || scheduleSettings.retentionCount > 100} onClick={() => void saveSchedule()}>{backups.data?.backupSchedule ? "Save schedule" : "Save backup settings"}</Button>
+          <Button size="sm" variant={scheduleSettings.enabled ? "secondary" : "primary"} loading={scheduleBusy} disabled={backups.isLoading || backups.isError} onClick={() => void saveSchedule(!scheduleSettings.enabled)}>{scheduleSettings.enabled ? "Pause" : "Enable"}</Button>
+        </div>
+        {backups.data?.backupSchedule?.nextRunAt && <p className="mt-2 text-2xs text-subtle">Next eligible backup {new Date(backups.data.backupSchedule.nextRunAt).toLocaleString()}. The service must already be stopped; Arcten will defer the backup while it is running.</p>}
+        {backups.data?.backupSchedule?.lastError && <p className="mt-1 text-xs text-danger">{backups.data.backupSchedule.lastError}</p>}
+      </div>}
       {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
       {notice && <p className="mt-3 text-xs text-ok">{notice}</p>}
       {backups.isError && <div className="mt-3"><ErrorBanner message={errorMessage(backups.error)} /></div>}
@@ -148,14 +186,17 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
             : backups.data.items.length === 0 ? <p className="px-3 py-4 text-center text-xs text-muted">No off-node backups yet.</p>
           : backups.data.items.map((backup) => (
             <div key={backup.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-xs">
+              <Badge tone="neutral">{backup.source}</Badge>
               <Badge tone={backup.status === "succeeded" ? "ok" : backup.status === "failed" ? "danger" : "neutral"}>{backup.status}</Badge>
+              {backup.protectedAt && <Badge tone="accent">protected</Badge>}
               <span className="text-subtle">{timeAgo(backup.createdAt)}</span>
               <span className="font-mono text-subtle">{backup.sha256 ? `${backup.sha256.slice(0, 12)}…` : "checksum pending"}</span>
               {backup.sizeBytes != null && <span className="text-subtle">{(backup.sizeBytes / 1024 / 1024).toFixed(1)} MiB</span>}
               {backup.error && <span className="basis-full text-danger">{backup.error}</span>}
               <span className="flex-1" />
               {backup.status === "succeeded" && access.has("backups.restore") && <Button size="sm" variant="secondary" disabled={!targetId || busyId === backup.id} loading={busyId === backup.id} onClick={() => void restoreBackup(backup.id)}>Recover</Button>}
-              {backup.status === "succeeded" && access.has("backups.manage") && <Button size="sm" variant="ghost" disabled={busyId === backup.id} loading={busyId === backup.id} onClick={() => void deleteBackup(backup.id)}>Delete</Button>}
+              {backup.status === "succeeded" && backup.source === "scheduled" && access.has("backups.manage") && <Button size="sm" variant="ghost" disabled={busyId === backup.id} loading={busyId === backup.id} onClick={() => void protectBackup(backup.id, !backup.protectedAt)}>{backup.protectedAt ? "Release" : "Protect"}</Button>}
+              {backup.status === "succeeded" && access.has("backups.manage") && <Button size="sm" variant="ghost" disabled={busyId === backup.id || !!backup.protectedAt} loading={busyId === backup.id} onClick={() => void deleteBackup(backup.id)}>Delete</Button>}
             </div>
           ))}
       </div>
@@ -193,6 +234,7 @@ export default function SettingsTab() {
     healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
     persistentMountPath: s.persistentMountPath ?? "", persistentDataGiB: String((s.persistentDataLimitBytes ?? 10 * 1024 ** 3) / 1024 ** 3), persistentDataInodes: String(s.persistentDataLimitInodes ?? 100000),
     startCommand: s.startCommand ?? "", autoDeploy: s.source.autoDeploy,
+    autoUpdate: s.source.autoUpdateIntervalMinutes == null ? "" : String(s.source.autoUpdateIntervalMinutes),
   });
   const [f, setF] = useState(init);
   useEffect(() => setF(init()), [s.resourceVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -215,6 +257,7 @@ export default function SettingsTab() {
           resourceVersion: s.resourceVersion, name: f.name, branch: f.branch, dockerfilePath: f.dockerfilePath, port: Number(f.port),
           healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), cpuMillis: Math.round(Number(f.cpu) * 1000),
           memoryBytes: Math.round(Number(f.mem) * 1048576), startCommand: f.startCommand.trim() || null, autoDeploy: f.autoDeploy,
+          ...(s.source.type !== "image" ? { autoUpdateIntervalMinutes: f.autoUpdate ? Number(f.autoUpdate) : null } : {}),
           diskBytes: Math.round(Number(f.diskGiB) * 1024 ** 3),
           persistentMountPath: f.persistentMountPath.trim() || null,
           ...(f.persistentMountPath.trim() ? { persistentDataLimitBytes: Math.round(Number(f.persistentDataGiB) * 1024 ** 3), persistentDataLimitInodes: Number(f.persistentDataInodes) } : {}),
@@ -290,6 +333,20 @@ export default function SettingsTab() {
           <Field label="Start command" htmlFor="st-cmd" hint="Optional. Overrides the image's CMD."><input id="st-cmd" className="input font-mono text-xs" value={f.startCommand} onChange={set("startCommand")} /></Field>
           {s.source.type === "github" && (
             <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={f.autoDeploy} onChange={set("autoDeploy")} /> Deploy automatically on push to <span className="font-mono text-xs">{f.branch}</span></label>
+          )}
+          {s.source.type !== "image" && (
+            <Field label="Check for new commits" htmlFor="st-autoupdate"
+              hint={s.source.autoUpdateLastError ? `Last check failed: ${s.source.autoUpdateLastError}` : s.source.autoUpdateCheckedAt ? `Last checked ${new Date(s.source.autoUpdateCheckedAt).toLocaleString()}. Deploys only when ${f.branch} has a commit not deployed before.` : `Polls ${f.branch || "the branch"} and deploys any new commit.`}>
+              <select id="st-autoupdate" className="input text-xs" value={f.autoUpdate} onChange={(e) => setF({ ...f, autoUpdate: e.target.value })}>
+                <option value="">Off</option>
+                <option value="5">Every 5 minutes</option>
+                <option value="15">Every 15 minutes</option>
+                <option value="60">Hourly</option>
+                <option value="360">Every 6 hours</option>
+                <option value="1440">Daily</option>
+                <option value="10080">Weekly</option>
+              </select>
+            </Field>
           )}
         </fieldset>
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>

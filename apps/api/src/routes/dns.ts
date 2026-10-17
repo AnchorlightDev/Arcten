@@ -1,9 +1,9 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { hasAccess } from "../access.js";
+import { hasAccess, type Scope } from "../access.js";
 import { buildSrv, Cloudflare, getCloudflareConfig, saveCloudflareConfig, zoneForDomain } from "../cloudflare.js";
-import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id } from "../schemas.js";
 import { newId } from "../security.js";
 
@@ -16,6 +16,15 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     const cfg = await getCloudflareConfig(sql, mk);
     if (!cfg) throw new ApiError(400, "cloudflare_off", "Cloudflare isn't configured. Add an API token in Settings → Integrations.");
     return new Cloudflare(cfg.apiToken);
+  }
+
+  async function requireResourcePermission(auth: AuthContext, orgId: string, target: Scope, permission: string) {
+    const subject = await orgSubject(sql, auth, orgId);
+    if ((subject.platformRole !== "none" || subject.orgRole === "org_admin")
+      && (!subject.tokenScopes?.length || subject.tokenScopes.includes(permission))) return;
+    if (await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes,
+      tokenOrganizationId: auth.tokenOrganizationId, orgId, target, permission })) return;
+    throw new ApiError(403, "forbidden", `You don't have ${permission} access to this resource.`);
   }
 
   async function pointHost(cf: Cloudflare, hostname: string, type: "A" | "AAAA", content: string, proxied = false) {
@@ -112,13 +121,13 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["DNS"], summary: "Point a service's domains at its node via Cloudflare (A records)", params: z.object({ orgId: Id, serviceId: Id }), body: z.object({ proxied: z.boolean().default(false) }).default({ proxied: false }), response: { 200: z.object({ proxied: z.boolean(), results: z.array(z.object({ hostname: z.string(), outcome: z.enum(["created", "updated", "unchanged"]) })) }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody, 504: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
       const [svc] = await sql<{ id: string; node_ip: string | null; node_connected: boolean | null; domains: { id: string; hostname: string }[] | null }[]>`
         SELECT s.id, host(n.public_ip) AS node_ip, (n.connection_state = 'connected') AS node_connected,
           (SELECT json_agg(json_build_object('id', id, 'hostname', hostname) ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id
         WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
+      await requireResourcePermission(auth, req.params.orgId, { type: "service", id: svc.id }, "domains.manage");
       const ingressIp = process.env.ARCTEN_SHARED_INGRESS_IP?.trim();
       const ingressSourceIp = process.env.ARCTEN_INGRESS_SOURCE_IP?.trim();
       if (req.body.proxied && ingressIp && !ingressSourceIp) throw new ApiError(409, "ingress_source_ip_required", "Set ARCTEN_INGRESS_SOURCE_IP to the shared ingress address seen by node proxies before enabling Cloudflare proxying.");
@@ -201,11 +210,11 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["DNS"], summary: "Create an A record and, for Java servers, an SRV record via Cloudflare", params: z.object({ orgId: Id, serverId: Id }), body: z.object({ domain: z.string().trim().toLowerCase().regex(/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, "A hostname like mc.example.com") }), response: { 200: z.object({ host: z.enum(["created", "updated", "unchanged"]), srv: z.enum(["created", "updated", "unchanged"]).nullable() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
-      demand(await orgSubject(sql, auth, req.params.orgId), "service.deploy");
       const [srv] = await sql<{ id: string; edition: string; port: number | null; node_ip: string | null }[]>`
         SELECT m.id, m.edition, m.port, host(n.public_ip) AS node_ip FROM minecraft_servers m LEFT JOIN nodes n ON n.id = m.node_id
         WHERE m.id = ${req.params.serverId} AND m.organization_id = ${req.params.orgId} AND m.deleted_at IS NULL`;
       if (!srv) throw notFound("Server");
+      await requireResourcePermission(auth, req.params.orgId, { type: "minecraft_server", id: srv.id }, "domains.manage");
       if (!srv.node_ip || !srv.port) throw new ApiError(409, "not_reachable", "This server has no public IP and port to point at (network backends are private).");
       const domain = req.body.domain;
       const cf = await client();

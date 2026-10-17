@@ -58,30 +58,36 @@ fi
 echo "API is healthy. Updating worker and web..."
 "${compose[@]}" up -d --no-deps worker web
 
-wait_running() {
+wait_ready() {
   local service="$1"
   local end=$((SECONDS + 60))
-  local id="" state=""
+  local id="" state="" health=""
   until (( SECONDS >= end )); do
     id="$("${compose[@]}" ps -q "$service")"
     if [[ -n "$id" ]]; then
       state="$(docker inspect --format '{{.State.Status}}' "$id" 2>/dev/null || true)"
-      [[ "$state" == "running" ]] && return 0
+      health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null || true)"
+      [[ "$state" == "running" && ( "$health" == "healthy" || "$health" == "none" ) ]] && return 0
       if [[ "$state" == "exited" || "$state" == "dead" ]]; then
         echo "$service did not remain running (state: $state). Review its logs; the backup is retained at $BACKUP_DIR." >&2
+        "${compose[@]}" logs --tail 100 "$service" >&2 || true
+        return 1
+      fi
+      if [[ "$health" == "unhealthy" ]]; then
+        echo "$service failed its container health check. Review its logs; the backup is retained at $BACKUP_DIR." >&2
         "${compose[@]}" logs --tail 100 "$service" >&2 || true
         return 1
       fi
     fi
     sleep 2
   done
-  echo "$service did not reach running state within 60s. The backup is retained at $BACKUP_DIR." >&2
+  echo "$service did not become ready within 60s (container state: ${state:-unknown}, health: ${health:-unknown}). The backup is retained at $BACKUP_DIR." >&2
   "${compose[@]}" logs --tail 100 "$service" >&2 || true
   return 1
 }
 
-wait_running worker
-wait_running web
+wait_ready worker
+wait_ready web
 
 echo "Upgrade applied. Current service state:"
 "${compose[@]}" ps

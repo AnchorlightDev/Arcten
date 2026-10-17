@@ -116,7 +116,7 @@ function AlertThresholdsCard() {
     <section className="card">
       <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Minecraft alert thresholds</h2>
       <form onSubmit={save} className="space-y-4 p-4">
-        <p className="text-xs text-muted">A warning opens when the rolling five-minute sample average crosses any threshold. Existing defaults are 18 TPS, 50 ms mean/p95 MSPT and 20 samples.</p>
+        <p className="text-xs text-muted">A warning opens when the rolling five-minute sample average crosses any threshold. Defaults are 18 TPS, 50 ms mean/p95 MSPT and three distinct tick samples; the sample minimum can be set from three to five.</p>
         {query.isError && <ErrorBanner message={errorMessage(query.error)} />}
         {error && <ErrorBanner message={error} />}
         {saved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Thresholds saved and audited.</div>}
