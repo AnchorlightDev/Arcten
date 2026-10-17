@@ -2,7 +2,7 @@
 // Narrow root helper for XFS project quotas on scheduled-workload data folders.
 // Requests arrive only over a systemd-owned Unix socket restricted to arcten-agent.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -52,6 +52,17 @@ function jsonFile(file, fallback) {
 }
 
 function atomicWrite(file, value, mode = 0o644) {
+  // /etc is read-only under ProtectSystem=strict; only /etc/projects and /etc/projid themselves are
+  // writable (bind-mounted by systemd), so they can't be replaced by rename. Rewrite those in place.
+  if (file.startsWith("/etc/")) {
+    const fd = openSync(file, "r+");
+    try {
+      ftruncateSync(fd, 0);
+      writeSync(fd, value, 0, "utf8");
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    return;
+  }
   const tmp = `${file}.${randomUUID()}.tmp`;
   writeFileSync(tmp, value, { mode });
   renameSync(tmp, file);
