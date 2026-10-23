@@ -43,7 +43,7 @@ export function DeployPipeline({ stages, trigger, status }: { stages: PipelineSt
           {status === "cancelled" && <><Ban className="h-3.5 w-3.5" /> Cancelled</>}
         </div>
       )}
-      <ol className="flex items-center overflow-x-auto" aria-label="Deployment progress">
+      <ol className="no-scrollbar flex items-center overflow-x-auto" aria-label="Deployment progress">
         {stages.map((st, i) => (
           <li key={st.key} className="flex min-w-0 flex-1 items-center last:flex-none" aria-current={st.state === "active" ? "step" : undefined}>
             <div className="flex shrink-0 items-center gap-2">
@@ -57,9 +57,9 @@ export function DeployPipeline({ stages, trigger, status }: { stages: PipelineSt
                   : st.state === "failed" ? <X className="h-3.5 w-3.5" /> : st.state === "cancelled" ? <Ban className="h-3 w-3" />
                   : st.state === "skipped" ? <SkipForward className="h-3 w-3" /> : <Circle className="h-2.5 w-2.5" />}
               </span>
-              <span className={cx("whitespace-nowrap text-xs", st.state === "failed" ? "font-medium text-danger" : st.state === "active" ? "font-medium text-fg" : st.state === "done" ? "text-fg" : "text-subtle", st.state === "skipped" && "line-through")}>{st.label}</span>
+              <span className={cx("whitespace-nowrap text-xs", st.state !== "active" && st.state !== "failed" && "sr-only sm:not-sr-only", st.state === "failed" ? "font-medium text-danger" : st.state === "active" ? "font-medium text-fg" : st.state === "done" ? "text-fg" : "text-subtle", st.state === "skipped" && "line-through")}>{st.label}</span>
             </div>
-            {i < stages.length - 1 && <span className={cx("mx-2 h-px min-w-[16px] flex-1", st.state === "done" || st.state === "skipped" ? "bg-ok/50" : "bg-line")} />}
+            {i < stages.length - 1 && <span className={cx("mx-1.5 h-px min-w-[12px] flex-1 sm:mx-2 sm:min-w-[16px]", st.state === "done" || st.state === "skipped" ? "bg-ok/50" : "bg-line")} />}
           </li>
         ))}
       </ol>

@@ -29,7 +29,7 @@ function useElapsed(start: string | null | undefined, end: string | null | undef
 
 function LogRow({ l }: { l: Line }) {
   return (
-    <div className="flex gap-3 whitespace-pre-wrap break-all">
+    <div className="flex gap-2 whitespace-pre-wrap break-all sm:gap-3">
       <span className="shrink-0 select-none text-term-muted">{l.at.slice(11, 19)}</span>
       <span className={cx(l.stream === "stderr" && "text-term-error", l.stream === "system" && "text-term-info")}>{l.line}</span>
     </div>
@@ -137,7 +137,7 @@ export default function DeploymentPage() {
 
       {d.status === "failed" && (
         <div className="mb-4 rounded-md border border-danger/30 bg-danger/[.07] px-3 py-2.5 text-[13px]">
-          <div className="font-medium text-danger">{d.error}</div>
+          <div className="break-anywhere font-medium text-danger">{d.error}</div>
           <div className="mt-0.5 text-muted">
             {d.previousKept === true ? "Nothing changed for users: the previous revision kept serving." : d.previousKept === false ? "There was no previous revision running." : "The node didn't report back. Check the node before retrying."}
           </div>
@@ -150,27 +150,27 @@ export default function DeploymentPage() {
       )}
 
       <div className="card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-line bg-bg/40 px-2">
-          <div className="flex" role="tablist">
+        <div className="flex flex-wrap items-center justify-between gap-y-1 border-b border-line bg-bg/40 px-2">
+          <div className="no-scrollbar flex min-w-0 overflow-x-auto" role="tablist">
             {(["build", "deploy"] as const).map((t) => (
               <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={cx("-mb-px border-b-2 px-3 py-2.5 text-xs", tab === t ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
-                {t === "build" ? `Build output (${build.length})` : `Deploy output (${deploy.length})`}
+                className={cx("-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-xs", tab === t ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
+                {t === "build" ? <>Build<span className="hidden sm:inline"> output</span> ({build.length})</> : <>Deploy<span className="hidden sm:inline"> output</span> ({deploy.length})</>}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-1 px-1">
+          <div className="ml-auto flex items-center gap-1 px-1">
             {tab === "build" && sections.length > 1 && (
-              <label className="flex items-center gap-1.5 px-2 text-xs text-muted"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> Group by step</label>
+              <label className="flex items-center gap-1.5 whitespace-nowrap px-2 text-xs text-muted"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> Group<span className="hidden sm:inline"> by step</span></label>
             )}
-            <label className="flex items-center gap-1.5 px-2 text-xs text-muted">
+            <label className="flex items-center gap-1.5 whitespace-nowrap px-2 text-xs text-muted">
               <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow
             </label>
-            <Button size="sm" variant="ghost" icon={<Copy className="h-3.5 w-3.5" />} onClick={copyLog} disabled={!lines.length}>{copied ? "Copied" : "Copy"}</Button>
-            <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={downloadLog} disabled={!lines.length}>Download</Button>
+            <Button size="sm" variant="ghost" icon={<Copy className="h-3.5 w-3.5" />} onClick={copyLog} disabled={!lines.length} aria-label={copied ? "Copied" : "Copy log"}><span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span></Button>
+            <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={downloadLog} disabled={!lines.length} aria-label="Download log"><span className="hidden sm:inline">Download</span></Button>
           </div>
         </div>
-        <div ref={box} className="h-[460px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label={`${tab} log`}>
+        <div ref={box} className="h-[60vh] overflow-auto theme-term bg-term-bg p-2 font-mono sm:h-[460px] sm:p-3 text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label={`${tab} log`}>
           {lines.length === 0 ? (
             <div className="text-term-muted">{tab === "build" && !rebuild ? "This deployment reuses an existing image, so there's no build." : "Waiting for output…"}</div>
           ) : tab === "build" && grouped && sections.length > 1 ? sections.map((sec, i) => (

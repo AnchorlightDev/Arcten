@@ -39,7 +39,7 @@ export default function DeploymentsPage() {
                   <td className="px-4 py-2.5"><DeploymentStatusBadge status={d.status} live={false} /></td>
                   <td className="max-w-[320px] px-4 py-2.5">
                     <div className="truncate">{d.commitMessage ?? "—"}</div>
-                    <div className="font-mono text-2xs text-subtle">{shortSha(d.commitSha)}{d.revision ? ` · r${d.revision.number}` : ""}{d.status === "failed" && d.error ? <span className="font-sans text-danger"> · {d.error}</span> : null}</div>
+                    <div className="font-mono text-2xs text-subtle">{shortSha(d.commitSha)}{d.revision ? ` · r${d.revision.number}` : ""}{d.status === "failed" && d.error ? <span className="break-anywhere font-sans text-danger"> · {d.error}</span> : null}</div>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-muted">{TRIGGER_LABEL[d.trigger]}{d.requestedBy ? ` · ${d.requestedBy}` : ""}</td>
                   <td className="px-4 py-2.5 text-right text-xs text-subtle">{timeAgo(d.createdAt)}{d.durationSeconds != null ? ` · ${d.durationSeconds}s` : ""}</td>

@@ -132,7 +132,7 @@ export default function ServiceLayout({ children }: { children: ReactNode }) {
 
       {actionError && <div className="mb-4"><ErrorBanner message={actionError} /></div>}
 
-      <div className="mb-6 flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
+      <div className="no-scrollbar mb-6 flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
         {TABS.filter(([suffix]) =>
           (suffix === "/deployments" ? access.has("service.view") : true)
           && (suffix === "/scheduled-jobs" ? access.has("service.logs.view") : true)

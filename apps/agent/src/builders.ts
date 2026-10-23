@@ -37,16 +37,39 @@ export interface Detected {
   hasStaticEntry: boolean;
   /** A binding.gyp somewhere in the tree: native addons need python3, make and a C++ compiler to build. */
   needsNativeToolchain: boolean;
+  /** Runtime dependencies that only make sense in a long-running server (ORMs, HTTP frameworks, DB drivers). */
+  hasServerDeps: boolean;
+}
+
+/** Runtime (non-dev) dependencies that mean the app is a server, not a static bundle. */
+const SERVER_DEPS = [
+  "@prisma/client", "prisma", "express", "fastify", "koa", "hono", "@hono/node-server", "@nestjs/core", "@remix-run/serve",
+  "socket.io", "ws", "pg", "mysql2", "mongoose", "mongodb", "better-sqlite3", "sqlite3", "drizzle-orm", "knex", "sequelize",
+  "typeorm", "ioredis", "redis", "discord.js", "next", "nuxt", "@sveltejs/adapter-node", "@astrojs/node",
+];
+
+/**
+ * What `auto` builds with. A Node repo with a build script but no start script is usually a static
+ * bundle (Vite/CRA) — unless it has server-only dependencies, in which case it's a Node app missing
+ * its start command and the node builder reports that clearly instead of failing on a missing dist/.
+ */
+export function resolveAutoBuilder(detected: Detected): Exclude<Builder, "auto" | "dockerfile"> | null {
+  if (detected.runtime === "unknown") return detected.hasStaticEntry ? "static" : null;
+  if (detected.runtime === "node" && !detected.hasStartScript && detected.hasBuildScript && !detected.hasServerDeps) return "static";
+  return detected.runtime;
 }
 
 /** Inspects a build context for the package manager and npm scripts. */
 export function detectNode(contextDir: string): Detected {
   const pkgPath = path.join(contextDir, "package.json");
   let scripts: Record<string, string> = {};
+  let deps: Record<string, string> = {};
   const hasPackageJson = existsSync(pkgPath);
   if (hasPackageJson) {
     try {
-      scripts = (JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string> };
+      scripts = pkg.scripts ?? {};
+      deps = pkg.dependencies ?? {};
     } catch {
       /* malformed package.json — treat as no scripts */
     }
@@ -109,6 +132,7 @@ export function detectNode(contextDir: string): Detected {
     hasMavenWrapper: existsSync(path.join(contextDir, "mvnw")), hasGradleWrapper: existsSync(path.join(contextDir, "gradlew")),
     hasStaticEntry: existsSync(path.join(contextDir, "index.html")) || existsSync(path.join(contextDir, "public", "index.html")),
     needsNativeToolchain,
+    hasServerDeps: SERVER_DEPS.some((d) => Object.prototype.hasOwnProperty.call(deps, d)),
   };
 }
 
@@ -335,7 +359,8 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
     "WORKDIR /app",
     "COPY . .",
     `RUN ${install}`,
-    `RUN ${build}`,
+    // Fail at the build step with a useful message rather than at COPY with "/app/dist: not found".
+    `RUN ${build} && (test -d ${outDir} || (echo "Build finished but the output folder '${outDir}' doesn't exist. Set the output directory to where your build writes files, or use the Node.js builder if this is a server app." >&2; exit 1))`,
     `FROM node:${tag}-alpine`,
     "WORKDIR /app",
     "RUN npm install -g serve@14",

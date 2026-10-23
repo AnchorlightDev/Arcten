@@ -347,6 +347,12 @@ a { text-underline-offset: 2px; }
   to { transform: none; }
 }
 
+/* Grid items default to min-width:auto, so one long unbroken string (an error, digest or URL) widens the
+   whole page on phones. Let them shrink; any min-w-* utility still overrides this. */
+@layer base {
+  .grid > * { min-width: 0; }
+}
+
 @layer utilities {
   /* Page content fades up on navigation. */
   .anim-in { animation: anim-fade-up 0.22s ease both; }
@@ -360,6 +366,11 @@ a { text-underline-offset: 2px; }
   .anim-stagger > *:nth-child(4) { animation-delay: 0.09s; }
   .anim-stagger > *:nth-child(5) { animation-delay: 0.12s; }
   .anim-stagger > *:nth-child(n + 6) { animation-delay: 0.15s; }
+  /* Horizontally scrollable rows (tab bars, steppers) without a visible scrollbar track. */
+  /* Long unbroken tokens (build errors, digests, URLs) wrap instead of widening the page. */
+  .break-anywhere { overflow-wrap: anywhere; word-break: normal; }
+  .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
 }
 
 /* Gentle press feedback on buttons. */

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import http from "node:http";
 import { applyPersistentVolumeQuota, clearPersistentVolumeQuota } from "./volume-quota.js";
-import { detectNode, generateDockerfile } from "./builders.js";
+import { detectNode, generateDockerfile, resolveAutoBuilder } from "./builders.js";
 import type { Runtime } from "./docker.js";
 import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
 
@@ -217,16 +217,12 @@ export class Workloads {
       // Builders without a Dockerfile: detect the runtime and generate one.
       if (p.builder && p.builder !== "dockerfile") {
         const detected = detectNode(context);
-        const builder = p.builder === "auto"
-          ? detected.runtime !== "unknown"
-            ? detected.runtime === "node" && !detected.hasStartScript && detected.hasBuildScript ? "static" : detected.runtime
-            : detected.hasStaticEntry ? "static" : null
-          : p.builder;
+        const builder = p.builder === "auto" ? resolveAutoBuilder(detected) : p.builder;
         if (!builder) throw new Error("Couldn't detect a supported runtime. Add a Dockerfile or choose a builder explicitly.");
         const generated = generateDockerfile(builder, { buildCommand: p.buildCommand, startCommand: p.startCommand, outputDir: p.outputDir, runtimeVersion: p.runtimeVersion }, detected);
         dockerfile = path.join(context, ".arcten.Dockerfile");
         writeFileSync(dockerfile, generated);
-        safeLog(`Generated ${p.builder} Dockerfile (${detected.packageManager}${detected.hasBuildScript ? ", build script" : ""})`, "system");
+        safeLog(`Generated ${builder}${p.builder === "auto" ? " (auto-detected)" : ""} Dockerfile (${detected.packageManager}${detected.hasBuildScript ? ", build script" : ""})`, "system");
       }
       const tag = `arcten/${p.slug}:${p.deploymentId.slice(0, 8)}`;
       const iid = path.join(dir, ".arcten-iid");

@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { detectNode, generateDockerfile, type Detected } from "../src/builders.js";
+import { detectNode, generateDockerfile, resolveAutoBuilder, type Detected } from "../src/builders.js";
 
-const node = (over: Partial<Detected> = {}): Detected => ({ hasPackageJson: true, packageManager: "npm", hasBuildScript: false, hasStartScript: true, needsNativeToolchain: false, ...over } as Detected);
+const node = (over: Partial<Detected> = {}): Detected => ({ runtime: "node", hasPackageJson: true, packageManager: "npm", hasBuildScript: false, hasStartScript: true, needsNativeToolchain: false, ...over } as Detected);
 
 describe("generateDockerfile — node", () => {
   it("installs, builds (when a script exists) and starts via the package manager", () => {
@@ -56,8 +56,31 @@ describe("generateDockerfile — static", () => {
     expect(() => generateDockerfile("static", {}, node({ hasBuildScript: false }))).toThrow(/build/i);
   });
 
+  it("checks the output directory exists right after the build", () => {
+    const df = generateDockerfile("static", {}, node({ hasBuildScript: true }));
+    expect(df).toContain("test -d dist");
+    expect(df).toMatch(/output folder 'dist' doesn't exist/);
+  });
+
   it("rejects a traversing output directory", () => {
     expect(() => generateDockerfile("static", { outputDir: "../etc" }, node({ hasBuildScript: true }))).toThrow(/output directory/i);
+  });
+});
+
+describe("resolveAutoBuilder", () => {
+  const n = (over: Partial<Detected>) => node({ runtime: "node", hasStaticEntry: false, hasServerDeps: false, ...over });
+  it("treats build-only Node repos as static sites", () => {
+    expect(resolveAutoBuilder(n({ hasBuildScript: true, hasStartScript: false }))).toBe("static");
+  });
+  it("keeps build-only repos with server dependencies on the Node builder", () => {
+    expect(resolveAutoBuilder(n({ hasBuildScript: true, hasStartScript: false, hasServerDeps: true }))).toBe("node");
+  });
+  it("uses Node when there is a start script", () => {
+    expect(resolveAutoBuilder(n({ hasBuildScript: true, hasStartScript: true }))).toBe("node");
+  });
+  it("falls back to static for plain HTML and null otherwise", () => {
+    expect(resolveAutoBuilder(n({ runtime: "unknown", hasPackageJson: false, hasStaticEntry: true }))).toBe("static");
+    expect(resolveAutoBuilder(n({ runtime: "unknown", hasPackageJson: false }))).toBeNull();
   });
 });
 
@@ -72,6 +95,15 @@ describe("detectNode", () => {
     writeFileSync(path.join(d, "pnpm-lock.yaml"), "lockfileVersion: 9");
     const det = detectNode(d);
     expect(det).toMatchObject({ hasPackageJson: true, packageManager: "pnpm", hasBuildScript: true, hasStartScript: true });
+  });
+
+  it("flags runtime server dependencies but not dev-only ones", () => {
+    const d = tmp();
+    writeFileSync(path.join(d, "package.json"), JSON.stringify({ scripts: { build: "node scripts/build.mjs" }, dependencies: { "@prisma/client": "5" } }));
+    expect(detectNode(d).hasServerDeps).toBe(true);
+    const e = tmp();
+    writeFileSync(path.join(e, "package.json"), JSON.stringify({ scripts: { build: "vite build" }, dependencies: { react: "18" }, devDependencies: { express: "4" } }));
+    expect(detectNode(e).hasServerDeps).toBe(false);
   });
 
   it("defaults to npm with no lockfile and reports a missing package.json", () => {

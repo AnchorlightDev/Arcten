@@ -307,7 +307,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <UserMenu />
           </div>
         </header>
-        <main className="mx-auto w-full max-w-7xl flex-1 px-5 pb-24 pt-7 sm:px-8 sm:pt-9 lg:pb-9">
+        <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-5 pb-24 pt-7 sm:px-8 sm:pt-9 lg:pb-9">
           <div key={contentPath} className="anim-in">{children}</div>
         </main>
       </div>

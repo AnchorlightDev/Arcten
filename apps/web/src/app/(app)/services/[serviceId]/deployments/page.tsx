@@ -47,7 +47,7 @@ export default function DeploymentsTab() {
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       {revFlow.dialog}
-      <section className="lg:col-span-2" aria-labelledby="deps">
+      <section className="min-w-0 lg:col-span-2" aria-labelledby="deps">
         <h2 id="deps" className="mb-2 text-[13px] font-semibold">Deployments</h2>
         {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
         <div className="card divide-y divide-line">
@@ -71,7 +71,7 @@ export default function DeploymentsTab() {
               </div>
               {d.status === "failed" && (
                 <div className="mt-1.5 pl-10 text-xs">
-                  <span className="text-danger">{d.error}</span>
+                  <span className="break-anywhere text-danger">{d.error}</span>
                   {d.previousKept && <span className="ml-1.5 text-muted">The previous revision kept serving.</span>}
                 </div>
               )}
@@ -80,7 +80,7 @@ export default function DeploymentsTab() {
         </div>
       </section>
 
-      <aside aria-labelledby="revs">
+      <aside className="min-w-0" aria-labelledby="revs">
         <h2 id="revs" className="mb-2 text-[13px] font-semibold">Revisions</h2>
         <div className="card divide-y divide-line">
           {!revs.data ? <div className="p-4"><Skeleton className="h-16" /></div> : revs.data.items.length === 0 ? <p className="px-4 py-4 text-sm text-muted">No revisions yet.</p> : revs.data.items.map((r) => (
