@@ -1,0 +1,7 @@
+name: ArctenMetrics
+version: 1.0.0
+main: dev.arcten.metrics.ArctenMetrics
+api-version: '1.20'
+description: Reports TPS and MSPT to the Arcten agent through a file, without console commands. Installed by Arcten.
+authors: [Anchorlight]
+folia-supported: false

@@ -161,13 +161,13 @@ export default function MinecraftOverview() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
               {[
                 ["TPS · 1m", latestTick.tps1m, (value: number) => value.toFixed(1)],
-                ["TPS · 5m Spark", latestTick.tps5m, (value: number) => value.toFixed(1)],
-                ["TPS · 15m Spark", latestTick.tps15m, (value: number) => value.toFixed(1)],
+                ["TPS · 5m", latestTick.tps5m, (value: number) => value.toFixed(1)],
+                ["TPS · 15m", latestTick.tps15m, (value: number) => value.toFixed(1)],
                 ["Mean MSPT · /mspt", latestTick.msptMean, (value: number) => `${value.toFixed(1)} ms`],
-                ["Min MSPT · Spark", latestTick.msptMin, (value: number) => `${value.toFixed(1)} ms`],
-                ["Median MSPT · Spark", latestTick.msptMedian, (value: number) => `${value.toFixed(1)} ms`],
-                ["P95 MSPT · Spark", latestTick.msptP95, (value: number) => `${value.toFixed(1)} ms`],
-                ["Max MSPT · Spark", latestTick.msptMax, (value: number) => `${value.toFixed(1)} ms`],
+                ["Min MSPT", latestTick.msptMin, (value: number) => `${value.toFixed(1)} ms`],
+                ["Median MSPT", latestTick.msptMedian, (value: number) => `${value.toFixed(1)} ms`],
+                ["P95 MSPT", latestTick.msptP95, (value: number) => `${value.toFixed(1)} ms`],
+                ["Max MSPT", latestTick.msptMax, (value: number) => `${value.toFixed(1)} ms`],
               ].filter((item): item is [string, number, (value: number) => string] => item[1] != null).map(([label, value, format]) => (
                 <div key={label}>
                   <div className="text-xs text-muted">{label}</div>
@@ -200,16 +200,16 @@ export default function MinecraftOverview() {
               {pts.some((p) => p.networkRxBytesPerSecond != null) && <TimeChart title="Network received" points={pts.map((p) => ({ t: p.at, v: p.networkRxBytesPerSecond }))} format={fmtRate} />}
               {pts.some((p) => p.networkTxBytesPerSecond != null) && <TimeChart title="Network sent" points={pts.map((p) => ({ t: p.at, v: p.networkTxBytesPerSecond }))} format={fmtRate} />}
               {pts.some((p) => p.tps1m != null) && <TimeChart title="TPS (1 minute)" points={pts.filter((p) => p.tps1m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps1m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes, Spark)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes, Spark)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}
-              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT (/mspt command)" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
-              {pts.some((p) => p.msptMin != null) && <TimeChart title="MSPT minimum (1 minute, Spark)" points={pts.filter((p) => p.msptMin != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMin! }))} format={(v) => `${v.toFixed(1)} ms`} />}
-              {pts.some((p) => p.msptMedian != null) && <TimeChart title="MSPT median (1 minute, Spark)" points={pts.filter((p) => p.msptMedian != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMedian! }))} format={(v) => `${v.toFixed(1)} ms`} />}
-              {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, 1 minute)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
-              {pts.some((p) => p.msptMax != null) && <TimeChart title="MSPT maximum (1 minute, Spark)" points={pts.filter((p) => p.msptMax != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMax! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.tps5m != null) && <TimeChart title="TPS (5 minutes)" points={pts.filter((p) => p.tps5m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps5m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.tps15m != null) && <TimeChart title="TPS (15 minutes)" points={pts.filter((p) => p.tps15m != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.tps15m! }))} format={(v) => v.toFixed(1)} max={20} />}
+              {pts.some((p) => p.msptMean != null) && <TimeChart title="Mean MSPT (last 100 ticks)" points={pts.filter((p) => p.msptMean != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMean! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMin != null) && <TimeChart title="MSPT minimum (last 100 ticks)" points={pts.filter((p) => p.msptMin != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMin! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMedian != null) && <TimeChart title="MSPT median (last 100 ticks)" points={pts.filter((p) => p.msptMedian != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMedian! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptP95 != null) && <TimeChart title="MSPT (95th percentile, last 100 ticks)" points={pts.filter((p) => p.msptP95 != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptP95! }))} format={(v) => `${v.toFixed(1)} ms`} />}
+              {pts.some((p) => p.msptMax != null) && <TimeChart title="MSPT maximum (last 100 ticks)" points={pts.filter((p) => p.msptMax != null).map((p) => ({ t: p.tickAt ?? p.at, v: p.msptMax! }))} format={(v) => `${v.toFixed(1)} ms`} />}
             </div>
           )}
-          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">Paper and Purpur report one-minute TPS and mean MSPT. Spark adds five- and fifteen-minute TPS plus one-minute minimum, median, p95 and maximum tick duration when available. Custom Java jars can report Spark metrics when their console supports the Spark commands.</p>
+          <p className="border-t border-line px-4 py-2 text-2xs text-subtle">On Paper and Purpur, Arcten's ArctenMetrics plugin reports TPS (1, 5 and 15 minutes) and tick duration (mean, minimum, median, p95 and maximum over the last 100 ticks) without using the console. It's installed when the server starts. Fabric, Forge and custom jars report through Spark's console commands when Spark is installed.</p>
         </section>
       </div>
 

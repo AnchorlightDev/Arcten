@@ -22,6 +22,7 @@ import { run, writableLayerQuotaSupport, type Log } from "./workloads.js";
 import { disablePaperVelocity, mergePaperGlobal, readPaperVelocity, readVelocityServers, velocityToml, type VelocityOptions } from "./network-config.js";
 import { BEDROCK_PORT, BEDROCK_PORTV6, bedrockServerProperties, extractBedrock } from "./bedrock.js";
 import { applyMinecraftDataQuota, clearMinecraftDataQuota, minecraftDataQuotaUsage } from "./volume-quota.js";
+import { METRICS_PLUGIN_FILE, METRICS_PLUGIN_JAR_BASE64, METRICS_PLUGIN_SHA256 } from "./metrics-plugin.js";
 
 export const MC_LABEL = "arcten.minecraft";
 const ID = /^[0-9a-f-]{36}$/;
@@ -36,6 +37,12 @@ const MAX_FILE_WRITE = 48 * 1024 * 1024;
 const PROPERTY_KEY = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 /** Keys Arcten owns: the container port is fixed; the host port is mapped by the runtime. */
 const MANAGED_PROPERTIES: Record<string, string> = { "server-port": String(CONTAINER_PORT), "query.port": String(CONTAINER_PORT), "enable-rcon": "false" };
+
+/** Java servers (not proxies or Bedrock) on Paper or Purpur get the ArctenMetrics plugin. */
+function usesMetricsPlugin(labels: Record<string, string> | undefined): boolean {
+  const software = labels?.["arcten.minecraft.software"];
+  return labels?.["arcten.minecraft.kind"] === "server" && labels["arcten.minecraft.edition"] !== "bedrock" && (software === "paper" || software === "purpur");
+}
 
 export interface ProvisionParams {
   serverId: string;
@@ -638,6 +645,8 @@ export class Minecraft {
     const c = await this.container(serverId);
     if (!c) throw new Error("This server hasn't been set up on the node yet.");
     this.ready.set(serverId, false);
+    const before = await this.runtime.inspect(c.id);
+    if (usesMetricsPlugin(before?.labels)) this.installMetricsPlugin(serverId, log);
     await this.runtime.setRestartPolicy(c.id, "unless-stopped");
     await this.runtime.start(c.id);
     const ins = await this.runtime.inspect(c.id);
@@ -782,6 +791,52 @@ export class Minecraft {
     }
   }
 
+  /**
+   * Paper/Purpur: install ArctenMetrics, which writes tick health to .arcten/metrics.json through
+   * Paper's API, so TPS and MSPT never need console commands. Re-installed on every start, so an
+   * update ships with the agent and a deleted copy comes back.
+   */
+  private installMetricsPlugin(serverId: string, log: Log) {
+    try {
+      const data = this.dataDir(serverId);
+      const plugins = path.join(data, "plugins");
+      mkdirSync(plugins, { recursive: true });
+      const jar = path.join(plugins, METRICS_PLUGIN_FILE);
+      const current = existsSync(jar) && !lstatSync(jar).isSymbolicLink() ? createHash("sha256").update(readFileSync(jar)).digest("hex") : null;
+      if (current !== METRICS_PLUGIN_SHA256) {
+        if (existsSync(jar)) rmSync(jar, { force: true });
+        writeFileSync(jar, Buffer.from(METRICS_PLUGIN_JAR_BASE64, "base64"));
+        log(`Installed ${METRICS_PLUGIN_FILE} (reports TPS and MSPT to Arcten without console commands)`, "system");
+      }
+      rmSync(path.join(data, ".arcten", "metrics.json"), { force: true }); // never report the previous run's numbers
+    } catch (error) {
+      log(`Couldn't install ${METRICS_PLUGIN_FILE}: ${(error as Error).message}. TPS and MSPT won't be reported for this run.`, "stderr");
+    }
+  }
+
+  /** Tick health written by ArctenMetrics; undefined when the file is missing or older than 30 s. */
+  private readPluginMetrics(serverId: string) {
+    const cached = this.tickMetrics.get(serverId);
+    try {
+      const file = path.join(this.dataDir(serverId), ".arcten", "metrics.json");
+      if (!existsSync(file) || statSync(file).size > 4096) return undefined;
+      const j = JSON.parse(readFileSync(file, "utf8")) as { v?: number; at?: number; tps?: number[]; mspt?: { mean?: number; min?: number; median?: number; p95?: number; max?: number } };
+      const at = Number(j.at);
+      if (j.v !== 1 || !Number.isFinite(at) || Date.now() - at > 30_000) return undefined;
+      if (cached && cached.sampledAt === at) return cached;
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e6 ? v : -1);
+      const result = {
+        tps1m: n(j.tps?.[0]), tps5m: n(j.tps?.[1]), tps15m: n(j.tps?.[2]),
+        msptMean: n(j.mspt?.mean), msptMin: n(j.mspt?.min), msptMedian: n(j.mspt?.median), msptP95: n(j.mspt?.p95), msptMax: n(j.mspt?.max),
+        sampledAt: at,
+      };
+      this.tickMetrics.set(serverId, result);
+      return result;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async sampleSparkTicks(serverId: string, containerId: string, legacyFallback: boolean) {
     const now = Date.now();
     const cached = this.tickMetrics.get(serverId);
@@ -922,9 +977,12 @@ export class Minecraft {
       const dataUsage = ID.test(serverId) ? await this.sampleMinecraftDataUsage(serverId) : undefined;
       const isJavaServerWithTickSource = ins?.labels["arcten.minecraft.kind"] === "server" && ins.labels["arcten.minecraft.edition"] !== "bedrock"
         && (software === "paper" || software === "purpur" || software === "fabric" || software === "forge" || software === "neoforge" || software === "custom");
-      const tick = running && this.ready.get(serverId) && isJavaServerWithTickSource && ins
-        ? await this.sampleSparkTicks(serverId, c.id, software === "paper" || software === "purpur")
-        : this.tickMetrics.get(serverId);
+      // Paper/Purpur report through the ArctenMetrics plugin (quiet). Other loaders still need Spark's console command.
+      const tick = !(running && this.ready.get(serverId) && isJavaServerWithTickSource && ins)
+        ? this.tickMetrics.get(serverId)
+        : usesMetricsPlugin(ins.labels)
+          ? this.readPluginMetrics(serverId)
+          : await this.sampleSparkTicks(serverId, c.id, false);
       return {
         serverId,
         containerState: c.state,

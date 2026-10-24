@@ -41,6 +41,30 @@ export interface Detected {
   hasServerDeps: boolean;
   /** package.json "main", when it's a plain relative file: the start fallback for a server with no "start" script. */
   mainEntry?: string | null;
+  /** The "start" script's command line, and the devDependency names (to tell whether the app runs with dev tools). */
+  startScript?: string | null;
+  devDependencies?: string[];
+}
+
+/** devDependencies whose command name differs from the package name. */
+const DEV_BINARIES: Record<string, string[]> = { typescript: ["tsc"], "@nestjs/cli": ["nest"], "ts-node": ["ts-node", "ts-node-esm"], "@remix-run/dev": ["remix"] };
+
+/**
+ * True when the app needs a devDependency to run (e.g. `tsx server.ts`, `nodemon`, `next dev`), so
+ * dev dependencies must stay in the image. Otherwise they're pruned after the build: they're never
+ * loaded at runtime, and test/build tooling (vite, vitest, esbuild, ...) is where most image-scan
+ * findings come from.
+ */
+export function startNeedsDevDependencies(start: string, startScriptText: string | null | undefined, devDependencies: string[] | undefined): boolean {
+  const text = `${start} ${startScriptText ?? ""}`;
+  return (devDependencies ?? []).some((dep) => [dep.split("/").pop()!, ...(DEV_BINARIES[dep] ?? [])]
+    .some((bin) => new RegExp(`(^|[\\s/;&|"'(])${bin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[\\s;&|"')])`).test(text)));
+}
+
+function pruneCmd(pm: PackageManager): string {
+  if (pm === "pnpm") return "pnpm prune --prod";
+  if (pm === "yarn") return "yarn install --production --frozen-lockfile --ignore-scripts";
+  return "npm prune --omit=dev";
 }
 
 /** Runtime (non-dev) dependencies that mean the app is a server, not a static bundle. */
@@ -65,12 +89,14 @@ export function resolveAutoBuilder(detected: Detected): Exclude<Builder, "auto" 
 export function detectNode(contextDir: string): Detected {
   const pkgPath = path.join(contextDir, "package.json");
   let scripts: Record<string, string> = {};
+  let devDependencies: string[] = [];
   let deps: Record<string, string> = {};
   let mainEntry: string | null = null;
   const hasPackageJson = existsSync(pkgPath);
   if (hasPackageJson) {
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; main?: unknown };
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; main?: unknown };
+      devDependencies = Object.keys(pkg.devDependencies ?? {});
       scripts = pkg.scripts ?? {};
       deps = pkg.dependencies ?? {};
       if (typeof pkg.main === "string" && /^(?:\.\/)?[A-Za-z0-9_][A-Za-z0-9_./-]*\.[cm]?js$/.test(pkg.main) && !pkg.main.includes("..")
@@ -139,6 +165,8 @@ export function detectNode(contextDir: string): Detected {
     needsNativeToolchain,
     hasServerDeps: SERVER_DEPS.some((d) => Object.prototype.hasOwnProperty.call(deps, d)),
     mainEntry,
+    startScript: typeof scripts.start === "string" ? scripts.start : null,
+    devDependencies,
   };
 }
 
@@ -191,6 +219,7 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
     // No "start" script: a server's package.json "main" is the next best guess (node app.js).
     const start = inputs.startCommand?.trim() || (detected.hasStartScript ? startScript(detected.packageManager) : detected.mainEntry ? `node ${detected.mainEntry}` : null);
     if (!start) throw new Error('No start command. Add a "start" script to package.json, set "main" to your server file, or set a start command.');
+    const prune = (detected.devDependencies?.length ?? 0) > 0 && !startNeedsDevDependencies(start, detected.hasStartScript && !inputs.startCommand?.trim() ? detected.startScript : null, detected.devDependencies);
     return [
       `FROM node:${tag}-alpine`,
       ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),
@@ -198,6 +227,9 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
       "COPY . .",
       `RUN ${install}`,
       ...(build ? [`RUN ${build}`] : []),
+      // Dev dependencies were needed to build, not to run: drop them so the image (and its scan) only
+      // carries what the app loads. A failed prune keeps them rather than failing the build.
+      ...(prune ? [`RUN ${pruneCmd(detected.packageManager)} || echo "Couldn't prune dev dependencies; keeping them."`] : []),
       `CMD ["sh", "-c", ${JSON.stringify(start)}]`,
       "",
     ].join("\n");

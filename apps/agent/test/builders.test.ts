@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { detectNode, generateDockerfile, resolveAutoBuilder, type Detected } from "../src/builders.js";
+import { detectNode, generateDockerfile, resolveAutoBuilder, startNeedsDevDependencies, type Detected } from "../src/builders.js";
 
 const node = (over: Partial<Detected> = {}): Detected => ({ runtime: "node", hasPackageJson: true, packageManager: "npm", hasBuildScript: false, hasStartScript: true, needsNativeToolchain: false, ...over } as Detected);
 
@@ -34,6 +34,22 @@ describe("generateDockerfile — node", () => {
   it("falls back to package.json main when there is no start script", () => {
     const df = generateDockerfile("node", {}, node({ hasStartScript: false, mainEntry: "app.js" }));
     expect(df).toContain('CMD ["sh", "-c", "node app.js"]');
+  });
+
+  it("prunes dev dependencies after the build unless the app runs with one", () => {
+    const pruned = generateDockerfile("node", {}, node({ hasBuildScript: true, startScript: "node app.js", devDependencies: ["vitest", "prisma"] }));
+    expect(pruned).toContain("RUN npm prune --omit=dev");
+    expect(pruned.indexOf("npm prune")).toBeGreaterThan(pruned.indexOf("RUN npm run build"));
+    const kept = generateDockerfile("node", {}, node({ startScript: "tsx src/server.ts", devDependencies: ["tsx", "typescript"] }));
+    expect(kept).not.toContain("prune");
+    expect(generateDockerfile("node", {}, node({ packageManager: "pnpm", startScript: "node dist/main.js", devDependencies: ["vite"] }))).toContain("pnpm prune --prod");
+  });
+
+  it("spots dev tools in start commands", () => {
+    expect(startNeedsDevDependencies("npm start", "nodemon app.js", ["nodemon"])).toBe(true);
+    expect(startNeedsDevDependencies("npx tsc && node dist/a.js", null, ["typescript"])).toBe(true);
+    expect(startNeedsDevDependencies("npm start", "node app.js", ["vitest", "vite"])).toBe(false);
+    expect(startNeedsDevDependencies("node server.js", null, ["@vitejs/plugin-react"])).toBe(false);
   });
 
   it("refuses when there is no package.json", () => {
