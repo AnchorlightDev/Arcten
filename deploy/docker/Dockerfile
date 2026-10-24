@@ -31,6 +31,16 @@ ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUB
     NEXT_PUBLIC_ARCTEN_VERSION=$NEXT_PUBLIC_ARCTEN_VERSION NEXT_PUBLIC_ARCTEN_COMMIT=$NEXT_PUBLIC_ARCTEN_COMMIT
 RUN pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
 RUN pnpm --filter @arcten/api deploy --prod --legacy /out/api && pnpm --filter @arcten/worker deploy --prod --legacy /out/worker
+# Automatic agent releases: stamp the version from deploy/docker/agent-version.sh into the bundle, so
+# the agent the panel serves and the signed release it rolls out report the same version. Kept last so
+# a new version doesn't invalidate the cached build steps above.
+ARG ARCTEN_AGENT_VERSION=
+RUN if [ -n "$ARCTEN_AGENT_VERSION" ]; then node -e ' \
+      const fs = require("fs"); const f = "apps/agent/dist/arcten-agent.mjs"; const v = process.env.ARCTEN_AGENT_VERSION; \
+      if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v)) throw new Error("Invalid ARCTEN_AGENT_VERSION " + v); \
+      const src = fs.readFileSync(f, "utf8"); const re = /AGENT_VERSION = "[^"]+"/g; \
+      if ((src.match(re) || []).length !== 1) { console.warn("Agent bundle has no single AGENT_VERSION; not stamping " + v); process.exit(0); } \
+      fs.writeFileSync(f, src.replace(re, "AGENT_VERSION = \"" + v + "\"")); console.log("Stamped agent version " + v);'; fi
 
 FROM node:22-alpine AS api
 RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten

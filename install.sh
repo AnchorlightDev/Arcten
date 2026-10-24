@@ -33,6 +33,9 @@ C="docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env"
 # Stamp the build with the checked-out commit (shown in the panel footer).
 ARCTEN_COMMIT="$(git -c safe.directory="$DIR" -C "$DIR" rev-parse --short=12 HEAD 2>/dev/null || true)"
 export ARCTEN_COMMIT
+# Agent version for automatic agent releases (bumps only when agent code changes).
+ARCTEN_AGENT_VERSION="$(bash "$DIR/deploy/docker/agent-version.sh" "$DIR" 2>/dev/null || true)"
+export ARCTEN_AGENT_VERSION
 
 step "Checking prerequisites"
 command -v docker >/dev/null || { echo "Installing Docker"; curl -fsSL https://get.docker.com | sh; }
@@ -92,6 +95,7 @@ $C ps
 # commits (backup, rebuild, health-gated swap). Re-runs keep the existing token and key.
 if [ "${ARCTEN_SKIP_UPDATER:-}" != 1 ] && [ -d "$DIR/.git" ]; then
   step "Host updater"
+  command -v jq >/dev/null || apt-get install -yq jq >/dev/null 2>&1 || true
   id arcten >/dev/null 2>&1 || useradd -r -m -d /var/lib/arcten -s /usr/sbin/nologin arcten
   usermod -aG docker arcten
   chown -R arcten:arcten "$DIR"
@@ -120,10 +124,40 @@ SQL
   fi
   chown root:arcten /etc/arcten/updater.token /etc/arcten/updater.env
   chmod 0640 /etc/arcten/updater.token /etc/arcten/updater.env
+  # Agent release key: the host updater signs each automatic agent build with it so nodes update
+  # themselves. It's generated here once, stays on this host (root:arcten, never inside the panel),
+  # and its public half is added to the panel's trusted release keys.
+  if [ ! -s /etc/arcten/agent-release.key ] && command -v jq >/dev/null; then
+    API_IMG="$(docker inspect --format '{{.Image}}' "$($C ps -q api)")"
+    KEYPAIR="$(docker run --rm --network none --entrypoint node "$API_IMG" --input-type=module \
+      -e 'import { generateSigningKey } from "/app/dist/release-format.js"; process.stdout.write(JSON.stringify(generateSigningKey()))')"
+    TRUSTED="$(jq -c --arg label "Host updater ($(hostname))" '{keyId, publicKeyPem, label: $label, addedAt: (now | todate)}' <<<"$KEYPAIR")"
+    KEY_ID="$(jq -r .keyId <<<"$KEYPAIR")"
+    PG="$($C ps -q postgres)"
+    PGUSER_IN="$(docker exec "$PG" printenv POSTGRES_USER)"; PGDB_IN="$(docker exec "$PG" printenv POSTGRES_DB || echo "$PGUSER_IN")"
+    docker exec -i "$PG" psql -v ON_ERROR_STOP=1 -v k="$TRUSTED" -v kid="$KEY_ID" -U "$PGUSER_IN" -d "$PGDB_IN" -q >/dev/null <<'SQL'
+INSERT INTO platform_settings (key, value) VALUES ('updates', jsonb_build_object('trustedKeys', jsonb_build_array(:'k'::jsonb)))
+ON CONFLICT (key) DO UPDATE
+  SET value = jsonb_set(platform_settings.value, '{trustedKeys}', coalesce(platform_settings.value->'trustedKeys', '[]'::jsonb) || jsonb_build_array(:'k'::jsonb)), updated_at = now()
+  WHERE NOT coalesce(platform_settings.value->'trustedKeys', '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('keyId', :'kid'::text));
+SQL
+    (umask 077; jq -r .privateKeyPem <<<"$KEYPAIR" > /etc/arcten/agent-release.key)
+    unset KEYPAIR
+    chown root:arcten /etc/arcten/agent-release.key
+    chmod 0640 /etc/arcten/agent-release.key
+    echo "Created the agent release key (/etc/arcten/agent-release.key, key ID $KEY_ID) and trusted it in the panel."
+    echo "Restart each node's agent once (re-run the agent installer) so it pins this key."
+  fi
   install -m 0644 deploy/docker/arcten-updater.service deploy/docker/arcten-updater.timer /etc/systemd/system/
   systemctl daemon-reload
   systemctl enable --now arcten-updater.timer >/dev/null
   echo "Host updater enabled. Backup key: /etc/arcten/backup-age.key (copy it somewhere safe; it decrypts update backups)."
+fi
+
+# Publish the agent this build serves (when agent code changed) and roll it out to nodes.
+if [ -s /etc/arcten/agent-release.key ] && [ -x "$(command -v jq)" ]; then
+  step "Agent release"
+  bash deploy/docker/publish-agent-release.sh --rollout || echo "Automatic agent release failed; the panel itself is up."
 fi
 
 echo

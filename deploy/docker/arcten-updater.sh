@@ -63,6 +63,16 @@ else
   STATUS=failed
 fi
 
+# Sign and publish the agent this build serves (when agent code changed). The report below then rolls
+# it out. A failure here doesn't undo a healthy control-plane update; it's recorded in the run log.
+if [[ "$STATUS" == succeeded ]]; then
+  PUBLISH_SCRIPT="$REPO_DIR/deploy/docker/publish-agent-release.sh"
+  if [[ -f "$PUBLISH_SCRIPT" ]]; then
+    { ARCTEN_UPDATER_API_URL="$API_URL" ARCTEN_UPDATER_TOKEN_FILE="$TOKEN_FILE" bash "$PUBLISH_SCRIPT" \
+        || echo "Automatic agent release failed; the control plane update itself succeeded."; } 2>&1 | tee -a "$RUN_LOG"
+  fi
+fi
+
 LOG_TAIL="$(tail -c 60000 "$RUN_LOG" 2>/dev/null || true)"
 REPORT="$(jq -cn --arg status "$STATUS" --arg commit "$DEPLOYED" --arg log "$LOG_TAIL" --arg error "$ERROR" \
   '{status:$status,deployedCommit:($commit|if .=="" then null else . end),logTail:$log,error:($error|if .=="" then null else . end)}')"

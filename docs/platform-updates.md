@@ -4,6 +4,25 @@ Platform administrators can track a public or GitHub-App-accessible Arcten repos
 
 The host updater runs outside the containers. It polls the authenticated `/api/v1/updater/claim` endpoint, refuses to run when the managed checkout has local changes, fetches the selected branch, confirms the scheduled commit is an ancestor of that branch, checks out that commit, and runs `upgrade-control-plane.sh`. That script validates Compose configuration, builds or pulls the API/worker/web images, creates a control-plane backup, runs migrations through API startup, and advances the stack only after API health passes. It then checks worker and web readiness. The updater reports its bounded log tail and result to the API. Successful control-plane updates can trigger the existing signed agent-release rollout flow.
 
+## Automatic updates
+
+Turn on **Update automatically** under *Tracking* and choose a maintenance window (for example 02:00–05:00 in `Australia/Sydney`). Set the same start and end time to update as soon as a commit is found.
+
+- When a check finds a new commit on the tracked branch, Arcten schedules an update for the next time the window opens. A newer commit replaces the commit of an automatic update that hasn't started yet. Set *Check every* to 5 or 15 minutes for faster pick-up.
+- Automatic updates only start inside the window. If the updater was offline when one became due, it waits for the next window.
+- A commit whose update failed (or that you cancelled) isn't retried. The next new commit is scheduled as normal. Scheduling an update by hand replaces a pending automatic one.
+- Turning automatic updates off cancels any automatic update that hasn't started.
+
+### Automatic agent releases
+
+`install.sh` creates an agent release key on the control-plane host (`/etc/arcten/agent-release.key`, readable by root and the `arcten` account only) and adds its public half to the trusted release keys. Each build stamps the agent with a version from `deploy/docker/agent-version.sh`: `<AGENT_VERSION with patch + 1>-auto.<time of the last commit that changed agent code>`. That version only moves when agent code, the protocol or the lockfile changes, and a hand-bumped `AGENT_VERSION` still sorts above it.
+
+After a successful update the host updater runs `deploy/docker/publish-agent-release.sh`. It signs the agent bundle the new API serves (in a throwaway, network-less container, with the key fed over stdin) and publishes it through the updater token. The panel verifies it against the trusted keys like any uploaded release, and the update then rolls it out to nodes (canary first). An already-published version is skipped, so rebuilding the panel alone doesn't create an agent release. A failed agent release is recorded in the run log and doesn't undo the control-plane update.
+
+Nodes pin release keys when they first connect without any. After the host key is created, restart each node's agent once (re-run the agent installer) so it pins the key. A node that already pinned a different key only accepts the host key through a release signed by a key it trusts, with the host key in `addTrustedKeys`.
+
+Signing on the host means root on the control-plane host can publish agent code. A compromise of the panel or its containers still can't. For an offline-key policy, delete the host key and publish releases by hand as described in [agent updates](agent-updates.md).
+
 ## Published control-plane images
 
 Stable `vMAJOR.MINOR.PATCH` tags run the full CI, end-to-end, and container-scan gates before publishing versioned API, worker, and web images to GitHub Container Registry (GHCR). The tag must match the root `package.json` version. Each image includes OCI source, revision, and version labels plus BuildKit SBOM and provenance attestations. GHCR packages may be private by default: make the three packages public for unauthenticated production pulls, or authenticate the Docker host to GHCR before using them.

@@ -20,6 +20,7 @@ import { apiJson, fetchPublicRelease } from "./github-releases.js";
 import { compareVersions, isVersion } from "./release-format.js";
 import { publishRelease, startRollout, trustedReleaseKeys } from "./updates.js";
 import { newId } from "./security.js";
+import { inWindow, nextWindowStart, type UpdateWindow } from "./update-window.js";
 
 export interface PlatformUpdateSettings {
   repoFullName: string;              // owner/repo of the Arcten source
@@ -27,6 +28,11 @@ export interface PlatformUpdateSettings {
   githubInstallationId: number | null; // set for a private repo reachable through the panel's GitHub App
   checkIntervalMinutes: number;
   autoImportAgentReleases: boolean;
+  /** Schedule new commits on the tracked branch automatically, applied inside the maintenance window. */
+  autoApply: boolean;
+  windowStart: string;               // "HH:MM" local to windowTimeZone; equal start/end = any time
+  windowEnd: string;
+  windowTimeZone: string;
   autoImportBy: string | null;       // administrator recorded as publisher of auto-imported releases
   installedCommit: string | null;    // last commit the updater reported as deployed
   latest: { commit: string; message: string | null; checkedAt: string } | null;
@@ -36,7 +42,7 @@ export interface PlatformUpdateSettings {
 
 const DEFAULTS: PlatformUpdateSettings = {
   repoFullName: "AnchorlightDev/Arcten", branch: "main", githubInstallationId: null, checkIntervalMinutes: 60,
-  autoImportAgentReleases: false, autoImportBy: null, installedCommit: null, latest: null, lastCheckError: null, lastCheckedAt: null,
+  autoImportAgentReleases: false, autoApply: false, windowStart: "02:00", windowEnd: "05:00", windowTimeZone: "Australia/Sydney", autoImportBy: null, installedCommit: null, latest: null, lastCheckError: null, lastCheckedAt: null,
 };
 
 export interface UpdaterState { tokenHash: string | null; lastSeenAt: string | null; host: string | null; createdAt: string | null }
@@ -150,6 +156,52 @@ export async function rollOutNewestAgent(sql: Sql, userId: string | null): Promi
   }
 }
 
+const windowOf = (s: PlatformUpdateSettings): UpdateWindow => ({ start: s.windowStart, end: s.windowEnd, timeZone: s.windowTimeZone });
+
+/**
+ * Automatic updates. Runs created here have no requester (requested_by IS NULL), which is how they're
+ * told apart from runs an administrator scheduled by hand — those are never touched.
+ *
+ *  - A new commit on the tracked branch gets a run at the next window opening, unless that commit was
+ *    already attempted (a failed or cancelled commit is not retried until a newer one lands).
+ *  - A newer commit replaces the commit of an automatic run that hasn't started yet.
+ *  - An automatic run whose time has come while outside the window (say the updater was offline) is
+ *    pushed to the next opening, so automatic updates only ever start inside the window.
+ */
+export async function scheduleAutomaticUpdate(sql: Sql, now = new Date()): Promise<void> {
+  const s = await platformUpdateSettings(sql);
+  const auto = await sql<{ id: string; commit_sha: string; scheduled_for: Date }[]>`
+    SELECT id, commit_sha, scheduled_for FROM platform_update_runs WHERE status = 'scheduled' AND requested_by IS NULL`;
+  if (!s.autoApply) {
+    // Turning automatic updates off withdraws the automatic runs that haven't started.
+    if (auto.length) await sql`UPDATE platform_update_runs SET status = 'cancelled', finished_at = now(), error = 'Automatic updates were turned off.' WHERE status = 'scheduled' AND requested_by IS NULL`;
+    return;
+  }
+  const w = windowOf(s);
+  const latest = s.latest?.commit && s.latest.commit !== s.installedCommit ? s.latest : null;
+  for (const run of auto) {
+    if (latest && run.commit_sha !== latest.commit) {
+      await sql`UPDATE platform_update_runs SET commit_sha = ${latest.commit}, commit_message = ${latest.message}, branch = ${s.branch} WHERE id = ${run.id} AND status = 'scheduled'`;
+    }
+    if (run.scheduled_for.getTime() <= now.getTime() && !inWindow(now, w)) {
+      await sql`UPDATE platform_update_runs SET scheduled_for = ${nextWindowStart(now, w)} WHERE id = ${run.id} AND status = 'scheduled'`;
+    }
+  }
+  if (auto.length || !latest) return;
+  const [attempted] = await sql`SELECT 1 FROM platform_update_runs WHERE commit_sha = ${latest.commit} LIMIT 1`;
+  if (attempted) return;
+  const id = newId();
+  try {
+    await sql`INSERT INTO platform_update_runs (id, branch, commit_sha, commit_message, scheduled_for, roll_out_agents, requested_by)
+              VALUES (${id}, ${s.branch}, ${latest.commit}, ${latest.message}, ${nextWindowStart(now, w)}, true, NULL)`;
+    await sql`INSERT INTO audit_events (id, actor_label, action, target_type, target_id, outcome, metadata)
+              VALUES (${newId()}, 'platform-updates', 'platform_updates.auto_schedule', 'platform_update_run', ${id}, 'success', ${sql.json({ commit: latest.commit } as never)})`.catch(() => {});
+  } catch (e) {
+    // Another update is already scheduled or running (one active run at a time); try again next tick.
+    if ((e as { code?: string }).code !== "23505") throw e;
+  }
+}
+
 /** Periodic background work, run from every API replica (claims are idempotent / cheap). */
 export function startPlatformUpdateWatcher(deps: { sql: Sql; mk: MasterKey; log: { warn: (o: object, m: string) => void } }): () => void {
   const { sql, mk, log } = deps;
@@ -158,6 +210,7 @@ export function startPlatformUpdateWatcher(deps: { sql: Sql; mk: MasterKey; log:
     if (busy) return;
     busy = true;
     try {
+      await scheduleAutomaticUpdate(sql).catch((err) => log.warn({ err: (err as Error).message }, "automatic update scheduling failed"));
       // Claim the check slot so replicas don't all hit GitHub.
       const claimed = await sql`
         UPDATE platform_settings SET value = jsonb_set(value, '{lastCheckedAt}', to_jsonb(now()::text))
@@ -168,6 +221,7 @@ export function startPlatformUpdateWatcher(deps: { sql: Sql; mk: MasterKey; log:
       if (!claimed.length && exists) return;
       await checkForPlatformUpdate(sql, mk);
       await importNewAgentReleases(sql, (m, meta) => log.warn(meta ?? {}, m));
+      await scheduleAutomaticUpdate(sql);
     } catch (err) {
       log.warn({ err: (err as Error).message }, "platform update check failed");
     } finally {

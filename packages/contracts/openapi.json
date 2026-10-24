@@ -32256,6 +32256,19 @@
                         },
                         "autoImportAgentReleases": {
                           "type": "boolean"
+                        },
+                        "autoApply": {
+                          "type": "boolean"
+                        },
+                        "windowStart": {
+                          "type": "string"
+                        },
+                        "windowEnd": {
+                          "type": "string"
+                        },
+                        "windowTimeZone": {
+                          "type": "string",
+                          "maxLength": 64
                         }
                       },
                       "required": [
@@ -32263,7 +32276,11 @@
                         "branch",
                         "githubInstallationId",
                         "checkIntervalMinutes",
-                        "autoImportAgentReleases"
+                        "autoImportAgentReleases",
+                        "autoApply",
+                        "windowStart",
+                        "windowEnd",
+                        "windowTimeZone"
                       ],
                       "additionalProperties": false
                     },
@@ -32495,6 +32512,19 @@
                   },
                   "autoImportAgentReleases": {
                     "type": "boolean"
+                  },
+                  "autoApply": {
+                    "type": "boolean"
+                  },
+                  "windowStart": {
+                    "type": "string"
+                  },
+                  "windowEnd": {
+                    "type": "string"
+                  },
+                  "windowTimeZone": {
+                    "type": "string",
+                    "maxLength": 64
                   }
                 },
                 "required": [
@@ -32537,6 +32567,19 @@
                         },
                         "autoImportAgentReleases": {
                           "type": "boolean"
+                        },
+                        "autoApply": {
+                          "type": "boolean"
+                        },
+                        "windowStart": {
+                          "type": "string"
+                        },
+                        "windowEnd": {
+                          "type": "string"
+                        },
+                        "windowTimeZone": {
+                          "type": "string",
+                          "maxLength": 64
                         }
                       },
                       "required": [
@@ -32544,7 +32587,11 @@
                         "branch",
                         "githubInstallationId",
                         "checkIntervalMinutes",
-                        "autoImportAgentReleases"
+                        "autoImportAgentReleases",
+                        "autoApply",
+                        "windowStart",
+                        "windowEnd",
+                        "windowTimeZone"
                       ],
                       "additionalProperties": false
                     },
@@ -32774,6 +32821,19 @@
                         },
                         "autoImportAgentReleases": {
                           "type": "boolean"
+                        },
+                        "autoApply": {
+                          "type": "boolean"
+                        },
+                        "windowStart": {
+                          "type": "string"
+                        },
+                        "windowEnd": {
+                          "type": "string"
+                        },
+                        "windowTimeZone": {
+                          "type": "string",
+                          "maxLength": 64
                         }
                       },
                       "required": [
@@ -32781,7 +32841,11 @@
                         "branch",
                         "githubInstallationId",
                         "checkIntervalMinutes",
-                        "autoImportAgentReleases"
+                        "autoImportAgentReleases",
+                        "autoApply",
+                        "windowStart",
+                        "windowEnd",
+                        "windowTimeZone"
                       ],
                       "additionalProperties": false
                     },

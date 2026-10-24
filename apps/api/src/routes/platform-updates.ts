@@ -5,9 +5,12 @@ import { audit } from "../audit.js";
 import { ApiError, ErrorBody, requireAuth, type AuthContext } from "../http.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
+import { RELEASE_FORMAT } from "../release-format.js";
+import { publishRelease } from "../updates.js";
+import { isValidTimeZone, isValidWindowTime } from "../update-window.js";
 import {
   checkForPlatformUpdate, importNewAgentReleases, patchPlatformUpdateSettings, platformUpdateSettings, rollOutNewestAgent,
-  saveUpdaterState, updaterState, updaterTokenHash, verifyUpdaterToken,
+  saveUpdaterState, scheduleAutomaticUpdate, updaterState, updaterTokenHash, verifyUpdaterToken,
 } from "../platform-updates.js";
 
 function requirePlatform(a: AuthContext) {
@@ -35,6 +38,7 @@ const toRun = (r: RunRow): z.infer<typeof Run> => ({
 const Overview = z.object({
   settings: z.object({
     repoFullName: z.string(), branch: z.string(), githubInstallationId: z.number().nullable(), checkIntervalMinutes: z.number(), autoImportAgentReleases: z.boolean(),
+    autoApply: z.boolean(), windowStart: z.string(), windowEnd: z.string(), windowTimeZone: z.string(),
   }),
   installedCommit: z.string().nullable(),
   latest: z.object({ commit: z.string(), message: z.string().nullable(), checkedAt: z.string() }).nullable(),
@@ -53,7 +57,10 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     const up = await updaterState(sql);
     const runs = await sql<RunRow[]>`${selectRuns} ORDER BY r.created_at DESC LIMIT 20`;
     return {
-      settings: { repoFullName: s.repoFullName, branch: s.branch, githubInstallationId: s.githubInstallationId, checkIntervalMinutes: s.checkIntervalMinutes, autoImportAgentReleases: s.autoImportAgentReleases },
+      settings: {
+        repoFullName: s.repoFullName, branch: s.branch, githubInstallationId: s.githubInstallationId, checkIntervalMinutes: s.checkIntervalMinutes, autoImportAgentReleases: s.autoImportAgentReleases,
+        autoApply: s.autoApply, windowStart: s.windowStart, windowEnd: s.windowEnd, windowTimeZone: s.windowTimeZone,
+      },
       installedCommit: s.installedCommit, latest: s.latest, lastCheckError: s.lastCheckError,
       updateAvailable: !!s.latest && s.latest.commit !== s.installedCommit,
       updater: { configured: !!up.tokenHash, lastSeenAt: up.lastSeenAt, host: up.host, online: !!up.lastSeenAt && Date.now() - Date.parse(up.lastSeenAt) < 5 * 60_000 },
@@ -74,6 +81,10 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({
         repoFullName: z.string().regex(/^[\w.-]+\/[\w.-]+$/), branch: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/).refine((b) => !b.includes("..")),
         githubInstallationId: z.number().int().positive().nullable(), checkIntervalMinutes: z.number().int().min(5).max(1440), autoImportAgentReleases: z.boolean(),
+        autoApply: z.boolean().optional(),
+        windowStart: z.string().refine(isValidWindowTime, "Use 24-hour HH:MM.").optional(),
+        windowEnd: z.string().refine(isValidWindowTime, "Use 24-hour HH:MM.").optional(),
+        windowTimeZone: z.string().max(64).refine(isValidTimeZone, "Unknown time zone.").optional(),
       }),
       response: { 200: Overview },
     },
@@ -81,9 +92,11 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req); requirePlatform(auth);
     const prev = await platformUpdateSettings(sql);
     const tracking = prev.repoFullName !== req.body.repoFullName || prev.branch !== req.body.branch;
-    await patchPlatformUpdateSettings(sql, { ...req.body, autoImportBy: req.body.autoImportAgentReleases ? auth.userId : null, ...(tracking ? { latest: null, lastCheckedAt: null } : {}) });
+    const given = Object.fromEntries(Object.entries(req.body).filter(([, v]) => v !== undefined)) as Partial<typeof req.body>;
+    await patchPlatformUpdateSettings(sql, { ...given, autoImportBy: req.body.autoImportAgentReleases ? auth.userId : null, ...(tracking ? { latest: null, lastCheckedAt: null } : {}) });
     await audit(sql, req, { action: "platform_updates.settings", targetType: "platform", outcome: "success", metadata: req.body });
     if (tracking) await checkForPlatformUpdate(sql, mk);
+    await scheduleAutomaticUpdate(sql);
     return overview();
   });
 
@@ -108,6 +121,9 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     const at = req.body.scheduledFor ? new Date(req.body.scheduledFor) : new Date();
     if (at.getTime() > Date.now() + 90 * 86_400_000) throw new ApiError(409, "too_far", "Schedule updates within the next 90 days.");
     const id = newId();
+    // A hand-scheduled update takes the place of a pending automatic one.
+    await sql`UPDATE platform_update_runs SET status = 'cancelled', finished_at = now(), error = 'Replaced by a manually scheduled update.'
+              WHERE status = 'scheduled' AND requested_by IS NULL`;
     try {
       await sql`INSERT INTO platform_update_runs (id, branch, commit_sha, commit_message, scheduled_for, roll_out_agents, requested_by)
                 VALUES (${id}, ${s.branch}, ${commit}, ${commit === s.latest?.commit ? s.latest.message : null}, ${at}, ${req.body.rollOutAgents}, ${auth.userId})`;
@@ -156,6 +172,8 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     await requireUpdater(req.headers.authorization);
+    // Refresh automatic runs first so one never starts outside its maintenance window.
+    await scheduleAutomaticUpdate(sql).catch((err) => req.log.warn({ err: (err as Error).message }, "automatic update scheduling failed"));
     const st = await updaterState(sql);
     await saveUpdaterState(sql, { ...st, lastSeenAt: new Date().toISOString(), host: req.body.host });
     if (req.body.installedCommit) {
@@ -167,6 +185,37 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE id = (SELECT id FROM platform_update_runs WHERE status = 'scheduled' AND scheduled_for <= now() ORDER BY scheduled_for LIMIT 1 FOR UPDATE SKIP LOCKED)
       RETURNING id, branch, commit_sha`;
     return { run: run ? { id: run.id, branch: run.branch, commitSha: run.commit_sha } : null };
+  });
+
+  // The host updater signs the agent it just built with the host's release key and publishes it here.
+  // The package is verified against the trusted keys exactly like an uploaded one, so this token alone
+  // can't get unsigned code onto nodes.
+  app.post("/updater/agent-releases", {
+    config: { csrfExempt: true },
+    bodyLimit: 40 * 1024 * 1024,
+    schema: {
+      tags: ["Platform updates"], summary: "Host updater: publish a host-signed agent release", security: [], hide: true,
+      body: z.object({
+        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string()) }),
+        notes: z.string().max(2000).optional(),
+        rollout: z.boolean().default(false),
+      }),
+      response: { 200: z.object({ version: z.string(), created: z.boolean(), rolloutId: z.string().nullable() }), 400: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    await requireUpdater(req.headers.authorization);
+    let version: string;
+    try { version = (JSON.parse(req.body.package.manifest) as { version?: unknown }).version as string; } catch { version = ""; }
+    if (typeof version !== "string" || !version) throw new ApiError(400, "release_rejected", "The release manifest has no version.");
+    const [exists] = await sql`SELECT 1 FROM agent_releases WHERE version = ${version}`;
+    let created = false;
+    if (!exists) {
+      const pub = await publishRelease(sql, req.body.package, null, req.body.notes);
+      created = true;
+      await audit(sql, req, { action: "updates.release.host_publish", targetType: "agent_release", targetId: pub.id, outcome: "success", actorLabel: "host-updater", metadata: { version } });
+    }
+    const rolloutId = req.body.rollout ? await rollOutNewestAgent(sql, null) : null;
+    return { version, created, rolloutId };
   });
 
   app.post("/updater/runs/:runId/report", {

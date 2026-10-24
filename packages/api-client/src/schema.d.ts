@@ -14269,6 +14269,10 @@ export interface paths {
                                 githubInstallationId: number | null;
                                 checkIntervalMinutes: number;
                                 autoImportAgentReleases: boolean;
+                                autoApply: boolean;
+                                windowStart: string;
+                                windowEnd: string;
+                                windowTimeZone: string;
                             };
                             installedCommit: string | null;
                             latest: {
@@ -14340,6 +14344,10 @@ export interface paths {
                         githubInstallationId: number | null;
                         checkIntervalMinutes: number;
                         autoImportAgentReleases: boolean;
+                        autoApply?: boolean;
+                        windowStart?: string;
+                        windowEnd?: string;
+                        windowTimeZone?: string;
                     };
                 };
             };
@@ -14357,6 +14365,10 @@ export interface paths {
                                 githubInstallationId: number | null;
                                 checkIntervalMinutes: number;
                                 autoImportAgentReleases: boolean;
+                                autoApply: boolean;
+                                windowStart: string;
+                                windowEnd: string;
+                                windowTimeZone: string;
                             };
                             installedCommit: string | null;
                             latest: {
@@ -14435,6 +14447,10 @@ export interface paths {
                                 githubInstallationId: number | null;
                                 checkIntervalMinutes: number;
                                 autoImportAgentReleases: boolean;
+                                autoApply: boolean;
+                                windowStart: string;
+                                windowEnd: string;
+                                windowTimeZone: string;
                             };
                             installedCommit: string | null;
                             latest: {

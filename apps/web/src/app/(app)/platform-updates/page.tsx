@@ -68,7 +68,7 @@ export default function PlatformUpdatesPage() {
               {pending ? (
                 <div className="flex items-center gap-3 rounded-md border border-line px-3 py-2 text-sm">
                   <CalendarClock className="h-4 w-4" />
-                  <span className="flex-1">{pending.status === "running" ? `Updating to ${short(pending.commitSha)} now…` : `Update to ${short(pending.commitSha)} scheduled for ${new Date(pending.scheduledFor).toLocaleString()}`}</span>
+                  <span className="flex-1">{pending.status === "running" ? `Updating to ${short(pending.commitSha)} now…` : `${pending.requestedBy ? "Update" : "Automatic update"} to ${short(pending.commitSha)} scheduled for ${new Date(pending.scheduledFor).toLocaleString()}`}</span>
                   {pending.status === "scheduled" && <Button disabled={busy} icon={<XCircle className="h-4 w-4" />} onClick={() => void act(() => unwrap(api.POST("/api/v1/platform-updates/runs/{runId}/cancel", { params: { path: { runId: pending.id } } })))}>Cancel</Button>}
                 </div>
               ) : (
@@ -127,7 +127,12 @@ sudo systemctl daemon-reload && sudo systemctl enable --now arcten-updater.timer
   );
 }
 
-function Tracking({ s, onSaved }: { s: { repoFullName: string; branch: string; githubInstallationId: number | null; checkIntervalMinutes: number; autoImportAgentReleases: boolean }; onSaved: () => void }) {
+type TrackingSettings = {
+  repoFullName: string; branch: string; githubInstallationId: number | null; checkIntervalMinutes: number; autoImportAgentReleases: boolean;
+  autoApply: boolean; windowStart: string; windowEnd: string; windowTimeZone: string;
+};
+
+function Tracking({ s, onSaved }: { s: TrackingSettings; onSaved: () => void }) {
   const [f, setF] = useState({ ...s, installation: s.githubInstallationId ? String(s.githubInstallationId) : "" });
   useEffect(() => setF({ ...s, installation: s.githubInstallationId ? String(s.githubInstallationId) : "" }), [s]);
   const [busy, setBusy] = useState(false);
@@ -138,6 +143,7 @@ function Tracking({ s, onSaved }: { s: { repoFullName: string; branch: string; g
       await unwrap(api.PUT("/api/v1/platform-updates/settings", { body: {
         repoFullName: f.repoFullName.trim(), branch: f.branch.trim(), githubInstallationId: f.installation ? Number(f.installation) : null,
         checkIntervalMinutes: Number(f.checkIntervalMinutes), autoImportAgentReleases: f.autoImportAgentReleases,
+        autoApply: f.autoApply, windowStart: f.windowStart, windowEnd: f.windowEnd, windowTimeZone: f.windowTimeZone.trim(),
       } }));
       onSaved();
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
@@ -155,6 +161,20 @@ function Tracking({ s, onSaved }: { s: { repoFullName: string; branch: string; g
         </select>
       </Field>
       <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" className="mt-0.5" checked={f.autoImportAgentReleases} onChange={(e) => setF({ ...f, autoImportAgentReleases: e.target.checked })} /> Import new signed agent releases from this repository&apos;s GitHub Releases automatically (public repos only; still verified against your trusted keys)</label>
+      <fieldset className="space-y-3 rounded-md border border-line p-3">
+        <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" className="mt-0.5" checked={f.autoApply} onChange={(e) => setF({ ...f, autoApply: e.target.checked })} /> Update automatically when new commits land, then roll the agent out to nodes</label>
+        {f.autoApply && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Window from" htmlFor="pu-ws"><input id="pu-ws" type="time" className="input text-xs" value={f.windowStart} onChange={(e) => setF({ ...f, windowStart: e.target.value })} /></Field>
+              <Field label="Until" htmlFor="pu-we"><input id="pu-we" type="time" className="input text-xs" value={f.windowEnd} onChange={(e) => setF({ ...f, windowEnd: e.target.value })} /></Field>
+            </div>
+            <Field label="Time zone" htmlFor="pu-tz" hint="Set the same start and end time to update as soon as a commit is found.">
+              <input id="pu-tz" className="input font-mono text-xs" value={f.windowTimeZone} onChange={(e) => setF({ ...f, windowTimeZone: e.target.value })} placeholder="Australia/Sydney" />
+            </Field>
+          </>
+        )}
+      </fieldset>
       <Button type="submit" disabled={busy}>Save</Button>
     </form>
   );

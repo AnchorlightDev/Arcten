@@ -261,7 +261,14 @@ LockPersonality=true
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now arcten-volume-quota.socket arcten-agent
+# A re-run installs freshly downloaded code: point the launcher back at it (an older auto-update
+# under releases/current would otherwise keep winning) and restart, since `enable --now` leaves an
+# already-running agent and quota helper on their old code.
+rm -f "$STATE/releases/current"
+systemctl enable arcten-volume-quota.socket arcten-agent
+systemctl stop arcten-volume-quota.service 2>/dev/null || true
+systemctl restart arcten-volume-quota.socket
+systemctl restart arcten-agent
 sleep 2
 systemctl --no-pager --lines=5 status arcten-agent || true
 say "Done. This node should appear as online in Arcten within a few seconds."

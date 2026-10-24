@@ -28,6 +28,9 @@ compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 # Stamp the build with the checked-out commit (shown in the panel footer).
 ARCTEN_COMMIT="$(git -c safe.directory="$SCRIPT_DIR/../.." -C "$SCRIPT_DIR/../.." rev-parse --short=12 HEAD 2>/dev/null || true)"
 export ARCTEN_COMMIT
+# Agent version for automatic agent releases (bumps only when agent code changes).
+ARCTEN_AGENT_VERSION="$(bash "$SCRIPT_DIR/agent-version.sh" "$SCRIPT_DIR/../.." 2>/dev/null || true)"
+export ARCTEN_AGENT_VERSION
 "${compose[@]}" config --quiet
 
 if [[ "$UPDATE_SOURCE" == "published" ]]; then
