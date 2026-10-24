@@ -39,6 +39,8 @@ export interface Detected {
   needsNativeToolchain: boolean;
   /** Runtime dependencies that only make sense in a long-running server (ORMs, HTTP frameworks, DB drivers). */
   hasServerDeps: boolean;
+  /** package.json "main", when it's a plain relative file: the start fallback for a server with no "start" script. */
+  mainEntry?: string | null;
 }
 
 /** Runtime (non-dev) dependencies that mean the app is a server, not a static bundle. */
@@ -64,12 +66,15 @@ export function detectNode(contextDir: string): Detected {
   const pkgPath = path.join(contextDir, "package.json");
   let scripts: Record<string, string> = {};
   let deps: Record<string, string> = {};
+  let mainEntry: string | null = null;
   const hasPackageJson = existsSync(pkgPath);
   if (hasPackageJson) {
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string> };
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; main?: unknown };
       scripts = pkg.scripts ?? {};
       deps = pkg.dependencies ?? {};
+      if (typeof pkg.main === "string" && /^(?:\.\/)?[A-Za-z0-9_][A-Za-z0-9_./-]*\.[cm]?js$/.test(pkg.main) && !pkg.main.includes("..")
+        && existsSync(path.join(contextDir, pkg.main))) mainEntry = pkg.main.replace(/^\.\//, "");
     } catch {
       /* malformed package.json — treat as no scripts */
     }
@@ -133,6 +138,7 @@ export function detectNode(contextDir: string): Detected {
     hasStaticEntry: existsSync(path.join(contextDir, "index.html")) || existsSync(path.join(contextDir, "public", "index.html")),
     needsNativeToolchain,
     hasServerDeps: SERVER_DEPS.some((d) => Object.prototype.hasOwnProperty.call(deps, d)),
+    mainEntry,
   };
 }
 
@@ -182,8 +188,9 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
     if (!detected.hasPackageJson) throw new Error("No package.json found. A Node.js app needs one, or choose the Dockerfile builder.");
     const install = installCmd(detected.packageManager);
     const build = inputs.buildCommand?.trim() || (detected.hasBuildScript ? runScript(detected.packageManager, "build") : null);
-    const start = inputs.startCommand?.trim() || (detected.hasStartScript ? startScript(detected.packageManager) : null);
-    if (!start) throw new Error('No start command. Add a "start" script to package.json or set a start command.');
+    // No "start" script: a server's package.json "main" is the next best guess (node app.js).
+    const start = inputs.startCommand?.trim() || (detected.hasStartScript ? startScript(detected.packageManager) : detected.mainEntry ? `node ${detected.mainEntry}` : null);
+    if (!start) throw new Error('No start command. Add a "start" script to package.json, set "main" to your server file, or set a start command.');
     return [
       `FROM node:${tag}-alpine`,
       ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),

@@ -15,6 +15,7 @@ import type { SftpCredential, SftpGateway } from "./sftp.js";
 import type { Databases, DatabaseBackupDeleteParams, DatabaseBackupParams, DatabaseRestoreParams, DbEngine } from "./database.js";
 import type { WireGuard } from "./wireguard.js";
 import type { HostFirewall } from "./host-firewall.js";
+import { listeningPorts } from "./listening-ports.js";
 
 export interface OpRequest {
   id: string;
@@ -270,6 +271,10 @@ export class Executor {
         const fetchedAtUnixMs = Number(p.fetchedAtUnixMs);
         const applied = await this.hostFirewall.setMinecraftCloudflarePolicy({ serverId, port, protocol, enabled, ranges, fetchedAtUnixMs });
         return { message: enabled ? `Restricted Minecraft ${protocol.toUpperCase()} port ${port} to Cloudflare source ranges` : `Removed Cloudflare source restriction from Minecraft port ${port}`, data: applied };
+      }
+      case "node.listening_ports": {
+        const ports = listeningPorts();
+        return { message: `${ports.tcp.length} TCP and ${ports.udp.length} UDP ports in use`, data: ports };
       }
       default:
         throw new Error(`Unsupported operation "${kind}" for agent ${process.env.npm_package_version ?? ""}`.trim());

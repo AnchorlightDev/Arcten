@@ -11145,6 +11145,9 @@
                               "null"
                             ]
                           },
+                          "portAuto": {
+                            "type": "boolean"
+                          },
                           "startCommand": {
                             "type": [
                               "string",
@@ -11315,6 +11318,7 @@
                           "node",
                           "source",
                           "port",
+                          "portAuto",
                           "startCommand",
                           "cpuMillis",
                           "memoryBytes",
@@ -11613,6 +11617,9 @@
                         "null"
                       ]
                     },
+                    "portAuto": {
+                      "type": "boolean"
+                    },
                     "startCommand": {
                       "type": [
                         "string",
@@ -11783,6 +11790,7 @@
                     "node",
                     "source",
                     "port",
+                    "portAuto",
                     "startCommand",
                     "cpuMillis",
                     "memoryBytes",
@@ -11898,6 +11906,9 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65535
+                  },
+                  "portAuto": {
+                    "type": "boolean"
                   },
                   "startCommand": {
                     "type": [
@@ -12200,6 +12211,9 @@
                         "null"
                       ]
                     },
+                    "portAuto": {
+                      "type": "boolean"
+                    },
                     "startCommand": {
                       "type": [
                         "string",
@@ -12370,6 +12384,7 @@
                     "node",
                     "source",
                     "port",
+                    "portAuto",
                     "startCommand",
                     "cpuMillis",
                     "memoryBytes",
@@ -13074,6 +13089,10 @@
                     "maximum": 65535,
                     "default": 3000
                   },
+                  "portAuto": {
+                    "type": "boolean",
+                    "default": true
+                  },
                   "startCommand": {
                     "type": [
                       "string",
@@ -13419,6 +13438,9 @@
                         "null"
                       ]
                     },
+                    "portAuto": {
+                      "type": "boolean"
+                    },
                     "startCommand": {
                       "type": [
                         "string",
@@ -13589,6 +13611,7 @@
                     "node",
                     "source",
                     "port",
+                    "portAuto",
                     "startCommand",
                     "cpuMillis",
                     "memoryBytes",

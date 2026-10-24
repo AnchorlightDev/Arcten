@@ -15,6 +15,7 @@ export default function ServicePortsPage() {
   const qc = useQueryClient();
   const [protocol, setProtocol] = useState<"tcp" | "udp">("tcp");
   const [hostPort, setHostPort] = useState("");
+  const [autoPort, setAutoPort] = useState(true);
   const [containerPort, setContainerPort] = useState("");
   const [label, setLabel] = useState("");
   const [exposure, setExposure] = useState<"private" | "public">("private");
@@ -37,7 +38,7 @@ export default function ServicePortsPage() {
     try {
       await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/ports", {
         params: { path: { orgId: org.id, serviceId: service.id } },
-        body: { protocol, containerPort: Number(containerPort), ...(hostPort ? { hostPort: Number(hostPort) } : {}), exposure, label },
+        body: { protocol, containerPort: Number(containerPort), ...(!autoPort && hostPort ? { hostPort: Number(hostPort) } : {}), exposure, label },
       }));
       setHostPort(""); setContainerPort(""); setLabel(""); refresh();
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
@@ -75,7 +76,11 @@ export default function ServicePortsPage() {
         <label className="text-xs text-muted">Protocol<select className="input mt-1 w-full" value={protocol} onChange={(e) => setProtocol(e.target.value as "tcp" | "udp")}><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
         <label className="text-xs text-muted">Exposure<select className="input mt-1 w-full" value={exposure} onChange={(e) => setExposure(e.target.value as "private" | "public")}><option value="private">Private (default)</option><option value="public">Public</option></select></label>
         <label className="text-xs text-muted">Container port<input className="input mt-1 w-full" required type="number" min="1" max="65535" value={containerPort} onChange={(e) => setContainerPort(e.target.value)} /></label>
-        <label className="text-xs text-muted">Host port<input className="input mt-1 w-full" type="number" min="1024" max="65535" placeholder="Automatic (30,000–40,000)" value={hostPort} onChange={(e) => setHostPort(e.target.value)} /></label>
+        <div className="text-xs text-muted">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={autoPort} onChange={(e) => setAutoPort(e.target.checked)} /> Choose a free host port automatically</label>
+          {autoPort ? <p className="mt-1 text-2xs text-subtle">Picks a port Arcten hasn't allocated and nothing on the node is using. Range 30,000–40,000.</p>
+            : <input className="input mt-1 w-full" type="number" min="1024" max="65535" required aria-label="Host port" placeholder="Host port" value={hostPort} onChange={(e) => setHostPort(e.target.value)} />}
+        </div>
         <label className="text-xs text-muted sm:col-span-2">Label<input className="input mt-1 w-full" maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="For example: metrics" /></label>
       </div>
       <Button type="submit" variant="primary" loading={busy} disabled={!containerPort}>Allocate port</Button>

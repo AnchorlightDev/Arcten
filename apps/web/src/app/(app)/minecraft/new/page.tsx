@@ -46,6 +46,8 @@ export default function NewMinecraftServerPage() {
   const [diskGiB, setDiskGiB] = useState("10");
   const [cpu, setCpu] = useState("2");
   const [port, setPort] = useState("");
+  const [autoPort, setAutoPort] = useState(true);
+  const chosenPort = !autoPort && port.trim() ? { port: Number(port) } : {};
   const [motd, setMotd] = useState("");
   const [maxPlayers, setMaxPlayers] = useState("20");
   const [difficulty, setDifficulty] = useState("normal");
@@ -94,7 +96,7 @@ export default function NewMinecraftServerPage() {
           body: {
             name,
             ...(useBedCustom ? { customDownload: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : { version: bedVersion }),
-            memoryBytes, cpuMillis, diskBytes: Math.round(Number(diskGiB) * 1024 ** 3), ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
+            memoryBytes, cpuMillis, diskBytes: Math.round(Number(diskGiB) * 1024 ** 3), ...chosenPort, properties, acceptEula: eula as true,
           } as never,
         }));
       } else {
@@ -106,7 +108,7 @@ export default function NewMinecraftServerPage() {
             name, software: sw === "upload" ? "custom" : sw,
             ...(sw === "upload" ? { jarId } : { version: version.trim() }),
             ...(sw === "custom" ? { customJar: { url: customUrl.trim(), sha256: customSha.trim().toLowerCase() } } : {}),
-            memoryBytes, cpuMillis, diskBytes: Math.round(Number(diskGiB) * 1024 ** 3), ...(port.trim() ? { port: Number(port) } : {}), properties, acceptEula: eula as true,
+            memoryBytes, cpuMillis, diskBytes: Math.round(Number(diskGiB) * 1024 ** 3), ...chosenPort, properties, acceptEula: eula as true,
           } as never,
         }));
       }
@@ -232,7 +234,10 @@ export default function NewMinecraftServerPage() {
             <Field label="Memory (GiB)" htmlFor="m-mem" error={fe("memoryBytes")}><input id="m-mem" className="input" inputMode="decimal" value={memGiB} onChange={(e) => setMemGiB(e.target.value)} /></Field>
             <Field label="Disk reservation (GiB)" htmlFor="m-disk" error={fe("diskBytes")} hint="Reserved on the node and enforced as a hard limit for world data. Requires XFS project quotas."><input id="m-disk" className="input" inputMode="decimal" value={diskGiB} onChange={(e) => setDiskGiB(e.target.value)} /></Field>
             <Field label="CPU (vCPU)" htmlFor="m-cpu" error={fe("cpuMillis")}><input id="m-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>
-            <Field label="Port" htmlFor="m-port" error={fe("port")} hint="Leave blank to pick the next free one."><input id="m-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder="Auto" /></Field>
+            <Field label="Port" htmlFor="m-port" error={fe("port")} hint={autoPort ? "Picks a port Arcten hasn't allocated and nothing on the node is using." : "Checked against the node before the server is created."}>
+              <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={autoPort} onChange={(e) => setAutoPort(e.target.checked)} /> Choose automatically</label>
+              {!autoPort && <input id="m-port" className="input mt-1" inputMode="numeric" required value={port} onChange={(e) => setPort(e.target.value)} placeholder="25565" />}
+            </Field>
           </div>
         </Section>
 

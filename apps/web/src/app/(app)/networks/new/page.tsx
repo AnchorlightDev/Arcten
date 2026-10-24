@@ -39,6 +39,7 @@ export default function NewNetworkPage() {
   const [proxyMem, setProxyMem] = useState("1");
   const [proxyCpu, setProxyCpu] = useState("0.5");
   const [port, setPort] = useState("");
+  const [autoPort, setAutoPort] = useState(true);
   const [backends, setBackends] = useState<Backend[]>([blank("lobby", ""), blank("survival", "")]);
   const [order, setOrder] = useState<string[]>(["lobby", "survival"]);
   const [eula, setEula] = useState(false);
@@ -83,7 +84,7 @@ export default function NewNetworkPage() {
           ...(proxyNodeId ? { nodeId: proxyNodeId } : {}),
           proxy: {
             ...(proxySource === "upload" ? { jarId: proxyJarId } : { version: proxyVersion.trim() }), memoryBytes: Math.round(Number(proxyMem) * 1024) * 1024 * 1024, cpuMillis: Math.round(Number(proxyCpu) * 1000),
-            ...(port.trim() ? { port: Number(port) } : {}), motd: motd.trim() || name.trim(), maxPlayers: Number(maxPlayers) || 500,
+            ...(!autoPort && port.trim() ? { port: Number(port) } : {}), motd: motd.trim() || name.trim(), maxPlayers: Number(maxPlayers) || 500,
             ...(proxyCustom ? { customJar: { url: proxyUrl.trim(), sha256: proxySha.trim().toLowerCase() } } : {}),
           },
           backends: backends.map((b) => ({
@@ -163,7 +164,10 @@ export default function NewNetworkPage() {
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Message of the day" htmlFor="p-motd"><input id="p-motd" className="input" value={motd} onChange={(e) => setMotd(e.target.value)} placeholder={name || "An Arcten network"} /></Field>
             <Field label="Max players shown" htmlFor="p-max"><input id="p-max" className="input" inputMode="numeric" value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} /></Field>
-            <Field label="Public port" htmlFor="p-port" hint="Blank = next free"><input id="p-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} placeholder="Auto" /></Field>
+            <Field label="Public port" htmlFor="p-port" hint={autoPort ? "Picks a port Arcten hasn't allocated and nothing on the node is using." : undefined}>
+              <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={autoPort} onChange={(e) => setAutoPort(e.target.checked)} /> Choose automatically</label>
+              {!autoPort && <input id="p-port" className="input mt-1" inputMode="numeric" required value={port} onChange={(e) => setPort(e.target.value)} placeholder="25577" />}
+            </Field>
           </div>
           <div className="grid max-w-sm grid-cols-2 gap-3">
             <Field label="Proxy memory (GiB)" htmlFor="p-mem"><input id="p-mem" className="input" inputMode="decimal" value={proxyMem} onChange={(e) => setProxyMem(e.target.value)} /></Field>
@@ -236,7 +240,7 @@ export default function NewNetworkPage() {
           <dl className="divide-y divide-line rounded border border-line text-[13px]">
             {[
               ["Network", name],
-              ["Proxy", `${proxySource === "upload" ? "Uploaded jar" : proxyCustom ? "Jar URL" : "Velocity"} ${proxySource === "upload" ? "" : proxyVersion} · ${proxyMem} GiB · ${proxyCpu} vCPU · port ${port || "auto"}`],
+              ["Proxy", `${proxySource === "upload" ? "Uploaded jar" : proxyCustom ? "Jar URL" : "Velocity"} ${proxySource === "upload" ? "" : proxyVersion} · ${proxyMem} GiB · ${proxyCpu} vCPU · port ${!autoPort && port ? port : "auto"}`],
               ["Backends", backends.map((b) => `${b.backendName} (${b.software === "upload" ? "uploaded jar" : `${b.software} ${b.version}`}, ${b.memGiB} GiB)`).join(", ")],
               ["Join order", order.join(" → ")],
               ["Security", "Modern forwarding with a generated secret; backends private, online-mode off behind the proxy"],

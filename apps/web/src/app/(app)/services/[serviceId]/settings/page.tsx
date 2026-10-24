@@ -257,7 +257,7 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
 }
 
 const SETTING_LABELS: Record<string, string> = {
-  name: "Name", branch: "Branch", dockerfilePath: "Dockerfile path", port: "Port", healthPath: "Health check path",
+  name: "Name", branch: "Branch", dockerfilePath: "Dockerfile path", port: "Port", portAuto: "Detect port automatically", healthPath: "Health check path",
   healthTimeout: "Health check timeout (s)", cpu: "CPU (vCPU)", mem: "Memory (MiB)", diskGiB: "Disk reservation (GiB)",
   persistentMountPath: "Persistent mount path", persistentDataGiB: "Persistent data limit (GiB)", persistentDataInodes: "Persistent inode limit",
   startCommand: "Start command", autoDeploy: "Auto-deploy on push", autoUpdate: "Check for new commits (min)",
@@ -283,7 +283,7 @@ export default function SettingsTab() {
   const [failoverBusy, setFailoverBusy] = useState(false);
   useEffect(() => { if (failover.data) setFailoverDelay(String(failover.data.delayMinutes)); }, [failover.data?.delayMinutes]);
   const init = () => ({
-    name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000),
+    name: s.name, branch: s.source.branch ?? "", dockerfilePath: s.source.dockerfilePath, port: String(s.port ?? 3000), portAuto: s.portAuto,
     healthPath: s.healthPath, healthTimeout: String(s.healthTimeoutSeconds), strategy: s.deployStrategy, stabilisation: String(s.stabilisationSeconds), scanPolicy: s.imageScanPolicy, cpu: String(s.cpuMillis / 1000), mem: String(Math.round(s.memoryBytes / 1048576)), diskGiB: String(s.diskBytes / 1024 ** 3),
     persistentMountPath: s.persistentMountPath ?? "", persistentDataGiB: String((s.persistentDataLimitBytes ?? 10 * 1024 ** 3) / 1024 ** 3), persistentDataInodes: String(s.persistentDataLimitInodes ?? 100000),
     startCommand: s.startCommand ?? "", autoDeploy: s.source.autoDeploy,
@@ -315,7 +315,7 @@ export default function SettingsTab() {
       await unwrap(api.PATCH("/api/v1/organizations/{orgId}/services/{serviceId}", {
         params: { path: { orgId: org.id, serviceId: s.id } },
         body: {
-          resourceVersion: s.resourceVersion, name: f.name, branch: f.branch, dockerfilePath: f.dockerfilePath, port: Number(f.port),
+          resourceVersion: s.resourceVersion, name: f.name, branch: f.branch, dockerfilePath: f.dockerfilePath, port: Number(f.port), portAuto: f.portAuto,
           healthPath: f.healthPath, healthTimeoutSeconds: Number(f.healthTimeout), deployStrategy: f.strategy, stabilisationSeconds: Number(f.stabilisation), imageScanPolicy: f.scanPolicy, cpuMillis: Math.round(Number(f.cpu) * 1000),
           memoryBytes: Math.round(Number(f.mem) * 1048576), startCommand: f.startCommand.trim() || null, autoDeploy: f.autoDeploy,
           ...(s.source.type !== "image" ? { autoUpdateIntervalMinutes: f.autoUpdate ? Number(f.autoUpdate) : null } : {}),
@@ -428,7 +428,10 @@ export default function SettingsTab() {
         </fieldset>
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>
           <legend className="sr-only">Runtime</legend>
-          <Field label="Port" htmlFor="st-port" error={errors.port}><input id="st-port" className="input" inputMode="numeric" value={f.port} onChange={set("port")} /></Field>
+          <div>
+            <Field label="Port" htmlFor="st-port" error={errors.port} hint={f.portAuto ? "Given to the app as PORT. Each deploy checks where the app really listens and updates this if it differs." : undefined}><input id="st-port" className="input" inputMode="numeric" value={f.port} onChange={set("port")} /></Field>
+            {(s.kind === "web_application" || s.kind === "static_site") && <label className="mt-2 flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={f.portAuto} onChange={set("portAuto")} /> Detect automatically</label>}
+          </div>
           <Field label="Health check path" htmlFor="st-hp" error={errors.healthPath}><input id="st-hp" className="input font-mono text-xs" value={f.healthPath} onChange={set("healthPath")} /></Field>
           <Field label="Health check timeout (seconds)" htmlFor="st-ht" error={errors.healthTimeoutSeconds}><input id="st-ht" className="input" inputMode="numeric" value={f.healthTimeout} onChange={set("healthTimeout")} /></Field>
           <div />

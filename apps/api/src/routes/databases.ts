@@ -7,6 +7,7 @@ import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject
 import { diskSafetyReserveBytes, place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
+import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
@@ -270,12 +271,13 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const targetAdmin = sealValue(mk, adminPassword, `db-server-password:${targetServerId}`);
     const replicationSecret = sealValue(mk, replicationPassword, `db-replication-password:${replicationId}`);
     let targetPort = 0;
+    const targetLive = await livePortsInUse(sql, (n) => bus().publish(n, { type: "dispatch" }), req.body.targetNodeId, auth.userId);
     await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-server:${req.body.targetNodeId}`}))`;
       const [used] = await tx`SELECT 1 FROM database_servers WHERE node_id = ${req.body.targetNodeId} AND engine = 'postgres' AND mode = 'shared' AND deleted_at IS NULL FOR UPDATE`;
       if (used) throw new ApiError(409, "replication_target_pool_exists", "The target node already has a shared PostgreSQL server.");
       const usedPorts = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${req.body.targetNodeId} AND protocol = 'tcp' FOR UPDATE`).map((row) => row.port));
-      for (let port = 15000; port <= 25000; port++) if (!usedPorts.has(port)) { targetPort = port; break; }
+      targetPort = firstFreePort(15000, 25000, "tcp", usedPorts, targetLive) ?? 0;
       if (!targetPort) throw new ApiError(409, "no_port", "No free TCP port on the standby node.");
       await tx`INSERT INTO database_servers (id, node_id, engine, version, image, mode, replication_role, port, bind_ip, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version, observed_state)
         VALUES (${targetServerId}, ${req.body.targetNodeId}, 'postgres', ${source.version}, ${source.image}, 'shared', 'standby', ${targetPort}, ${`${target.address}/32`}::inet, ${source.cpu_millis}, ${source.memory_bytes}, ${source.admin_username}, ${targetAdmin.cipher}, ${targetAdmin.version}, 'provisioning')`;
@@ -577,6 +579,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       const adminPassword = randomBytes(32).toString("base64url");
       const sealedAdmin = sealValue(mk, adminPassword, `db-server-password:${proposedServerId}`);
       let nodeName = pools[0]?.node_name ?? placement?.chosen?.nodeName ?? "";
+      // Only needed when this creates the node's shared server (and so picks its host port).
+      const live = pools.length ? null : await livePortsInUse(sql, (n) => bus().publish(n, { type: "dispatch" }), nodeId, auth.userId);
       let opId = "";
       try {
         await sql.begin(async (tx) => {
@@ -594,7 +598,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
               SELECT facts, host(wireguard_address) AS wireguard_address FROM nodes WHERE id = ${nodeId} AND removed_at IS NULL`;
             if (node?.facts?.wireguardConfigured && node.wireguard_address) serverBindIp = node.wireguard_address;
             const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
-            for (let candidate = 15000; candidate <= 25000; candidate++) if (!used.has(candidate)) { serverPort = candidate; break; }
+            serverPort = firstFreePort(15000, 25000, "tcp", used, live) ?? 0;
             if (!serverPort) throw new ApiError(409, "no_port", "No free port on that node.");
             serverId = proposedServerId; createServer = true;
             await tx`INSERT INTO database_servers (id, node_id, engine, version, image, mode, port, bind_ip, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version)

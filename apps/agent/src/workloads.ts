@@ -18,6 +18,7 @@ import { pipeline } from "node:stream/promises";
 import http from "node:http";
 import { applyPersistentVolumeQuota, clearPersistentVolumeQuota } from "./volume-quota.js";
 import { detectNode, generateDockerfile, resolveAutoBuilder } from "./builders.js";
+import { choosePort, COMMON_PORTS, openPorts, parseExposedPorts, tcpOpen } from "./port-detect.js";
 import type { Runtime } from "./docker.js";
 import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
 
@@ -91,6 +92,8 @@ export interface DeployParams {
   domains: RouteDomain[];
   edge: EdgeConfig;
   ports?: { container: number; host: number; protocol: "tcp" | "udp"; hostIp: string }[];
+  /** Find the port the app really listens on when it isn't `port`, and restart it with that PORT. */
+  detectPort?: boolean;
 }
 
 export interface ScheduledJobParams {
@@ -376,12 +379,7 @@ export class Workloads {
 
     let id: string;
     const existing = await this.runtime.inspect(name);
-    if (existing) {
-      log(`Resuming with existing container ${name}`, "system"); // replay after an agent restart
-      id = existing.id;
-    } else {
-      log(`Starting revision ${p.revision} as ${name} (${(p.cpuMillis / 1000).toFixed(2)} vCPU, ${Math.round(p.memoryBytes / 1048576)} MiB)`, "system");
-      id = await this.runtime.create({
+    const createRevision = () => this.runtime.create({
         name,
         image: p.image,
         cmd: p.startCommand ? ["/bin/sh", "-c", p.startCommand] : undefined,
@@ -401,6 +399,12 @@ export class Workloads {
         ...(quota.supported ? { storageBytes: p.diskBytes } : {}),
         ports: p.ports,
       });
+    if (existing) {
+      log(`Resuming with existing container ${name}`, "system"); // replay after an agent restart
+      id = existing.id;
+    } else {
+      log(`Starting revision ${p.revision} as ${name} (${(p.cpuMillis / 1000).toFixed(2)} vCPU, ${Math.round(p.memoryBytes / 1048576)} MiB)`, "system");
+      id = await createRevision();
     }
 
     // Docker binds published ports when a container starts. For services with
@@ -413,6 +417,18 @@ export class Workloads {
         }
       }
       await this.runtime.start(id);
+      if (!isWorker && p.detectPort && !existing) {
+        const found = await this.detectListeningPort(id, p, log);
+        if (found !== null && found !== p.port) {
+          // Recreate so PORT, the container's port label (used for routing and health probes) and
+          // the route all agree on the detected port.
+          log(`The app is listening on port ${found}, not ${p.port}. Restarting it with PORT=${found} and routing to ${found}.`, "system");
+          await this.runtime.remove(id);
+          p = { ...p, port: found };
+          id = await createRevision();
+          await this.runtime.start(id);
+        }
+      }
       if (isWorker) await this.waitWorkerReady(id, p.healthTimeoutSeconds, log);
       else await this.waitHealthy(id, p, log);
     } catch (err) {
@@ -478,7 +494,51 @@ export class Workloads {
       await this.runtime.remove(c.id).catch(() => {});
     }
     log(isWorker ? `Worker revision ${p.revision} is running` : `Revision ${p.revision} is live`, "system");
-    return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name) };
+    return { containerName: name, revision: p.revision, retired: previous.map((c) => c.name), port: p.port };
+  }
+
+  /**
+   * Waits for the new revision to listen on a TCP port and returns it: PORT if the app honours it,
+   * otherwise the port it chose (see port-detect.ts). Returns null if nothing listens before the
+   * health timeout, so the normal health check reports the failure.
+   */
+  private async detectListeningPort(id: string, p: DeployParams, log: Log): Promise<number | null> {
+    const exposed = parseExposedPorts(await run("docker", ["image", "inspect", "--format", "{{json .Config.ExposedPorts}}", p.image], () => {}, { capture: true, timeoutMs: 15_000 }).catch(() => ""));
+    const quick = [...new Set([p.port, ...exposed, ...COMMON_PORTS])];
+    const all = Array.from({ length: 65535 }, (_, i) => i + 1);
+    const deadline = Date.now() + p.healthTimeoutSeconds * 1000;
+    let lastFullScan = 0;
+    let announced = false;
+    while (Date.now() < deadline) {
+      const c = await this.runtime.inspect(id);
+      if (!c || !c.state.running || c.state.restartCount > 0) return null; // waitHealthy reports the crash
+      if (c.ip) {
+        if (await tcpOpen(c.ip, p.port)) return p.port;
+        if (!announced) { log(`Port detection: waiting for the app to listen (trying PORT=${p.port}${exposed.length ? `, EXPOSE ${exposed.join(", ")}` : ""} and common ports)`, "system"); announced = true; }
+        let listening = await openPorts(c.ip, quick);
+        if (!listening.length && Date.now() - lastFullScan > 5_000) {
+          lastFullScan = Date.now();
+          listening = await openPorts(c.ip, all);
+        }
+        if (listening.length) {
+          // Give an app that also opens PORT a moment, so a side port (debugger, metrics) doesn't win the race.
+          await sleep(2_000);
+          if (await tcpOpen(c.ip, p.port)) return p.port;
+          const ip = c.ip;
+          const chosen = await choosePort(listening, {
+            preferred: p.port, exposed,
+            answersHealth: async (port) => { const st = await httpStatus(`http://${ip}:${port}${p.healthPath}`, 2000).catch(() => 0); return st >= 200 && st < 400; },
+          });
+          if (chosen !== null) {
+            log(`Port detection: found ${listening.length === 1 ? "port" : `ports ${listening.join(", ")}; using`} ${chosen}`, "system");
+            return chosen;
+          }
+        }
+      }
+      await sleep(1_000);
+    }
+    log("Port detection: nothing was listening before the health timeout.", "system");
+    return null;
   }
 
   private async scanImage(image: string, log: Log, policy: "block" | "warn" = "block") {

@@ -16,6 +16,7 @@ import { place } from "../scheduler.js";
 import { Id, isoReq } from "../schemas.js";
 import { sealValue } from "../secrets.js";
 import { newId, slugify } from "../security.js";
+import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { containerName, dockerNetworkName, mcHelpers, ServerOut, toOut, type Row } from "./minecraft-common.js";
 import { toCapacity } from "./nodes.js";
 
@@ -159,7 +160,10 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
   async function freePort(tx: TransactionSql, nodeId: string) {
     const s = await h.settings();
     const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
-    for (let p = s.portRangeStart; p <= s.portRangeEnd; p++) if (!used.has(p)) return p;
+    // Ask the node too, so a port some other program holds isn't handed out (falls back to Arcten's records).
+    const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, null);
+    const port = firstFreePort(s.portRangeStart, s.portRangeEnd, "tcp", used, live);
+    if (port) return port;
     throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
   }
 
@@ -282,6 +286,10 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const networkId = newId();
     const proxyId = newId();
+    if (b.proxy.port) {
+      const conflict = portConflict(b.proxy.port, "tcp", new Set(), await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId), "that node");
+      if (conflict) throw new ApiError(409, "port_in_use", conflict);
+    }
     const backendIds = b.backends.map(() => newId());
     const secret = sealValue(mk, genSecret(), `mc-network-secret:${networkId}`);
     try {

@@ -21,7 +21,7 @@ interface DepRow {
   build_operation_id: string | null; deploy_operation_id: string | null;
   // service
   slug: string; kind: "web_application" | "static_site" | "background_worker" | "scheduled_job"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
-  branch: string | null; dockerfile_path: string; build_context: string; port: number; start_command: string | null;
+  branch: string | null; dockerfile_path: string; build_context: string; port: number; port_auto: boolean; start_command: string | null;
   builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null;
   persistent_data_limit_bytes: string | null; persistent_data_limit_inodes: number | null; health_path: string; health_timeout_s: number; deploy_strategy: string; stabilisation_s: number; image_scan_policy: string; node_connection_state: string | null; node_name: string | null; deleted_at: Date | null; current_revision_id: string | null;
@@ -33,7 +33,7 @@ const BUILD_TIMEOUT_S = 20 * 60;
 export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
     SELECT d.*, s.slug, s.kind, coalesce(d.node_id, s.node_id) AS target_node_id, s.source_type, s.image_ref, s.repo_url, s.repo_full_name, s.github_installation_id, s.branch, s.dockerfile_path, s.build_context,
-           s.port, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
+           s.port, s.port_auto, s.start_command, s.builder, s.build_command, s.output_dir, s.runtime_version,
            s.cpu_millis, s.memory_bytes, s.writable_layer_bytes, s.persistent_mount_path,
            s.persistent_data_limit_bytes, s.persistent_data_limit_inodes,
            s.health_path, s.health_timeout_s, s.deploy_strategy, s.stabilisation_s, s.image_scan_policy, s.deleted_at, s.current_revision_id,
@@ -84,7 +84,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       strategy: d.deploy_strategy, stabilisationSeconds: d.stabilisation_s, scanPolicy: d.image_scan_policy,
-      ports,
+      ports, detectPort: d.port_auto && (d.kind === "web_application" || d.kind === "static_site"),
       domains: domains.map((x) => ({ id: x.id, hostname: x.hostname, https: x.https, redirectTo: x.redirect_to,
         cloudflareProxied: x.cloudflare_proxy_requested, cloudflareSourceRanges: x.cloudflare_proxy_requested ? cfRanges : [] })),
       edge: { ...(edge!.value as Record<string, unknown>), trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null },
@@ -211,7 +211,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   }
 
   async function advanceDeploying() {
-    const rows = await sql<(DepRow & { op_status: string; op_result: { previousKept?: boolean } | null; op_error: string | null })[]>`
+    const rows = await sql<(DepRow & { op_status: string; op_result: { previousKept?: boolean; port?: number } | null; op_error: string | null })[]>`
       SELECT q.*, o.status AS op_status, o.result AS op_result, o.error AS op_error
       FROM (${select} WHERE d.status = 'deploying') q JOIN operations o ON o.id = q.deploy_operation_id
       WHERE o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
@@ -222,6 +222,12 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
                    WHERE id = ${d.service_id}`;
           await tx`UPDATE deployments SET status = 'succeeded', stage = ${d.kind === "background_worker" ? "Worker running" : d.kind === "scheduled_job" ? "Job image ready" : "Live"}, finished_at = now() WHERE id = ${d.id}`;
           await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${d.service_id} AND pending_delete`;
+          // Automatic port detection found the app on another port: remember it, so the next deploy
+          // passes it as PORT straight away and the settings page shows the real port.
+          const detected = d.op_result?.port;
+          if (d.port_auto && Number.isInteger(detected) && detected! >= 1 && detected! <= 65535 && detected !== d.port) {
+            await tx`UPDATE services SET port = ${detected!}, resource_version = resource_version + 1, updated_at = now() WHERE id = ${d.service_id} AND port_auto`;
+          }
         });
         log("deployment succeeded", { deployment: d.id });
       } else {

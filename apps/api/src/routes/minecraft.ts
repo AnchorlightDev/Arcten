@@ -6,6 +6,7 @@ import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
+import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
 import { diagnoseMinecraftFailure } from "../minecraft-diagnostics.js";
 import { cloudflareSourceRanges } from "../cloudflare.js";
@@ -230,11 +231,13 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const id = newId();
     let port = b.port ?? 0;
+    const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId);
+    if (port && live?.tcp.has(port)) throw new ApiError(409, "port_in_use", portConflict(port, "tcp", new Set(), live, placement.chosen.nodeName)!);
     try {
       await sql.begin(async (tx) => {
         if (!port) {
           const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
-          for (let p = s.portRangeStart; p <= s.portRangeEnd; p++) if (!used.has(p)) { port = p; break; }
+          port = firstFreePort(s.portRangeStart, s.portRangeEnd, "tcp", used, live) ?? 0;
           if (!port) throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
         }
         await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, software, mc_version, build, jar_url, jar_checksum, jar_id,

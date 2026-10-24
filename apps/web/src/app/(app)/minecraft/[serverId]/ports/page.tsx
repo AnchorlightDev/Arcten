@@ -71,18 +71,19 @@ function AddModal({ orgId, serverId, open, onOpenChange, onDone }: { orgId: stri
   const [protocol, setProtocol] = useState<"tcp" | "udp">("tcp");
   const [containerPort, setContainerPort] = useState("");
   const [hostPort, setHostPort] = useState("");
+  const [autoPort, setAutoPort] = useState(true);
   const [exposure, setExposure] = useState<"public" | "private">("public");
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) { setProtocol("tcp"); setContainerPort(""); setHostPort(""); setExposure("public"); setLabel(""); setError(null); } }, [open]);
+  useEffect(() => { if (open) { setProtocol("tcp"); setContainerPort(""); setHostPort(""); setAutoPort(true); setExposure("public"); setLabel(""); setError(null); } }, [open]);
 
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(null);
     try {
       await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/{serverId}/ports", {
         params: { path: { orgId, serverId } },
-        body: { protocol, containerPort: Number(containerPort), exposure, label, ...(hostPort ? { port: Number(hostPort) } : {}) },
+        body: { protocol, containerPort: Number(containerPort), exposure, label, ...(!autoPort && hostPort ? { port: Number(hostPort) } : {}) },
       }));
       onDone(); onOpenChange(false);
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
@@ -108,8 +109,9 @@ function AddModal({ orgId, serverId, open, onOpenChange, onDone }: { orgId: stri
           <Field label="Container port" htmlFor="p-cont">
             <input id="p-cont" inputMode="numeric" className="input font-mono" autoFocus value={containerPort} onChange={(e) => setContainerPort(e.target.value.replace(/\D/g, ""))} placeholder="8123" />
           </Field>
-          <Field label="External port (optional)" htmlFor="p-host">
-            <input id="p-host" inputMode="numeric" className="input font-mono" value={hostPort} onChange={(e) => setHostPort(e.target.value.replace(/\D/g, ""))} placeholder="auto" />
+          <Field label="External port" htmlFor="p-host" hint={autoPort ? "Picks a port Arcten hasn't allocated and nothing on the node is using." : undefined}>
+            <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={autoPort} onChange={(e) => setAutoPort(e.target.checked)} /> Choose automatically</label>
+            {!autoPort && <input id="p-host" inputMode="numeric" className="input mt-1 font-mono" required value={hostPort} onChange={(e) => setHostPort(e.target.value.replace(/\D/g, ""))} placeholder="25600" />}
           </Field>
         </div>
         <Field label="Label (optional)" htmlFor="p-label"><input id="p-label" className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="BlueMap" /></Field>

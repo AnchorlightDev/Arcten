@@ -46,6 +46,7 @@ export default function NewServicePage() {
   const [outputDir, setOutputDir] = useState("dist");
   const [nodeVersion, setNodeVersion] = useState("22");
   const [port, setPort] = useState("3000");
+  const [portAuto, setPortAuto] = useState(true);
   const [healthPath, setHealthPath] = useState("/");
   const [cpu, setCpu] = useState("0.5");
   const [mem, setMem] = useState("512");
@@ -95,6 +96,7 @@ export default function NewServicePage() {
           ...(sourceType !== "image" && ["auto", "node", "python", "php", "go", "java", "ruby", "dotnet", "rust"].includes(builder) ? { startCommand: startCommand.trim() || null } : {}),
           ...(sourceType !== "image" && builder === "static" ? { outputDir: outputDir.trim() || null } : {}),
           port: Number(port),
+          portAuto,
           healthPath,
           cpuMillis: Math.round(Number(cpu) * 1000),
           memoryBytes: Math.round(Number(mem) * 1024 * 1024),
@@ -259,7 +261,10 @@ export default function NewServicePage() {
         <Section n={3} title="Runtime" desc={workloadType === "scheduled_job" ? "CPU and memory are reserved for job execution. Configure cron commands after the workload image is ready." : workloadType === "background_worker" ? "The new worker replaces the old one only after its process stays running through startup." : "The new revision only receives traffic after its health check passes."}>
           <div className="grid gap-4 sm:grid-cols-3">
             {workloadType === "web_application" && <>
-              <Field label="Port the app listens on" htmlFor="s-port" error={fe("port")} hint="Also provided to the app as PORT."><input id="s-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
+              <div>
+                <Field label="Port the app listens on" htmlFor="s-port" error={fe("port")} hint={portAuto ? "Given to the app as PORT. If it listens somewhere else, Arcten finds that port and routes to it." : "Also provided to the app as PORT."}><input id="s-port" className="input" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
+                <label className="mt-2 flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={portAuto} onChange={(e) => setPortAuto(e.target.checked)} /> Detect automatically</label>
+              </div>
               <Field label="Health check path" htmlFor="s-health" error={fe("healthPath")} hint="Must return 2xx or 3xx."><input id="s-health" className="input font-mono text-xs" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} /></Field>
             </>}
             <Field label="CPU (vCPU)" htmlFor="s-cpu"><input id="s-cpu" className="input" inputMode="decimal" value={cpu} onChange={(e) => setCpu(e.target.value)} /></Field>

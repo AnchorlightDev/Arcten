@@ -8,6 +8,7 @@ import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { diskSafetyReserveBytes, place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
+import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
@@ -50,7 +51,7 @@ const ServiceOut = z.object({
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
   source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
-  port: z.number().nullable(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
+  port: z.number().nullable(), portAuto: z.boolean(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   deployStrategy: z.enum(["blue_green", "recreate"]), stabilisationSeconds: z.number().int(), imageScanPolicy: z.enum(["block", "warn"]),
@@ -90,7 +91,7 @@ type SvcRow = {
   branch: string | null; dockerfile_path: string; build_context: string; auto_deploy: boolean; auto_update_interval_minutes: number | null; auto_update_checked_at: Date | null; auto_update_last_error: string | null; port: number | null; start_command: string | null;
   image_ref: string | null; builder: "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust"; build_command: string | null; output_dir: string | null; runtime_version: string | null;
   cpu_millis: number; memory_bytes: string; writable_layer_bytes: string; persistent_mount_path: string | null; persistent_data_limit_bytes: string | null;
-  persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; deploy_strategy: "blue_green" | "recreate"; stabilisation_s: number; image_scan_policy: "block" | "warn"; resource_version: string;
+  persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; deploy_strategy: "blue_green" | "recreate"; stabilisation_s: number; image_scan_policy: "block" | "warn"; port_auto: boolean; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
   dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null;
@@ -113,7 +114,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
     source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, autoUpdateIntervalMinutes: r.auto_update_interval_minutes, autoUpdateCheckedAt: r.auto_update_checked_at ? r.auto_update_checked_at.toISOString() : null, autoUpdateLastError: r.auto_update_last_error, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
-    port: r.port, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
+    port: r.port, portAuto: r.port_auto, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
     persistentMountPath: r.persistent_mount_path, persistentDataLimitBytes: r.persistent_data_limit_bytes == null ? null : Number(r.persistent_data_limit_bytes),
     persistentDataLimitInodes: r.persistent_data_limit_inodes, healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
     deployStrategy: r.deploy_strategy, stabilisationSeconds: r.stabilisation_s, imageScanPolicy: r.image_scan_policy,
@@ -556,6 +557,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           outputDir: z.string().trim().max(200).nullable().default(null),
           runtimeVersion: z.string().trim().regex(/^[\w.]{0,20}$/, "e.g. 22").nullable().default(null),
           port: z.number().int().min(1).max(65535).default(3000),
+          portAuto: z.boolean().default(true),
           startCommand: z.string().trim().max(500).nullable().default(null),
           healthPath: z.string().regex(/^\/[^\s]{0,199}$/, "Start with /").default("/"),
           healthTimeoutSeconds: z.number().int().min(5).max(900).default(60),
@@ -621,12 +623,12 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       try {
         await sql.begin(async (tx) => {
           await tx`INSERT INTO services (id, project_id, organization_id, kind, name, slug, node_id, placement_node_id, source_type, repo_url, repo_full_name, image_ref,
-                     github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, start_command, cpu_millis, memory_bytes,
+                     github_installation_id, branch, dockerfile_path, build_context, builder, build_command, output_dir, runtime_version, auto_deploy, port, port_auto, start_command, cpu_millis, memory_bytes,
                      writable_layer_bytes, persistent_mount_path, persistent_data_limit_bytes, persistent_data_limit_inodes, health_path, health_timeout_s, created_by)
                    VALUES (${id}, ${req.params.projectId}, ${req.params.orgId}, ${serviceKind}, ${b.name}, ${slug}, ${placement.chosen!.nodeId}, ${b.nodeId},
                      ${b.source.type}, ${b.source.type === "git" ? b.source.repoUrl : b.source.type === "github" ? `https://github.com/${b.source.repoFullName}.git` : null},
                      ${b.source.type === "github" ? b.source.repoFullName : null}, ${b.source.type === "image" ? b.source.imageRef : null}, ${b.source.type === "github" ? b.source.installationId : null},
-                     ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.startCommand}, ${b.cpuMillis},
+                     ${b.source.type === "image" ? null : b.source.branch}, ${b.dockerfilePath}, ${b.buildContext || "."}, ${b.builder}, ${b.buildCommand}, ${b.outputDir}, ${b.runtimeVersion}, ${b.autoDeploy}, ${b.port}, ${b.portAuto}, ${b.startCommand}, ${b.cpuMillis},
                      ${b.memoryBytes}, ${b.diskBytes}, ${b.persistentMountPath ?? null}, ${persistentBytes}, ${persistentInodes}, ${b.healthPath}, ${b.healthTimeoutSeconds}, ${auth.userId})`;
           await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
                    VALUES (${newId()}, ${placement.chosen!.nodeId}, 'service', ${id}, ${b.cpuMillis}, ${b.memoryBytes}, ${b.diskBytes + (persistentBytes ?? 0)})`;
@@ -673,6 +675,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           autoDeploy: z.boolean().optional(),
           autoUpdateIntervalMinutes: z.number().int().min(5).max(10080).nullable().optional(),
           port: z.number().int().min(1).max(65535).optional(),
+          portAuto: z.boolean().optional(),
           startCommand: z.string().trim().max(500).nullable().optional(),
           healthPath: z.string().regex(/^\/[^\s]{0,199}$/).optional(),
           healthTimeoutSeconds: z.number().int().min(5).max(900).optional(),
@@ -737,7 +740,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           dockerfile_path = coalesce(${b.dockerfilePath ?? null}, dockerfile_path), build_context = coalesce(${b.buildContext ?? null}, build_context),
           auto_deploy = coalesce(${b.autoDeploy ?? null}, auto_deploy),
           auto_update_interval_minutes = ${b.autoUpdateIntervalMinutes !== undefined ? sql`${b.autoUpdateIntervalMinutes}` : sql`auto_update_interval_minutes`},
-          auto_update_checked_at = ${b.autoUpdateIntervalMinutes !== undefined ? sql`NULL` : sql`auto_update_checked_at`}, port = coalesce(${b.port ?? null}, port),
+          auto_update_checked_at = ${b.autoUpdateIntervalMinutes !== undefined ? sql`NULL` : sql`auto_update_checked_at`}, port = coalesce(${b.port ?? null}, port), port_auto = coalesce(${b.portAuto ?? null}, port_auto),
           start_command = ${b.startCommand !== undefined ? sql`${b.startCommand}` : sql`start_command`},
           health_path = coalesce(${b.healthPath ?? null}, health_path), health_timeout_s = coalesce(${b.healthTimeoutSeconds ?? null}, health_timeout_s),
           deploy_strategy = coalesce(${b.deployStrategy ?? null}, deploy_strategy), stabilisation_s = coalesce(${b.stabilisationSeconds ?? null}, stabilisation_s),
@@ -2206,6 +2209,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     const b = req.body;
     const id = newId();
     let hostPort = 0;
+    const live = await livePortsInUse(sql, (n) => bus().publish(n, { type: "dispatch" }), s.node_id, auth.userId);
     try {
       await sql.begin(async (tx) => {
         await tx`SELECT id FROM services WHERE id = ${s.id} FOR UPDATE`;
@@ -2213,8 +2217,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if ((count[0]?.n ?? 0) >= 10) throw new ApiError(409, "port_quota", "A service may have at most 10 additional ports.");
         const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${s.node_id} AND protocol = ${b.protocol}`).map((x) => x.port));
         hostPort = b.hostPort ?? 0;
-        if (hostPort && used.has(hostPort)) throw new ApiError(409, "port_in_use", `${b.protocol.toUpperCase()} port ${hostPort} is already allocated on this node.`);
-        if (!hostPort) for (let p = 30000; p <= 40000; p++) if (!used.has(p)) { hostPort = p; break; }
+        const conflict = hostPort ? portConflict(hostPort, b.protocol, used, live, "this node") : null;
+        if (conflict) throw new ApiError(409, "port_in_use", conflict);
+        if (!hostPort) hostPort = firstFreePort(30000, 40000, b.protocol, used, live) ?? 0;
         if (!hostPort) throw new ApiError(409, "no_port", "No free port in the automatic range on this node.");
         await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id, label, container_port, exposure)
                  VALUES (${id}, ${s.node_id}, ${hostPort}, ${b.protocol}, 'service', ${s.id}, ${b.label}, ${b.containerPort}, ${b.exposure})`;

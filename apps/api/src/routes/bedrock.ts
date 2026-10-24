@@ -9,6 +9,7 @@ import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth, type Au
 import { place } from "../scheduler.js";
 import { Id } from "../schemas.js";
 import { newId, slugify } from "../security.js";
+import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { toCapacity } from "./nodes.js";
 import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 
@@ -206,11 +207,13 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
 
       const id = newId();
       let port = b.port ?? 0;
+      const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId);
+      if (port && live?.udp.has(port)) throw new ApiError(409, "port_in_use", portConflict(port, "udp", new Set(), live, placement.chosen.nodeName)!);
       try {
         await sql.begin(async (tx) => {
           if (!port) {
             const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'udp' FOR UPDATE`).map((p) => p.port));
-            for (let p = bs.portRangeStart; p <= bs.portRangeEnd; p++) if (!used.has(p)) { port = p; break; }
+            port = firstFreePort(bs.portRangeStart, bs.portRangeEnd, "udp", used, live) ?? 0;
             if (!port) throw new ApiError(409, "no_port", `No free UDP port between ${bs.portRangeStart} and ${bs.portRangeEnd} on that node.`);
           }
           await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, edition, software, mc_version, build,

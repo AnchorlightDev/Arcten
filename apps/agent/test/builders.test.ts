@@ -31,6 +31,11 @@ describe("generateDockerfile — node", () => {
     expect(() => generateDockerfile("node", {}, node({ hasStartScript: false }))).toThrow(/start command/i);
   });
 
+  it("falls back to package.json main when there is no start script", () => {
+    const df = generateDockerfile("node", {}, node({ hasStartScript: false, mainEntry: "app.js" }));
+    expect(df).toContain('CMD ["sh", "-c", "node app.js"]');
+  });
+
   it("refuses when there is no package.json", () => {
     expect(() => generateDockerfile("node", {}, node({ hasPackageJson: false }))).toThrow(/package\.json/i);
   });
@@ -104,6 +109,16 @@ describe("detectNode", () => {
     const e = tmp();
     writeFileSync(path.join(e, "package.json"), JSON.stringify({ scripts: { build: "vite build" }, dependencies: { react: "18" }, devDependencies: { express: "4" } }));
     expect(detectNode(e).hasServerDeps).toBe(false);
+  });
+
+  it("reads a plain main entry and ignores unsafe ones", () => {
+    const d = tmp();
+    writeFileSync(path.join(d, "package.json"), JSON.stringify({ main: "app.js", dependencies: { fastify: "5" } }));
+    writeFileSync(path.join(d, "app.js"), "");
+    expect(detectNode(d).mainEntry).toBe("app.js");
+    const e = tmp();
+    writeFileSync(path.join(e, "package.json"), JSON.stringify({ main: "../etc/x.js" }));
+    expect(detectNode(e).mainEntry).toBeNull();
   });
 
   it("defaults to npm with no lockfile and reports a missing package.json", () => {

@@ -5240,6 +5240,7 @@ export interface paths {
                                     runtimeVersion: string | null;
                                 };
                                 port: number | null;
+                                portAuto: boolean;
                                 startCommand: string | null;
                                 cpuMillis: number;
                                 memoryBytes: number;
@@ -5375,6 +5376,7 @@ export interface paths {
                                 runtimeVersion: string | null;
                             };
                             port: number | null;
+                            portAuto: boolean;
                             startCommand: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
@@ -5555,6 +5557,7 @@ export interface paths {
                         autoDeploy?: boolean;
                         autoUpdateIntervalMinutes?: number | null;
                         port?: number;
+                        portAuto?: boolean;
                         startCommand?: string | null;
                         healthPath?: string;
                         healthTimeoutSeconds?: number;
@@ -5621,6 +5624,7 @@ export interface paths {
                                 runtimeVersion: string | null;
                             };
                             port: number | null;
+                            portAuto: boolean;
                             startCommand: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
@@ -5856,6 +5860,8 @@ export interface paths {
                         runtimeVersion?: string | null;
                         /** @default 3000 */
                         port?: number;
+                        /** @default true */
+                        portAuto?: boolean;
                         /** @default null */
                         startCommand?: string | null;
                         /** @default / */
@@ -5943,6 +5949,7 @@ export interface paths {
                                 runtimeVersion: string | null;
                             };
                             port: number | null;
+                            portAuto: boolean;
                             startCommand: string | null;
                             cpuMillis: number;
                             memoryBytes: number;
