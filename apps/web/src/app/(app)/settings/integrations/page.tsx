@@ -147,9 +147,9 @@ function Integrations() {
       {ghApp && <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]"><CheckCircle2 className="h-4 w-4 text-ok" /> GitHub App <span className="font-medium">{ghApp}</span> created and configured. Now connect an account below.</div>}
 
       <section className="card">
-        <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3">
           <GitBranch className="mt-0.5 h-4 w-4 text-subtle" />
-          <div className="flex-1">
+          <div className="min-w-0 flex-1 basis-56">
             <h2 className="text-[13px] font-semibold">GitHub</h2>
             <p className="mt-0.5 text-xs text-muted">Deploy private repositories and auto-deploy on push. Arcten uses a GitHub App with read-only, per-repository access, never personal tokens.</p>
           </div>
@@ -202,8 +202,8 @@ function Integrations() {
             <form onSubmit={saveApp} className="mt-3 space-y-3">
             <ol className="list-decimal space-y-1 pl-5 text-xs text-muted">
               <li>On GitHub, go to Settings → Developer settings → GitHub Apps → New GitHub App.</li>
-              <li>Webhook URL: <code className="font-mono text-fg">{gh.data?.webhookUrl}</code>. Generate a random webhook secret.</li>
-              <li>Callback / Setup URL: <code className="font-mono text-fg">{gh.data?.webhookUrl.replace("/webhook", "/callback")}</code> (tick “Redirect on update”).</li>
+              <li>Webhook URL: <code className="break-all font-mono text-fg">{gh.data?.webhookUrl}</code>. Generate a random webhook secret.</li>
+              <li>Callback / Setup URL: <code className="break-all font-mono text-fg">{gh.data?.webhookUrl.replace("/webhook", "/callback")}</code> (tick “Redirect on update”).</li>
               <li>Permissions: Contents and Metadata read-only. Subscribe to the Push event.</li>
               <li>Generate a private key and paste it below.</li>
             </ol>
@@ -222,9 +222,9 @@ function Integrations() {
 
       {platform && (
         <section className="card">
-          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3">
             <KeyRound className="mt-0.5 h-4 w-4 text-subtle" />
-            <div className="flex-1">
+            <div className="min-w-0 flex-1 basis-56">
               <h2 className="text-[13px] font-semibold">Single sign-on (OIDC)</h2>
               <p className="mt-0.5 text-xs text-muted">Let people sign in with your identity provider (e.g. Microsoft Entra ID). Only existing Arcten accounts are let in unless auto-provision is on.</p>
             </div>
@@ -233,7 +233,7 @@ function Integrations() {
           <form onSubmit={saveOidc} className="space-y-3 p-4">
             {oidcErr && <ErrorBanner message={oidcErr} />}
             {oidcSaved && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs">Saved.</div>}
-            <p className="text-xs text-muted">Redirect URI (add this to your app): <code className="font-mono text-fg">{oidcQ.data?.redirectUri}</code></p>
+            <p className="text-xs text-muted">Redirect URI (add this to your app): <code className="break-all font-mono text-fg">{oidcQ.data?.redirectUri}</code></p>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Provider" htmlFor="o-prov">
                 <select id="o-prov" className="input" value={oidcProvider} onChange={(ev) => setOidcProvider(ev.target.value as "entra")}>
@@ -245,7 +245,7 @@ function Integrations() {
                 ? <Field label="Directory (tenant) ID" htmlFor="o-tenant" hint="Your Entra tenant GUID, or 'common' for any work/school account."><input id="o-tenant" className="input font-mono text-xs" value={oidcTenant} onChange={(ev) => setOidcTenant(ev.target.value)} placeholder="xxxxxxxx-xxxx-…" /></Field>
                 : <Field label="Issuer URL" htmlFor="o-iss"><input id="o-iss" className="input font-mono text-xs" value={oidc.issuer} onChange={(ev) => setOidc({ ...oidc, issuer: ev.target.value })} placeholder="https://issuer.example.com" /></Field>}
             </div>
-            {oidcProvider === "entra" && <p className="text-2xs text-subtle">Issuer: <code className="font-mono">{entraIssuer(oidcTenant)}</code></p>}
+            {oidcProvider === "entra" && <p className="text-2xs text-subtle">Issuer: <code className="break-all font-mono">{entraIssuer(oidcTenant)}</code></p>}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Client ID" htmlFor="o-cid"><input id="o-cid" className="input font-mono text-xs" value={oidc.clientId} onChange={(ev) => setOidc({ ...oidc, clientId: ev.target.value })} /></Field>
               <Field label="Button label" htmlFor="o-lbl"><input id="o-lbl" className="input" value={oidc.label} onChange={(ev) => setOidc({ ...oidc, label: ev.target.value })} /></Field>
@@ -263,9 +263,9 @@ function Integrations() {
 
       {platform && (
         <section className="card">
-          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3">
             <Network className="mt-0.5 h-4 w-4 text-subtle" />
-            <div>
+            <div className="min-w-0 flex-1 basis-56">
               <h2 className="text-[13px] font-semibold">Edge proxy & HTTPS</h2>
               <p className="mt-0.5 text-xs text-muted">The control-plane shared ingress terminates public HTTPS and routes domains to the current service node. Node proxies route internal service traffic.</p>
             </div>
@@ -298,9 +298,9 @@ function Integrations() {
 
       {platform && mc && (
         <section className="card">
-          <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3">
             <Coffee className="mt-0.5 h-4 w-4 text-subtle" />
-            <div>
+            <div className="min-w-0 flex-1 basis-56">
               <h2 className="text-[13px] font-semibold">Minecraft runtime</h2>
               <p className="mt-0.5 text-xs text-muted">The Java image used for each Java version, and the range new servers' ports are chosen from. Point images at a private registry if your nodes can't reach Docker Hub.</p>
             </div>

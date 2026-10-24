@@ -20,7 +20,7 @@ import { applyPersistentVolumeQuota, clearPersistentVolumeQuota } from "./volume
 import { detectNode, generateDockerfile, resolveAutoBuilder } from "./builders.js";
 import { choosePort, COMMON_PORTS, openPorts, parseExposedPorts, tcpOpen } from "./port-detect.js";
 import type { Runtime } from "./docker.js";
-import { Edge, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
+import { Edge, EDGE_CONTAINER, EDGE_NETWORK, probeHost, type EdgeConfig, type RouteDomain } from "./edge.js";
 
 export type Log = (text: string, stream?: "stdout" | "stderr" | "system") => void;
 
@@ -674,16 +674,27 @@ export class Workloads {
    * probe router only exists in the new config, and only answers for this revision.
    */
   private async verifyEdge(host: string, pathName: string, port: number, revisionName: string, log: Log) {
+    let last = "no response";
     for (let i = 0; i < 30; i++) {
-      const s = await httpStatus(`http://127.0.0.1:${port}${pathName}`, 3000, probeHost(revisionName)).catch(() => 0);
+      const s = await httpStatus(`http://127.0.0.1:${port}${pathName}`, 3000, probeHost(revisionName)).catch((e: Error) => { last = e.message; return 0; });
       if (s >= 200 && s < 400) {
         log(`Edge check passed: new route for ${host} is live (${pathName} → ${s})`, "system");
         // Give in-flight requests on the old revision a moment to drain before it's stopped.
         await sleep(2000);
         return true;
       }
+      if (s) last = `HTTP ${s}`;
       await sleep(500);
     }
+    // Say why, so a failed check can be fixed without shell access to the node.
+    const hint = last.startsWith("HTTP 404") ? " (the edge hasn't loaded the new route)"
+      : /^HTTP 50[234]/.test(last) ? " (the edge can't reach the container on the arcten-edge network)"
+      : /^HTTP 403/.test(last) ? " (refused by the app or an allow-list)"
+      : /ECONNREFUSED|ECONNRESET|socket hang up/.test(last) ? ` (nothing is answering on 127.0.0.1:${port}; is the edge proxy running?)` : "";
+    log(`Edge check via 127.0.0.1:${port} → ${probeHost(revisionName)}${pathName}: last result ${last}${hint}`, "stderr");
+    const edge = await this.runtime.inspect(EDGE_CONTAINER).catch(() => null);
+    log(`Edge proxy container: ${edge ? (edge.state.running ? "running" : "not running") : "missing"}`, "stderr");
+    if (edge) for (const l of (await this.runtime.logs(edge.id, 15).catch(() => []))) log(`edge: ${l.text}`, "stderr");
     return false;
   }
 
