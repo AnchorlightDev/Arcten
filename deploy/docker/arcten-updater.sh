@@ -48,8 +48,13 @@ DEPLOYED=""
 ERROR="Update failed before the health gate completed. See the host log for details."
 if {
   echo "Claimed control-plane update $RUN_ID for $COMMIT ($BRANCH)."
-  if [[ -n "$(git -C "$REPO_DIR" status --porcelain)" ]]; then
-    echo "Refusing update because the managed repository has local changes." >&2
+  # Only edits to tracked files block an update. Untracked files (backups, .env, build output) are
+  # left alone by the checkout and don't count.
+  CHANGED="$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)"
+  if [[ -n "$CHANGED" ]]; then
+    echo "Refusing update because these tracked files in $REPO_DIR were changed on the host:" >&2
+    echo "$CHANGED" >&2
+    echo "Discard them with: sudo -u arcten git -C $REPO_DIR checkout -- . (or commit them upstream), then retry." >&2
     exit 1
   fi
   git -C "$REPO_DIR" fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/arcten-update" || exit 1

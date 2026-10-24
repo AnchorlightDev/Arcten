@@ -96,7 +96,7 @@ export default function PlatformUpdatesPage() {
                       </div>
                       {r.error && <div className="mt-1 text-xs text-danger">{r.error}</div>}
                       {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent-text">Agent rollout started →</Link>}
-                      {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><pre className="mt-1 max-h-72 overflow-auto rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
+                      {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-anywhere rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
                     </li>
                   ))}
                 </ul>

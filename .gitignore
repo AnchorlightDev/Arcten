@@ -10,3 +10,5 @@ test-results/
 playwright-report/
 .arcten/
 dump.rdb
+# Control-plane update backups (created on the host by upgrade-control-plane.sh)
+deploy/docker/backups/

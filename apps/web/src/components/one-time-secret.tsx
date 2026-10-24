@@ -42,7 +42,7 @@ export function OneTimeSecret({
       {commands && (
         <div>
           <div className="mb-1 flex items-center justify-between"><span className="text-2xs text-subtle">{commandsLabel}</span><CopyButton value={commands} label="Copy commands" /></div>
-          <pre className="max-h-72 overflow-auto rounded border border-line bg-bg p-2 text-[11px]">{commands}</pre>
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-anywhere rounded border border-line bg-bg p-2 text-[11px]">{commands}</pre>
         </div>
       )}
       {children}
