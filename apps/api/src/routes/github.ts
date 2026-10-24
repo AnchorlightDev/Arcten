@@ -162,10 +162,14 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!cfg) throw new ApiError(409, "github_not_configured", "GitHub App isn't configured.");
       // Ask GitHub directly: never trust the installation id from the URL alone.
       const inst = await getInstallation(cfg, req.query.installation_id);
-      await sql`INSERT INTO github_installations (id, organization_id, account_login, account_type, repository_selection, suspended_at)
-                VALUES (${inst.id}, ${st.orgId}, ${inst.account.login}, ${inst.account.type}, ${inst.repository_selection}, ${inst.suspended_at})
-                ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, account_login = EXCLUDED.account_login,
-                  repository_selection = EXCLUDED.repository_selection, suspended_at = EXCLUDED.suspended_at, updated_at = now()`;
+      // Linking adds this organisation; organisations already using the installation keep it.
+      await sql.begin(async (tx) => {
+        await tx`INSERT INTO github_installations (id, organization_id, account_login, account_type, repository_selection, suspended_at)
+                  VALUES (${inst.id}, ${st.orgId}, ${inst.account.login}, ${inst.account.type}, ${inst.repository_selection}, ${inst.suspended_at})
+                  ON CONFLICT (id) DO UPDATE SET organization_id = coalesce(github_installations.organization_id, EXCLUDED.organization_id), account_login = EXCLUDED.account_login,
+                    repository_selection = EXCLUDED.repository_selection, suspended_at = EXCLUDED.suspended_at, updated_at = now()`;
+        await tx`INSERT INTO github_installation_orgs (installation_id, organization_id, linked_by) VALUES (${inst.id}, ${st.orgId}, ${auth.userId}) ON CONFLICT DO NOTHING`;
+      });
       await audit(sql, req, { organizationId: st.orgId, action: "github.installation.link", targetType: "github_installation", targetId: String(inst.id), outcome: "success", metadata: { account: inst.account.login } });
       return reply.redirect(`${config.publicUrl}/settings/integrations?connected=${encodeURIComponent(inst.account.login)}`);
     },
@@ -184,8 +188,81 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
       const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
       demand(subj, "project.read");
       const rows = await sql<{ id: string; account_login: string; account_type: string; suspended_at: Date | null; created_at: Date }[]>`
-        SELECT * FROM github_installations WHERE organization_id = ${req.params.orgId} ORDER BY account_login`;
+        SELECT i.* FROM github_installations i JOIN github_installation_orgs l ON l.installation_id = i.id AND l.organization_id = ${req.params.orgId} ORDER BY i.account_login`;
       return { items: rows.map((r) => ({ id: Number(r.id), account: r.account_login, accountType: r.account_type, suspended: !!r.suspended_at, createdAt: isoReq(r.created_at) })) };
+    },
+  );
+
+  // GitHub only lets an app be installed once per account, so a second Arcten organisation can't go
+  // through the install flow again: it links the existing installation instead. Allowed for platform
+  // administrators, or for someone who administers an organisation that already uses it.
+  async function linkableInstallations(auth: ReturnType<typeof requireAuth>, orgId: string) {
+    return sql<{ id: string; account_login: string; account_type: string; orgs: string[] }[]>`
+      SELECT i.id, i.account_login, i.account_type,
+        coalesce((SELECT array_agg(o.name ORDER BY o.name) FROM github_installation_orgs l2 JOIN organizations o ON o.id = l2.organization_id WHERE l2.installation_id = i.id), '{}') AS orgs
+      FROM github_installations i
+      WHERE i.suspended_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM github_installation_orgs l WHERE l.installation_id = i.id AND l.organization_id = ${orgId})
+        AND (${auth.platformRole !== "none"} OR EXISTS (
+          SELECT 1 FROM github_installation_orgs l JOIN organization_memberships m ON m.organization_id = l.organization_id
+          WHERE l.installation_id = i.id AND m.user_id = ${auth.userId} AND m.role = 'org_admin'))
+      ORDER BY i.account_login`;
+  }
+
+  app.get(
+    "/organizations/:orgId/github/linkable-installations",
+    {
+      schema: {
+        tags: ["GitHub"], summary: "GitHub accounts already connected to your other organisations that this one can use too",
+        params: z.object({ orgId: Id }),
+        response: { 200: z.object({ items: z.array(z.object({ id: z.number(), account: z.string(), accountType: z.string(), organizations: z.array(z.string()) })) }) },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      demand(await orgSubject(sql, auth, req.params.orgId), "org.members.manage");
+      const rows = await linkableInstallations(auth, req.params.orgId);
+      return { items: rows.map((r) => ({ id: Number(r.id), account: r.account_login, accountType: r.account_type, organizations: r.orgs })) };
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/github/installations/:installationId/link",
+    {
+      schema: {
+        tags: ["GitHub"], summary: "Use a GitHub account that's already connected to another of your organisations",
+        params: z.object({ orgId: Id, installationId: z.coerce.number().int().positive() }),
+        response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      demand(await orgSubject(sql, auth, req.params.orgId), "org.members.manage");
+      const allowed = (await linkableInstallations(auth, req.params.orgId)).find((i) => Number(i.id) === req.params.installationId);
+      if (!allowed) throw new ApiError(404, "not_found", "That GitHub account isn't connected to an organisation you administer.");
+      await sql`INSERT INTO github_installation_orgs (installation_id, organization_id, linked_by) VALUES (${req.params.installationId}, ${req.params.orgId}, ${auth.userId}) ON CONFLICT DO NOTHING`;
+      await audit(sql, req, { organizationId: req.params.orgId, action: "github.installation.link", targetType: "github_installation", targetId: String(req.params.installationId), outcome: "success", metadata: { account: allowed.account_login, via: "existing" } });
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.delete(
+    "/organizations/:orgId/github/installations/:installationId",
+    {
+      schema: {
+        tags: ["GitHub"], summary: "Stop using a GitHub account in this organisation (the installation stays for other organisations)",
+        params: z.object({ orgId: Id, installationId: z.coerce.number().int().positive() }),
+        response: { 204: z.null(), 403: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      demand(await orgSubject(sql, auth, req.params.orgId), "org.members.manage");
+      const [inUse] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM services WHERE organization_id = ${req.params.orgId} AND github_installation_id = ${req.params.installationId} AND deleted_at IS NULL`;
+      if (inUse && inUse.n > 0) throw new ApiError(409, "installation_in_use", `${inUse.n} service${inUse.n === 1 ? "" : "s"} in this organisation deploy from this GitHub account. Change or delete them first.`);
+      await sql`DELETE FROM github_installation_orgs WHERE installation_id = ${req.params.installationId} AND organization_id = ${req.params.orgId}`;
+      await audit(sql, req, { organizationId: req.params.orgId, action: "github.installation.unlink", targetType: "github_installation", targetId: String(req.params.installationId), outcome: "success" });
+      return reply.code(204).send(null);
     },
   );
 
@@ -201,7 +278,7 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
       demand(subj, "project.update");
-      const [inst] = await sql`SELECT 1 FROM github_installations WHERE id = ${req.params.installationId} AND organization_id = ${req.params.orgId}`;
+      const [inst] = await sql`SELECT 1 FROM github_installation_orgs WHERE installation_id = ${req.params.installationId} AND organization_id = ${req.params.orgId}`;
       if (!inst) throw new ApiError(404, "not_found", "Installation not found");
       const cfg = await getAppConfig(sql, mk);
       if (!cfg) throw new ApiError(409, "github_not_configured", "GitHub App isn't configured.");
@@ -223,7 +300,7 @@ export const githubRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const subj = await orgSubject(sql, requireAuth(req), req.params.orgId);
       demand(subj, "project.update");
-      const [inst] = await sql`SELECT 1 FROM github_installations WHERE id = ${req.params.installationId} AND organization_id = ${req.params.orgId}`;
+      const [inst] = await sql`SELECT 1 FROM github_installation_orgs WHERE installation_id = ${req.params.installationId} AND organization_id = ${req.params.orgId}`;
       if (!inst) throw new ApiError(404, "not_found", "Installation not found");
       const cfg = await getAppConfig(sql, mk);
       if (!cfg) throw new ApiError(409, "github_not_configured", "GitHub App isn't configured.");

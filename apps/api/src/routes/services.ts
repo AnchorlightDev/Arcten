@@ -590,7 +590,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (e.isSecret && e.buildTime) throw new ApiError(400, "secret_build_arg", `${e.key}: build-time variables are visible in image history, so they can't be secrets.`);
       }
       if (b.source.type === "github") {
-        const [inst] = await sql`SELECT 1 FROM github_installations WHERE id = ${b.source.installationId} AND organization_id = ${req.params.orgId} AND suspended_at IS NULL`;
+        const [inst] = await sql`SELECT 1 FROM github_installations i JOIN github_installation_orgs l ON l.installation_id = i.id AND l.organization_id = ${req.params.orgId}
+                                 WHERE i.id = ${b.source.installationId} AND i.suspended_at IS NULL`;
         if (!inst) throw new ApiError(400, "github_not_connected", "That GitHub installation isn't connected to this organisation.");
       }
       if (b.source.type === "image" && b.builder !== "dockerfile") throw new ApiError(400, "image_builder_conflict", "Prebuilt images don't use a source builder. Select the Dockerfile option.");
@@ -1028,6 +1029,62 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.view");
       const rows = await sql<DepRow[]>`${selectDeps} WHERE d.service_id = ${req.params.serviceId} ORDER BY d.number DESC LIMIT ${req.query.limit}`;
       return { items: rows.map(toDep) };
+    },
+  );
+
+  // ── Transfer to another organisation ─────────────────────────────────────────
+  app.post(
+    "/organizations/:orgId/services/:serviceId/transfer",
+    {
+      schema: {
+        tags: ["Services"],
+        summary: "Move a service (with its deployments, revisions, domains, environment and data) to another organisation",
+        params: SvcParams,
+        body: z.object({ targetOrganizationId: Id, targetProjectId: Id.optional(), confirmed: z.boolean().optional() }),
+        response: { 200: z.object({ organizationId: Id, projectId: Id, serviceId: Id, removedGrants: z.number(), revokedSftpCredentials: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      const target = req.body.targetOrganizationId;
+      if (target === req.params.orgId) throw new ApiError(400, "same_organization", "The service is already in that organisation.");
+      // Leaving one organisation and joining another: you must be able to delete it here and create it there.
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.delete");
+      const [targetProject] = req.body.targetProjectId
+        ? await sql<{ id: string; name: string; environment: string | null }[]>`SELECT id, name, environment FROM projects WHERE id = ${req.body.targetProjectId} AND organization_id = ${target} AND archived_at IS NULL`
+        : await sql<{ id: string; name: string; environment: string | null }[]>`SELECT id, name, environment FROM projects WHERE organization_id = ${target} AND archived_at IS NULL ORDER BY is_default DESC, created_at LIMIT 1`;
+      if (!targetProject) throw new ApiError(404, "not_found", req.body.targetProjectId ? "Project not found in the target organisation." : "The target organisation has no project to move the service into. Create one first.");
+      await requireProjectAccess(auth, target, targetProject.id, "service.settings.edit");
+      requireProductionConfirmation(targetProject.environment ?? undefined, req.body.confirmed, `Move ${s.name} into the production project ${targetProject.name}?`);
+
+      const result = await sql.begin(async (tx) => {
+        await tx`SELECT id FROM services WHERE id = ${s.id} FOR UPDATE`;
+        const [active] = await tx`SELECT 1 FROM deployments WHERE service_id = ${s.id} AND status IN ('queued', 'building', 'deploying') LIMIT 1`;
+        if (active) throw new ApiError(409, "deployment_active", "Wait for the running deployment to finish (or cancel it), then transfer.");
+        // A database stays in its organisation: an app can't keep credentials to another organisation's database.
+        const crossOrg = await tx<{ env_key: string; name: string }[]>`
+          SELECT b.env_key, md.name FROM service_database_bindings b JOIN managed_databases md ON md.id = b.database_id
+          WHERE b.service_id = ${s.id} AND b.enabled AND md.organization_id <> ${target}`;
+        if (crossOrg.length) {
+          throw new ApiError(409, "database_bindings", `Unbind ${crossOrg.map((b) => `${b.env_key} (${b.name})`).join(", ")} first: databases stay in their organisation.`);
+        }
+        const [clash] = await tx`SELECT 1 FROM services WHERE project_id = ${targetProject.id} AND slug = ${s.slug} AND deleted_at IS NULL AND id <> ${s.id}`;
+        if (clash) throw new ApiError(409, "slug_taken", `${targetProject.name} already has a service called ${s.slug}. Rename one of them first.`);
+        await tx`UPDATE services SET organization_id = ${target}, project_id = ${targetProject.id}, resource_version = resource_version + 1, updated_at = now() WHERE id = ${s.id}`;
+        // Keep builds and push deploys working: the target organisation can use the same GitHub account.
+        if (s.github_installation_id) await tx`INSERT INTO github_installation_orgs (installation_id, organization_id, linked_by) VALUES (${s.github_installation_id}, ${target}, ${auth.userId}) ON CONFLICT DO NOTHING`;
+        // Access granted on this service belongs to people in the old organisation.
+        const grants = await tx`DELETE FROM role_grants WHERE scope_type = 'service' AND scope_id = ${s.id} RETURNING id`;
+        // SFTP logins were issued to members of the old organisation: revoke them.
+        const sftp = await tx`UPDATE service_sftp_credentials SET revoked_at = now() WHERE service_id = ${s.id} AND revoked_at IS NULL RETURNING id`;
+        await tx`UPDATE service_sftp_credentials SET organization_id = ${target} WHERE service_id = ${s.id}`;
+        return { removedGrants: grants.length, revokedSftpCredentials: sftp.length };
+      });
+      const metadata = { name: s.name, fromOrganization: req.params.orgId, toOrganization: target, toProject: targetProject.id, ...result };
+      await audit(sql, req, { organizationId: req.params.orgId, action: "service.transfer_out", targetType: "service", targetId: s.id, outcome: "success", metadata });
+      await audit(sql, req, { organizationId: target, action: "service.transfer_in", targetType: "service", targetId: s.id, outcome: "success", metadata });
+      return { organizationId: target, projectId: targetProject.id, serviceId: s.id, ...result };
     },
   );
 

@@ -166,7 +166,7 @@ function CreateOrganisation({ open, onOpenChange, onCreated }: { open: boolean; 
       footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" loading={busy} disabled={!name.trim()} onClick={() => void create()}>Create organisation</Button></>}>
       <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) void create(); }} className="space-y-3">
         {error && <ErrorBanner message={error} />}
-        <Field label="Name" htmlFor="org-name"><input id="org-name" className="input" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Reliable IT" /></Field>
+        <Field label="Name" htmlFor="org-name"><input id="org-name" className="input" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="My organisation" /></Field>
       </form>
     </Modal>
   );

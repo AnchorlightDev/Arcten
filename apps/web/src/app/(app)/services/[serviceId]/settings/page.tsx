@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Badge, Button, DangerConfirm, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
 import { useConfirmedAction } from "@/components/confirm-action";
+import { TransferService } from "@/components/transfer-service";
 import { ReviewChangesModal, toKeyValueText } from "@/components/line-diff";
 import { SaveBar } from "@/components/save-bar";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
@@ -469,6 +470,7 @@ export default function SettingsTab() {
         description="Build settings apply on the next deploy; runtime settings on the next deploy or redeploy."
         before={toKeyValueText(settingsLines(base))} after={toKeyValueText(settingsLines(f))} />
 
+      {access.has("service.delete") && <TransferService service={{ id: s.id, name: s.name, slug: s.slug }} />}
       {editable && (
         <section className="card border-danger/30 p-4">
           <h2 className="text-[13px] font-semibold text-danger">Delete service</h2>

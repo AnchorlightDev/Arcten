@@ -59,8 +59,10 @@ async function getJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-function SubCounts({ parts }: { parts: { n: number; label: string; tone: "danger" | "warn" }[] }) {
+function SubCounts({ total, none = "None yet", parts }: { total: number; none?: string; parts: { n: number; label: string; tone: "danger" | "warn" }[] }) {
   const shown = parts.filter((p) => p.n > 0);
+  // Nothing to be healthy yet: say so instead of a reassuring tick.
+  if (total === 0) return <span className="text-subtle">{none}</span>;
   if (!shown.length) return <span className="inline-flex items-center gap-1 text-ok"><Check className="h-3 w-3" aria-hidden />All healthy</span>;
   return <>{shown.map((p, i) => <span key={p.label} className={p.tone === "danger" ? "text-danger" : "text-warn"}>{i > 0 && <span className="mx-1 text-line-strong">·</span>}{p.n} {p.label}</span>)}</>;
 }
@@ -119,6 +121,10 @@ export default function OverviewPage() {
   const verdict = (() => {
     if (!ha) return { state: "loading" as const, title: healthAgg.isError ? "Health summary unavailable" : "Checking workspace health…", detail: healthAgg.isError ? errorMessage(healthAgg.error) : undefined, href: undefined };
     const top = ha.attention[0];
+    const workloadCount = ha.services.total + ha.minecraft.total + ha.databases.total;
+    if (!top && workloadCount === 0) {
+      return { state: "ok" as const, title: "Nothing running yet", detail: `${ha.nodes.total ? `${ha.nodes.total} node${ha.nodes.total === 1 ? "" : "s"} ready` : "No nodes connected"} · deploy a service, game server or database to get started`, href: undefined };
+    }
     if (!top) return { state: "ok" as const, title: "All systems healthy", detail: `${(ha.services.total + ha.minecraft.total + ha.databases.total)} workloads${ha.nodes.total ? ` on ${ha.nodes.total} node${ha.nodes.total === 1 ? "" : "s"}` : ""} · nothing needs attention`, href: undefined };
     const more = ha.attention.length - 1;
     return { state: top.severity, title: top.title, detail: <>{top.reason}{more > 0 && <span className="ml-1.5 font-medium text-fg">+{more} more issue{more === 1 ? "" : "s"}</span>}</>, href: top.href };
@@ -162,14 +168,14 @@ export default function OverviewPage() {
         </div>
         <div aria-label="Workload health" role="group" className="relative grid grid-cols-2 border-t border-hero-line xl:grid-cols-4 [&>*]:border-hero-line [&>*:nth-child(odd)]:border-r xl:[&>*]:border-r xl:[&>*:last-child]:border-r-0 [&>*:nth-child(-n+2)]:border-b xl:[&>*:nth-child(-n+2)]:border-b-0">
           <HeroStat label="Services" value={ha?.services.total} icon={<Boxes className="h-4 w-4" />} href="/services"
-            detail={ha ? <SubCounts parts={[{ n: ha.services.failed, label: "failed", tone: "danger" }, { n: ha.services.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
+            detail={ha ? <SubCounts total={ha.services.total} parts={[{ n: ha.services.failed, label: "failed", tone: "danger" }, { n: ha.services.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
           <HeroStat label="Game servers" value={ha?.minecraft.total} icon={<Pickaxe className="h-4 w-4" />} href="/minecraft"
-            detail={ha ? <SubCounts parts={[{ n: ha.minecraft.failed, label: "down", tone: "danger" }, { n: ha.minecraft.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
+            detail={ha ? <SubCounts total={ha.minecraft.total} parts={[{ n: ha.minecraft.failed, label: "down", tone: "danger" }, { n: ha.minecraft.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
           <HeroStat label="Databases" value={ha?.databases.total} icon={<Database className="h-4 w-4" />} href="/databases"
-            detail={ha ? <SubCounts parts={[{ n: ha.databases.failed, label: "failed", tone: "danger" }, { n: ha.databases.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
+            detail={ha ? <SubCounts total={ha.databases.total} parts={[{ n: ha.databases.failed, label: "failed", tone: "danger" }, { n: ha.databases.degraded, label: "degraded", tone: "warn" }]} /> : undefined} />
           <HeroStat label="Hosting nodes" value={platform ? (nodeOnline == null ? undefined : <>{nodeOnline}<span className="ml-1 text-base font-medium text-subtle">/ {nodeTotal}</span></>) : ha?.nodes.total}
             icon={<Server className="h-4 w-4" />} href={platform ? "/nodes" : "/monitoring"}
-            detail={ha ? <SubCounts parts={[{ n: ha.nodes.offline, label: "offline", tone: "danger" }, { n: ha.nodes.degraded, label: "low disk", tone: "warn" }]} /> : undefined} />
+            detail={ha ? <SubCounts total={ha.nodes.total} none="No nodes yet" parts={[{ n: ha.nodes.offline, label: "offline", tone: "danger" }, { n: ha.nodes.degraded, label: "low disk", tone: "warn" }]} /> : undefined} />
         </div>
       </section>
 

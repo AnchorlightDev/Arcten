@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, timeAgo } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
@@ -11,7 +12,7 @@ import { useService } from "@/lib/service-context";
 
 export default function DomainsTab() {
   const { service: s, refresh } = useService();
-  const { org } = useOrg();
+  const { org, user } = useOrg();
   const access = useResourceAccess("service", s.id);
   const qc = useQueryClient();
   const q = useQuery({
@@ -28,7 +29,8 @@ export default function DomainsTab() {
   });
   const [host, setHost] = useState("");
   const [exposure, setExposure] = useState<"direct" | "tunnel" | null>(null);
-  const viaTunnel = (exposure ?? (tunnel.data?.available ? "tunnel" : "direct")) === "tunnel";
+  const tunnelReady = !!tunnel.data?.available;
+  const viaTunnel = tunnelReady && (exposure ?? "tunnel") === "tunnel";
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const editable = access.has("domains.manage");
@@ -96,17 +98,29 @@ export default function DomainsTab() {
       {err && <div className="mb-3"><ErrorBanner message={err} /></div>}
       {editable && (
         <form onSubmit={add} className="mb-4 space-y-2">
-          {tunnel.data?.available && (
+          {tunnel.data && (
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How the domain is published">
-              {([["tunnel", "Cloudflare Tunnel", `No open ports. Arcten adds the route on ${tunnel.data.tunnelName ?? "the tunnel"} and a proxied DNS record, and removes them again with the domain.`],
-                 ["direct", "Direct", "Point an A record at the ingress IP yourself. HTTPS from Let's Encrypt."]] as const).map(([v, t, d]) => (
-                <button type="button" key={v} role="radio" aria-checked={viaTunnel === (v === "tunnel")} onClick={() => setExposure(v)}
-                  className={`rounded border px-3 py-2 text-left ${viaTunnel === (v === "tunnel") ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle"}`}>
-                  <div className="text-[13px] font-medium">{t}</div>
-                  <div className="mt-0.5 text-xs text-muted">{d}</div>
-                </button>
-              ))}
+              {([["tunnel", "Cloudflare Tunnel", tunnelReady
+                  ? `No open ports. Arcten adds the route on ${tunnel.data.tunnelName ?? "the tunnel"} and a proxied DNS record, and removes them again with the domain.`
+                  : "No open ports: Arcten adds the tunnel route and DNS record for you. Needs Cloudflare connected and a tunnel chosen first."],
+                 ["direct", "Direct", "Point an A record at the ingress IP yourself. HTTPS from Let's Encrypt."]] as const).map(([v, t, d]) => {
+                const disabled = v === "tunnel" && !tunnelReady;
+                return (
+                  <button type="button" key={v} role="radio" aria-checked={viaTunnel === (v === "tunnel")} aria-disabled={disabled} disabled={disabled} onClick={() => setExposure(v)}
+                    className={`rounded border px-3 py-2 text-left ${disabled ? "cursor-not-allowed border-line opacity-70" : viaTunnel === (v === "tunnel") ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle"}`}>
+                    <div className="flex items-center gap-2 text-[13px] font-medium">{t}{disabled && <Badge tone="neutral">Not set up</Badge>}</div>
+                    <div className="mt-0.5 text-xs text-muted">{d}</div>
+                  </button>
+                );
+              })}
             </div>
+          )}
+          {tunnel.data && !tunnelReady && (
+            <p className="text-xs text-muted">
+              {user.platformRole !== "none"
+                ? <>To publish through Cloudflare Tunnel, connect Cloudflare and choose (or create) a tunnel in <Link href="/settings/integrations" className="text-accent-text hover:underline">Settings → Integrations → Cloudflare</Link>.</>
+                : "To publish through Cloudflare Tunnel, ask a platform administrator to connect Cloudflare and choose a tunnel in Settings → Integrations."}
+            </p>
           )}
           <div className="flex items-end gap-2">
             <div className="flex-1"><Field label="Add a domain" htmlFor="d-host"><input id="d-host" className="input" placeholder="app.example.com" value={host} onChange={(e) => setHost(e.target.value)} /></Field></div>

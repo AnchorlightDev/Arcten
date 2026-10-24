@@ -19,6 +19,27 @@ function Integrations() {
 
   const gh = useQuery({ queryKey: ["gh-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/github")), enabled: platform });
   const installs = useQuery({ queryKey: ["gh-installs", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations", { params: { path: { orgId: org.id } } })) });
+  const linkable = useQuery({
+    queryKey: ["gh-linkable", org.id], enabled: can("org.members.manage"),
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/linkable-installations", { params: { path: { orgId: org.id } } })),
+  });
+  const [linking, setLinking] = useState<number | null>(null);
+  async function linkInstallation(id: number) {
+    setLinking(id); setConnectErr(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/github/installations/{installationId}/link", { params: { path: { orgId: org.id, installationId: id } } }));
+      qc.invalidateQueries({ queryKey: ["gh-installs", org.id] });
+      qc.invalidateQueries({ queryKey: ["gh-linkable", org.id] });
+    } catch (err) { setConnectErr(errorMessage(err)); } finally { setLinking(null); }
+  }
+  async function unlinkInstallation(id: number) {
+    setConnectErr(null);
+    try {
+      await unwrap(api.DELETE("/api/v1/organizations/{orgId}/github/installations/{installationId}", { params: { path: { orgId: org.id, installationId: id } } }));
+      qc.invalidateQueries({ queryKey: ["gh-installs", org.id] });
+      qc.invalidateQueries({ queryKey: ["gh-linkable", org.id] });
+    } catch (err) { setConnectErr(errorMessage(err)); }
+  }
   const edge = useQuery({ queryKey: ["edge-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/edge")), enabled: platform });
   const oidcQ = useQuery({ queryKey: ["oidc-settings"], queryFn: () => unwrap(api.GET("/api/v1/settings/oidc")), enabled: platform });
   const [oidc, setOidc] = useState({ issuer: "", clientId: "", clientSecret: "", label: "Single sign-on", autoProvision: false });
@@ -138,8 +159,22 @@ function Integrations() {
         <div className="space-y-3 p-4">
           <div className="text-xs font-medium text-muted">Connected accounts for {org.name}</div>
           {installs.data?.items.length ? installs.data.items.map((i) => (
-            <div key={i.id} className="flex items-center gap-2 text-[13px]"><span className="font-medium">{i.account}</span><span className="text-xs text-subtle">{i.accountType}</span>{i.suspended && <Badge tone="warn">Suspended</Badge>}</div>
+            <div key={i.id} className="flex flex-wrap items-center gap-2 text-[13px]"><span className="font-medium">{i.account}</span><span className="text-xs text-subtle">{i.accountType}</span>{i.suspended && <Badge tone="warn">Suspended</Badge>}
+              {can("org.members.manage") && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void unlinkInstallation(i.id)}>Remove</Button>}
+            </div>
           )) : <p className="text-[13px] text-muted">None yet.</p>}
+          {!!linkable.data?.items.length && (
+            <div className="space-y-2 rounded-md border border-line p-3">
+              <div className="text-xs text-muted">Already connected to your other organisations. GitHub only allows one installation per account, so use it here too:</div>
+              {linkable.data.items.map((i) => (
+                <div key={i.id} className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="font-medium">{i.account}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-subtle">in {i.organizations.join(", ") || "another organisation"}</span>
+                  <Button size="sm" loading={linking === i.id} onClick={() => void linkInstallation(i.id)}>Use in {org.name}</Button>
+                </div>
+              ))}
+            </div>
+          )}
           {connectErr && <ErrorBanner message={connectErr} />}
           {can("org.members.manage") && <Button icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={connect}>Connect a GitHub account</Button>}
         </div>
