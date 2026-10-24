@@ -90,7 +90,7 @@ export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: (
   return (
     <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-danger-dot/30 bg-danger-soft px-3 py-2.5 text-sm text-fg">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />
-      <div className="flex-1">{message}</div>
+      <div className="break-anywhere min-w-0 flex-1">{message}</div>
       {onRetry && (
         <button onClick={onRetry} className="text-xs font-semibold text-accent-text hover:underline">
           Retry

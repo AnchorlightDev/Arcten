@@ -269,6 +269,19 @@ export class Databases {
     validateSharedInstance(p);
     const c = await this.sharedContainer(p.serverId);
     if (!c) return { databaseId: p.databaseId, dropped: true };
+    // A stopped (or crashed) shared server can't run the DROP. Start it just for the cleanup and
+    // put it back the way it was afterwards, so deleting one database never leaves the server running.
+    const wasStopped = c.state !== "running";
+    if (wasStopped) {
+      log(`Shared ${p.engine} server is ${c.state}; starting it temporarily to remove ${p.dbName}`, "system");
+      try {
+        await this.runtime.start(c.id);
+        await this.waitSharedReady(c.id, p.engine, log);
+      } catch (error) {
+        await this.runtime.stop(c.id, 60).catch(() => {});
+        throw new Error(`Could not drop the logical database: the shared ${p.engine} server is stopped and didn't start (${(error as Error).message}). Start it from the node's databases page and try again.`);
+      }
+    }
     try {
       if (p.engine === "redis") {
         // Revoke the per-app user first so no connected client can keep writing
@@ -281,6 +294,7 @@ export class Databases {
       }
     }
     catch (error) { throw new Error(`Could not drop the logical database: ${(error as Error).message.replaceAll(p.password, "[redacted]")}`); }
+    finally { if (wasStopped) await this.runtime.stop(c.id, 60).catch(() => {}); }
     log(`Dropped logical ${p.engine} database ${p.dbName}`, "system");
     return { databaseId: p.databaseId, dropped: true };
   }
