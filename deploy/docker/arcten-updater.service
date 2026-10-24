@@ -9,6 +9,11 @@ User=arcten
 Group=arcten
 WorkingDirectory=/opt/arcten
 EnvironmentFile=/etc/arcten/updater.env
+# ProtectSystem=strict leaves the arcten account's home (/var/lib/arcten) read-only, and the docker
+# CLI, buildx and compose keep their config and builder state in ~/.docker. Point them, and HOME,
+# at the updater's own writable state directory instead.
+Environment=HOME=/var/lib/arcten-updater
+Environment=DOCKER_CONFIG=/var/lib/arcten-updater/docker
 StateDirectory=arcten-updater
 StateDirectoryMode=0700
 ExecStart=/usr/bin/bash /opt/arcten/deploy/docker/arcten-updater.sh
