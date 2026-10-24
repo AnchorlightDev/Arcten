@@ -180,6 +180,17 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
       const s = await platformUpdateSettings(sql);
       if (s.installedCommit !== req.body.installedCommit) await patchPlatformUpdateSettings(sql, { installedCommit: req.body.installedCommit });
     }
+    // The updater holds a host lock while it works and only claims when it's idle, so a run this host
+    // still has as 'running' was orphaned (the process stopped, or its report never got through while
+    // the panel restarted). Settle it from what's actually installed instead of leaving it spinning.
+    if (req.body.installedCommit) {
+      await sql`UPDATE platform_update_runs SET status = 'succeeded', finished_at = now(),
+                  error = 'The updater stopped before reporting, but this commit is installed.'
+                WHERE status = 'running' AND updater_host = ${req.body.host} AND commit_sha = ${req.body.installedCommit}`;
+    }
+    await sql`UPDATE platform_update_runs SET status = 'failed', finished_at = now(),
+                error = 'The updater stopped before reporting, and this commit isn''t installed. Check the host log, then schedule it again.'
+              WHERE status = 'running' AND updater_host = ${req.body.host}`;
     const [run] = await sql<{ id: string; branch: string; commit_sha: string }[]>`
       UPDATE platform_update_runs SET status = 'running', started_at = now(), updater_host = ${req.body.host}
       WHERE id = (SELECT id FROM platform_update_runs WHERE status = 'scheduled' AND scheduled_for <= now() ORDER BY scheduled_for LIMIT 1 FOR UPDATE SKIP LOCKED)

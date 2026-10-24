@@ -84,5 +84,11 @@ fi
 LOG_TAIL="$(tail -c 60000 "$RUN_LOG" 2>/dev/null || true)"
 REPORT="$(jq -cn --arg status "$STATUS" --arg commit "$DEPLOYED" --arg log "$LOG_TAIL" --arg error "$ERROR" \
   '{status:$status,deployedCommit:($commit|if .=="" then null else . end),logTail:$log,error:($error|if .=="" then null else . end)}')"
-api_post "updater/runs/$RUN_ID/report" "$REPORT"
+# The panel may still be coming back up behind its tunnel after the restart, so keep trying for a few
+# minutes. If it never gets through, the next claim settles the run from the installed commit.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  api_post "updater/runs/$RUN_ID/report" "$REPORT" >/dev/null && break
+  [[ "$attempt" == 10 ]] && echo "Could not report run $RUN_ID to the panel; it will be settled on the next check." >&2
+  sleep 20
+done
 [[ "$STATUS" == succeeded ]]
