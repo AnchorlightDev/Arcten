@@ -1,7 +1,8 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
+import { ApiError, demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
+import { newId, slugify } from "../security.js";
 import { can, permissionsOf } from "../rbac.js";
 import { AuditEvent, Environment, Id, Organization, Page, PageQuery, isoReq } from "../schemas.js";
 
@@ -9,6 +10,39 @@ const OrgParams = z.object({ orgId: Id });
 
 export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
+
+  app.post(
+    "/organizations",
+    {
+      schema: {
+        tags: ["Organisations"],
+        summary: "Create an organisation (platform administrators). You become its admin.",
+        body: z.object({ name: z.string().trim().min(1).max(80) }),
+        response: { 201: Organization, 403: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can create organisations. Ask one to create it and invite you.");
+      if (auth.tokenOrganizationId) throw new ApiError(403, "forbidden", "API tokens are bound to one organisation and can't create others. Sign in to the panel instead.");
+      const id = newId();
+      const base = (slugify(req.body.name) || "organisation").replace(/-+$/, "").slice(0, 40) || "organisation";
+      const o = await sql.begin(async (tx) => {
+        // Pick the first free slug: name, name-2, name-3, …
+        const taken = new Set((await tx<{ slug: string }[]>`SELECT slug FROM organizations WHERE slug = ${base} OR slug LIKE ${`${base}-%`}`).map((x) => x.slug));
+        let slug = base;
+        for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+        const [row] = await tx<{ id: string; slug: string; name: string; brand_color: string | null; logo_url: string | null; created_at: Date }[]>`
+          INSERT INTO organizations (id, slug, name) VALUES (${id}, ${slug}, ${req.body.name})
+          RETURNING id, slug, name, brand_color, logo_url, created_at`;
+        await tx`INSERT INTO organization_memberships (organization_id, user_id, role) VALUES (${id}, ${auth.userId}, 'org_admin')`;
+        return row!;
+      });
+      await audit(sql, req, { organizationId: id, action: "organization.create", targetType: "organization", targetId: id, outcome: "success", metadata: { name: o.name, slug: o.slug } });
+      const s = await orgSubject(sql, auth, id);
+      return reply.code(201).send({ id: o.id, slug: o.slug, name: o.name, role: s.orgRole, permissions: permissionsOf(s), brandColor: o.brand_color, logoUrl: o.logo_url, createdAt: isoReq(o.created_at) });
+    },
+  );
 
   app.get(
     "/organizations/:orgId",

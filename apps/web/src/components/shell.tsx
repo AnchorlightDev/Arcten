@@ -5,15 +5,15 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity, Archive, Boxes, Check, ChevronsUpDown, FolderKanban, Gauge, LayoutDashboard, LogOut, Menu as MenuIcon,
-  Monitor, Moon, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp } from "lucide-react";
+  Monitor, Moon, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ROLE_LABEL, unwrap } from "@/lib/api";
+import { api, errorMessage, ROLE_LABEL, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { getThemePref, resolveTheme, setThemePref, THEME_EVENT, type ThemePref } from "@/lib/theme";
 import { ArctenMark, Wordmark } from "./brand";
-import { Avatar, cx } from "./ui";
+import { Avatar, Button, cx, ErrorBanner, Field, Modal } from "./ui";
 import { CommandPalette } from "./command-palette";
 import { HelpDrawer } from "./help-drawer";
 import { useMarkProjectEnvironment, useShellEnvironment } from "./shell-environment";
@@ -94,8 +94,19 @@ function NavLinks({ onNavigate, collapsed }: { onNavigate?: () => void; collapse
 }
 
 function OrgSwitcher() {
-  const { org, orgs, setOrgId } = useOrg();
+  const { user, org, orgs, setOrgId } = useOrg();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const [creating, setCreating] = useState(false);
+  // Switching shows the new organisation from its overview: the page you're on belongs to the old one.
+  const switchTo = (id: string) => {
+    if (id === org.id) return;
+    setOrgId(id);
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+    router.push("/");
+  };
   return (
+    <>
     <Menu.Root>
       <Menu.Trigger className="flex w-full items-center gap-2.5 rounded-md border border-line bg-bg/50 px-2.5 py-2 text-left transition-colors hover:border-line-strong">
         {org.logoUrl
@@ -111,14 +122,53 @@ function OrgSwitcher() {
         <Menu.Content align="start" sideOffset={6} className="z-50 min-w-[220px] animate-in rounded-lg border border-line bg-surface p-1 shadow-pop">
           <Menu.Label className="px-2 py-1.5 text-2xs uppercase tracking-wider text-subtle">Organisations</Menu.Label>
           {orgs.map((o) => (
-            <Menu.Item key={o.id} onSelect={() => setOrgId(o.id)} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
+            <Menu.Item key={o.id} onSelect={() => switchTo(o.id)} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
               <span className="flex-1 truncate">{o.name}</span>
+              {o.role === null && <span className="text-2xs text-subtle">Platform</span>}
               {o.id === org.id && <Check className="h-3.5 w-3.5 text-accent-text" />}
             </Menu.Item>
           ))}
+          {user.platformRole !== "none" && (
+            <>
+              <Menu.Separator className="my-1 h-px bg-line" />
+              <Menu.Item onSelect={() => setCreating(true)} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
+                <Plus className="h-3.5 w-3.5" /> New organisation
+              </Menu.Item>
+            </>
+          )}
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>
+    <CreateOrganisation open={creating} onOpenChange={setCreating} onCreated={async (id) => {
+      await qc.invalidateQueries({ queryKey: ["me"] });
+      switchTo(id);
+    }} />
+    </>
+  );
+}
+
+function CreateOrganisation({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (id: string) => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { if (open) { setName(""); setError(null); } }, [open]);
+  async function create() {
+    setBusy(true); setError(null);
+    try {
+      const o = await unwrap(api.POST("/api/v1/organizations", { body: { name: name.trim() } }));
+      onOpenChange(false);
+      await onCreated(o.id);
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title="New organisation"
+      description="A separate space with its own projects, services and members. You'll be its admin and can invite others."
+      footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" loading={busy} disabled={!name.trim()} onClick={() => void create()}>Create organisation</Button></>}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) void create(); }} className="space-y-3">
+        {error && <ErrorBanner message={error} />}
+        <Field label="Name" htmlFor="org-name"><input id="org-name" className="input" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Reliable IT" /></Field>
+      </form>
+    </Modal>
   );
 }
 
