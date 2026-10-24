@@ -45,6 +45,13 @@ describe("generateDockerfile — node", () => {
     expect(generateDockerfile("node", {}, node({ packageManager: "pnpm", startScript: "node dist/main.js", devDependencies: ["vite"] }))).toContain("pnpm prune --prod");
   });
 
+  it("installs OpenSSL before install for Prisma apps", () => {
+    const df = generateDockerfile("node", {}, node({ needsOpenssl: true }));
+    expect(df).toContain("RUN apk add --no-cache openssl");
+    expect(df.indexOf("apk add --no-cache openssl")).toBeLessThan(df.indexOf("npm ci"));
+    expect(generateDockerfile("node", {}, node())).not.toContain("openssl");
+  });
+
   it("spots dev tools in start commands", () => {
     expect(startNeedsDevDependencies("npm start", "nodemon app.js", ["nodemon"])).toBe(true);
     expect(startNeedsDevDependencies("npx tsc && node dist/a.js", null, ["typescript"])).toBe(true);

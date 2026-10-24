@@ -37,6 +37,11 @@ export interface Detected {
   hasStaticEntry: boolean;
   /** A binding.gyp somewhere in the tree: native addons need python3, make and a C++ compiler to build. */
   needsNativeToolchain: boolean;
+  /**
+   * Prisma's query engine links against OpenSSL, which node:*-alpine doesn't ship. It must be present
+   * before install/generate so Prisma picks the matching (musl + OpenSSL 3) engine.
+   */
+  needsOpenssl?: boolean;
   /** Runtime dependencies that only make sense in a long-running server (ORMs, HTTP frameworks, DB drivers). */
   hasServerDeps: boolean;
   /** package.json "main", when it's a plain relative file: the start fallback for a server with no "start" script. */
@@ -165,6 +170,7 @@ export function detectNode(contextDir: string): Detected {
     needsNativeToolchain,
     hasServerDeps: SERVER_DEPS.some((d) => Object.prototype.hasOwnProperty.call(deps, d)),
     mainEntry,
+    needsOpenssl: ["prisma", "@prisma/client"].some((d) => Object.prototype.hasOwnProperty.call(deps, d) || devDependencies.includes(d)),
     startScript: typeof scripts.start === "string" ? scripts.start : null,
     devDependencies,
   };
@@ -223,6 +229,7 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
     return [
       `FROM node:${tag}-alpine`,
       ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),
+      ...(detected.needsOpenssl ? ["RUN apk add --no-cache openssl"] : []),
       "WORKDIR /app",
       "COPY . .",
       `RUN ${install}`,
@@ -395,6 +402,7 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
   return [
     `FROM node:${tag}-alpine AS build`,
     ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),
+    ...(detected.needsOpenssl ? ["RUN apk add --no-cache openssl"] : []),
     "WORKDIR /app",
     "COPY . .",
     `RUN ${install}`,

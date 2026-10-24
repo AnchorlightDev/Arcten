@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Download, Pause, Play, Search, Trash2 } from "lucide-react";
+import { Copy, Download, Pause, Play, Search, Trash2, WrapText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, cx } from "@/components/ui";
 
@@ -10,6 +10,9 @@ type ConnState = "connecting" | "live" | "reconnecting" | "offline" | "error";
 const MAX_LINES = 10_000;
 const ROW_H = 18; // px, fixed row height for windowing
 const OVERSCAN = 30;
+/** Wrapped lines have varying heights, so they aren't windowed: render at most this many (the newest). */
+const MAX_WRAPPED = 3_000;
+const WRAP_KEY = "arcten-log-wrap";
 
 /**
  * Live tail of a service's runtime logs over SSE (GET …/logs/stream). Lines arrive in
@@ -69,6 +72,10 @@ export function LogViewer({ lines, state, message, fileName, onClear, height = 5
   const [follow, setFollow] = useState(true);
   const [scrollTop, setScrollTop] = useState(0);
   const [copied, setCopied] = useState(false);
+  // Wrap long lines by default (phones especially); off = one line per row, windowed, scroll sideways.
+  const [wrap, setWrap] = useState(true);
+  useEffect(() => { try { if (localStorage.getItem(WRAP_KEY) === "0") setWrap(false); } catch { /* storage unavailable */ } }, []);
+  const toggleWrap = () => setWrap((w) => { try { localStorage.setItem(WRAP_KEY, w ? "0" : "1"); } catch { /* ignore */ } return !w; });
   const box = useRef<HTMLDivElement>(null);
   const hasStreams = useMemo(() => lines.some((l) => l.stream === "stderr"), [lines]);
 
@@ -79,7 +86,7 @@ export function LogViewer({ lines, state, message, fileName, onClear, height = 5
 
   useEffect(() => {
     if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [shown.length, follow]);
+  }, [shown.length, follow, wrap]);
 
   const onScroll = () => {
     const el = box.current; if (!el) return;
@@ -121,10 +128,11 @@ export function LogViewer({ lines, state, message, fileName, onClear, height = 5
         ) : null}
         <span className="flex items-center gap-1.5 text-xs text-muted" title={message ?? undefined}><span className={cx("h-2 w-2 rounded-full", dot)} />{label}</span>
         <div className="ml-auto flex gap-1">
-          <Button size="sm" variant="ghost" icon={follow ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />} onClick={() => setFollow((f) => !f)}>{follow ? "Pause scroll" : "Follow"}</Button>
-          <Button size="sm" variant="ghost" icon={<Copy className="h-3.5 w-3.5" />} onClick={copy} disabled={!shown.length}>{copied ? "Copied" : "Copy"}</Button>
-          <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={download} disabled={!shown.length}>Download</Button>
-          {onClear && <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={onClear} disabled={!lines.length}>Clear</Button>}
+          <Button size="sm" variant="ghost" icon={follow ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />} onClick={() => setFollow((f) => !f)} aria-label={follow ? "Pause scroll" : "Follow"}><span className="hidden sm:inline">{follow ? "Pause scroll" : "Follow"}</span></Button>
+          <Button size="sm" variant={wrap ? "secondary" : "ghost"} icon={<WrapText className="h-3.5 w-3.5" />} onClick={toggleWrap} aria-pressed={wrap} aria-label="Wrap long lines"><span className="hidden sm:inline">Wrap</span></Button>
+          <Button size="sm" variant="ghost" icon={<Copy className="h-3.5 w-3.5" />} onClick={copy} disabled={!shown.length} aria-label="Copy"><span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span></Button>
+          <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={download} disabled={!shown.length} aria-label="Download"><span className="hidden sm:inline">Download</span></Button>
+          {onClear && <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={onClear} disabled={!lines.length} aria-label="Clear"><span className="hidden sm:inline">Clear</span></Button>}
         </div>
       </div>
       {message && state !== "live" && <p className="mb-2 text-xs text-muted">{message}</p>}
@@ -136,6 +144,16 @@ export function LogViewer({ lines, state, message, fileName, onClear, height = 5
         <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto theme-term bg-term-bg font-mono text-[11.5px] text-term-fg" role="log" aria-live="off">
           {shown.length === 0 ? (
             <div className="p-3 text-term-muted">{state === "connecting" ? "Connecting to the node…" : lines.length ? "No matching lines." : "Waiting for output…"}</div>
+          ) : wrap ? (
+            <div className="px-3 py-3">
+              {shown.length > MAX_WRAPPED && <div className="mb-2 text-term-muted">Showing the newest {MAX_WRAPPED.toLocaleString()} of {shown.length.toLocaleString()} lines. Turn off Wrap to scroll them all, or download.</div>}
+              {shown.slice(-MAX_WRAPPED).map((l, i) => (
+                <div key={shown.length - Math.min(shown.length, MAX_WRAPPED) + i} className="flex gap-2 leading-[18px] sm:gap-3">
+                  <span className="shrink-0 select-none text-term-muted">{l.at ? l.at.slice(11, 19) : ""}</span>
+                  <span className={cx("min-w-0 whitespace-pre-wrap break-anywhere", l.stream === "stderr" && "text-term-error")}>{l.text}</span>
+                </div>
+              ))}
+            </div>
           ) : (
             <div style={{ height: shown.length * ROW_H + 24, position: "relative" }}>
               {shown.slice(start, end).map((l, i) => (
