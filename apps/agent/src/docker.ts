@@ -33,6 +33,8 @@ export interface ContainerInspect {
   hostPortBindings: Record<string, { hostPort: number; hostIp: string }[]>;
   /** Docker networks the container is attached to, with its IP on each. */
   networks: Record<string, string>;
+  /** Linux capabilities added back after CapDrop ALL. */
+  capAdd?: string[];
 }
 
 export interface CreateSpec {
@@ -88,6 +90,12 @@ export interface Runtime {
   setRestartPolicy(id: string, policy: "unless-stopped" | "no"): Promise<void>;
   /** Waits for the container to stop; resolves false on timeout. */
   waitStopped(id: string, timeoutMs: number): Promise<boolean>;
+  /**
+   * Recreates a stopped container with exactly the same configuration plus extra capabilities
+   * (capabilities can't be changed on an existing container). Named volumes are untouched. The old
+   * container is kept, renamed, until the new one exists, so a failure leaves it as it was.
+   */
+  recreateWithCapabilities?(id: string, add: string[]): Promise<string>;
 }
 
 export const MANAGED_LABEL = "arcten.managed";
@@ -203,7 +211,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           Id: string; Name: string; Image: string; RestartCount: number;
           State: { Status: string; Running: boolean; ExitCode: number; StartedAt: string; Health?: { Status: string } };
           Config: { Labels: Record<string, string> | null };
-          HostConfig?: { PortBindings?: Record<string, { HostPort: string; HostIp?: string }[] | null> | null };
+          HostConfig?: { PortBindings?: Record<string, { HostPort: string; HostIp?: string }[] | null> | null; CapAdd?: string[] | null };
           NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
         }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
         const nets = Object.values(c.NetworkSettings.Networks ?? {});
@@ -216,6 +224,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           labels: c.Config.Labels ?? {},
           networks: Object.fromEntries(Object.entries(c.NetworkSettings.Networks ?? {}).map(([k, v]) => [k, v.IPAddress])),
           hostPorts: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, Number(v?.[0]?.HostPort ?? 0)])),
+          capAdd: c.HostConfig?.CapAdd ?? [],
           hostPortBindings: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, (v ?? []).map((binding) => ({ hostPort: Number(binding.HostPort), hostIp: binding.HostIp ?? "0.0.0.0" }))])),
         };
       } catch (e) {
@@ -262,6 +271,24 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         },
       });
       return res.Id;
+    },
+    async recreateWithCapabilities(id, add) {
+      const c = await call<{ Name: string; State: { Running: boolean; Restarting: boolean }; Config: Record<string, unknown>; HostConfig: Record<string, unknown> & { CapAdd?: string[] | null } }>(
+        "GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
+      const name = c.Name.replace(/^\//, "");
+      if (c.State.Running || c.State.Restarting) await call("POST", `/containers/${encodeURIComponent(id)}/stop?t=30`, 60_000);
+      const caps = [...new Set([...(c.HostConfig.CapAdd ?? []), ...add])];
+      const parked = `${name}-recreate-${Date.now()}`;
+      await call("POST", `/containers/${encodeURIComponent(id)}/rename?name=${encodeURIComponent(parked)}`, 10_000);
+      let created: { Id: string };
+      try {
+        created = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(name)}`, { ...c.Config, HostConfig: { ...c.HostConfig, CapAdd: caps } });
+      } catch (error) {
+        await call("POST", `/containers/${encodeURIComponent(id)}/rename?name=${encodeURIComponent(name)}`, 10_000).catch(() => {});
+        throw error;
+      }
+      await call("DELETE", `/containers/${encodeURIComponent(id)}?force=true&v=false`, 30_000).catch(() => {});
+      return created.Id;
     },
     async remove(id) {
       try {

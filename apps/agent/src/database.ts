@@ -22,6 +22,12 @@ import { applyDatabaseVolumeQuota } from "./volume-quota.js";
 export type DbEngine = "postgres" | "mysql" | "mariadb" | "redis";
 const ID = /^[0-9a-f-]{36}$/;
 const DB_LABEL = "arcten.db";
+/**
+ * Containers run with CapDrop ALL. The official MySQL, MariaDB, PostgreSQL and Redis images start as
+ * root, fix ownership of their data directory and then switch to their own user, which needs these
+ * back (without them MySQL dies with "setgid: Operation not permitted").
+ */
+const DB_CAPABILITIES = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"];
 const DB_WRITABLE_LAYER_LIMIT_BYTES = 1024 * 1024 * 1024;
 const DB_VOLUME_QUOTA_MAX_BYTES = 64 * 1024 * 1024 * 1024 * 1024;
 
@@ -182,6 +188,7 @@ export class Databases {
       ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: bindIp }],
       // A named volume lets the image own its data directory (no host-uid mismatch).
       mounts: [{ source: dbVolumeName(p.databaseId), target: cfg.dataDir, readOnly: false }],
+      capAdd: DB_CAPABILITIES,
       restartPolicy: p.start ? "unless-stopped" : "no",
       stopTimeoutSeconds: 30,
     });
@@ -224,14 +231,14 @@ export class Databases {
         labels: { "arcten.db.server": p.serverId, "arcten.db.engine": p.engine, "arcten.db.mode": "shared" },
         network: "bridge", cpuMillis: p.cpuMillis, memoryBytes: p.memoryBytes, ...storageLimit,
         ports: [{ container: cfg.containerPort, host: p.hostPort, protocol: "tcp", hostIp: bindIp }],
-        mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
+        mounts: [{ source: dbVolumeName(p.serverId), target: cfg.dataDir, readOnly: false }], capAdd: DB_CAPABILITIES, restartPolicy: "unless-stopped", stopTimeoutSeconds: 60,
       });
       await applyDatabaseVolumeQuota("database_server", p.serverId, p.volumeQuotaBytes);
       await this.runtime.start(containerId);
       log(`Created shared ${p.engine} ${p.version} server`, "system");
     } else if (existing.state !== "running") {
       await applyDatabaseVolumeQuota("database_server", p.serverId, p.volumeQuotaBytes);
-      await this.runtime.start(existing.id);
+      await this.runtime.start(await this.withDbCapabilities(existing.id, log));
     } else {
       // Growth is safe to apply online; the privileged helper rejects any
       // attempt to lower an existing hard limit or target a different volume.
@@ -271,14 +278,18 @@ export class Databases {
     if (!c) return { databaseId: p.databaseId, dropped: true };
     // A stopped (or crashed) shared server can't run the DROP. Start it just for the cleanup and
     // put it back the way it was afterwards, so deleting one database never leaves the server running.
+    // "restarting" is a crash loop, not a deliberate stop: once fixed, leave that one running.
     const wasStopped = c.state !== "running";
+    const restoreStopped = wasStopped && c.state !== "restarting";
+    let containerId = c.id;
     if (wasStopped) {
       log(`Shared ${p.engine} server is ${c.state}; starting it temporarily to remove ${p.dbName}`, "system");
       try {
-        await this.runtime.start(c.id);
-        await this.waitSharedReady(c.id, p.engine, log);
+        containerId = await this.withDbCapabilities(c.id, log);
+        await this.runtime.start(containerId);
+        await this.waitSharedReady(containerId, p.engine, log);
       } catch (error) {
-        await this.runtime.stop(c.id, 60).catch(() => {});
+        await this.runtime.stop(containerId, 60).catch(() => {});
         throw new Error(`Could not drop the logical database: the shared ${p.engine} server is stopped and didn't start (${(error as Error).message}). Start it from the node's databases page and try again.`);
       }
     }
@@ -287,14 +298,14 @@ export class Databases {
         // Revoke the per-app user first so no connected client can keep writing
         // keys while its namespace is being removed. The operation is
         // idempotent: a retry after partial cleanup scans and removes the rest.
-        await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) });
-        await deleteSharedRedisNamespace(c.id, p.dbName);
+        await run("docker", sharedClientArgs(containerId, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) });
+        await deleteSharedRedisNamespace(containerId, p.dbName);
       } else {
-        await run("docker", sharedClientArgs(c.id, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) });
+        await run("docker", sharedClientArgs(containerId, p.engine), () => {}, { timeoutMs: 60_000, input: sharedDropSql(p) });
       }
     }
     catch (error) { throw new Error(`Could not drop the logical database: ${(error as Error).message.replaceAll(p.password, "[redacted]")}`); }
-    finally { if (wasStopped) await this.runtime.stop(c.id, 60).catch(() => {}); }
+    finally { if (restoreStopped) await this.runtime.stop(containerId, 60).catch(() => {}); }
     log(`Dropped logical ${p.engine} database ${p.dbName}`, "system");
     return { databaseId: p.databaseId, dropped: true };
   }
@@ -347,9 +358,22 @@ export class Databases {
     if (!ID.test(serverId)) throw new Error("Invalid shared database server ID.");
     const c = await this.sharedContainer(serverId);
     if (!c) throw new Error("The shared database server is absent.");
-    await this.runtime.setRestartPolicy(c.id, "unless-stopped");
-    if (c.state !== "running") await this.runtime.start(c.id);
-    return { serverId, state: "running", ready: waitReady ? await this.readyAfterStart(c.id, log) : null };
+    const id = await this.withDbCapabilities(c.id, log);
+    await this.runtime.setRestartPolicy(id, "unless-stopped");
+    if (c.state !== "running" || id !== c.id) await this.runtime.start(id);
+    return { serverId, state: "running", ready: waitReady ? await this.readyAfterStart(id, log) : null };
+  }
+
+  /**
+   * Database containers created before DB_CAPABILITIES existed crash-loop on start. Recreate them
+   * (same config and volume) with the capabilities, once, and return the container to use.
+   */
+  private async withDbCapabilities(containerId: string, log: Log): Promise<string> {
+    const ins = await this.runtime.inspect(containerId);
+    const missing = DB_CAPABILITIES.filter((cap) => !(ins?.capAdd ?? []).includes(cap));
+    if (!ins?.capAdd || !missing.length || !this.runtime.recreateWithCapabilities) return containerId;
+    log(`Recreating the database container with the capabilities its image needs (${missing.join(", ")}); data volume unchanged`, "system");
+    return this.runtime.recreateWithCapabilities(containerId, DB_CAPABILITIES);
   }
 
   /** Waits until a just-started database accepts connections (used to start databases before the apps that need them). */
@@ -630,9 +654,10 @@ export class Databases {
   async start(databaseId: string, waitReady = false, log: Log = () => {}) {
     const c = await this.container(databaseId);
     if (!c) throw new Error("This database hasn't been set up on the node yet.");
-    await this.runtime.setRestartPolicy(c.id, "unless-stopped");
-    await this.runtime.start(c.id);
-    return { containerId: c.id, ready: waitReady ? await this.readyAfterStart(c.id, log) : null };
+    const id = await this.withDbCapabilities(c.id, log);
+    await this.runtime.setRestartPolicy(id, "unless-stopped");
+    await this.runtime.start(id);
+    return { containerId: id, ready: waitReady ? await this.readyAfterStart(id, log) : null };
   }
 
   async applySharedVolumeQuota(serverId: string, volumeQuotaBytes: number, log: Log) {
