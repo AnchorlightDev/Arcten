@@ -349,7 +349,7 @@ export class Executor {
         }, log) };
       case "db.shared.status": return { message: "Shared server status", data: await db.sharedStatus(String(p.serverId ?? "")) };
       case "db.shared.stop-server": return { message: "Shared database server stopped", data: await db.stopSharedServer(String(p.serverId ?? "")) };
-      case "db.shared.start-server": return { message: "Shared database server started", data: await db.startSharedServer(String(p.serverId ?? "")) };
+      case "db.shared.start-server": return { message: "Shared database server started", data: await db.startSharedServer(String(p.serverId ?? ""), p.waitReady === true, log) };
       case "db.shared.size": return { message: "Shared PostgreSQL data size", data: await db.sharedPostgresSize(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
       case "db.shared.replication.primary-status": return { message: "PostgreSQL replication status", data: await db.postgresPrimaryReplicationStatus(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? ""), String(p.slotName ?? "")) };
       case "db.shared.replication.stop-primary": return { message: "PostgreSQL primary stopped at its final WAL checkpoint", data: await db.stopPostgresPrimaryAtWalLsn(String(p.serverId ?? ""), String(p.adminUsername ?? ""), String(p.adminPassword ?? "")) };
@@ -384,7 +384,7 @@ export class Executor {
         backupId: String(p.backupId ?? ""), sha256: String(p.sha256 ?? ""), remote: p.backupStorage as DatabaseRestoreParams["remote"],
       }, log) };
       case "db.backup.delete": return { message: "Database backup deleted", data: await db.deleteBackup({ remote: p.backupStorage as DatabaseBackupDeleteParams["remote"] }) };
-      case "db.start": return { message: "Started", data: await db.start(id) };
+      case "db.start": return { message: "Started", data: await db.start(id, p.waitReady === true, log) };
       case "db.stop": return { message: "Stopped", data: await db.stop(id) };
       case "db.restart": return { message: "Restarted", data: await db.restart(id) };
       case "db.remove": return { message: "Removed from node", data: await db.remove(id, p.deleteData === true, log) };

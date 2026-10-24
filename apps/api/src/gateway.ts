@@ -180,8 +180,103 @@ export class AgentGateway {
    * After a node (re)connects, bring back everything that should be running but isn't:
    * services are redeployed from their current revision (no rebuild) and Minecraft servers are started.
    */
-  private async restoreDesiredState(nodeId: string, runningServiceIds: string[]) {
+  /**
+   * Brings a node's workloads back to their desired state when it (re)connects, in dependency order:
+   *
+   *   1. Databases, and wait until they accept connections (up to 3 minutes).
+   *   2. If the node has just booted, Docker will already have started apps and Minecraft servers at
+   *      the same time as their databases, so ones that may have come up without them are restarted.
+   *   3. Minecraft servers that should be running but aren't.
+   *   4. Web services and workers that should be running but aren't (redeployed).
+   *
+   * Runs in the background so the agent's messages keep flowing while it waits.
+   */
+  private async restoreDesiredState(nodeId: string, runningServiceIds: string[], uptimeSeconds: number) {
     const { sql, bus } = this.deps;
+    const dispatch = () => bus.publish(nodeId, { type: "dispatch" });
+
+    // ── 1. Databases first ────────────────────────────────────────────────────
+    const dbOps: string[] = [];
+    const dedicated = await sql<{ id: string }[]>`
+      SELECT md.id FROM managed_databases md JOIN database_servers ds ON ds.id = md.server_id
+      WHERE md.node_id = ${nodeId} AND md.deleted_at IS NULL AND md.desired_state = 'running' AND md.pending_operation_id IS NULL
+        AND ds.mode = 'dedicated' AND ds.deleted_at IS NULL`;
+    for (const db of dedicated) {
+      const id = randomUUID();
+      await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${id}, ${nodeId}, 'db.start', ${sql.json({ databaseId: db.id, waitReady: true } as never)}, now() + interval '200 seconds')`;
+      dbOps.push(id);
+    }
+    // Shared servers that still hold a running database. Retired primaries stay stopped (fencing).
+    const shared = await sql<{ id: string }[]>`
+      SELECT ds.id FROM database_servers ds
+      WHERE ds.node_id = ${nodeId} AND ds.mode = 'shared' AND ds.deleted_at IS NULL AND ds.replication_role IN ('primary', 'standby')
+        AND EXISTS (SELECT 1 FROM managed_databases md WHERE md.server_id = ds.id AND md.deleted_at IS NULL AND md.desired_state = 'running')`;
+    for (const srv of shared) {
+      const id = randomUUID();
+      await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${id}, ${nodeId}, 'db.shared.start-server', ${sql.json({ databaseId: srv.id, serverId: srv.id, waitReady: true } as never)}, now() + interval '200 seconds')`;
+      dbOps.push(id);
+    }
+    if (dbOps.length) {
+      await dispatch();
+      this.deps.log.info({ nodeId, databases: dbOps.length }, "starting databases before other workloads");
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        const [open] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM operations WHERE id = ANY(${dbOps}::uuid[]) AND status IN ('queued', 'dispatched')`;
+        if (!open?.n) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+
+    // ── 2. Just booted: restart what may have started before its database ────
+    const justBooted = Number.isFinite(uptimeSeconds) && uptimeSeconds < 15 * 60;
+    if (justBooted && dbOps.length) {
+      // Services anywhere that are bound to a database on this node and are already running.
+      const dependents = await sql<{ id: string; node_id: string }[]>`
+        SELECT DISTINCT s.id, s.node_id FROM services s
+        JOIN service_database_bindings b ON b.service_id = s.id AND b.enabled
+        JOIN managed_databases md ON md.id = b.database_id AND md.node_id = ${nodeId} AND md.deleted_at IS NULL
+        WHERE s.deleted_at IS NULL AND s.desired_state = 'running' AND s.node_id IS NOT NULL AND s.kind <> 'scheduled_job'
+          AND s.current_revision_id IS NOT NULL AND (s.node_id <> ${nodeId} OR s.id = ANY(${runningServiceIds}::uuid[]))
+          AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.service_id = s.id AND d.status IN ('queued', 'building', 'deploying'))`;
+      const nodes = new Set<string>();
+      for (const svc of dependents) {
+        await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                  VALUES (${randomUUID()}, ${svc.node_id}, 'service.restart', ${sql.json({ serviceId: svc.id } as never)}, now() + interval '120 seconds')`;
+        nodes.add(svc.node_id);
+      }
+      // Minecraft servers on this node whose organisation has a database here (plugins connect at startup).
+      const mcRunning = await sql<{ id: string }[]>`
+        SELECT m.id FROM minecraft_servers m
+        WHERE m.node_id = ${nodeId} AND m.deleted_at IS NULL AND m.desired_state = 'running' AND m.pending_operation_id IS NULL
+          AND m.observed_state IN ('running', 'starting')
+          AND EXISTS (SELECT 1 FROM managed_databases md WHERE md.node_id = ${nodeId} AND md.organization_id = m.organization_id AND md.deleted_at IS NULL AND md.desired_state = 'running')`;
+      for (const srv of mcRunning) {
+        const opId = randomUUID();
+        await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                  VALUES (${opId}, ${nodeId}, 'mc.restart', ${sql.json({ serverId: srv.id } as never)}, now() + interval '300 seconds')`;
+        await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'restart', observed_state = 'starting', updated_at = now() WHERE id = ${srv.id}`;
+        nodes.add(nodeId);
+      }
+      for (const n of nodes) await bus.publish(n, { type: "dispatch" });
+      if (dependents.length || mcRunning.length) this.deps.log.info({ nodeId, services: dependents.length, minecraft: mcRunning.length }, "restarting workloads that started before their databases after node boot");
+    }
+
+    // ── 3. Minecraft servers ──────────────────────────────────────────────────
+    const servers = await sql<{ id: string }[]>`
+      SELECT id FROM minecraft_servers
+      WHERE node_id = ${nodeId} AND deleted_at IS NULL AND desired_state = 'running' AND pending_operation_id IS NULL
+        AND observed_state NOT IN ('running', 'starting')`;
+    for (const srv of servers) {
+      const opId = randomUUID();
+      await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${opId}, ${nodeId}, 'mc.start', ${sql.json({ serverId: srv.id } as never)}, now() + interval '300 seconds')`;
+      await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'start', observed_state = 'starting', updated_at = now() WHERE id = ${srv.id}`;
+    }
+    if (servers.length) await dispatch();
+
+    // ── 4. Web services and workers ───────────────────────────────────────────
     const services = await sql<{ id: string; current_revision_id: string }[]>`
       SELECT s.id, s.current_revision_id FROM services s
       WHERE s.node_id = ${nodeId} AND s.deleted_at IS NULL AND s.desired_state = 'running'
@@ -193,18 +288,9 @@ export class AgentGateway {
                 VALUES (${randomUUID()}, ${svc.id}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${svc.id}),
                         'redeploy', ${svc.current_revision_id}, 'Queued: node reconnected')`;
     }
-    const servers = await sql<{ id: string }[]>`
-      SELECT id FROM minecraft_servers
-      WHERE node_id = ${nodeId} AND deleted_at IS NULL AND desired_state = 'running' AND pending_operation_id IS NULL
-        AND observed_state NOT IN ('running', 'starting')`;
-    for (const srv of servers) {
-      const opId = randomUUID();
-      await sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
-                VALUES (${opId}, ${nodeId}, 'mc.start', ${sql.json({ serverId: srv.id } as never)}, now() + interval '300 seconds')`;
-      await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = 'start', observed_state = 'starting', updated_at = now() WHERE id = ${srv.id}`;
+    if (services.length || servers.length || dbOps.length) {
+      this.deps.log.info({ nodeId, databases: dbOps.length, minecraft: servers.length, services: services.length, justBooted }, "restored workloads after node reconnect");
     }
-    if (servers.length) await bus.publish(nodeId, { type: "dispatch" });
-    if (services.length || servers.length) this.deps.log.info({ nodeId, services: services.length, minecraft: servers.length }, "restoring workloads after node reconnect");
   }
 
   private async onMessage(s: Session, m: AgentMessage) {
@@ -344,7 +430,9 @@ export class AgentGateway {
       await this.minecraftHeartbeat(s.nodeId, h.minecraft ?? []);
       if (!s.reconciled && h.runtimeAvailable) {
         s.reconciled = true;
-        await this.restoreDesiredState(s.nodeId, running).catch((err) => this.deps.log.error({ err, nodeId: s.nodeId }, "restoring workloads after reconnect failed"));
+        // In the background: it waits for databases to be ready, and this handler must keep processing messages.
+        void this.restoreDesiredState(s.nodeId, running, h.metrics?.uptimeSeconds ?? Number.POSITIVE_INFINITY)
+          .catch((err) => this.deps.log.error({ err, nodeId: s.nodeId }, "restoring workloads after reconnect failed"));
       }
     } else if (m.consoleOutput) {
       const lines = (m.consoleOutput.lines ?? []).slice(0, 500);

@@ -343,13 +343,21 @@ export class Databases {
     }
   }
 
-  async startSharedServer(serverId: string) {
+  async startSharedServer(serverId: string, waitReady = false, log: Log = () => {}) {
     if (!ID.test(serverId)) throw new Error("Invalid shared database server ID.");
     const c = await this.sharedContainer(serverId);
     if (!c) throw new Error("The shared database server is absent.");
     await this.runtime.setRestartPolicy(c.id, "unless-stopped");
     if (c.state !== "running") await this.runtime.start(c.id);
-    return { serverId, state: "running" };
+    return { serverId, state: "running", ready: waitReady ? await this.readyAfterStart(c.id, log) : null };
+  }
+
+  /** Waits until a just-started database accepts connections (used to start databases before the apps that need them). */
+  private async readyAfterStart(containerId: string, log: Log): Promise<boolean> {
+    const engine = (await this.runtime.inspect(containerId))?.labels["arcten.db.engine"] as DbEngine | undefined;
+    if (!engine || !["postgres", "mysql", "mariadb", "redis"].includes(engine)) return false;
+    try { await this.waitSharedReady(containerId, engine, log); return true; }
+    catch (error) { log(`Database didn't report ready: ${(error as Error).message}`, "stderr"); return false; }
   }
 
   async sharedPostgresSize(serverId: string, adminUsername: string, adminPassword: string) {
@@ -619,12 +627,12 @@ export class Databases {
     await run("docker", ["exec", containerId, ...checks[engine]], (t) => log(t, "stdout"), { timeoutMs: 120_000 });
   }
 
-  async start(databaseId: string) {
+  async start(databaseId: string, waitReady = false, log: Log = () => {}) {
     const c = await this.container(databaseId);
     if (!c) throw new Error("This database hasn't been set up on the node yet.");
     await this.runtime.setRestartPolicy(c.id, "unless-stopped");
     await this.runtime.start(c.id);
-    return { containerId: c.id };
+    return { containerId: c.id, ready: waitReady ? await this.readyAfterStart(c.id, log) : null };
   }
 
   async applySharedVolumeQuota(serverId: string, volumeQuotaBytes: number, log: Log) {
