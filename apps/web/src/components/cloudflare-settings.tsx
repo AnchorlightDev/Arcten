@@ -100,9 +100,9 @@ export function CloudflareSettings() {
 
   return (
     <section className="card">
-      <div className="flex items-start gap-3 border-b border-line px-4 py-3">
+      <div className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3">
         <Cloud className="mt-0.5 h-4 w-4 text-subtle" />
-        <div className="flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           <h2 className="text-[13px] font-semibold">Cloudflare & Tunnel</h2>
           <p className="mt-0.5 text-xs text-muted">Publish service domains through an existing Cloudflare Tunnel without opening ports. Arcten adds a tunnel route and a proxied DNS record for each domain, removes them with the domain, and never changes routes or records it didn&apos;t create.</p>
         </div>
@@ -137,6 +137,12 @@ export function CloudflareSettings() {
             <Button type="submit" variant="primary" loading={busy === "token"} disabled={token.trim().length < 10}>{configured ? "Replace token" : "Connect"}</Button>
           </div>
         </form>
+
+        {configured && configuredTunnels.length === 0 && (
+          <div className="rounded border border-warn/40 bg-warn/[.07] px-3 py-2 text-xs">
+            <span className="font-medium">No tunnel added yet.</span> The token is connected, but domains can&apos;t use Cloudflare Tunnel until you add one: pick the account and tunnel below, check the origin, then choose <span className="font-medium">Add tunnel</span>. Add each tunnel you want to route apps through.
+          </div>
+        )}
 
         {configured && configuredTunnels.length > 0 && (
           <div className="space-y-2 border-t border-line pt-4">
@@ -187,7 +193,7 @@ export function CloudflareSettings() {
                 <p className="text-2xs text-muted">This command contains the connector&apos;s secret and is shown only now. Install cloudflared first if needed. The tunnel shows as healthy once the connector is running, then save it below.</p>
               </div>
             )}
-            <Field label="Origin" htmlFor="cf-origin" hint="Where cloudflared reaches Arcten's shared ingress. Use http://localhost:80 when cloudflared runs on the control-plane host, otherwise that host's LAN address.">
+            <Field label="Origin" htmlFor="cf-origin" hint="Where this tunnel's cloudflared reaches Arcten's shared ingress. Use http://localhost:80 when that cloudflared runs on the control-plane host; for a tunnel running on another machine, use the control-plane host's LAN address (for example http://192.168.1.10:80).">
               <input id="cf-origin" className="input font-mono text-xs" value={origin} onChange={(e) => setOrigin(e.target.value)} />
             </Field>
             <div className="flex justify-end gap-2">

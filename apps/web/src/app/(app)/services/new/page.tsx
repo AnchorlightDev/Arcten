@@ -308,7 +308,7 @@ export default function NewServicePage() {
             </Field></div>
           )}
           <Field label="Domain" htmlFor="s-domain" error={fe("domains")}><input id="s-domain" className="input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="app.example.com" /></Field>
-          {tunnel.data && !tunnel.data.available && <p className="mt-2 text-xs text-muted">To publish through Cloudflare Tunnel instead, connect Cloudflare and choose a tunnel in Settings → Integrations.</p>}
+          {tunnel.data && !tunnel.data.available && <p className="mt-2 text-xs text-muted">To publish through Cloudflare Tunnel instead, add a tunnel in Settings → Integrations → Cloudflare (pick it, then choose Add tunnel).</p>}
         </Section>}
 
         <Section n={workloadType === "web_application" ? 5 : 4} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">

@@ -103,13 +103,13 @@ export default function DomainsTab() {
             <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How the domain is published">
               {([["tunnel", "Cloudflare Tunnel", tunnelReady
                   ? `No open ports. Arcten adds the route on ${tunnel.data.tunnelName ?? "the tunnel"} and a proxied DNS record, and removes them again with the domain.`
-                  : "No open ports: Arcten adds the tunnel route and DNS record for you. Needs Cloudflare connected and a tunnel chosen first."],
+                  : "No open ports: Arcten adds the tunnel route and DNS record for you. Needs a tunnel added in Settings first."],
                  ["direct", "Direct", "Point an A record at the ingress IP yourself. HTTPS from Let's Encrypt."]] as const).map(([v, t, d]) => {
                 const disabled = v === "tunnel" && !tunnelReady;
                 return (
                   <button type="button" key={v} role="radio" aria-checked={viaTunnel === (v === "tunnel")} aria-disabled={disabled} disabled={disabled} onClick={() => setExposure(v)}
                     className={`rounded border px-3 py-2 text-left ${disabled ? "cursor-not-allowed border-line opacity-70" : viaTunnel === (v === "tunnel") ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle"}`}>
-                    <div className="flex items-center gap-2 text-[13px] font-medium">{t}{disabled && <Badge tone="neutral">Not set up</Badge>}</div>
+                    <div className="flex items-center gap-2 text-[13px] font-medium">{t}{disabled && <Badge tone="neutral">No tunnel added</Badge>}</div>
                     <div className="mt-0.5 text-xs text-muted">{d}</div>
                   </button>
                 );
@@ -119,8 +119,8 @@ export default function DomainsTab() {
           {tunnel.data && !tunnelReady && (
             <p className="text-xs text-muted">
               {user.platformRole !== "none"
-                ? <>To publish through Cloudflare Tunnel, connect Cloudflare and choose (or create) a tunnel in <Link href="/settings/integrations" className="text-accent-text hover:underline">Settings → Integrations → Cloudflare</Link>.</>
-                : "To publish through Cloudflare Tunnel, ask a platform administrator to connect Cloudflare and choose a tunnel in Settings → Integrations."}
+                ? <>No tunnel has been added to Arcten yet. In <Link href="/settings/integrations" className="text-accent-text hover:underline">Settings → Integrations → Cloudflare</Link>, pick the tunnel, set its origin, and choose <span className="font-medium text-fg">Add tunnel</span>. Connecting the token alone isn&apos;t enough.</>
+                : "To publish through Cloudflare Tunnel, ask a platform administrator to add a tunnel in Settings → Integrations → Cloudflare."}
             </p>
           )}
 {viaTunnel && (tunnel.data?.tunnels.length ?? 0) > 1 && (

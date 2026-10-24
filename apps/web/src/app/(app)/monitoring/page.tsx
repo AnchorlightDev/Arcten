@@ -244,14 +244,14 @@ export default function MonitoringPage() {
           : alerts.data.items.length === 0 ? <EmptyState icon={<CheckCircle2 className="h-5 w-5 text-ok" />} title={alertStatus === "active" ? "All clear" : "No alerts found"} body={alertStatus === "active" ? "No open alerts. Arcten raises an alert when a node goes offline or a workload fails, and clears it on recovery." : "There are no alerts in this view yet."} />
           : <div className="card divide-y divide-line">
               {alerts.data.items.map((a) => (
-                <div key={a.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
                   <Badge tone={SEV[a.severity]}>{a.severity}</Badge>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium">{a.message}{a.platformWide && <span className="ml-2 text-2xs text-subtle">platform</span>}</div>
+                  <div className="min-w-0 flex-1 basis-48">
+                    <div className="text-[13px] font-medium break-words">{a.message}{a.platformWide && <span className="ml-2 text-2xs text-subtle">platform</span>}</div>
                     <div className="text-xs text-subtle">{a.targetType.replace("_", " ")} · since {timeAgo(a.firstSeenAt)}{a.status === "acknowledged" ? " · acknowledged" : ""}</div>
                   </div>
                   {manage && (
-                    <div className="flex gap-1.5">
+                    <div className="ml-auto flex shrink-0 gap-1.5">
                       {a.status !== "acknowledged" && <Button size="sm" variant="ghost" onClick={() => act(a.id, "acknowledge")}>Acknowledge</Button>}
                       <Button size="sm" variant="ghost" onClick={() => act(a.id, "resolve")}>Resolve</Button>
                     </div>
