@@ -41,6 +41,25 @@ else
   "${compose[@]}" build api worker web
 fi
 
+# The backup is encrypted with age. With no recipient configured, age asks for a passphrase, which
+# the host updater (no terminal) can't answer. So: use ARCTEN_AGE_RECIPIENT from the environment or
+# .env, otherwise (unattended) a host-local age key kept beside the backups, created on first use.
+if [[ -z "${ARCTEN_AGE_RECIPIENT:-}" ]]; then
+  ARCTEN_AGE_RECIPIENT="$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?ARCTEN_AGE_RECIPIENT[[:space:]]*=[[:space:]]*"?([^"[:space:]]+)"?.*/\2/p' "$ENV_FILE" | tail -n 1)"
+fi
+if [[ -z "${ARCTEN_AGE_RECIPIENT:-}" && ! -t 0 ]]; then
+  command -v age-keygen >/dev/null || { echo "age-keygen is required to create the unattended backup key (it ships with age)." >&2; exit 1; }
+  IDENTITY_FILE="${ARCTEN_AGE_IDENTITY_FILE:-$BACKUP_DIR/backup-identity.txt}"
+  if [[ ! -s "$IDENTITY_FILE" ]]; then
+    age-keygen -o "$IDENTITY_FILE" 2>/dev/null
+    chmod 600 "$IDENTITY_FILE"
+    echo "Created an age key for unattended backups: $IDENTITY_FILE"
+    echo "Copy it somewhere safe off this host; it's needed to restore these backups (age -d -i $IDENTITY_FILE ...)."
+  fi
+  ARCTEN_AGE_RECIPIENT="$(age-keygen -y "$IDENTITY_FILE")"
+fi
+[[ -z "${ARCTEN_AGE_RECIPIENT:-}" ]] || export ARCTEN_AGE_RECIPIENT
+
 echo "Creating a control-plane backup before starting the upgrade..."
 ARCTEN_ENV_FILE="$ENV_FILE" bash "$SCRIPT_DIR/backup-control-plane.sh" "$BACKUP_DIR"
 

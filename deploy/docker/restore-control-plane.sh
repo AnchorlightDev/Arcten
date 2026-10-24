@@ -32,7 +32,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-age -d -o "$TEMP_DIR/control-plane.tar.gz" "$BACKUP"
+age -d ${ARCTEN_AGE_IDENTITY_FILE:+-i "$ARCTEN_AGE_IDENTITY_FILE"} -o "$TEMP_DIR/control-plane.tar.gz" "$BACKUP"
 archive_contents="$(tar -tzf "$TEMP_DIR/control-plane.tar.gz")"
 if grep -Ev '^(format-version|arcten.dump|master.key|compose.env)$' <<< "$archive_contents" >/dev/null; then
   echo "The backup archive contains unexpected paths; refusing to extract it." >&2

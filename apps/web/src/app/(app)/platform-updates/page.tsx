@@ -8,6 +8,7 @@ import { Badge, Button, EmptyState, ErrorBanner, Field, PageHeader, Skeleton, ti
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { OneTimeSecret } from "@/components/one-time-secret";
+import { CopyButton } from "@/components/copy-button";
 
 const RUN_TONE = { scheduled: "accent", running: "accent", succeeded: "ok", failed: "danger", cancelled: "neutral" } as const;
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "unknown");
@@ -96,7 +97,7 @@ export default function PlatformUpdatesPage() {
                       </div>
                       {r.error && <div className="mt-1 text-xs text-danger">{r.error}</div>}
                       {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent-text">Agent rollout started →</Link>}
-                      {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-anywhere rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
+                      {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><div className="mt-1 flex justify-end"><CopyButton text={r.logTail} label="Copy log" /></div><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-anywhere rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
                     </li>
                   ))}
                 </ul>
