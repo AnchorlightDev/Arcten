@@ -677,7 +677,10 @@ export class Workloads {
     let last = "no response";
     for (let i = 0; i < 30; i++) {
       const s = await httpStatus(`http://127.0.0.1:${port}${pathName}`, 3000, probeHost(revisionName)).catch((e: Error) => { last = e.message; return 0; });
-      if (s >= 200 && s < 400) {
+      // The app's own health was already checked directly; this only proves the edge routes to the
+      // new revision. Traefik itself answers 404 (route not loaded) or 502/503/504 (can't reach it);
+      // any other answer came from the app.
+      if (s > 0 && s !== 404 && s !== 502 && s !== 503 && s !== 504) {
         log(`Edge check passed: new route for ${host} is live (${pathName} → ${s})`, "system");
         // Give in-flight requests on the old revision a moment to drain before it's stopped.
         await sleep(2000);

@@ -24,6 +24,9 @@ describe("edge route config", () => {
   it("adds a revision-unique probe router so a reload can be verified", () => {
     const c = routeConfig({ serviceId: svc, target, domains: [{ hostname: "a.example.com", https: false }], healthPath: "/" }, { acmeEmail: null }) as any;
     expect(c.http.routers[`svc-${svc}-probe`].rule).toBe(`Host(\`${probeHost("ls-web-r2")}\`)`);
+    expect(c.http.routers[`svc-${svc}-probe`].service).toBe(`svc-${svc}-probe`);
+    expect(c.http.services[`svc-${svc}-probe`].loadBalancer.healthCheck).toBeUndefined();
+    expect(c.http.middlewares[`svc-${svc}-probe-host`].headers.customRequestHeaders.Host).toBe("a.example.com");
   });
 
   it("returns no config without a target or domains (route removed)", () => {

@@ -103,24 +103,31 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" 
 
   // Probe router on a hostname unique to this revision. Old configs have no router for it (Traefik
   // answers 404), so a 2xx through it proves the edge has loaded *this* config.
+  // It uses its own service without a Traefik health check (so a freshly loaded server is never held
+  // back as "no available server" while the first check is pending), and presents the service's real
+  // hostname to the app, so apps that only answer their configured host still respond.
+  middlewares[`${id}-probe-host`] = { headers: { customRequestHeaders: { Host: spec.domains[0]!.hostname } } };
   routers[`${id}-probe`] = {
     rule: `Host(\`${probeHost(spec.target.host)}\`)`,
     entryPoints: ["web"],
-    service: id,
+    middlewares: [`${id}-probe-host`],
+    service: `${id}-probe`,
   };
 
+  const server = { url: `http://${spec.target.host}:${spec.target.port}` };
   return {
     http: {
       routers,
-      ...(Object.keys(middlewares).length ? { middlewares } : {}),
+      middlewares,
       services: {
         [id]: {
           loadBalancer: {
-            servers: [{ url: `http://${spec.target.host}:${spec.target.port}` }],
+            servers: [server],
             passHostHeader: true,
             healthCheck: { path: spec.healthPath || "/", interval: "10s", timeout: "3s" },
           },
         },
+        [`${id}-probe`]: { loadBalancer: { servers: [server], passHostHeader: true } },
       },
     },
   };
