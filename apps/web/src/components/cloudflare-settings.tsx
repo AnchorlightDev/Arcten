@@ -46,8 +46,10 @@ export function CloudflareSettings() {
 
   useEffect(() => {
     const t = status.data?.tunnel;
-    if (t) { setAccountId(t.accountId); setTunnelId(t.tunnelId); setOrigin(t.origin); }
-  }, [status.data?.tunnel]);
+    if (t && !accountId) setAccountId(t.accountId);
+  }, [status.data?.tunnel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const configuredTunnels = status.data?.tunnels ?? [];
+  const editing = configuredTunnels.find((t) => t.tunnelId === tunnelId);
   useEffect(() => {
     // Preselect when there is only one choice.
     const accounts = lists.data?.accounts ?? [];
@@ -70,7 +72,7 @@ export function CloudflareSettings() {
     e.preventDefault(); setBusy("tunnel"); setErr(null); setSaved(null);
     try {
       const r = await unwrap(api.PUT("/api/v1/settings/cloudflare/tunnel", { body: { accountId, tunnelId, origin: origin.trim() } }));
-      setSaved(`Domains can now be published through ${r.tunnelName}.`); refresh();
+      setSaved(editing ? `Updated ${r.tunnelName}.` : `Added ${r.tunnelName}. Choose it per domain, or make it the default.`); setTunnelId(""); refresh();
     } catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
   }
   async function createTunnel() {
@@ -82,9 +84,14 @@ export function CloudflareSettings() {
       setInstall({ name: r.name, command: r.installCommand });
     } catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
   }
-  async function removeTunnel() {
-    setBusy("remove"); setErr(null); setSaved(null);
-    try { await unwrap(api.DELETE("/api/v1/settings/cloudflare/tunnel", {})); setTunnelId(""); refresh(); }
+  async function removeTunnel(id: string) {
+    setBusy(`remove:${id}`); setErr(null); setSaved(null);
+    try { await unwrap(api.DELETE("/api/v1/settings/cloudflare/tunnel", { params: { query: { tunnelId: id } } })); refresh(); }
+    catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
+  }
+  async function makeDefault(t: { accountId: string; tunnelId: string; origin: string }) {
+    setBusy(`default:${t.tunnelId}`); setErr(null); setSaved(null);
+    try { await unwrap(api.PUT("/api/v1/settings/cloudflare/tunnel", { body: { accountId: t.accountId, tunnelId: t.tunnelId, origin: t.origin, makeDefault: true } })); refresh(); }
     catch (er) { setErr(errorMessage(er)); } finally { setBusy(null); }
   }
 
@@ -99,7 +106,7 @@ export function CloudflareSettings() {
           <h2 className="text-[13px] font-semibold">Cloudflare & Tunnel</h2>
           <p className="mt-0.5 text-xs text-muted">Publish service domains through an existing Cloudflare Tunnel without opening ports. Arcten adds a tunnel route and a proxied DNS record for each domain, removes them with the domain, and never changes routes or records it didn&apos;t create.</p>
         </div>
-        {current ? <Badge tone="ok">Tunnel: {current.tunnelName}</Badge> : configured ? <Badge tone="neutral">Token connected</Badge> : <Badge tone="neutral">Not connected</Badge>}
+        {configuredTunnels.length > 1 ? <Badge tone="ok">{configuredTunnels.length} tunnels</Badge> : current ? <Badge tone="ok">Tunnel: {current.tunnelName}</Badge> : configured ? <Badge tone="neutral">Token connected</Badge> : <Badge tone="neutral">Not connected</Badge>}
       </div>
       <div className="space-y-4 p-4">
         {err && <ErrorBanner message={err} />}
@@ -131,8 +138,26 @@ export function CloudflareSettings() {
           </div>
         </form>
 
+        {configured && configuredTunnels.length > 0 && (
+          <div className="space-y-2 border-t border-line pt-4">
+            <div className="text-xs font-medium text-muted">Tunnels Arcten can publish through</div>
+            {configuredTunnels.map((t) => (
+              <div key={t.tunnelId} className="flex flex-wrap items-center gap-2 rounded border border-line px-3 py-2 text-[13px]">
+                <span className="font-medium">{t.tunnelName}</span>
+                {t.isDefault && <Badge tone="accent">Default</Badge>}
+                <span className="min-w-0 flex-1 truncate font-mono text-2xs text-subtle">{t.origin} · {t.domains} domain{t.domains === 1 ? "" : "s"}</span>
+                {!t.isDefault && <Button size="sm" variant="ghost" loading={busy === `default:${t.tunnelId}`} onClick={() => void makeDefault(t)}>Make default</Button>}
+                <Button size="sm" variant="ghost" onClick={() => { setAccountId(t.accountId); setTunnelId(t.tunnelId); setOrigin(t.origin); }}>Edit</Button>
+                <Button size="sm" variant="ghost" loading={busy === `remove:${t.tunnelId}`} disabled={t.domains > 0} title={t.domains > 0 ? "Remove its domains first" : undefined} onClick={() => void removeTunnel(t.tunnelId)}>Remove</Button>
+              </div>
+            ))}
+            <p className="text-2xs text-muted">Each domain is published through the tunnel chosen when it&apos;s added (the default unless you pick another).</p>
+          </div>
+        )}
+
         {configured && (
           <form onSubmit={saveTunnel} className="space-y-3 border-t border-line pt-4">
+            <div className="text-xs font-medium text-muted">{editing ? `Edit ${editing.tunnelName}` : configuredTunnels.length ? "Add another tunnel" : "Add a tunnel"}</div>
             {lists.isError && <ErrorBanner message={`Couldn't list tunnels: ${errorMessage(lists.error)}. Check the token has Cloudflare Tunnel › Edit and Account Settings › Read.`} />}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Account" htmlFor="cf-account">
@@ -166,8 +191,7 @@ export function CloudflareSettings() {
               <input id="cf-origin" className="input font-mono text-xs" value={origin} onChange={(e) => setOrigin(e.target.value)} />
             </Field>
             <div className="flex justify-end gap-2">
-              {current && <Button type="button" variant="secondary" loading={busy === "remove"} onClick={() => void removeTunnel()}>Stop using tunnel</Button>}
-              <Button type="submit" variant="primary" loading={busy === "tunnel"} disabled={!accountId || !tunnelId || tunnelId === "__new__" || !origin.trim()}>Save tunnel</Button>
+              <Button type="submit" variant="primary" loading={busy === "tunnel"} disabled={!accountId || !tunnelId || tunnelId === "__new__" || !origin.trim()}>{editing ? "Save tunnel" : "Add tunnel"}</Button>
             </div>
           </form>
         )}

@@ -176,7 +176,10 @@ function Integrations() {
             </div>
           )}
           {connectErr && <ErrorBanner message={connectErr} />}
-          {can("org.members.manage") && <Button icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={connect}>Connect a GitHub account</Button>}
+          {can("org.members.manage") && <>
+            <Button icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={connect}>Connect a GitHub account</Button>
+            <p className="text-xs text-muted">GitHub asks which account or organisation to install on. If an organisation you own isn&apos;t offered, the GitHub App is private: make it public in its GitHub settings (Advanced → Make public).</p>
+          </>}
         </div>
 
         {platform && !gh.data?.configured && (

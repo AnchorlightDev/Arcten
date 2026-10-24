@@ -5956,6 +5956,13 @@ export interface paths {
                         autoDeploy?: boolean;
                         /** @default [] */
                         domains?: string[];
+                        /**
+                         * @default direct
+                         * @enum {string}
+                         */
+                        domainExposure?: "direct" | "tunnel";
+                        /** Format: uuid */
+                        domainTunnelId?: string;
                         /** @default [] */
                         env?: {
                             key: string;
@@ -9698,6 +9705,7 @@ export interface paths {
                                 dnsCheckedAt: string | null;
                                 expectedIp: string | null;
                                 createdAt: string;
+                                tunnelId: string | null;
                             }[];
                         };
                     };
@@ -9729,6 +9737,8 @@ export interface paths {
                          * @enum {string}
                          */
                         exposure?: "direct" | "tunnel";
+                        /** Format: uuid */
+                        tunnelId?: string;
                     };
                 };
             };
@@ -9753,6 +9763,7 @@ export interface paths {
                             dnsCheckedAt: string | null;
                             expectedIp: string | null;
                             createdAt: string;
+                            tunnelId: string | null;
                         };
                     };
                 };
@@ -9895,6 +9906,7 @@ export interface paths {
                             dnsCheckedAt: string | null;
                             expectedIp: string | null;
                             createdAt: string;
+                            tunnelId: string | null;
                         };
                     };
                 };
@@ -24379,7 +24391,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Cloudflare Tunnel used to publish domains */
+        /** Cloudflare Tunnels used to publish domains (tunnel = the default) */
         get: {
             parameters: {
                 query?: never;
@@ -24403,6 +24415,14 @@ export interface paths {
                                 tunnelName: string;
                                 origin: string;
                             } | null;
+                            tunnels: {
+                                accountId: string;
+                                tunnelId: string;
+                                tunnelName: string;
+                                origin: string;
+                                isDefault: boolean;
+                                domains: number;
+                            }[];
                         };
                     };
                 };
@@ -24424,7 +24444,7 @@ export interface paths {
                 };
             };
         };
-        /** Choose the tunnel and the origin cloudflared uses to reach Arcten's ingress */
+        /** Add (or update) a tunnel and the origin its cloudflared uses to reach Arcten's ingress */
         put: {
             parameters: {
                 query?: never;
@@ -24439,6 +24459,7 @@ export interface paths {
                         /** Format: uuid */
                         tunnelId: string;
                         origin: string;
+                        makeDefault?: boolean;
                     };
                 };
             };
@@ -24524,10 +24545,12 @@ export interface paths {
             };
         };
         post?: never;
-        /** Stop using a Cloudflare Tunnel */
+        /** Stop using a Cloudflare Tunnel (the default one, or ?tunnelId=) */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    tunnelId?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -24784,6 +24807,11 @@ export interface paths {
                         "application/json": {
                             available: boolean;
                             tunnelName: string | null;
+                            tunnels: {
+                                id: string;
+                                name: string;
+                                isDefault: boolean;
+                            }[];
                         };
                     };
                 };

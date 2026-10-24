@@ -30,6 +30,7 @@ export default function DomainsTab() {
   const [host, setHost] = useState("");
   const [exposure, setExposure] = useState<"direct" | "tunnel" | null>(null);
   const tunnelReady = !!tunnel.data?.available;
+  const [tunnelChoice, setTunnelChoice] = useState<string | null>(null);
   const viaTunnel = tunnelReady && (exposure ?? "tunnel") === "tunnel";
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -42,7 +43,7 @@ export default function DomainsTab() {
     e.preventDefault();
     setBusy("add"); setErr(null);
     try {
-      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/domains", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { hostname: host.trim().toLowerCase(), exposure: viaTunnel ? "tunnel" : "direct" } as never }));
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/domains", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { hostname: host.trim().toLowerCase(), exposure: viaTunnel ? "tunnel" : "direct", ...(viaTunnel && tunnelChoice ? { tunnelId: tunnelChoice } : {}) } }));
       setHost("");
       reload();
     } catch (er) {
@@ -122,6 +123,13 @@ export default function DomainsTab() {
                 : "To publish through Cloudflare Tunnel, ask a platform administrator to connect Cloudflare and choose a tunnel in Settings → Integrations."}
             </p>
           )}
+{viaTunnel && (tunnel.data?.tunnels.length ?? 0) > 1 && (
+            <Field label="Tunnel" htmlFor="d-tunnel">
+              <select id="d-tunnel" className="input" value={tunnelChoice ?? tunnel.data!.tunnels.find((t) => t.isDefault)?.id ?? ""} onChange={(e) => setTunnelChoice(e.target.value)}>
+                {tunnel.data!.tunnels.map((t) => <option key={t.id} value={t.id}>{t.name}{t.isDefault ? " (default)" : ""}</option>)}
+              </select>
+            </Field>
+          )}
           <div className="flex items-end gap-2">
             <div className="flex-1"><Field label="Add a domain" htmlFor="d-host"><input id="d-host" className="input" placeholder="app.example.com" value={host} onChange={(e) => setHost(e.target.value)} /></Field></div>
             <Button type="submit" icon={<Plus className="h-3.5 w-3.5" />} loading={busy === "add"} disabled={!host.trim()}>{viaTunnel ? "Publish" : "Add"}</Button>
@@ -141,7 +149,7 @@ export default function DomainsTab() {
                 {d.dnsCheckedAt && <span>· {timeAgo(d.dnsCheckedAt)}</span>}
               </div>
             </div>
-            {d.exposure === "tunnel" ? <Badge tone="accent">Cloudflare Tunnel</Badge> : <Badge tone={d.https ? "accent" : "neutral"}>{d.https ? "HTTPS when enabled" : "HTTP"}</Badge>}
+            {d.exposure === "tunnel" ? <Badge tone="accent">{(tunnel.data?.tunnels.length ?? 0) > 1 ? `Tunnel: ${tunnel.data!.tunnels.find((t) => t.id === d.tunnelId)?.name ?? "removed"}` : "Cloudflare Tunnel"}</Badge> : <Badge tone={d.https ? "accent" : "neutral"}>{d.https ? "HTTPS when enabled" : "HTTP"}</Badge>}
             {d.exposure !== "tunnel" && <Button size="sm" variant="ghost" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={busy === d.id} onClick={() => verify(d.id)}>Check DNS</Button>}
             {editable && <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} aria-label={`Remove ${d.hostname}`} onClick={() => remove(d.id)} />}
           </div>

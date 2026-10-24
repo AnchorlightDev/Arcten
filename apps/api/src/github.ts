@@ -43,7 +43,10 @@ export function githubManifest(publicUrl: string, name = "Arcten") {
     callback_urls: [redirect],
     setup_url: `${base}/api/v1/github/callback`,
     setup_on_update: true,
-    public: false,
+    // Public = installable on any GitHub account or organisation (yours or a client's), not just the one
+    // that owns the app. It grants nothing by itself: each account's owner has to install it, and Arcten
+    // only links an installation that came back through a signed link started by an Arcten admin.
+    public: true,
     default_permissions: { contents: "read", metadata: "read" },
     default_events: ["push"],
   };

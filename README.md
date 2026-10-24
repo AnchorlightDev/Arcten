@@ -111,7 +111,8 @@ The control plane runs from a Git checkout (default `/opt/arcten`) owned by the 
    ```bash
    sudo -v
    cd /opt/arcten
-   sudo -u arcten git pull          # must list changed files; "Already up to date" means nothing was pushed
+   sudo -u arcten git fetch origin
+   sudo -u arcten git checkout -B staging origin/staging   # works even after the host updater left a detached checkout
    sudo bash install.sh             # rebuilds and restarts in the background (3–5 minutes)
    ```
 

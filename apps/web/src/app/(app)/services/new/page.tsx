@@ -56,6 +56,10 @@ export default function NewServicePage() {
   const [persistentDataGiB, setPersistentDataGiB] = useState("10");
   const [persistentDataInodes, setPersistentDataInodes] = useState("100000");
   const [domain, setDomain] = useState("");
+  const tunnel = useQuery({ queryKey: ["dns-tunnel", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/dns/tunnel", { params: { path: { orgId: org.id } } })) });
+  const [domainExposure, setDomainExposure] = useState<"tunnel" | "direct" | null>(null);
+  const [tunnelChoice, setTunnelChoice] = useState<string | null>(null);
+  const viaTunnel = !!tunnel.data?.available && (domainExposure ?? "tunnel") === "tunnel";
   const [env, setEnv] = useState<EnvRow[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +109,8 @@ export default function NewServicePage() {
             persistentMountPath, persistentDataLimitBytes: Math.round(Number(persistentDataGiB) * 1024 ** 3), persistentDataLimitInodes: Number(persistentDataInodes),
           } : {}),
           domains: workloadType === "web_application" && domain.trim() ? [domain.trim().toLowerCase()] : [],
+          domainExposure: viaTunnel ? "tunnel" : "direct",
+          ...(viaTunnel && tunnelChoice ? { domainTunnelId: tunnelChoice } : {}),
           env: env.filter((x) => x.key),
         } as never,
       }));
@@ -282,8 +288,27 @@ export default function NewServicePage() {
           </fieldset>}
         </Section>
 
-        {workloadType === "web_application" && <Section n={4} title="Domain" desc="Optional. Point the domain's A record at the node's public IP. You can add more later.">
+        {workloadType === "web_application" && <Section n={4} title="Domain" desc={viaTunnel ? "Optional. Published through Cloudflare Tunnel: Arcten adds the route and a proxied DNS record, no open ports. You can add more later." : "Optional. Point the domain's A record at the node's public IP. You can add more later."}>
+          {tunnel.data?.available && (
+            <div className="mb-3 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How the domain is published">
+              {([["tunnel", "Cloudflare Tunnel", `Via ${tunnel.data.tunnelName ?? "the tunnel"}. Route and DNS are created for you.`], ["direct", "Direct", "You point an A record at the ingress. HTTPS from Let's Encrypt."]] as const).map(([v, t, d]) => (
+                <button type="button" key={v} role="radio" aria-checked={viaTunnel === (v === "tunnel")} onClick={() => setDomainExposure(v)}
+                  className={`rounded border px-3 py-2 text-left ${viaTunnel === (v === "tunnel") ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle"}`}>
+                  <div className="text-[13px] font-medium">{t}</div>
+                  <div className="mt-0.5 text-xs text-muted">{d}</div>
+                </button>
+              ))}
+            </div>
+          )}
+{viaTunnel && (tunnel.data?.tunnels.length ?? 0) > 1 && (
+            <div className="mb-3"><Field label="Tunnel" htmlFor="s-tunnel">
+              <select id="s-tunnel" className="input" value={tunnelChoice ?? tunnel.data!.tunnels.find((t) => t.isDefault)?.id ?? ""} onChange={(e) => setTunnelChoice(e.target.value)}>
+                {tunnel.data!.tunnels.map((t) => <option key={t.id} value={t.id}>{t.name}{t.isDefault ? " (default)" : ""}</option>)}
+              </select>
+            </Field></div>
+          )}
           <Field label="Domain" htmlFor="s-domain" error={fe("domains")}><input id="s-domain" className="input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="app.example.com" /></Field>
+          {tunnel.data && !tunnel.data.available && <p className="mt-2 text-xs text-muted">To publish through Cloudflare Tunnel instead, connect Cloudflare and choose a tunnel in Settings → Integrations.</p>}
         </Section>}
 
         <Section n={workloadType === "web_application" ? 5 : 4} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">

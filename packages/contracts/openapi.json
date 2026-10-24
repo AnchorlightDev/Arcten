@@ -13323,6 +13323,18 @@
                     "maxItems": 10,
                     "default": []
                   },
+                  "domainExposure": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "tunnel"
+                    ],
+                    "default": "direct"
+                  },
+                  "domainTunnelId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
                   "env": {
                     "type": "array",
                     "items": {
@@ -22189,6 +22201,12 @@
                           },
                           "createdAt": {
                             "type": "string"
+                          },
+                          "tunnelId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -22201,7 +22219,8 @@
                           "dnsDetail",
                           "dnsCheckedAt",
                           "expectedIp",
-                          "createdAt"
+                          "createdAt",
+                          "tunnelId"
                         ],
                         "additionalProperties": false
                       }
@@ -22252,6 +22271,10 @@
                       "tunnel"
                     ],
                     "default": "direct"
+                  },
+                  "tunnelId": {
+                    "type": "string",
+                    "format": "uuid"
                   }
                 },
                 "required": [
@@ -22341,6 +22364,12 @@
                     },
                     "createdAt": {
                       "type": "string"
+                    },
+                    "tunnelId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -22353,7 +22382,8 @@
                     "dnsDetail",
                     "dnsCheckedAt",
                     "expectedIp",
-                    "createdAt"
+                    "createdAt",
+                    "tunnelId"
                   ],
                   "additionalProperties": false
                 }
@@ -22619,6 +22649,12 @@
                     },
                     "createdAt": {
                       "type": "string"
+                    },
+                    "tunnelId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -22631,7 +22667,8 @@
                     "dnsDetail",
                     "dnsCheckedAt",
                     "expectedIp",
-                    "createdAt"
+                    "createdAt",
+                    "tunnelId"
                   ],
                   "additionalProperties": false
                 }
@@ -55880,7 +55917,7 @@
     },
     "/api/v1/settings/cloudflare/tunnel": {
       "get": {
-        "summary": "Cloudflare Tunnel used to publish domains",
+        "summary": "Cloudflare Tunnels used to publish domains (tunnel = the default)",
         "tags": [
           "DNS"
         ],
@@ -55921,11 +55958,47 @@
                         "origin"
                       ],
                       "additionalProperties": false
+                    },
+                    "tunnels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "accountId": {
+                            "type": "string"
+                          },
+                          "tunnelId": {
+                            "type": "string"
+                          },
+                          "tunnelName": {
+                            "type": "string"
+                          },
+                          "origin": {
+                            "type": "string"
+                          },
+                          "isDefault": {
+                            "type": "boolean"
+                          },
+                          "domains": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "accountId",
+                          "tunnelId",
+                          "tunnelName",
+                          "origin",
+                          "isDefault",
+                          "domains"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
                     "cloudflareConfigured",
-                    "tunnel"
+                    "tunnel",
+                    "tunnels"
                   ],
                   "additionalProperties": false
                 }
@@ -55972,7 +56045,7 @@
         }
       },
       "put": {
-        "summary": "Choose the tunnel and the origin cloudflared uses to reach Arcten's ingress",
+        "summary": "Add (or update) a tunnel and the origin its cloudflared uses to reach Arcten's ingress",
         "tags": [
           "DNS"
         ],
@@ -55995,6 +56068,9 @@
                   "origin": {
                     "type": "string",
                     "pattern": "^https?:\\/\\/[A-Za-z0-9.\\-\\[\\]:]+$"
+                  },
+                  "makeDefault": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -56190,9 +56266,20 @@
         }
       },
       "delete": {
-        "summary": "Stop using a Cloudflare Tunnel",
+        "summary": "Stop using a Cloudflare Tunnel (the default one, or ?tunnelId=)",
         "tags": [
           "DNS"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "name": "tunnelId",
+            "required": false
+          }
         ],
         "responses": {
           "204": {
@@ -56675,11 +56762,35 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "tunnels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "isDefault": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "isDefault"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
                     "available",
-                    "tunnelName"
+                    "tunnelName",
+                    "tunnels"
                   ],
                   "additionalProperties": false
                 }
