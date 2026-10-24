@@ -6778,6 +6778,7 @@ export interface paths {
                                 startedAt: string | null;
                                 finishedAt: string | null;
                                 durationSeconds: number | null;
+                                scanOverride: boolean;
                             }[];
                         };
                     };
@@ -6803,6 +6804,7 @@ export interface paths {
                         revisionId?: string;
                         commitSha?: string;
                         confirmed?: boolean;
+                        scanOverride?: boolean;
                     };
                 };
             };
@@ -6839,6 +6841,7 @@ export interface paths {
                             startedAt: string | null;
                             finishedAt: string | null;
                             durationSeconds: number | null;
+                            scanOverride: boolean;
                         };
                     };
                 };
@@ -6953,6 +6956,7 @@ export interface paths {
                             startedAt: string | null;
                             finishedAt: string | null;
                             durationSeconds: number | null;
+                            scanOverride: boolean;
                         };
                     };
                 };
@@ -7053,6 +7057,7 @@ export interface paths {
                                 startedAt: string | null;
                                 finishedAt: string | null;
                                 durationSeconds: number | null;
+                                scanOverride: boolean;
                             };
                             logs: {
                                 build: {
@@ -7151,6 +7156,7 @@ export interface paths {
                                 startedAt: string | null;
                                 finishedAt: string | null;
                                 durationSeconds: number | null;
+                                scanOverride: boolean;
                                 serviceName: string;
                                 serviceSlug: string;
                                 projectName: string;

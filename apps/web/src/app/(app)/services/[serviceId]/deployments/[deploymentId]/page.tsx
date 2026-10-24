@@ -3,11 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Copy, Download } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeployPipeline, derivePipeline, groupBuildLog } from "@/components/deploy-pipeline";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
-import { Button, cx, ErrorBanner, Skeleton } from "@/components/ui";
+import { Button, cx, ErrorBanner, Modal, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
@@ -46,6 +46,10 @@ export default function DeploymentPage() {
   const [tab, setTab] = useState<"build" | "deploy">("build");
   const [follow, setFollow] = useState(true);
   const [cancelErr, setCancelErr] = useState<string | null>(null);
+  const router = useRouter();
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [overriding, setOverriding] = useState(false);
+  const [overrideErr, setOverrideErr] = useState<string | null>(null);
   const after = useRef({ build: 0, deploy: 0 });
   const box = useRef<HTMLDivElement>(null);
 
@@ -104,6 +108,19 @@ export default function DeploymentPage() {
     URL.revokeObjectURL(a.href);
   }
 
+  /** Re-deploys the image this deployment built, logging the scan findings instead of blocking on them. This deployment only. */
+  async function deployAnyway() {
+    if (!d?.revision) return;
+    setOverriding(true); setOverrideErr(null);
+    try {
+      const next = await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", {
+        params: { path: { orgId: org.id, serviceId: s.id } }, body: { revisionId: d.revision.id, scanOverride: true, confirmed: true },
+      }));
+      setOverrideOpen(false);
+      router.push(`/services/${s.id}/deployments/${next.id}`);
+    } catch (err) { setOverrideErr(errorMessage(err)); } finally { setOverriding(false); }
+  }
+
   async function cancel() {
     setCancelErr(null);
     try {
@@ -141,8 +158,22 @@ export default function DeploymentPage() {
           <div className="mt-0.5 text-muted">
             {d.previousKept === true ? "Nothing changed for users: the previous revision kept serving." : d.previousKept === false ? "There was no previous revision running." : "The node didn't report back. Check the node before retrying."}
           </div>
+          {/^Image scan blocked/i.test(d.error ?? "") && d.revision && access.has("service.settings.edit") && access.has("service.deploy") && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="danger" onClick={() => { setOverrideErr(null); setOverrideOpen(true); }}>Deploy anyway…</Button>
+              <span className="text-xs text-muted">Deploys this image once without changing the service&apos;s scan policy.</span>
+            </div>
+          )}
         </div>
       )}
+      {d.scanOverride && (
+        <p className="-mt-2 mb-4 text-xs text-warn">Image scan overridden for this deployment: findings are logged but didn&apos;t block it.</p>
+      )}
+      <Modal open={overrideOpen} onOpenChange={setOverrideOpen} title="Deploy despite the scan findings?"
+        description="The image is deployed as it is. Fixable critical issues stay in it until you update the affected packages. This applies to this deployment only, and is recorded in the audit log."
+        footer={<><Button variant="ghost" onClick={() => setOverrideOpen(false)}>Cancel</Button><Button variant="danger" loading={overriding} onClick={() => void deployAnyway()}>Deploy anyway</Button></>}>
+        {overrideErr ? <ErrorBanner message={overrideErr} /> : <p className="text-[13px] text-muted">Embedded secrets still block the deployment.</p>}
+      </Modal>
       {d.status === "succeeded" && d.revision && (
         <div className="mb-4 rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]">
           Revision <span className="font-mono">r{d.revision.number}</span> (<span className="font-mono text-xs">{shortDigest(d.revision.imageDigest)}</span>) went live{d.durationSeconds != null ? ` in ${d.durationSeconds}s` : ""}.

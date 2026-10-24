@@ -17,7 +17,8 @@ mkdir -p -- "$LOG_DIR"
 exec {lock_fd}>"$LOG_DIR/.updater.lock"
 flock -n "$lock_fd" || exit 0
 TOKEN="$(<"$TOKEN_FILE")"
-[[ "$TOKEN" =~ ^arcupd_[A-Za-z0-9_-]{40,60}$ ]] || { echo "Updater token file has an invalid token." >&2; exit 2; }
+# Panel-created tokens are arcupd_…; install.sh writes 64 hex characters. Both are accepted.
+[[ "$TOKEN" =~ ^arcupd_[A-Za-z0-9_-]{40,60}$ || "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo "Updater token file has an invalid token." >&2; exit 2; }
 CURL_CONFIG="$(mktemp "$LOG_DIR/.curl-config.XXXXXX")"
 trap 'rm -f -- "$CURL_CONFIG"' EXIT
 chmod 600 "$CURL_CONFIG"
@@ -31,7 +32,9 @@ api_post() {
 }
 
 HOST="$(hostname -f 2>/dev/null || hostname)"
-CLAIM="$(jq -cn --arg host "$HOST" '{host:$host}')"
+INSTALLED="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || true)"
+[[ "$INSTALLED" =~ ^[0-9a-f]{40}$ ]] || INSTALLED=""
+CLAIM="$(jq -cn --arg host "$HOST" --arg installed "$INSTALLED" '{host:$host} + (if $installed == "" then {} else {installedCommit:$installed} end)')"
 RESPONSE="$(api_post updater/claim "$CLAIM")"
 RUN_ID="$(jq -r '.run.id // empty' <<<"$RESPONSE")"
 [[ -n "$RUN_ID" ]] || exit 0

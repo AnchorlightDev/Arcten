@@ -69,6 +69,7 @@ const DeploymentOut = z.object({
   fromRevisionNumber: z.number().nullable(),
   error: z.string().nullable(), previousKept: z.boolean().nullable(), requestedBy: z.string().nullable(),
   createdAt: z.string(), startedAt: z.string().nullable(), finishedAt: z.string().nullable(), durationSeconds: z.number().nullable(),
+  scanOverride: z.boolean(),
 });
 
 const Revision = z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string(), current: z.boolean() });
@@ -232,7 +233,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     }
   }
 
-  async function createDeployment(serviceId: string, trigger: string, userId: string | null, opts: { fromRevisionId?: string; commitSha?: string; commitMessage?: string; commitAuthor?: string } = {}) {
+  async function createDeployment(serviceId: string, trigger: string, userId: string | null, opts: { fromRevisionId?: string; commitSha?: string; commitMessage?: string; commitAuthor?: string; scanOverride?: boolean } = {}) {
     await assertServiceNotRecovering(serviceId);
     const id = newId();
     let d: { number: number } | undefined;
@@ -240,9 +241,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await sql.begin(async (tx) => {
         await lockServiceVolume(tx, serviceId, true);
         [d] = await tx<{ number: number }[]>`
-          INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, commit_sha, commit_message, commit_author, requested_by, stage)
+          INSERT INTO deployments (id, service_id, number, trigger, from_revision_id, commit_sha, commit_message, commit_author, requested_by, stage, scan_override)
           VALUES (${id}, ${serviceId}, (SELECT coalesce(max(number), 0) + 1 FROM deployments WHERE service_id = ${serviceId}), ${trigger},
-                  ${opts.fromRevisionId ?? null}, ${opts.commitSha ?? null}, ${opts.commitMessage ?? null}, ${opts.commitAuthor ?? null}, ${userId}, 'Queued')
+                  ${opts.fromRevisionId ?? null}, ${opts.commitSha ?? null}, ${opts.commitMessage ?? null}, ${opts.commitAuthor ?? null}, ${userId}, 'Queued', ${opts.scanOverride === true})
           RETURNING number`;
         await tx`UPDATE deployments SET status = 'superseded', finished_at = now(), stage = 'Superseded by a newer deployment'
                   WHERE service_id = ${serviceId} AND status = 'queued' AND id <> ${id}`;
@@ -996,7 +997,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     id: string; service_id: string; number: number; trigger: string; status: string; stage: string | null; commit_sha: string | null; commit_message: string | null;
     commit_author: string | null; revision_id: string | null; rev_number: number | null; rev_digest: string | null; from_number: number | null; error: string | null;
     previous_kept: boolean | null; requester: string | null; created_at: Date; started_at: Date | null; finished_at: Date | null;
-    build_operation_id: string | null; deploy_operation_id: string | null;
+    build_operation_id: string | null; deploy_operation_id: string | null; scan_override: boolean;
   };
   const selectDeps = sql`
     SELECT d.*, r.number AS rev_number, r.image_digest AS rev_digest, f.number AS from_number, u.display_name AS requester
@@ -1009,6 +1010,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     fromRevisionNumber: d.from_number, error: d.error, previousKept: d.previous_kept, requestedBy: d.requester,
     createdAt: isoReq(d.created_at), startedAt: iso(d.started_at), finishedAt: iso(d.finished_at),
     durationSeconds: d.started_at && d.finished_at ? Math.round((d.finished_at.getTime() - d.started_at.getTime()) / 1000) : null,
+    scanOverride: d.scan_override,
   });
 
   app.get(
@@ -1036,7 +1038,11 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ["Deployments"],
         summary: "Deploy: build the latest commit of the branch, or re-run an existing revision (redeploy/rollback)",
         params: SvcParams,
-        body: z.object({ revisionId: Id.optional(), commitSha: z.string().regex(/^[0-9a-f]{40}$/).optional(), confirmed: z.boolean().optional() }),
+        body: z.object({
+          revisionId: Id.optional(), commitSha: z.string().regex(/^[0-9a-f]{40}$/).optional(), confirmed: z.boolean().optional(),
+          // Deploy even if the image scan finds blocking issues (findings are still logged). This deployment only.
+          scanOverride: z.boolean().optional(),
+        }),
         response: { 202: DeploymentOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
@@ -1044,15 +1050,20 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
+      // Overriding the scan is a security decision, so it needs the same permission as changing the policy.
+      if (req.body.scanOverride) await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
       let trigger = "manual";
       if (req.body.revisionId) {
-        const [r] = await sql`SELECT id FROM service_revisions WHERE id = ${req.body.revisionId} AND service_id = ${s.id}`;
+        const [r] = await sql<{ id: string; ever_live: boolean }[]>`
+          SELECT r.id, EXISTS (SELECT 1 FROM deployments d WHERE d.revision_id = r.id AND d.status = 'succeeded') AS ever_live
+          FROM service_revisions r WHERE r.id = ${req.body.revisionId} AND r.service_id = ${s.id}`;
         if (!r) throw notFound("Revision");
-        trigger = req.body.revisionId === s.current_revision_id ? "redeploy" : "rollback";
+        // A revision that has never gone live (e.g. built, then blocked by the scan) isn't a rollback: deploy it as-is.
+        trigger = req.body.revisionId === s.current_revision_id ? "redeploy" : r.ever_live ? "rollback" : "manual";
       }
       requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.body.confirmed, `${trigger === "manual" ? "Deploy" : trigger === "redeploy" ? "Redeploy" : "Roll back"} ${s.name} in production?`);
-      const d = await createDeployment(s.id, trigger, auth.userId, { fromRevisionId: req.body.revisionId, commitSha: req.body.commitSha });
-      await audit(sql, req, { organizationId: req.params.orgId, action: `deployment.${trigger}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name, deployment: d.number } });
+      const d = await createDeployment(s.id, trigger, auth.userId, { fromRevisionId: req.body.revisionId, commitSha: req.body.commitSha, scanOverride: req.body.scanOverride });
+      await audit(sql, req, { organizationId: req.params.orgId, action: `deployment.${trigger}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name, deployment: d.number, ...(req.body.scanOverride ? { scanOverride: true } : {}) } });
       const [row] = await sql<DepRow[]>`${selectDeps} WHERE d.id = ${d.id}`;
       return reply.code(202).send(toDep(row!));
     },

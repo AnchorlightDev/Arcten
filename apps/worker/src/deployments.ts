@@ -17,7 +17,7 @@ type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
 interface DepRow {
   id: string; service_id: string; number: number; trigger: string; status: string; cancel_requested: boolean;
-  commit_sha: string | null; from_revision_id: string | null; revision_id: string | null;
+  commit_sha: string | null; from_revision_id: string | null; revision_id: string | null; scan_override: boolean;
   build_operation_id: string | null; deploy_operation_id: string | null;
   // service
   slug: string; kind: "web_application" | "static_site" | "background_worker" | "scheduled_job"; node_id: string | null; target_node_id: string | null; source_type: "github" | "git" | "image"; image_ref: string | null; repo_url: string | null; repo_full_name: string | null; github_installation_id: string | null;
@@ -83,7 +83,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       persistentDataLimitInodes: d.persistent_data_limit_inodes,
       startCommand: d.start_command,
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
-      strategy: d.deploy_strategy, stabilisationSeconds: d.stabilisation_s, scanPolicy: d.image_scan_policy,
+      strategy: d.deploy_strategy, stabilisationSeconds: d.stabilisation_s, scanPolicy: d.scan_override ? "warn" : d.image_scan_policy,
       ports, detectPort: d.port_auto && (d.kind === "web_application" || d.kind === "static_site"),
       domains: domains.map((x) => ({ id: x.id, hostname: x.hostname, https: x.https, redirectTo: x.redirect_to,
         cloudflareProxied: x.cloudflare_proxy_requested, cloudflareSourceRanges: x.cloudflare_proxy_requested ? cfRanges : [] })),
