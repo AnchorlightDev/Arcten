@@ -2254,17 +2254,26 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   const Edge = z.object({ image: z.string().min(3).max(200), httpPort: z.number().int().min(1).max(65535), httpsPort: z.number().int().min(1).max(65535),
     acmeEmail: z.string().email().nullable(), acmeStaging: z.boolean(),
     rateLimitAverage: z.number().int().min(0).max(100_000), rateLimitBurst: z.number().int().min(1).max(100_000) });
-  app.get("/settings/edge", { schema: { tags: ["Settings"], summary: "Edge proxy settings", response: { 200: Edge } } }, async (req) => {
+  // The stored settings, as saved. (edgeSettings() is what nodes get: with shared ingress, node edges
+  // don't issue certificates, so it drops the ACME email there. Returning that here made a saved
+  // email look like it never saved.)
+  const EdgeOut = Edge.extend({ sharedIngress: z.boolean() });
+  async function storedEdge() {
+    const [row] = await sql<{ value: z.infer<typeof Edge> }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+    const v = row!.value;
+    return { ...v, acmeEmail: v.acmeEmail ?? null, acmeStaging: !!v.acmeStaging, rateLimitAverage: v.rateLimitAverage ?? 1000, rateLimitBurst: v.rateLimitBurst ?? 2000, sharedIngress: !!config.sharedIngressIp };
+  }
+  app.get("/settings/edge", { schema: { tags: ["Settings"], summary: "Edge proxy settings", response: { 200: EdgeOut } } }, async (req) => {
     const auth = requireAuth(req);
     if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
-    return edgeSettings();
+    return storedEdge();
   });
-  app.put("/settings/edge", { schema: { tags: ["Settings"], summary: "Update edge proxy settings (applies on next deploy/route change per node)", body: Edge, response: { 200: Edge } } }, async (req) => {
+  app.put("/settings/edge", { schema: { tags: ["Settings"], summary: "Update edge proxy settings (applies on next deploy/route change per node)", body: Edge, response: { 200: EdgeOut } } }, async (req) => {
     const auth = requireAuth(req);
     if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
     await sql`UPDATE platform_settings SET value = ${sql.json(req.body as never)}, updated_at = now() WHERE key = 'edge'`;
     await audit(sql, req, { action: "settings.edge.update", targetType: "platform", outcome: "success", metadata: req.body });
-    return edgeSettings();
+    return storedEdge();
   });
 
   // ── Additional service ports ────────────────────────────────────────────────

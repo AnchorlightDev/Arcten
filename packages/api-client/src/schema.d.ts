@@ -9966,6 +9966,7 @@ export interface paths {
                             acmeStaging: boolean;
                             rateLimitAverage: number;
                             rateLimitBurst: number;
+                            sharedIngress: boolean;
                         };
                     };
                 };
@@ -10009,6 +10010,7 @@ export interface paths {
                             acmeStaging: boolean;
                             rateLimitAverage: number;
                             rateLimitBurst: number;
+                            sharedIngress: boolean;
                         };
                     };
                 };

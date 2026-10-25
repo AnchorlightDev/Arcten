@@ -287,7 +287,10 @@ function Integrations() {
               </Field>
             </div>
             <p className="text-2xs text-muted">Limits are shared by everyone using a hostname, not tracked per client IP. Saving updates the shared ingress; node edges receive the settings on their next route update or deployment. This only limits HTTP requests and does not mitigate network floods.</p>
-            <Field label="Let's Encrypt email" htmlFor="e-acme" hint="Set this to enable automatic HTTPS. Leave blank to serve HTTP only.">
+            <Field label="Let's Encrypt email for node edges" htmlFor="e-acme"
+              hint={edge.data?.sharedIngress
+                ? "Not used right now: the control plane's shared ingress issues HTTPS for every domain (using ARCTEN_INGRESS_ACME_EMAIL in .env), so node edges serve plain HTTP behind it. This only applies if shared ingress is turned off."
+                : "Set this so each node's edge proxy issues HTTPS certificates. Leave blank to serve HTTP only."}>
               <input id="e-acme" type="email" className="input" value={e.acmeEmail} onChange={(ev) => setE({ ...e, acmeEmail: ev.target.value })} placeholder="ops@anchorlight.dev" />
             </Field>
             <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={e.acmeStaging} onChange={(ev) => setE({ ...e, acmeStaging: ev.target.checked })} /> Use Let's Encrypt staging (for testing; certificates won't be trusted)</label>

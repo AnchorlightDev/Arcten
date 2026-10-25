@@ -159,9 +159,17 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       };
       o.signal?.addEventListener("abort", () => finish("stopped"), { once: true });
 
+      let lastFirewallError = "";
+      let lastFirewallErrorAt = 0;
       const sendHeartbeat = async () => {
         void wireguard.refreshWorkloadRouting().catch((error) => log("WireGuard workload-route refresh failed", { error: (error as Error).message }));
-        void hostFirewall.refresh().catch((error) => log("Minecraft Cloudflare source firewall reconcile failed", { error: (error as Error).message }));
+        void hostFirewall.refresh().catch((error) => {
+          // Runs every heartbeat: log a repeated failure once an hour, not every 10 seconds.
+          const message = (error as Error).message;
+          if (message === lastFirewallError && Date.now() - lastFirewallErrorAt < 60 * 60_000) return;
+          lastFirewallError = message; lastFirewallErrorAt = Date.now();
+          log("Minecraft Cloudflare source firewall reconcile failed", { error: message });
+        });
         let containers: Awaited<ReturnType<typeof runtime.list>> = [];
         let runtimeAvailable = true;
         try {

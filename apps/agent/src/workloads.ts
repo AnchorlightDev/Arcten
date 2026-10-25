@@ -541,16 +541,37 @@ export class Workloads {
     return null;
   }
 
+  /** One Trivy scan at a time: concurrent scans block on Trivy's cache lock. */
+  private scanQueue: Promise<unknown> = Promise.resolve();
+  private scanning = 0;
+
   private async scanImage(image: string, log: Log, policy: "block" | "warn" = "block") {
     const cacheDir = path.join(this.stateDir, "trivy-cache");
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    if (this.scanning) log("Waiting for another image scan on this node to finish", "system");
+    const turn = this.scanQueue.then(() => undefined, () => undefined);
+    let release!: () => void;
+    this.scanQueue = new Promise<void>((r) => { release = r; });
+    this.scanning++;
+    await turn;
+    // A scan left running by an earlier agent process (killed during an update or restart) keeps
+    // Trivy's cache locked, and every later scan would wait on it until its time limit.
+    const stale = killStaleTrivy(cacheDir);
+    if (stale) log(`Stopped ${stale} leftover image scan${stale === 1 ? "" : "s"} from an earlier agent run that ${stale === 1 ? "was" : "were"} holding the scanner's cache`, "system");
     log(`Scanning image ${image} for vulnerabilities, embedded secrets, and image configuration issues`, "system");
+    const started = Date.now();
+    const heartbeat = setInterval(() => log(`Still scanning (${Math.round((Date.now() - started) / 60_000)} min). The first scan of the day also refreshes the vulnerability database.`, "system"), 60_000);
     let output: string;
     try {
-      output = await run("trivy", ["image", "--cache-dir", cacheDir, "--scanners", "vuln,secret", "--image-config-scanners", "misconfig,secret", "--severity", "HIGH,CRITICAL", "--format", "json", "--quiet", image], () => {}, { capture: true, timeoutMs: 12 * 60_000 });
+      output = await run("trivy", ["image", "--cache-dir", cacheDir, "--timeout", "9m", "--scanners", "vuln,secret", "--image-config-scanners", "misconfig,secret", "--severity", "HIGH,CRITICAL", "--format", "json", "--quiet", image], () => {}, { capture: true, timeoutMs: 10 * 60_000 });
     } catch (error) {
       throw new Error(`Image security scan could not complete; deployment was stopped. ${String((error as Error).message).slice(0, 400)}`);
+    } finally {
+      clearInterval(heartbeat);
+      this.scanning--;
+      release();
     }
+    log(`Image scan took ${Math.round((Date.now() - started) / 1000)}s`, "system");
     let report: { SchemaVersion?: number; ArtifactName?: string; Results?: Array<{
       Target?: string;
       Vulnerabilities?: Array<{ VulnerabilityID?: string; PkgName?: string; InstalledVersion?: string; FixedVersion?: string; Severity?: string }> | null;
@@ -1198,6 +1219,22 @@ export function httpStatus(url: string, timeoutMs: number, host?: string, extra:
     req.on("timeout", () => req.destroy(new Error("timed out")));
     req.on("error", (e) => reject(e));
   });
+}
+
+/** Kills Trivy processes using `cacheDir` (left over from an earlier agent run). Returns how many. */
+export function killStaleTrivy(cacheDir: string, procRoot = "/proc"): number {
+  let killed = 0;
+  let entries: string[] = [];
+  try { entries = readdirSync(procRoot); } catch { return 0; }
+  for (const pid of entries) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+    let args: string[];
+    try { args = readFileSync(path.join(procRoot, pid, "cmdline"), "utf8").split("\0"); } catch { continue; }
+    const i = args.indexOf("--cache-dir");
+    if (!/(^|\/)trivy$/.test(args[0] ?? "") || i < 0 || args[i + 1] !== cacheDir) continue;
+    try { process.kill(Number(pid), "SIGKILL"); killed++; } catch { /* already gone */ }
+  }
+  return killed;
 }
 
 /** Runs a command, streaming each output line to the log. Rejects on non-zero exit. */

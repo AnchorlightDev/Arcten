@@ -75,7 +75,18 @@ export class HostFirewall {
     const rules = active.map(({ serverId, port, protocol, ranges }) => ({ serverId, port, protocol, ranges }));
     const signature = createHash("sha256").update(JSON.stringify(rules)).digest("hex").slice(0, 12).toUpperCase();
     const chain = `${CHAIN_PREFIX}${signature}`;
-    const listing = await this.exec("iptables", ["-S", "DOCKER-USER"]);
+    let listing: string;
+    try {
+      listing = await this.exec("iptables", ["-S", "DOCKER-USER"]);
+    } catch (error) {
+      const msg = (error as Error).message;
+      // Nothing to enforce: an agent without firewall rights (or iptables) has nothing to do here.
+      if (!active.length) return;
+      if (/permission denied|must be root|operation not permitted/i.test(msg)) {
+        throw new Error("The agent isn't allowed to change the firewall (iptables needs root or CAP_NET_ADMIN), so Cloudflare Spectrum restrictions can't be applied on this node. Re-run the agent installer to grant it, or turn Spectrum filtering off for these servers.");
+      }
+      throw error;
+    }
     if (!listing.includes("-N DOCKER-USER") && !listing.includes("-A DOCKER-USER")) {
       if (!active.length) return;
       throw new Error("Docker's DOCKER-USER firewall chain is unavailable; start Docker before restricting Minecraft ports.");

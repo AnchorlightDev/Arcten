@@ -22763,6 +22763,9 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 100000
+                    },
+                    "sharedIngress": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -22772,7 +22775,8 @@
                     "acmeEmail",
                     "acmeStaging",
                     "rateLimitAverage",
-                    "rateLimitBurst"
+                    "rateLimitBurst",
+                    "sharedIngress"
                   ],
                   "additionalProperties": false
                 }
@@ -22885,6 +22889,9 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 100000
+                    },
+                    "sharedIngress": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -22894,7 +22901,8 @@
                     "acmeEmail",
                     "acmeStaging",
                     "rateLimitAverage",
-                    "rateLimitBurst"
+                    "rateLimitBurst",
+                    "sharedIngress"
                   ],
                   "additionalProperties": false
                 }

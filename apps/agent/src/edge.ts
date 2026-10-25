@@ -176,15 +176,20 @@ export class Edge {
     mkdirSync(acmeDir, { recursive: true, mode: 0o700 });
     const fingerprint = JSON.stringify({ dir: this.stateDir, image: edge.image, args: edgeArgs(edge), http: edge.httpPort, https: edge.httpsPort });
     const existing = await this.runtime.inspect(EDGE_CONTAINER);
-    if (existing && existing.labels["arcten.edge.config"] === fingerprint) {
+    // The edge must sit on the arcten-edge bridge: that's where Docker's DNS resolves revision names.
+    // One started any other way (e.g. host networking) can't reach revisions, and on the
+    // control-plane host its :80 would be answered by the shared ingress instead.
+    const onEdgeNetwork = !existing || Object.keys(existing.networks ?? {}).includes(EDGE_NETWORK);
+    if (existing && !onEdgeNetwork) log(`Edge proxy isn't on the ${EDGE_NETWORK} network (${Object.keys(existing.networks ?? {}).join(", ") || "host networking"}); recreating it`);
+    if (existing && onEdgeNetwork && existing.labels["arcten.edge.config"] === fingerprint) {
       if (!existing.state.running) {
         log("Starting edge proxy");
-        await this.runtime.start(existing.id);
+        await this.startOrExplain(existing.id, edge);
       }
       return;
     }
     if (existing) {
-      log("Edge proxy configuration changed; recreating");
+      if (onEdgeNetwork) log("Edge proxy configuration changed; recreating");
       await this.runtime.remove(existing.id);
     }
     if (!(await this.runtime.imageExists(edge.image))) {
@@ -211,7 +216,19 @@ export class Edge {
       capAdd: ["NET_BIND_SERVICE"],
       readOnlyRootfs: true,
     });
-    await this.runtime.start(id);
+    await this.startOrExplain(id, edge);
+  }
+
+  private async startOrExplain(id: string, edge: EdgeConfig) {
+    try {
+      await this.runtime.start(id);
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (/port is already allocated|address already in use|bind/i.test(msg)) {
+        throw new Error(`The edge proxy can't use port ${edge.httpPort} or ${edge.httpsPort} on this node: ${msg}. When the control plane runs on the same machine, its shared ingress already uses 80 and 443; set different edge ports (for example 8081 and 8444) in Settings → Integrations → Edge proxy.`);
+      }
+      throw e;
+    }
   }
 
   /** Atomically writes (or removes) a service's routes. */
