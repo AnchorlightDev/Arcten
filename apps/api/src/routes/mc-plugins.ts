@@ -4,9 +4,12 @@ import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import type { Sql } from "../db.js";
 import { ApiError, ErrorBody, forbidden, noContent, orgSubject, requireAuth, type AuthContext } from "../http.js";
-import { getVersion, latestSparkMod, listProjectVersions, pluginDir, searchPlugins, supportsPlugins } from "../modrinth.js";
+import { getVersion, latestSparkMod, listProjectVersions, pluginDir, projectTitles, searchPlugins, supportsPlugins } from "../modrinth.js";
+import { hasUpdate, pluginUpdates, type PluginRow } from "../plugin-updates.js";
+import { resolveSpigotDownload, searchSpigot, spigotFilename, spigotLatestVersion, spigotResource, supportsSpigot } from "../spiget.js";
 import { mcHelpers } from "./minecraft-common.js";
 import { Id } from "../schemas.js";
+import { newId } from "../security.js";
 
 const Params = z.object({ orgId: Id, serverId: Id });
 
@@ -19,9 +22,63 @@ async function requireManage(sql: Sql, auth: AuthContext, orgId: string, serverI
 
 const PluginFile = /^[\w.\-+ ()]{1,120}\.jar$/i;
 
+const PluginOut = z.object({
+  name: z.string(), size: z.number(), modifiedUnixMs: z.number(),
+  source: z.enum(["modrinth", "spigot"]).nullable(), projectId: z.string().nullable(), title: z.string().nullable(), pageUrl: z.string().nullable(),
+  version: z.string().nullable(), latestVersion: z.string().nullable(), updateAvailable: z.boolean(), autoUpdate: z.boolean(),
+  restartToApply: z.boolean(), lastError: z.string().nullable(),
+});
+
+function pluginOut(p: PluginRow | undefined, startedAt: Date | null) {
+  if (!p) return { source: null, projectId: null, title: null, pageUrl: null, version: null, latestVersion: null, updateAvailable: false, autoUpdate: false, restartToApply: false, lastError: null };
+  return {
+    source: p.source, projectId: p.project_id, title: p.project_title,
+    pageUrl: p.source === "spigot" ? `https://www.spigotmc.org/resources/${p.project_id}/` : `https://modrinth.com/project/${p.project_id}`,
+    version: p.version_number, latestVersion: p.latest_version_number, updateAvailable: hasUpdate(p), autoUpdate: p.auto_update,
+    restartToApply: !!p.applied_at && (!startedAt || new Date(p.applied_at) > new Date(startedAt)), lastError: p.last_error,
+  };
+}
+
 export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
-  const { load, runOp } = mcHelpers(app);
+  const { load, runOp, select } = mcHelpers(app);
+  const updates = pluginUpdates(sql, runOp);
+
+  // Background check: each server's plugins every 6 hours, applying updates marked automatic.
+  // Claiming via plugins_checked_at keeps several API processes from checking the same server.
+  let timer: NodeJS.Timeout | null = null;
+  let running = false;
+  async function sweep() {
+    if (running) return;
+    running = true;
+    try {
+      const due = await sql<{ id: string }[]>`
+        UPDATE minecraft_servers m SET plugins_checked_at = now()
+        WHERE m.id IN (
+          SELECT m2.id FROM minecraft_servers m2 JOIN nodes n ON n.id = m2.node_id
+          WHERE m2.deleted_at IS NULL AND m2.edition = 'java' AND m2.software <> 'vanilla' AND n.connection_state = 'connected'
+            AND (m2.plugins_checked_at IS NULL OR m2.plugins_checked_at < now() - interval '6 hours')
+          ORDER BY m2.plugins_checked_at NULLS FIRST LIMIT 10)
+        RETURNING m.id`;
+      for (const { id } of due) {
+        const [r] = await select(sql`m.id = ${id}`);
+        if (!r) continue;
+        const res = await updates.check(r, null, { applyAuto: true }).catch((e: Error) => { app.log.warn({ server: id, err: e.message }, "plugin update check failed"); return null; });
+        if (res?.applied.length) {
+          await sql`INSERT INTO audit_events (id, organization_id, actor_user_id, actor_label, action, target_type, target_id, outcome, ip_address, correlation_id, metadata)
+                    VALUES (${newId()}, ${r.organization_id}, NULL, 'plugin-updater', 'minecraft.plugin.auto_update', 'minecraft_server', ${r.id}, 'success', NULL, ${newId()}, ${sql.json({ files: res.applied })})`.catch(() => {});
+        }
+      }
+    } catch (e) {
+      app.log.warn({ err: (e as Error).message }, "plugin update sweep failed");
+    } finally {
+      running = false;
+    }
+  }
+  if (!process.env.VITEST) {
+    app.addHook("onReady", async () => { timer = setInterval(() => void sweep(), 10 * 60_000); timer.unref(); setTimeout(() => void sweep(), 60_000).unref(); });
+    app.addHook("onClose", async () => { if (timer) clearInterval(timer); });
+  }
 
   // ── Installed plugins ────────────────────────────────────────────────────────
   app.get(
@@ -31,7 +88,10 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ["Minecraft"],
         summary: "List installed plugins/mods",
         params: Params,
-        response: { 200: z.object({ dir: z.string(), supported: z.boolean(), plugins: z.array(z.object({ name: z.string(), size: z.number(), modifiedUnixMs: z.number() })), sparkInstallAvailable: z.boolean(), sparkInstalled: z.boolean(), serverStopped: z.boolean() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+        response: { 200: z.object({
+          dir: z.string(), supported: z.boolean(), spigotSupported: z.boolean(), autoUpdateDefault: z.boolean(), checkedAt: z.string().nullable(),
+          plugins: z.array(PluginOut), sparkInstallAvailable: z.boolean(), sparkInstalled: z.boolean(), serverStopped: z.boolean(),
+        }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
     },
     async (req) => {
@@ -39,11 +99,19 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       await orgSubject(sql, auth, req.params.orgId);
       const r = await load(req.params.orgId, req.params.serverId);
       const dir = pluginDir(r.software);
-      if (!supportsPlugins(r.software)) return { dir, supported: false, plugins: [], sparkInstallAvailable: false, sparkInstalled: false, serverStopped: false };
-      const res = await runOp<{ plugins: { name: string; size: number; modifiedUnixMs: number }[] }>(r, "mc.plugins.list", { dir }, auth.userId, { timeoutS: 15 });
+      const base = { dir, spigotSupported: supportsSpigot(r.software), autoUpdateDefault: !!r.plugin_auto_update, checkedAt: r.plugins_checked_at ? new Date(r.plugins_checked_at).toISOString() : null };
+      if (!supportsPlugins(r.software)) return { ...base, supported: false, plugins: [], sparkInstallAvailable: false, sparkInstalled: false, serverStopped: false };
+      const res = { plugins: await updates.listJars(r, auth.userId) };
+      const tracked = new Map((await updates.rows(r.id)).map((p) => [p.filename, p]));
       const sparkCompatible = r.edition === "java" && (["fabric", "forge", "neoforge"] as string[]).includes(r.software);
       return {
-        dir, supported: true, plugins: res.plugins,
+        ...base, supported: true,
+        plugins: res.plugins.map((j) => {
+          const t = tracked.get(j.name);
+          // A tracked Modrinth record only describes this jar while the file's hash still matches.
+          const p = t && (t.source === "spigot" || !j.sha512 || !t.sha512 || t.sha512 === j.sha512) ? t : undefined;
+          return { name: j.name, size: j.size, modifiedUnixMs: j.modifiedUnixMs, ...pluginOut(p, r.started_at) };
+        }),
         sparkInstallAvailable: sparkCompatible && /^\d+\.\d+(?:\.\d+)?$/.test(r.mc_version),
         sparkInstalled: sparkCompatible && res.plugins.some((plugin) => /^spark(?:[-_. ]|\.jar)/i.test(plugin.name)),
         serverStopped: r.observed_state === "stopped" && r.desired_state === "stopped" && r.pending_operation_id == null,
@@ -107,6 +175,8 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const res = await runOp<{ filename: string; size: number }>(
         r, "mc.plugins.install", { dir, url: v.file.url, checksum: `sha512:${v.file.sha512}`, filename: v.file.filename }, auth.userId, { timeoutS: 120 },
       );
+      const titles = await projectTitles([v.projectId]).catch(() => ({} as Record<string, string>));
+      await updates.record(r, { filename: res.filename, sha512: v.file.sha512, source: "modrinth", project_id: v.projectId, project_title: titles[v.projectId] ?? null, version_id: v.id, version_number: v.versionNumber });
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: res.filename, versionId: req.body.versionId, dir } });
       return res;
     },
@@ -151,6 +221,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const r = await load(req.params.orgId, req.params.serverId);
       const dir = pluginDir(r.software);
       await runOp(r, "mc.plugins.delete", { dir, filename: req.params.filename }, auth.userId, { timeoutS: 15 });
+      await sql`DELETE FROM mc_plugins WHERE server_id = ${r.id} AND filename = ${req.params.filename}`;
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.remove", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: req.params.filename, dir } });
       return noContent(reply);
     },
@@ -195,6 +266,132 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const r = await load(req.params.orgId, req.params.serverId);
       const versions = await listProjectVersions(req.params.projectId, r.software, req.query.gameVersion);
       return { versions: versions.map((v) => ({ id: v.id, name: v.name, versionNumber: v.versionNumber, gameVersions: v.gameVersions, datePublished: v.datePublished, hasFile: !!v.file })) };
+    },
+  );
+  // ── Updates ──────────────────────────────────────────────────────────────────
+  app.post(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/check-updates",
+    {
+      schema: {
+        tags: ["Minecraft"], summary: "Check installed plugins/mods for newer versions now",
+        params: Params,
+        response: { 200: z.object({ checked: z.number(), updates: z.number(), applied: z.array(z.string()), errors: z.array(z.string()) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      await requireManage(sql, auth, req.params.orgId, req.params.serverId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      return updates.check(r, auth.userId, { applyAuto: false });
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/:filename/update",
+    {
+      schema: {
+        tags: ["Minecraft"], summary: "Update one plugin/mod to its newest compatible version (loads on next restart)",
+        params: Params.extend({ filename: z.string().regex(PluginFile) }),
+        response: { 200: z.object({ filename: z.string(), version: z.string() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      await requireManage(sql, auth, req.params.orgId, req.params.serverId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      const [p] = await sql<PluginRow[]>`SELECT * FROM mc_plugins WHERE server_id = ${r.id} AND filename = ${req.params.filename}`;
+      if (!p) throw new ApiError(404, "not_tracked", "Arcten doesn't know where this jar came from, so it can't update it. Check for updates first, or reinstall it from Modrinth or SpigotMC.");
+      const res = await updates.update(r, p, auth.userId);
+      await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.update", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { from: p.filename, to: res.filename, version: res.version, source: p.source } });
+      return res;
+    },
+  );
+
+  app.put(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/:filename/auto-update",
+    {
+      schema: {
+        tags: ["Minecraft"], summary: "Turn automatic updates on or off for one plugin/mod",
+        params: Params.extend({ filename: z.string().regex(PluginFile) }),
+        body: z.object({ enabled: z.boolean() }),
+        response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      await requireManage(sql, auth, req.params.orgId, req.params.serverId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      const done = await sql`UPDATE mc_plugins SET auto_update = ${req.body.enabled}, updated_at = now() WHERE server_id = ${r.id} AND filename = ${req.params.filename} RETURNING 1`;
+      if (!done.length) throw new ApiError(404, "not_tracked", "Arcten doesn't know where this jar came from, so it can't update it automatically.");
+      return noContent(reply);
+    },
+  );
+
+  app.put(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/auto-update",
+    {
+      schema: {
+        tags: ["Minecraft"], summary: "Default automatic updates for newly installed plugins (optionally apply to all)",
+        params: Params,
+        body: z.object({ enabled: z.boolean(), applyToAll: z.boolean().default(false) }),
+        response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      await requireManage(sql, auth, req.params.orgId, req.params.serverId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      await sql`UPDATE minecraft_servers SET plugin_auto_update = ${req.body.enabled} WHERE id = ${r.id}`;
+      if (req.body.applyToAll) await sql`UPDATE mc_plugins SET auto_update = ${req.body.enabled}, updated_at = now() WHERE server_id = ${r.id}`;
+      await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.auto_update_setting", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { enabled: req.body.enabled, applyToAll: req.body.applyToAll } });
+      return noContent(reply);
+    },
+  );
+
+  // ── SpigotMC ─────────────────────────────────────────────────────────────────
+  app.get(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/spigot/search",
+    {
+      schema: {
+        tags: ["Minecraft"], summary: "Search SpigotMC (via Spiget) for plugins",
+        params: Params,
+        querystring: z.object({ q: z.string().trim().max(120).default("") }),
+        response: { 200: z.object({ hits: z.array(z.object({ resourceId: z.number(), title: z.string(), description: z.string(), downloads: z.number(), iconUrl: z.string().nullable(), installable: z.boolean(), reason: z.string().nullable(), pageUrl: z.string() })) }), 403: ErrorBody, 404: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      await orgSubject(sql, auth, req.params.orgId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      if (!supportsSpigot(r.software)) return { hits: [] };
+      return { hits: await searchSpigot(req.query.q) };
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/minecraft/servers/:serverId/plugins/install-spigot",
+    {
+      schema: {
+        tags: ["Minecraft"], summary: "Install a free SpigotMC plugin (its latest version)",
+        params: Params,
+        body: z.object({ resourceId: z.number().int().positive() }),
+        response: { 200: z.object({ filename: z.string(), size: z.number(), version: z.string() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      await requireManage(sql, auth, req.params.orgId, req.params.serverId);
+      const r = await load(req.params.orgId, req.params.serverId);
+      if (!supportsSpigot(r.software)) throw new ApiError(400, "spigot_unsupported", "SpigotMC plugins run on Paper and Purpur servers.");
+      const id = req.body.resourceId;
+      const [res, latest] = await Promise.all([spigotResource(id), spigotLatestVersion(id)]);
+      if (!res.installable) throw new ApiError(409, "spigot_not_installable", res.reason ?? "This SpigotMC resource can't be downloaded automatically.");
+      const dl = await resolveSpigotDownload(id);
+      const filename = spigotFilename(res.name, latest.name, id);
+      const out = await runOp<{ filename: string; size: number }>(r, "mc.plugins.install", { dir: pluginDir(r.software), url: dl.url, checksum: `sha512:${dl.sha512}`, filename }, auth.userId, { timeoutS: 120 });
+      await updates.record(r, { filename, sha512: dl.sha512, source: "spigot", project_id: String(id), project_title: res.name, version_id: latest.id, version_number: latest.name });
+      await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename, source: "spigot", resourceId: id, version: latest.name } });
+      return { ...out, version: latest.name };
     },
   );
 };

@@ -80,11 +80,14 @@ export async function searchPlugins(opts: { query: string; software: string; gam
   if (opts.gameVersion) facets.push([`versions:${opts.gameVersion}`]);
   const qs = new URLSearchParams({ query: opts.query, limit: String(Math.min(opts.limit ?? 20, 50)), index: "relevance", facets: JSON.stringify(facets) });
   const r = await get<{ hits: { project_id: string; slug: string; title: string; description: string; downloads: number; icon_url: string | null; project_type: string }[] }>(`/v2/search?${qs}`);
-  return r.hits.map((h) => ({ projectId: h.project_id, slug: h.slug, title: h.title, description: h.description, downloads: h.downloads, iconUrl: h.icon_url, projectType: h.project_type }));
+  return r.hits.map((h) => ({ projectId: h.project_id, slug: h.slug, title: h.title, description: h.description, downloads: h.downloads, iconUrl: h.icon_url,
+    // Modrinth files server plugins under project_type "mod" too; name them for what this server runs.
+    projectType: h.project_type === "mod" && !["fabric", "forge", "neoforge"].includes(opts.software) ? "plugin" : h.project_type }));
 }
 
 export interface PluginVersion {
   id: string;
+  projectId: string;
   name: string;
   versionNumber: string;
   versionType: "release" | "beta" | "alpha";
@@ -93,10 +96,10 @@ export interface PluginVersion {
   file: { url: string; filename: string; sha512: string } | null;
 }
 
-function toVersion(v: { id: string; name: string; version_number: string; version_type: "release" | "beta" | "alpha"; game_versions: string[]; date_published: string; files: { url: string; filename: string; hashes: { sha512?: string }; primary: boolean }[] }): PluginVersion {
+function toVersion(v: { id: string; project_id: string; name: string; version_number: string; version_type: "release" | "beta" | "alpha"; game_versions: string[]; date_published: string; files: { url: string; filename: string; hashes: { sha512?: string }; primary: boolean }[] }): PluginVersion {
   const f = v.files.find((x) => x.primary) ?? v.files[0];
   return {
-    id: v.id, name: v.name, versionNumber: v.version_number, versionType: v.version_type, gameVersions: v.game_versions, datePublished: v.date_published,
+    id: v.id, projectId: v.project_id, name: v.name, versionNumber: v.version_number, versionType: v.version_type, gameVersions: v.game_versions, datePublished: v.date_published,
     file: f && f.hashes.sha512 ? { url: f.url, filename: f.filename, sha512: f.hashes.sha512 } : null,
   };
 }
@@ -124,4 +127,42 @@ export async function latestSparkMod(software: string, gameVersion: string): Pro
 export async function getVersion(versionId: string): Promise<PluginVersion> {
   const v = await get<Parameters<typeof toVersion>[0]>(`/v2/version/${encodeURIComponent(versionId)}`);
   return toVersion(v);
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${base()}${path}`, { method: "POST", headers: { ...UA, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    throw new ApiError(502, "upstream_unreachable", `Couldn't reach Modrinth (${(e as Error).message}).`);
+  }
+  if (!res.ok) throw new ApiError(502, "upstream_error", `Modrinth returned HTTP ${res.status}.`);
+  return (await res.json()) as T;
+}
+
+type RawVersion = Parameters<typeof toVersion>[0];
+export interface HashMatch { projectId: string; version: PluginVersion }
+
+/** Which Modrinth versions these jar files are, by SHA-512. Unknown jars are simply absent. */
+export async function identifyByHashes(hashes: string[]): Promise<Record<string, HashMatch>> {
+  if (!hashes.length) return {};
+  const r = await post<Record<string, RawVersion>>("/v2/version_files", { hashes, algorithm: "sha512" });
+  return Object.fromEntries(Object.entries(r).map(([h, v]) => [h, { projectId: v.project_id, version: toVersion(v) }]));
+}
+
+/** The newest version compatible with this server for each jar (by SHA-512). */
+export async function latestByHashes(hashes: string[], software: string, gameVersion: string): Promise<Record<string, HashMatch>> {
+  const loaders = modrinthLoaders(software);
+  if (!hashes.length || !loaders.length) return {};
+  const body: Record<string, unknown> = { hashes, algorithm: "sha512", loaders };
+  if (/^\d+\.\d+(?:\.\d+)?$/.test(gameVersion)) body.game_versions = [gameVersion];
+  const r = await post<Record<string, RawVersion>>("/v2/version_files/update", body);
+  return Object.fromEntries(Object.entries(r).map(([h, v]) => [h, { projectId: v.project_id, version: toVersion(v) }]));
+}
+
+/** Project titles by id. */
+export async function projectTitles(ids: string[]): Promise<Record<string, string>> {
+  if (!ids.length) return {};
+  const r = await get<{ id: string; title: string }[]>(`/v2/projects?ids=${encodeURIComponent(JSON.stringify([...new Set(ids)]))}`);
+  return Object.fromEntries(r.map((p) => [p.id, p.title]));
 }

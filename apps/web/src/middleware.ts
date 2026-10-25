@@ -17,7 +17,7 @@ function contentSecurityPolicy(nonce: string) {
     // every un-nonced chunk, leaving forms to submit as native GET requests.
     `script-src 'self' 'nonce-${nonce}'`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https://cdn.modrinth.com https://www.spigotmc.org",
     "font-src 'self' data:",
     `connect-src 'self'${sentryOrigin}`,
     "worker-src 'self' blob:",

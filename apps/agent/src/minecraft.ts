@@ -379,14 +379,16 @@ export class Minecraft {
     return path.join(base, filename);
   }
 
-  listPlugins(serverId: string, dir: string): { plugins: FileEntry[] } {
+  /** Jars in the plugin/mod folder; with `hashes`, each one's SHA-512 so the panel can match it to Modrinth. */
+  listPlugins(serverId: string, dir: string, hashes = false): { plugins: (FileEntry & { sha512?: string })[] } {
     const d = this.pluginTarget(serverId, dir);
     if (!existsSync(d)) return { plugins: [] };
     const plugins = readdirSync(d, { withFileTypes: true })
       .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".jar"))
       .map((e) => {
         const s = statSync(path.join(d, e.name));
-        return { name: e.name, type: "file" as const, size: s.size, modifiedUnixMs: Math.floor(s.mtimeMs) };
+        const sha512 = hashes && s.size <= 256 * 1024 * 1024 ? createHash("sha512").update(readFileSync(path.join(d, e.name))).digest("hex") : undefined;
+        return { name: e.name, type: "file" as const, size: s.size, modifiedUnixMs: Math.floor(s.mtimeMs), ...(sha512 ? { sha512 } : {}) };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
     return { plugins };

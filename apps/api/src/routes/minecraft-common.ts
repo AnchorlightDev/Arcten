@@ -42,6 +42,7 @@ export type Row = {
   node_wg_address: string | null; node_facts: Record<string, unknown> | null;
   network_node_id: string | null; network_node_wg_address: string | null; network_node_facts: Record<string, unknown> | null;
   resource_version: string; created_at: Date; updated_at: Date;
+  plugin_auto_update?: boolean; plugins_checked_at?: Date | null;
 };
 
 export function status(r: Row): z.infer<typeof Status> {
@@ -140,7 +141,7 @@ export function mcHelpers(app: FastifyInstance) {
   }
 
   /** Runs a short operation and waits for its result. File contents are scrubbed from the table afterwards. */
-  async function runOp<T>(r: Row, kind: string, params: Record<string, unknown>, userId: string, opts: { timeoutS?: number; scrub?: boolean } = {}): Promise<T> {
+  async function runOp<T>(r: Row, kind: string, params: Record<string, unknown>, userId: string | null, opts: { timeoutS?: number; scrub?: boolean } = {}): Promise<T> {
     if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
     if (!r.node_connected) throw new ApiError(409, "node_offline", `${r.node_name ?? "The node"} is offline. Try again when it reconnects.`);
     const timeoutS = opts.timeoutS ?? 20;

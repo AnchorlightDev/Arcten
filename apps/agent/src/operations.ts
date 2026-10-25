@@ -420,7 +420,7 @@ export class Executor {
       case "mc.network.backend-diagnose": return { message: "Backend checks complete", data: await mc.diagnoseNetworkBackend({ ...(p as Record<string, unknown>), serverId: id } as never) };
       case "mc.network.remove": return { message: "Network removed", data: await mc.removeNetwork(str("dockerNetwork")) };
       case "mc.backup.delete": return { message: "Backup deleted", data: await mc.deleteBackup(id, str("backupId"), p.backupStorage as { key: string; deleteUrl?: string } | undefined) };
-      case "mc.plugins.list": return { message: "Listed", data: mc.listPlugins(id, str("dir")) };
+      case "mc.plugins.list": return { message: "Listed", data: mc.listPlugins(id, str("dir"), p.hashes === true) };
       case "mc.plugins.install": return { message: "Installed", data: await mc.installPlugin(id, str("dir"), str("url"), str("checksum"), str("filename"), log) };
       case "mc.plugins.delete": return { message: "Removed", data: mc.deletePlugin(id, str("dir"), str("filename")) };
       default: throw new Error(`Unsupported operation "${kind}"`);
