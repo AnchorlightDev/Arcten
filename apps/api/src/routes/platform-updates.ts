@@ -229,6 +229,22 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     return { version, created, rolloutId };
   });
 
+  // Live progress: the host updater sends the tail of its log every few seconds while it works.
+  app.put("/updater/runs/:runId/log", {
+    config: { csrfExempt: true },
+    bodyLimit: 256 * 1024,
+    schema: {
+      tags: ["Platform updates"], summary: "Host updater: replace the running update's live log tail", security: [], hide: true,
+      params: z.object({ runId: Id }),
+      body: z.object({ logTail: z.string().max(200_000) }),
+      response: { 200: z.object({ ok: z.boolean() }) },
+    },
+  }, async (req) => {
+    await requireUpdater(req.headers.authorization);
+    const r = await sql`UPDATE platform_update_runs SET log_tail = ${req.body.logTail.slice(-60_000)} WHERE id = ${req.params.runId} AND status = 'running' RETURNING id`;
+    return { ok: r.length > 0 };
+  });
+
   app.post("/updater/runs/:runId/report", {
     config: { csrfExempt: true },
     bodyLimit: 256 * 1024,

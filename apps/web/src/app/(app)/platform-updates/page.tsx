@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpCircle, CalendarClock, ChevronRight, KeyRound, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, PageHeader, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -97,7 +97,9 @@ export default function PlatformUpdatesPage() {
                       </div>
                       {r.error && <div className="mt-1 text-xs text-danger">{r.error}</div>}
                       {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent-text">Agent rollout started →</Link>}
-                      {r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><div className="mt-1 flex justify-end"><CopyButton text={r.logTail} label="Copy log" /></div><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-anywhere rounded bg-raised p-2 text-[11px]">{r.logTail}</pre></details>}
+                      {r.status === "running"
+                        ? <RunLog log={r.logTail} live />
+                        : r.logTail && <details className="mt-1"><summary className="cursor-pointer text-xs text-subtle">Log</summary><RunLog log={r.logTail} /></details>}
                     </li>
                   ))}
                 </ul>
@@ -178,5 +180,28 @@ function Tracking({ s, onSaved }: { s: TrackingSettings; onSaved: () => void }) 
       </fieldset>
       <Button type="submit" disabled={busy}>Save</Button>
     </form>
+  );
+}
+
+/** An update's log. While it runs, it refreshes every few seconds and follows the end unless you scroll up. */
+function RunLog({ log, live = false }: { log: string | null; live?: boolean }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [follow, setFollow] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && live && follow) el.scrollTop = el.scrollHeight;
+  }, [log, live, follow]);
+  return (
+    <div className="mt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {live ? <span className="flex items-center gap-1.5 text-xs text-subtle"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" /> Live log{log ? "" : ": waiting for the host updater…"}</span> : <span />}
+        {log && <CopyButton text={log} label="Copy log" />}
+      </div>
+      {log && (
+        <pre ref={ref} onScroll={(e) => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24); }}
+          className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-anywhere rounded bg-raised p-2 text-[11px]">{log}</pre>
+      )}
+      {live && <p className="mt-1 text-2xs text-subtle">The panel restarts near the end of an update, so the log can pause for a minute before the result arrives.</p>}
+    </div>
   );
 }

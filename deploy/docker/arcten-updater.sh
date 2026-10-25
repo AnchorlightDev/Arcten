@@ -43,6 +43,24 @@ COMMIT="$(jq -r '.run.commitSha' <<<"$RESPONSE")"
 [[ "$RUN_ID" =~ ^[0-9a-f-]{36}$ && "$COMMIT" =~ ^[0-9a-f]{40}$ && "$BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ && "$BRANCH" != *..* ]] || { echo "Panel returned an invalid update claim." >&2; exit 2; }
 
 RUN_LOG="$LOG_DIR/$RUN_ID.log"
+: >"$RUN_LOG"
+
+# Live log: send the tail of the run log to the panel every 5 seconds while the update runs, so
+# Platform updates can show progress. Failures are ignored (the panel restarts during the update).
+stream_log() {
+  local last=""
+  while sleep 5; do
+    local tail_now
+    tail_now="$(tail -c 60000 "$RUN_LOG" 2>/dev/null || true)"
+    [[ "$tail_now" == "$last" ]] && continue
+    last="$tail_now"
+    jq -cn --arg log "$tail_now" '{logTail:$log}' | curl --silent --max-time 10 --config "$CURL_CONFIG" \
+      --url "$API_BASE/updater/runs/$RUN_ID/log" --request PUT --header 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1 || true
+  done
+}
+stream_log &
+STREAM_PID=$!
+trap 'kill "$STREAM_PID" 2>/dev/null || true; rm -f -- "$CURL_CONFIG"' EXIT
 STATUS=failed
 DEPLOYED=""
 ERROR="Update failed before the health gate completed. See the host log for details."
@@ -81,6 +99,8 @@ if [[ "$STATUS" == succeeded ]]; then
   fi
 fi
 
+kill "$STREAM_PID" 2>/dev/null || true
+wait "$STREAM_PID" 2>/dev/null || true
 LOG_TAIL="$(tail -c 60000 "$RUN_LOG" 2>/dev/null || true)"
 REPORT="$(jq -cn --arg status "$STATUS" --arg commit "$DEPLOYED" --arg log "$LOG_TAIL" --arg error "$ERROR" \
   '{status:$status,deployedCommit:($commit|if .=="" then null else . end),logTail:$log,error:($error|if .=="" then null else . end)}')"
