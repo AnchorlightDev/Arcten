@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileArchive, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { fmtBytes } from "./charts";
 import { Button, ErrorBanner, Field, Modal } from "./ui";
 import { api, unwrap } from "@/lib/api";
@@ -100,24 +100,27 @@ export function UploadJarModal({ open, onOpenChange, kind, onUploaded }: { open:
 }
 
 /** Select an uploaded jar, or upload one on the spot. */
-export function JarPicker({ kind, value, onChange, id, label = "Uploaded jar" }: { kind: "server" | "proxy"; value: string; onChange: (jarId: string, jar?: Jar) => void; id: string; label?: string }) {
+export function JarPicker({ kind, value, onChange, id, label = "Uploaded jar", action }: { kind: "server" | "proxy"; value: string; onChange: (jarId: string, jar?: Jar) => void; id: string; label?: string; action?: ReactNode }) {
   const jars = useJars(kind);
   const [open, setOpen] = useState(false);
   const items = jars.data?.items ?? [];
   const selected = items.find((j) => j.id === value);
+  const hint = selected ? `Version ${selected.mcVersion} · ${fmtBytes(selected.sizeBytes)} · sha256 ${selected.sha256.slice(0, 12)}…` : items.length ? null : "Nothing uploaded yet. Upload a jar to choose it here.";
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-end gap-2">
-        <div className="min-w-0 flex-1">
-          <Field label={label} htmlFor={id} hint={selected ? `Version ${selected.mcVersion} · ${fmtBytes(selected.sizeBytes)} · sha256 ${selected.sha256.slice(0, 12)}…` : items.length ? undefined : "Nothing uploaded yet."}>
-            <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value, items.find((j) => j.id === e.target.value))}>
-              <option value="">{items.length ? "Choose a jar…" : "—"}</option>
-              {items.map((j) => <option key={j.id} value={j.id}>{j.name} ({j.mcVersion})</option>)}
-            </select>
-          </Field>
+    <div>
+      <label className="label" htmlFor={id}>{label}</label>
+      {/* Select and buttons share one row (wrapping on narrow screens); the hint sits below it so it can't push the buttons out of line. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <select id={id} className="input min-w-0 flex-1 basis-56" value={value} onChange={(e) => onChange(e.target.value, items.find((j) => j.id === e.target.value))}>
+          <option value="">{items.length ? "Choose a jar…" : "No jars uploaded"}</option>
+          {items.map((j) => <option key={j.id} value={j.id}>{j.name} ({j.mcVersion})</option>)}
+        </select>
+        <div className="flex shrink-0 gap-2">
+          <Button type="button" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setOpen(true)}>Upload…</Button>
+          {action}
         </div>
-        <Button type="button" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setOpen(true)} className="mb-[1px]">Upload…</Button>
       </div>
+      {hint && <p className="mt-1.5 text-xs text-muted">{hint}</p>}
       <UploadJarModal open={open} onOpenChange={setOpen} kind={kind} onUploaded={(j) => { setOpen(false); onChange(j.id, j); }} />
     </div>
   );

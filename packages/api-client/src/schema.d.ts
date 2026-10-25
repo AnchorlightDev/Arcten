@@ -12152,6 +12152,266 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test the current public port and a few free ones from the internet, to pick a reachable port */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            current: {
+                                port: number;
+                                reachable: boolean | null;
+                                ip: string | null;
+                                error: string | null;
+                            } | null;
+                            candidates: {
+                                port: number;
+                                reachable: boolean | null;
+                                ip: string | null;
+                                error: string | null;
+                            }[];
+                            range: {
+                                start: number;
+                                end: number;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Move the server to another public port (applies on the next restart) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        port: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            name: string;
+                            slug: string;
+                            /** @enum {string} */
+                            kind: "server" | "proxy";
+                            /** @enum {string} */
+                            edition: "java" | "bedrock";
+                            network: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                backendName: string | null;
+                            } | null;
+                            jar: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            } | null;
+                            software: string;
+                            softwareName: string;
+                            version: string;
+                            build: string | null;
+                            javaVersion: number | null;
+                            /** @enum {string} */
+                            status: "provisioning" | "starting" | "running" | "stopping" | "stopped" | "crashed" | "failed" | "node_offline" | "unknown";
+                            /** @enum {string} */
+                            desiredState: "running" | "stopped";
+                            pendingAction: string | null;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            } | null;
+                            port: number | null;
+                            address: string | null;
+                            memoryBytes: number;
+                            cpuMillis: number;
+                            diskBytes: number;
+                            /** @enum {string} */
+                            jvmPreset: "aikar" | "none";
+                            jvmExtraArgs: string;
+                            properties: {
+                                [key: string]: string;
+                            };
+                            playersOnline: number | null;
+                            playersMax: number | null;
+                            reportedVersion: string | null;
+                            lastError: string | null;
+                            startedAt: string | null;
+                            restartRequired: boolean;
+                            eulaAcceptedAt: string;
+                            resourceVersion: number;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/actions/{action}": {
         parameters: {
             query?: never;

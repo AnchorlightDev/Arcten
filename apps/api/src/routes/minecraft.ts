@@ -369,6 +369,63 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     return { ...results[0], running: r.observed_state === "running" };
   });
 
+  const Reach = z.object({ port: z.number(), reachable: z.boolean().nullable(), ip: z.string().nullable(), error: z.string().nullable() });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/port/scan", {
+    schema: {
+      tags: ["Minecraft"], summary: "Test the current public port and a few free ones from the internet, to pick a reachable port",
+      params: SrvParams,
+      response: { 200: z.object({ current: Reach.nullable(), candidates: z.array(Reach), range: z.object({ start: z.number(), end: z.number() }) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "service.settings.edit");
+    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
+    if (r.network_id && r.kind === "server") throw new ApiError(409, "network_backend", "Network backends are reached through the proxy, not directly. Scan the proxy's port instead.");
+    if (r.edition === "bedrock") throw new ApiError(409, "udp_port", "Bedrock uses UDP, which the port check can't test.");
+    if (!probeUrl()) throw new ApiError(409, "probe_off", "Port probing is turned off (ARCTEN_PORT_PROBE_URL=off).");
+    const s = await settings();
+    const publish = (n: string) => app.agent.bus.publish(n, { type: "dispatch" });
+    const live = await livePortsInUse(sql, publish, r.node_id, auth.userId);
+    const allocated = new Set((await sql<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${r.node_id} AND protocol = 'tcp'`).map((p) => p.port));
+    const free: number[] = [];
+    for (let p = s.portRangeStart; p <= s.portRangeEnd && free.length < 4; p++) if (!portConflict(p, "tcp", allocated, live)) free.push(p);
+    const ports = [...(r.port ? [r.port] : []), ...free];
+    const results = await probeReachable(sql, publish, r.node_id, auth.userId, ports);
+    if (!results) throw new ApiError(409, "probe_unavailable", "The node couldn't run the check. Update its agent, or try again when it's online.");
+    const byPort = new Map(results.map((x) => [x.port, x]));
+    const unknown = (port: number) => ({ port, reachable: null, ip: null, error: "Not checked (the probe service stopped answering)." });
+    return { current: r.port ? byPort.get(r.port) ?? unknown(r.port) : null, candidates: free.map((p) => byPort.get(p) ?? unknown(p)), range: { start: s.portRangeStart, end: s.portRangeEnd } };
+  });
+
+  app.put("/organizations/:orgId/minecraft/servers/:serverId/port", {
+    schema: {
+      tags: ["Minecraft"], summary: "Move the server to another public port (applies on the next restart)",
+      params: SrvParams,
+      body: z.object({ port: z.number().int().min(1024).max(65535) }),
+      response: { 200: ServerOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "service.settings.edit");
+    if (!r.node_id) throw new ApiError(409, "not_placed", "This server isn't placed on a node.");
+    if (r.network_id) throw new ApiError(409, "network_member", "Ports of servers in a network are managed by the network.");
+    const port = req.body.port;
+    if (port === r.port) return toOut(r);
+    const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), r.node_id, auth.userId);
+    await sql.begin(async (tx) => {
+      const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${r.node_id} AND protocol = 'tcp' AND NOT (owner_type = 'minecraft_server' AND owner_id = ${r.id}) FOR UPDATE`).map((p) => p.port));
+      const conflict = portConflict(port, "tcp", used, live, r.node_name ?? "the node");
+      if (conflict) throw new ApiError(409, "port_in_use", conflict);
+      await tx`UPDATE port_allocations SET port = ${port} WHERE owner_type = 'minecraft_server' AND owner_id = ${r.id} AND protocol = 'tcp'`;
+      await tx`UPDATE minecraft_servers SET port = ${port}, config_changed_at = now(), resource_version = resource_version + 1, updated_at = now() WHERE id = ${r.id}`;
+      await audit(tx, req, { organizationId: req.params.orgId, action: "minecraft.port.change", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { from: r.port, to: port } });
+    });
+    return toOut(await load(req.params.orgId, r.id));
+  });
+
   app.post("/organizations/:orgId/minecraft/servers/:serverId/actions/:action", {
     schema: {
       tags: ["Minecraft"], summary: "start | stop (graceful: saves the world) | restart | kill (no save) | apply (recreate with current settings and start)",
