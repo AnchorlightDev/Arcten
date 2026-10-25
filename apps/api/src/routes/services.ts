@@ -13,6 +13,7 @@ import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
 import { publishThroughTunnel, unpublishFromTunnel } from "../cloudflare-tunnel.js";
+import { allCloudflareAddresses, proxiedRecordTargets } from "../cloudflare.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -2231,6 +2232,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!addrs.length) detail = "No A/AAAA records found yet.";
         else if (!ip) detail = `Resolves to ${addrs.join(", ")}. Set the node's public IP to verify.`;
         else if (addrs.includes(ip)) { status = "verified"; detail = `Resolves to ${ip}.`; }
+        else if (await allCloudflareAddresses(sql, addrs)) {
+          // Proxied through Cloudflare: public DNS shows Cloudflare's edge, so check the record itself.
+          const rec = await proxiedRecordTargets(sql, mk, d.hostname).catch(() => null);
+          if (rec?.targets.includes(ip)) { status = "verified"; detail = `Proxied by Cloudflare; the record points at ${ip}.`; }
+          else if (rec?.targets.length) { status = "mismatch"; detail = `Proxied by Cloudflare, but the record points at ${rec.targets.join(", ")}, expected ${ip}.`; }
+          else detail = "Proxied by Cloudflare, so public DNS shows Cloudflare's addresses. Connect Cloudflare (Settings → Integrations) with access to this zone so Arcten can check where the record points.";
+        }
         else { status = "mismatch"; detail = `Resolves to ${addrs.join(", ")}, expected ${ip}.`; }
       } catch (e) {
         detail = `DNS lookup failed: ${(e as Error).message}`;

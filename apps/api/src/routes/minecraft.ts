@@ -6,7 +6,7 @@ import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
-import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
+import { firstFreePort, livePortsInUse, portConflict, probeReachable, probeUrl, reachableFreePort } from "../port-finder.js";
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
 import { diagnoseMinecraftFailure } from "../minecraft-diagnostics.js";
 import { cloudflareSourceRanges } from "../cloudflare.js";
@@ -233,11 +233,17 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     let port = b.port ?? 0;
     const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId);
     if (port && live?.tcp.has(port)) throw new ApiError(409, "port_in_use", portConflict(port, "tcp", new Set(), live, placement.chosen.nodeName)!);
+    // Prefer a port the internet can reach (checked before the transaction so the lock isn't held while probing).
+    let preferred = 0;
+    if (!port) {
+      const allocated = new Set((await sql<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp'`).map((p) => p.port));
+      preferred = (await reachableFreePort(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId, s.portRangeStart, s.portRangeEnd, allocated, live)).port ?? 0;
+    }
     try {
       await sql.begin(async (tx) => {
         if (!port) {
           const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
-          port = firstFreePort(s.portRangeStart, s.portRangeEnd, "tcp", used, live) ?? 0;
+          port = preferred && !used.has(preferred) ? preferred : firstFreePort(s.portRangeStart, s.portRangeEnd, "tcp", used, live) ?? 0;
           if (!port) throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
         }
         await tx`INSERT INTO minecraft_servers (id, project_id, organization_id, name, slug, node_id, software, mc_version, build, jar_url, jar_checksum, jar_id,
@@ -343,6 +349,24 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     delete changes.resourceVersion;
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.update", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, ...changes } });
     return toOut(await load(req.params.orgId, r.id));
+  });
+
+  app.post("/organizations/:orgId/minecraft/servers/:serverId/port-reachability", {
+    schema: {
+      tags: ["Minecraft"], summary: "Test whether the server's public port can be reached from the internet",
+      params: SrvParams,
+      response: { 200: z.object({ port: z.number(), reachable: z.boolean().nullable(), ip: z.string().nullable(), error: z.string().nullable(), running: z.boolean() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.serverId);
+    await requireServerAccess(auth, req.params.orgId, r.id, "service.deploy");
+    if (!r.node_id || !r.port) throw new ApiError(409, "no_port", "This server has no public port on a node.");
+    if (r.network_id && r.kind === "server") throw new ApiError(409, "network_backend", "Network backends are reached through the proxy, not directly. Test the proxy instead.");
+    if (!probeUrl()) throw new ApiError(409, "probe_off", "Port probing is turned off (ARCTEN_PORT_PROBE_URL=off).");
+    const results = await probeReachable(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), r.node_id, auth.userId, [r.port]);
+    if (!results?.[0]) throw new ApiError(409, "probe_unavailable", "The node couldn't run the check. Update its agent, or try again when it's online.");
+    return { ...results[0], running: r.observed_state === "running" };
   });
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/actions/:action", {

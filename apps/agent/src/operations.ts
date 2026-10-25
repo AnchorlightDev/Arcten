@@ -16,6 +16,7 @@ import type { Databases, DatabaseBackupDeleteParams, DatabaseBackupParams, Datab
 import type { WireGuard } from "./wireguard.js";
 import type { HostFirewall } from "./host-firewall.js";
 import { listeningPorts } from "./listening-ports.js";
+import { probePorts } from "./port-reach.js";
 
 export interface OpRequest {
   id: string;
@@ -271,6 +272,11 @@ export class Executor {
         const fetchedAtUnixMs = Number(p.fetchedAtUnixMs);
         const applied = await this.hostFirewall.setMinecraftCloudflarePolicy({ serverId, port, protocol, enabled, ranges, fetchedAtUnixMs });
         return { message: enabled ? `Restricted Minecraft ${protocol.toUpperCase()} port ${port} to Cloudflare source ranges` : `Removed Cloudflare source restriction from Minecraft port ${port}`, data: applied };
+      }
+      case "node.port_reachable": {
+        const ports = Array.isArray(p.ports) ? (p.ports as unknown[]).filter((x): x is number => Number.isInteger(x)) : [];
+        const results = await probePorts(ports, { probeUrl: typeof p.probeUrl === "string" ? p.probeUrl : undefined, stopAtFirst: p.stopAtFirst === true });
+        return { message: results.map((r) => `${r.port}: ${r.reachable === null ? "unknown" : r.reachable ? "reachable" : "not reachable"}`).join(", ") || "No ports", data: { results } };
       }
       case "node.listening_ports": {
         const ports = listeningPorts();

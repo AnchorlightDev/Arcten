@@ -16,7 +16,7 @@ import { place } from "../scheduler.js";
 import { Id, isoReq } from "../schemas.js";
 import { sealValue } from "../secrets.js";
 import { newId, slugify } from "../security.js";
-import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
+import { firstFreePort, livePortsInUse, portConflict, reachableFreePort } from "../port-finder.js";
 import { containerName, dockerNetworkName, mcHelpers, ServerOut, toOut, type Row } from "./minecraft-common.js";
 import { toCapacity } from "./nodes.js";
 
@@ -162,7 +162,9 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
     const used = new Set((await tx<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp' FOR UPDATE`).map((p) => p.port));
     // Ask the node too, so a port some other program holds isn't handed out (falls back to Arcten's records).
     const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, null);
-    const port = firstFreePort(s.portRangeStart, s.portRangeEnd, "tcp", used, live);
+    // Prefer a port the internet can reach; falls back to the first free one.
+    const port = (await reachableFreePort(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, null, s.portRangeStart, s.portRangeEnd, used, live)).port
+      ?? firstFreePort(s.portRangeStart, s.portRangeEnd, "tcp", used, live);
     if (port) return port;
     throw new ApiError(409, "no_port", `No free port between ${s.portRangeStart} and ${s.portRangeEnd} on that node.`);
   }

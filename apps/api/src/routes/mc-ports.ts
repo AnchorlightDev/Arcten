@@ -7,7 +7,7 @@ import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requir
 import { mcHelpers } from "./minecraft-common.js";
 import { Id, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
-import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
+import { firstFreePort, livePortsInUse, portConflict, reachableFreePort } from "../port-finder.js";
 
 const Params = z.object({ orgId: Id, serverId: Id });
 const Protocol = z.enum(["tcp", "udp"]);
@@ -95,6 +95,11 @@ export const mcPortRoutes: FastifyPluginAsyncZod = async (app) => {
 
       const id = newId();
       const live = await livePortsInUse(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId);
+      let preferred = 0;
+      if (!b.port && b.protocol === "tcp" && b.exposure === "public") {
+        const allocated = new Set((await sql<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${nodeId} AND protocol = 'tcp'`).map((x) => x.port));
+        preferred = (await reachableFreePort(sql, (n) => app.agent.bus.publish(n, { type: "dispatch" }), nodeId, auth.userId, AUTO_MIN, AUTO_MAX, allocated, live)).port ?? 0;
+      }
       const hostPort = await sql.begin(async (tx) => {
         const count = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM port_allocations WHERE owner_type = 'mc_extra' AND owner_id = ${req.params.serverId}`;
         if ((count[0]?.n ?? 0) >= MAX_PER_SERVER) throw new ApiError(409, "port_quota", `A server may have at most ${MAX_PER_SERVER} additional ports.`);
@@ -105,7 +110,7 @@ export const mcPortRoutes: FastifyPluginAsyncZod = async (app) => {
           const conflict = portConflict(port, b.protocol, used, live, r.node_name ?? "the node");
           if (conflict) throw new ApiError(409, "port_in_use", conflict);
         } else {
-          port = firstFreePort(AUTO_MIN, AUTO_MAX, b.protocol, used, live) ?? 0;
+          port = preferred && !used.has(preferred) ? preferred : firstFreePort(AUTO_MIN, AUTO_MAX, b.protocol, used, live) ?? 0;
           if (!port) throw new ApiError(409, "no_port", "No free port in the automatic range on that node.");
         }
         try {

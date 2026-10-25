@@ -8,7 +8,7 @@
 import { ApiError } from "./http.js";
 import { getSecret, putSecret, type MasterKey } from "./secrets.js";
 import type { Sql } from "./db.js";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { createHash } from "node:crypto";
 
 export interface CloudflareConfig {
@@ -280,4 +280,37 @@ export function removeTunnelRule(config: TunnelConfig, ours: IngressRule): { con
   const ingress = config.ingress ?? [];
   const kept = ingress.filter((x) => !sameRule(x, ours));
   return { config: { ...config, ingress: kept }, changed: kept.length !== ingress.length };
+}
+
+/** True when every address is one of Cloudflare's own (i.e. the hostname is proxied through Cloudflare). */
+export async function allCloudflareAddresses(sql: Sql, addrs: string[]): Promise<boolean> {
+  if (!addrs.length) return false;
+  await cloudflareSourceRanges(sql).catch(() => null); // refreshes the stored list when stale
+  const [stored] = await sql<{ value: { ranges?: unknown } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
+  const ranges = Array.isArray(stored?.value.ranges) ? stored!.value.ranges.filter((r): r is string => typeof r === "string") : [];
+  if (!ranges.length) return false;
+  const list = new BlockList();
+  for (const r of ranges) {
+    const [address, prefix] = r.split("/");
+    const v = isIP(address ?? "");
+    if (v && prefix) list.addSubnet(address!, Number(prefix), v === 4 ? "ipv4" : "ipv6");
+  }
+  return addrs.every((a) => { const v = isIP(a); return v !== 0 && list.check(a, v === 4 ? "ipv4" : "ipv6"); });
+}
+
+/**
+ * For a Cloudflare-proxied hostname, public DNS shows Cloudflare's addresses, so read the record's
+ * real target from the Cloudflare API instead. Null when Cloudflare isn't connected or the zone
+ * isn't in this account.
+ */
+export async function proxiedRecordTargets(sql: Sql, mk: MasterKey, hostname: string): Promise<{ targets: string[]; proxied: boolean } | null> {
+  const cfg = await getCloudflareConfig(sql, mk);
+  if (!cfg) return null;
+  const cf = new Cloudflare(cfg.apiToken);
+  const zones = await cf.zones();
+  const zoneName = zoneForDomain(hostname, zones.map((z) => z.name));
+  const zone = zones.find((z) => z.name === zoneName);
+  if (!zone) return null;
+  const records = [...await cf.records(zone.id, "A", hostname), ...await cf.records(zone.id, "AAAA", hostname)];
+  return { targets: records.map((r) => r.content ?? "").filter(Boolean), proxied: records.some((r) => (r as { proxied?: boolean }).proxied === true) };
 }

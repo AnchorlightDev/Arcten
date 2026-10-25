@@ -46,3 +46,55 @@ export function firstFreePort(start: number, end: number, protocol: Protocol, al
   for (let p = start; p <= end; p++) if (!portConflict(p, protocol, allocated, live)) return p;
   return null;
 }
+
+// ── Internet reachability ──────────────────────────────────────────────────────
+// The node asks an outside port-check service to connect back (a check from the node or the
+// control-plane host passes even when a cloud firewall or router blocks the port).
+// ARCTEN_PORT_PROBE_URL overrides the service ("{port}" is replaced); "off" disables probing.
+
+export interface ReachResult { port: number; reachable: boolean | null; ip: string | null; error: string | null }
+
+export function probeUrl(): string | null {
+  const v = process.env.ARCTEN_PORT_PROBE_URL?.trim();
+  if (v === "off" || v === "false" || v === "0") return null;
+  return v || "https://ifconfig.co/port/{port}";
+}
+
+/** Asks the node to test `ports` from the internet. Null when probing is off or the node can't answer. */
+export async function probeReachable(sql: Sql, publish: (nodeId: string) => Promise<unknown>, nodeId: string, userId: string | null, ports: number[], o: { stopAtFirst?: boolean } = {}): Promise<ReachResult[] | null> {
+  const url = probeUrl();
+  if (!url || !ports.length) return null;
+  const [node] = await sql<{ connection_state: string | null }[]>`SELECT connection_state FROM nodes WHERE id = ${nodeId}`;
+  if (node?.connection_state !== "connected") return null;
+  const id = newId();
+  const timeoutMs = 25_000 * Math.min(ports.length, 10);
+  await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+            VALUES (${id}, ${nodeId}, 'node.port_reachable', ${sql.json({ ports, probeUrl: url, stopAtFirst: !!o.stopAtFirst })}, ${userId}, now() + ${`${Math.ceil(timeoutMs / 1000) + 10} seconds`}::interval)`;
+  await publish(nodeId).catch(() => {});
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const [op] = await sql<{ status: string; result: { results?: ReachResult[] } | null }[]>`SELECT status, result FROM operations WHERE id = ${id}`;
+    if (op?.status === "succeeded") return op.result?.results ?? null;
+    if (op && op.status !== "queued" && op.status !== "dispatched" && op.status !== "running") return null; // e.g. an agent without this check
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return null;
+}
+
+/**
+ * Picks a public TCP port the internet can actually reach: the first of up to `tries` free ports that
+ * passes the probe. Falls back to the first free port when probing is off, unavailable, or nothing
+ * passes (so allocation never fails just because the probe service is down). Call outside a
+ * transaction, then re-check the port is still free inside it.
+ */
+export async function reachableFreePort(sql: Sql, publish: (nodeId: string) => Promise<unknown>, nodeId: string, userId: string | null,
+  start: number, end: number, allocated: Set<number>, live: PortsInUse | null, tries = 5): Promise<{ port: number | null; checked: boolean; reachable: boolean | null }> {
+  const candidates: number[] = [];
+  for (let p = start; p <= end && candidates.length < tries; p++) if (!portConflict(p, "tcp", allocated, live)) candidates.push(p);
+  if (!candidates.length) return { port: null, checked: false, reachable: null };
+  const results = await probeReachable(sql, publish, nodeId, userId, candidates, { stopAtFirst: true }).catch(() => null);
+  const hit = results?.find((r) => r.reachable);
+  if (hit) return { port: hit.port, checked: true, reachable: true };
+  const checked = !!results?.some((r) => r.reachable === false);
+  return { port: candidates[0]!, checked, reachable: checked ? false : null };
+}

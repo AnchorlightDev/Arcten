@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, Copy, Play, RotateCw, Skull, Square } from "lucide-react";
+import { Check, ChevronRight, Copy, Globe, Play, RotateCw, Skull, Square } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -33,6 +33,19 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmKill, setConfirmKill] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [reach, setReach] = useState<{ state: "testing" } | { state: "done"; reachable: boolean | null; text: string } | null>(null);
+  async function testReach() {
+    setReach({ state: "testing" });
+    try {
+      const r = await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port-reachability", { params: { path: { orgId: org.id, serverId } } }));
+      const text = r.reachable === null ? `Couldn't tell: ${r.error ?? "the probe service didn't answer"}`
+        : r.reachable ? `Port ${r.port} is reachable from the internet${r.ip ? ` at ${r.ip}` : ""}.`
+        : `Port ${r.port} isn't reachable from the internet${r.ip ? ` at ${r.ip}` : ""}${r.running ? "" : " (the server isn't running, so the check used a temporary listener; a host firewall such as ufw may block that even if Docker would get through)"}. Check the provider's firewall or router port forwarding.`;
+      setReach({ state: "done", reachable: r.reachable, text });
+    } catch (e) {
+      setReach({ state: "done", reachable: null, text: errorMessage(e) });
+    }
+  }
   const q = useQuery({
     queryKey: ["mc-server", org.id, serverId],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}", { params: { path: { orgId: org.id, serverId } } })),
@@ -95,6 +108,13 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
                   <span className="sr-only">{copied ? "Copied" : "Copy address"}</span>
                 </button>
               )}
+              {s.address && !(s.network && s.kind === "server") && (
+                <button type="button" onClick={() => void testReach()} disabled={reach?.state === "testing"} title="Test whether players can reach this port from the internet"
+                  className={cx("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs hover:text-fg",
+                    reach?.state === "done" && reach.reachable === true ? "border-ok/40 text-ok" : reach?.state === "done" && reach.reachable === false ? "border-danger/40 text-danger" : "border-line hover:border-subtle")}>
+                  <Globe className="h-3 w-3" /> {reach?.state === "testing" ? "Testing…" : reach?.state === "done" ? (reach.reachable === true ? "Reachable" : reach.reachable === false ? "Not reachable" : "Unknown") : "Test reachability"}
+                </button>
+              )}
               {s.network && (
                 <Link href={`/networks/${s.network.id}`} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-xs hover:border-subtle hover:text-fg">
                   {s.kind === "proxy" ? "Proxy for" : <>Backend <span className="font-mono">{s.network.backendName}</span> in</>} {s.network.name}
@@ -103,6 +123,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
               {s.network && s.kind === "server" && <span className="text-xs text-subtle">Private: players join through the proxy</span>}
               {s.node && <span className="font-mono text-xs">on {s.node.name}</span>}
             </div>
+            {reach?.state === "done" && <p className={cx("mt-1 break-words text-xs", reach.reachable === true ? "text-ok" : reach.reachable === false ? "text-danger" : "text-muted")}>{reach.text}</p>}
           </div>
           {(access.has("service.start") || access.has("service.stop") || access.has("service.restart")) && (
             <div className="flex flex-wrap gap-2">
