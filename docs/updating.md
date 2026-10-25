@@ -1,0 +1,45 @@
+# Updating a production install
+
+The control plane runs from a Git checkout (default `/opt/arcten`) owned by the `arcten` account. Updates rebuild the API, worker and web images from that checkout; `.env`, keys and data are kept.
+
+## Manual update (SSH)
+
+1. Push your changes to the tracked branch (for example `staging`).
+2. On the control-plane host:
+
+   ```bash
+   sudo -v
+   cd /opt/arcten
+   sudo -u arcten git fetch origin
+   sudo -u arcten git checkout -B staging origin/staging   # works even after the host updater left a detached checkout
+   sudo bash install.sh             # rebuilds and restarts in the background (3–5 minutes)
+   ```
+
+   Follow progress with `sudo tail -f /var/log/arcten-install.log`. The log is cleared each time `install.sh` starts.
+3. Confirm the images were rebuilt:
+
+   ```bash
+   sudo docker images --format '{{.Repository}}\t{{.CreatedSince}}' | grep arcten-
+   ```
+
+   If they are still old, the build failed. Rebuild one image directly to see the error, for example the web app:
+
+   ```bash
+   sudo docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env --progress=plain build web 2>&1 | tee ~/web-build.log | tail -60
+   ```
+
+4. When agent code or `packages/contracts/agent.proto` changed, update each node agent. Running the installer without an enrolment token keeps the node's identity:
+
+   ```bash
+   curl -fsSL https://<panel>/api/v1/agent/install.sh | sudo ARCTEN_URL=https://<panel> bash
+   ```
+
+   The installer rewrites the gateway address in `/var/lib/arcten-agent/node.json` from `ARCTEN_AGENT_GATEWAY_ADDRESS`. A node that runs on the control-plane host itself can use `127.0.0.1:8443` instead; reapply that and restart `arcten-agent` after reinstalling.
+
+## Panel update (self-updater)
+
+After the one-time host setup in [Control-plane updates](platform-updates.md), a platform administrator schedules a commit from **Platform updates**. The host updater pulls it, creates an encrypted backup (set `ARCTEN_AGE_RECIPIENT` in `/etc/arcten/updater.env` so it never waits for a passphrase), rebuilds and switches over after the API passes its health check. The self-updater updates the control plane only; node agents still need step 4 above until signed agent releases are configured.
+
+## Storage prerequisites for nodes
+
+Minecraft servers, persistent volumes and Docker disk limits require `/var/lib/docker` and `/var/lib/arcten-agent` on XFS mounted with `prjquota`, Docker using the `overlay2` driver (`"features": { "containerd-snapshotter": false }` on Docker 29+), and the Docker Buildx plugin. After moving these directories, restart `arcten-volume-quota` and then `arcten-agent` so the node reports its new capabilities. Add `RequiresMountsFor=` drop-ins for `docker`, `arcten-agent` and `arcten-volume-quota` so they wait for the mounts at boot. See [Storage quotas](storage-quotas.md).
