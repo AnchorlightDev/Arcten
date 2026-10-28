@@ -11423,6 +11423,24 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "stage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "error": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "previousKept": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
                               }
                             },
                             "required": [
@@ -11431,7 +11449,10 @@
                               "status",
                               "trigger",
                               "createdAt",
-                              "finishedAt"
+                              "finishedAt",
+                              "stage",
+                              "error",
+                              "previousKept"
                             ],
                             "additionalProperties": false
                           },
@@ -11443,6 +11464,16 @@
                           },
                           "envPendingRedeploy": {
                             "type": "boolean"
+                          },
+                          "envPendingReasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "env",
+                                "database_binding"
+                              ]
+                            }
                           },
                           "resourceVersion": {
                             "type": "number"
@@ -11485,6 +11516,7 @@
                           "lastDeployment",
                           "domains",
                           "envPendingRedeploy",
+                          "envPendingReasons",
                           "resourceVersion",
                           "createdAt",
                           "updatedAt"
@@ -11895,6 +11927,24 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "stage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "previousKept": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -11903,7 +11953,10 @@
                         "status",
                         "trigger",
                         "createdAt",
-                        "finishedAt"
+                        "finishedAt",
+                        "stage",
+                        "error",
+                        "previousKept"
                       ],
                       "additionalProperties": false
                     },
@@ -11915,6 +11968,16 @@
                     },
                     "envPendingRedeploy": {
                       "type": "boolean"
+                    },
+                    "envPendingReasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "env",
+                          "database_binding"
+                        ]
+                      }
                     },
                     "resourceVersion": {
                       "type": "number"
@@ -11957,6 +12020,7 @@
                     "lastDeployment",
                     "domains",
                     "envPendingRedeploy",
+                    "envPendingReasons",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"
@@ -12489,6 +12553,24 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "stage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "previousKept": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -12497,7 +12579,10 @@
                         "status",
                         "trigger",
                         "createdAt",
-                        "finishedAt"
+                        "finishedAt",
+                        "stage",
+                        "error",
+                        "previousKept"
                       ],
                       "additionalProperties": false
                     },
@@ -12509,6 +12594,16 @@
                     },
                     "envPendingRedeploy": {
                       "type": "boolean"
+                    },
+                    "envPendingReasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "env",
+                          "database_binding"
+                        ]
+                      }
                     },
                     "resourceVersion": {
                       "type": "number"
@@ -12551,6 +12646,7 @@
                     "lastDeployment",
                     "domains",
                     "envPendingRedeploy",
+                    "envPendingReasons",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"
@@ -13728,6 +13824,24 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "stage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "previousKept": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -13736,7 +13850,10 @@
                         "status",
                         "trigger",
                         "createdAt",
-                        "finishedAt"
+                        "finishedAt",
+                        "stage",
+                        "error",
+                        "previousKept"
                       ],
                       "additionalProperties": false
                     },
@@ -13748,6 +13865,16 @@
                     },
                     "envPendingRedeploy": {
                       "type": "boolean"
+                    },
+                    "envPendingReasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "env",
+                          "database_binding"
+                        ]
+                      }
                     },
                     "resourceVersion": {
                       "type": "number"
@@ -13790,6 +13917,7 @@
                     "lastDeployment",
                     "domains",
                     "envPendingRedeploy",
+                    "envPendingReasons",
                     "resourceVersion",
                     "createdAt",
                     "updatedAt"

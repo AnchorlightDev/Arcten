@@ -57,9 +57,12 @@ const ServiceOut = z.object({
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   deployStrategy: z.enum(["blue_green", "recreate"]), stabilisationSeconds: z.number().int(), imageScanPolicy: z.enum(["block", "warn"]),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
-  lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable() }).nullable(),
+  lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable(),
+    stage: z.string().nullable(), error: z.string().nullable(), previousKept: z.boolean().nullable() }).nullable(),
   domains: z.array(z.string()),
   envPendingRedeploy: z.boolean(),
+  /** Why a redeploy is pending: environment variables edited, or a bound database's endpoint changed. */
+  envPendingReasons: z.array(z.enum(["env", "database_binding"])),
   resourceVersion: z.number(), createdAt: z.string(), updatedAt: z.string(),
 });
 
@@ -98,7 +101,7 @@ type SvcRow = {
   persistent_data_limit_inodes: number | null; failover_enabled: boolean; health_path: string; health_timeout_s: number; deploy_strategy: "blue_green" | "recreate"; stabilisation_s: number; image_scan_policy: "block" | "warn"; port_auto: boolean; resource_version: string;
   created_at: Date; updated_at: Date; current_revision_id: string | null;
   rev_number: number | null; rev_digest: string | null; rev_commit: string | null; rev_message: string | null; rev_created: Date | null;
-  dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null;
+  dep_id: string | null; dep_number: number | null; dep_status: string | null; dep_trigger: string | null; dep_created: Date | null; dep_finished: Date | null; dep_stage: string | null; dep_error: string | null; dep_previous_kept: boolean | null;
   domains: string[] | null; env_changed: Date | null; database_binding_pending: boolean | null;
 };
 
@@ -125,9 +128,14 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     currentRevision: r.current_revision_id && r.rev_number != null
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
       : null,
-    lastDeployment: r.dep_id ? { id: r.dep_id, number: r.dep_number!, status: r.dep_status!, trigger: r.dep_trigger!, createdAt: isoReq(r.dep_created!), finishedAt: iso(r.dep_finished) } : null,
+    lastDeployment: r.dep_id ? { id: r.dep_id, number: r.dep_number!, status: r.dep_status!, trigger: r.dep_trigger!, createdAt: isoReq(r.dep_created!), finishedAt: iso(r.dep_finished),
+      stage: r.dep_stage, error: r.dep_error, previousKept: r.dep_previous_kept } : null,
     domains: r.domains ?? [],
     envPendingRedeploy: !!r.database_binding_pending || !!(r.env_changed && r.rev_created && r.env_changed > r.rev_created),
+    envPendingReasons: [
+      ...(r.env_changed && r.rev_created && r.env_changed > r.rev_created ? ["env" as const] : []),
+      ...(r.database_binding_pending ? ["database_binding" as const] : []),
+    ],
     resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
   };
 }
@@ -168,6 +176,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     SELECT s.*, p.name AS project_name, p.environment AS project_environment, n.name AS node_name, (n.connection_state = 'connected') AS node_connected,
       r.number AS rev_number, r.image_digest AS rev_digest, r.commit_sha AS rev_commit, r.commit_message AS rev_message, r.created_at AS rev_created,
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
+      d.stage AS dep_stage, d.error AS dep_error, d.previous_kept AS dep_previous_kept,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
       (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed,
       (SELECT bool_or(needs_redeploy) FROM service_database_bindings WHERE service_id = s.id) AS database_binding_pending

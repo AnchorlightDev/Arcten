@@ -33,12 +33,26 @@ export default function ServiceOverview() {
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="space-y-6 lg:col-span-2">
         {s.status === "running" && <LiveUsage orgId={org.id} serviceId={s.id} memoryLimitBytes={s.memoryBytes} />}
-        {s.envPendingRedeploy && (
-          <div className="flex items-start gap-2.5 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
-            <span>Environment variables changed since the running revision started. Redeploy to apply them. <Link href={`/services/${s.id}/deployments`} className="text-accent-text hover:underline">Redeploy</Link></span>
-          </div>
-        )}
+        {s.envPendingRedeploy && (() => {
+          const d = s.lastDeployment;
+          const active = !!d && ["queued", "building", "deploying"].includes(d.status);
+          const failed = !!d && !active && d.status === "failed" && !!r && Date.parse(d.createdAt) > Date.parse(r.createdAt);
+          const what = s.envPendingReasons.includes("env") && s.envPendingReasons.includes("database_binding")
+            ? "Environment variables and a bound database's connection details changed"
+            : s.envPendingReasons.includes("database_binding") ? "A bound database's connection details changed" : "Environment variables changed";
+          return (
+            <div className="flex items-start gap-2.5 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+              <span>
+                {what} since the running revision{r ? ` (r${r.number})` : ""} started.{" "}
+                {active ? <>Deployment #{d!.number} is in progress{d!.stage ? ` (${d!.stage})` : ""} and applies them once it&apos;s live.</>
+                  : failed ? <>The last deployment, #{d!.number}, failed{d!.previousKept ? " and the previous revision kept running" : ""}, so they aren&apos;t applied yet{d!.error ? <>: <span className="text-muted">{d!.error}</span></> : "."} </>
+                  : "Redeploy to apply them. "}
+                {!active && <Link href={`/services/${s.id}/deployments`} className="text-accent-text hover:underline">{failed ? "View deployments" : "Redeploy"}</Link>}
+              </span>
+            </div>
+          );
+        })()}
         <section className="card p-4">
           <h2 className="text-[13px] font-semibold">Running revision</h2>
           {r ? (
