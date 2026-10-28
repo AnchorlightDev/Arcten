@@ -234,9 +234,10 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { tags: ["DNS"], summary: "Point a service's domains at its node via Cloudflare (A records)", params: z.object({ orgId: Id, serviceId: Id }), body: z.object({ proxied: z.boolean().default(false) }).default({ proxied: false }), response: { 200: z.object({ proxied: z.boolean(), results: z.array(z.object({ hostname: z.string(), outcome: z.enum(["created", "updated", "unchanged"]) })) }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody, 503: ErrorBody, 504: ErrorBody } } },
     async (req) => {
       const auth = requireAuth(req);
-      const [svc] = await sql<{ id: string; node_ip: string | null; node_connected: boolean | null; domains: { id: string; hostname: string }[] | null }[]>`
+      const [svc] = await sql<{ id: string; node_ip: string | null; node_connected: boolean | null; domains: { id: string; hostname: string }[] | null; has_tunnel: boolean }[]>`
         SELECT s.id, host(n.public_ip) AS node_ip, (n.connection_state = 'connected') AS node_connected,
-          (SELECT json_agg(json_build_object('id', id, 'hostname', hostname) ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains
+          (SELECT json_agg(json_build_object('id', id, 'hostname', hostname) ORDER BY created_at) FROM domains WHERE service_id = s.id AND exposure = 'direct') AS domains,
+          EXISTS (SELECT 1 FROM domains WHERE service_id = s.id AND exposure = 'tunnel') AS has_tunnel
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id
         WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
@@ -247,7 +248,7 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
       const targetIp = ingressIp || svc.node_ip;
       if (!targetIp) throw new ApiError(409, "no_node_ip", "Configure the shared ingress IP or set a public IP on this service's node.");
       const domains = svc.domains ?? [];
-      if (!domains.length) throw new ApiError(400, "no_domains", "Add a domain to the service first.");
+      if (!domains.length) throw new ApiError(400, "no_domains", svc.has_tunnel ? "This service's domains are published through Cloudflare Tunnel, which Cloudflare already proxies. The proxy switch only applies to direct domains." : "Add a domain to the service first.");
       const cf = await client();
       if (req.body.proxied) {
         const [rangeSetting] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
@@ -258,7 +259,7 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
       const results: { hostname: string; outcome: "created" | "updated" | "unchanged" }[] = [];
       if (req.body.proxied) {
         // Close the node-origin bypass first; only then expose the hostname through Cloudflare.
-        await sql`UPDATE domains SET cloudflare_proxy_requested = true, origin_firewall_active = false, node_origin_firewall_active = false WHERE service_id = ${svc.id}`;
+        await sql`UPDATE domains SET cloudflare_proxy_requested = true, origin_firewall_active = false, node_origin_firewall_active = false WHERE service_id = ${svc.id} AND exposure = 'direct'`;
         await applyServiceNodeRoutes(svc.id, auth.userId);
         for (const domain of domains) {
           const outcome = await pointHost(cf, domain.hostname, "A", targetIp, true);
@@ -270,7 +271,7 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
           const outcome = await pointHost(cf, domain.hostname, "A", targetIp, false);
           results.push({ hostname: domain.hostname, outcome });
         }
-        await sql`UPDATE domains SET cloudflare_proxy_requested = false, origin_firewall_active = false WHERE service_id = ${svc.id}`;
+        await sql`UPDATE domains SET cloudflare_proxy_requested = false, origin_firewall_active = false WHERE service_id = ${svc.id} AND exposure = 'direct'`;
         if (svc.node_connected) await applyServiceNodeRoutes(svc.id, auth.userId);
       }
       await audit(sql, req, { organizationId: req.params.orgId, action: req.body.proxied ? "dns.service.proxy" : "dns.service.point", targetType: "service", targetId: svc.id, outcome: "success", metadata: { domains: domains.map((domain) => domain.hostname), ip: targetIp, sharedIngress: !!ingressIp, cloudflareProxy: req.body.proxied, protocols: req.body.proxied ? ["http", "https"] : [] } });
@@ -291,7 +292,7 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
         && rangeSetting.value.fetchedAt <= Date.now() && Date.now() - rangeSetting.value.fetchedAt < 24 * 60 * 60_000;
       const currentRangeHash = cloudflareRangesAvailable ? rangeSetting!.value.hash : null;
       const [svc] = await sql<{ domains: { hostname: string; cloudflare_proxy_requested: boolean; origin_firewall_active: boolean; node_origin_firewall_active: boolean; node_origin_firewall_hash: string | null }[] | null; node_ip: string | null }[]>`
-        SELECT (SELECT json_agg(json_build_object('hostname', hostname, 'cloudflare_proxy_requested', cloudflare_proxy_requested, 'origin_firewall_active', origin_firewall_active, 'node_origin_firewall_active', node_origin_firewall_active, 'node_origin_firewall_hash', node_origin_firewall_hash) ORDER BY hostname) FROM domains WHERE service_id = s.id) AS domains,
+        SELECT (SELECT json_agg(json_build_object('hostname', hostname, 'cloudflare_proxy_requested', cloudflare_proxy_requested, 'origin_firewall_active', origin_firewall_active, 'node_origin_firewall_active', node_origin_firewall_active, 'node_origin_firewall_hash', node_origin_firewall_hash) ORDER BY hostname) FROM domains WHERE service_id = s.id AND exposure = 'direct') AS domains,
           coalesce(${process.env.ARCTEN_SHARED_INGRESS_IP?.trim() || null}::inet, n.public_ip) AS node_ip
         FROM services s LEFT JOIN nodes n ON n.id = s.node_id WHERE s.id = ${req.params.serviceId} AND s.organization_id = ${req.params.orgId} AND s.deleted_at IS NULL`;
       if (!svc) throw notFound("Service");

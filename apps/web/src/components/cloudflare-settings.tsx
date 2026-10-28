@@ -193,7 +193,7 @@ export function CloudflareSettings() {
                 <p className="text-2xs text-muted">This command contains the connector&apos;s secret and is shown only now. Install cloudflared first if needed. The tunnel shows as healthy once the connector is running, then save it below.</p>
               </div>
             )}
-            <Field label="Origin" htmlFor="cf-origin" hint="Where this tunnel's cloudflared reaches Arcten's shared ingress. Use http://localhost:80 when that cloudflared runs on the control-plane host; for a tunnel running on another machine, use the control-plane host's LAN address (for example http://192.168.1.10:80).">
+            <Field label="Origin" htmlFor="cf-origin" hint="Where this tunnel's cloudflared hands requests to Arcten. On the control-plane host, use the shared ingress (http://localhost:80). When cloudflared runs on a node, use that node's edge proxy HTTP port (Settings → Integrations → Edge proxy), for example http://localhost:8081. Pointing at anything else returns 404 for every domain on the tunnel.">
               <input id="cf-origin" className="input font-mono text-xs" value={origin} onChange={(e) => setOrigin(e.target.value)} />
             </Field>
             <div className="flex justify-end gap-2">

@@ -12,8 +12,8 @@ import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
-import { publishThroughTunnel, unpublishFromTunnel } from "../cloudflare-tunnel.js";
-import { allCloudflareAddresses, proxiedRecordTargets } from "../cloudflare.js";
+import { getTunnelSettings, publishThroughTunnel, unpublishFromTunnel } from "../cloudflare-tunnel.js";
+import { allCloudflareAddresses, Cloudflare, getCloudflareConfig, proxiedRecordTargets } from "../cloudflare.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -2154,6 +2154,77 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const ip = await nodeIp(s);
       const rows = await sql<DomRow[]>`SELECT * FROM domains WHERE service_id = ${s.id} ORDER BY created_at`;
       return { items: rows.map((d) => toDomain(d, ip)) };
+    },
+  );
+
+  // Every hop a request takes to reach this service, with the addresses and ports Arcten uses, so a
+  // broken route can be checked by hand: Cloudflare's tunnel rule → tunnel origin → node edge → container.
+  const RoutingOut = z.object({
+    node: z.object({ name: z.string().nullable(), publicIp: z.string().nullable(), connected: z.boolean() }),
+    edge: z.object({ httpPort: z.number().nullable(), httpsPort: z.number().nullable() }),
+    sharedIngress: z.object({ ip: z.string(), sourceIp: z.string().nullable() }).nullable(),
+    live: z.object({ checked: z.boolean(), error: z.string().nullable(), container: z.string().nullable(), upstream: z.string().nullable(),
+      routes: z.array(z.object({ hostname: z.string(), entryPoints: z.array(z.string()) })) }),
+    tunnels: z.array(z.object({
+      hostname: z.string(), tunnelName: z.string().nullable(), tunnelId: z.string().nullable(),
+      /** Origin saved in Arcten for this tunnel (used for new routes). */
+      origin: z.string().nullable(),
+      /** What Cloudflare's tunnel configuration actually sends this hostname to, read live. */
+      cloudflareService: z.string().nullable(), cloudflareHostHeader: z.string().nullable(), error: z.string().nullable(),
+    })),
+  });
+  app.get(
+    "/organizations/:orgId/services/:serviceId/routing",
+    { schema: { tags: ["Domains"], summary: "The addresses and ports each hop uses to reach this service, for checking a route by hand", params: SvcParams, response: { 200: RoutingOut, 403: ErrorBody, 404: ErrorBody } } },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.deploy");
+      const [n] = s.node_id ? await sql<{ ip: string | null }[]>`SELECT host(public_ip) AS ip FROM nodes WHERE id = ${s.node_id}` : [];
+      const [edgeRow] = await sql<{ value: { httpPort?: number; httpsPort?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
+
+      const live: z.infer<typeof RoutingOut>["live"] = { checked: false, error: null, container: null, upstream: null, routes: [] };
+      if (!s.node_id) live.error = "This service isn't placed on a node.";
+      else if (!s.node_connected) live.error = "The node is offline, so the live route can't be read.";
+      else {
+        const opId = await queueOp(s.node_id, "service.route_info", { serviceId: s.id }, auth.userId, 20);
+        live.error = "The node didn't answer in time.";
+        for (let i = 0; i < 40; i++) {
+          const [o] = await sql<{ status: string; result: { container: string | null; upstream: string | null; routes: { hostname: string; entryPoints: string[] }[] } | null; error: string | null }[]>`
+            SELECT status, result, error FROM operations WHERE id = ${opId}`;
+          if (o?.status === "succeeded") { Object.assign(live, { checked: true, error: null, container: o.result?.container ?? null, upstream: o.result?.upstream ?? null, routes: o.result?.routes ?? [] }); break; }
+          if (o?.status === "failed") { live.error = /Unsupported operation/.test(o.error ?? "") ? "The node's agent is too old to report its routes. Update it." : o.error ?? "The node couldn't read its routes."; break; }
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      }
+
+      const rows = await sql<{ hostname: string; tunnel_id: string | null }[]>`SELECT hostname, tunnel_id FROM domains WHERE service_id = ${s.id} AND exposure = 'tunnel' ORDER BY created_at`;
+      const cfg = rows.length ? await getCloudflareConfig(sql, mk).catch(() => null) : null;
+      const cf = cfg ? new Cloudflare(cfg.apiToken) : null;
+      const configs = new Map<string, Promise<{ ingress?: { hostname?: string; service: string; originRequest?: Record<string, unknown> }[] }>>();
+      const tunnels = await Promise.all(rows.map(async (d) => {
+        const t = await getTunnelSettings(sql, d.tunnel_id);
+        const base = { hostname: d.hostname, tunnelName: t?.tunnelName ?? null, tunnelId: t?.tunnelId ?? d.tunnel_id, origin: t?.origin ?? null, cloudflareService: null, cloudflareHostHeader: null };
+        if (!t) return { ...base, error: "This tunnel isn't set up in Arcten any more." };
+        if (!cf) return { ...base, error: "Cloudflare isn't connected, so the live tunnel rule can't be read." };
+        const key = `${t.accountId}/${t.tunnelId}`;
+        if (!configs.has(key)) configs.set(key, cf.tunnelConfig(t.accountId, t.tunnelId));
+        try {
+          const rule = ((await configs.get(key)!).ingress ?? []).find((r) => r.hostname?.toLowerCase() === d.hostname);
+          if (!rule) return { ...base, error: "Cloudflare's tunnel configuration has no rule for this hostname, so the catch-all answers (usually 404)." };
+          const hh = rule.originRequest?.httpHostHeader;
+          return { ...base, cloudflareService: rule.service, cloudflareHostHeader: typeof hh === "string" ? hh : null, error: null };
+        } catch (e) {
+          return { ...base, error: `Couldn't read the tunnel configuration from Cloudflare: ${(e as Error).message}` };
+        }
+      }));
+
+      return {
+        node: { name: s.node_name, publicIp: n?.ip ?? null, connected: !!s.node_connected },
+        edge: { httpPort: edgeRow?.value.httpPort ?? null, httpsPort: edgeRow?.value.httpsPort ?? null },
+        sharedIngress: config.sharedIngressIp ? { ip: config.sharedIngressIp, sourceIp: config.ingressSourceIp ?? null } : null,
+        live, tunnels,
+      };
     },
   );
 

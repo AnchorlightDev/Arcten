@@ -212,8 +212,10 @@ function PortCard() {
   const { server: s, refresh } = useMcServer();
   const { org } = useOrg();
   const path = { orgId: org.id, serverId: s.id };
-  const [scan, setScan] = useState<{ current: Reach | null; candidates: Reach[]; range: { start: number; end: number } } | null>(null);
+  const [scan, setScan] = useState<{ current: Reach | null; candidates: Reach[]; range: { start: number; end: number }; freeInRange: number } | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [tested, setTested] = useState<Reach | null>(null);
   const [moving, setMoving] = useState<number | null>(null);
   const [custom, setCustom] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -221,19 +223,37 @@ function PortCard() {
 
   async function runScan() {
     setScanning(true); setError(null); setNotice(null);
-    try { setScan(await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port/scan", { params: { path } }))); }
+    try { setScan(await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port/scan", { params: { path }, body: {} }))); }
     catch (e) { setError(errorMessage(e)); } finally { setScanning(false); }
+  }
+  async function testCustom(port: number) {
+    setTesting(true); setError(null); setNotice(null); setTested(null);
+    try { setTested((await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port/scan", { params: { path }, body: { ports: [port] } }))).candidates[0] ?? null); }
+    catch (e) { setError(errorMessage(e)); } finally { setTesting(false); }
   }
   async function move(port: number) {
     setMoving(port); setError(null); setNotice(null);
     try {
       await unwrap(api.PUT("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port", { params: { path }, body: { port } }));
-      refresh(); setScan(null); setCustom("");
+      refresh(); setScan(null); setTested(null); setCustom("");
       setNotice(`Moved to port ${port}. Restart the server to start listening on it; players then connect with the new address.`);
     } catch (e) { setError(errorMessage(e)); } finally { setMoving(null); }
   }
   const tone = (r: Reach) => (r.reachable === true ? "ok" : r.reachable === false ? "danger" : "neutral") as "ok" | "danger" | "neutral";
   const label = (r: Reach) => (r.reachable === true ? "Reachable" : r.reachable === false ? "Not reachable" : "Unknown");
+  const reachable = scan?.candidates.filter((c) => c.reachable) ?? [];
+  const blocked = scan?.candidates.filter((c) => !c.reachable) ?? [];
+  const customPort = Number(custom);
+  const customValid = !!custom && customPort >= 1024 && customPort <= 65535 && customPort !== s.port;
+  const row = (r: Reach, current: boolean) => (
+    <div key={r.port} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[13px]">
+      <span className="w-14 font-mono">{r.port}</span>
+      <Badge tone={tone(r)}>{label(r)}</Badge>
+      {current && <span className="text-xs text-subtle">current</span>}
+      <span className="min-w-0 flex-1 basis-40 text-xs text-subtle">{r.error ?? (r.ip ? `tested at ${r.ip}` : "")}</span>
+      {!current && r.reachable && <Button size="sm" variant="primary" loading={moving === r.port} onClick={() => void move(r.port)}>Use this port</Button>}
+    </div>
+  );
 
   return (
     <section className="card" aria-labelledby="port-h">
@@ -246,28 +266,40 @@ function PortCard() {
         {notice && <div className="rounded border border-ok/30 bg-ok/[.07] px-3 py-2 text-xs" role="status">{notice}</div>}
         <div className="flex flex-wrap items-center gap-2">
           <Button icon={<Globe className="h-3.5 w-3.5" />} loading={scanning} onClick={() => void runScan()}>{scan ? "Scan again" : "Scan ports"}</Button>
-          {scanning && <span className="text-xs text-muted">Testing from the internet, about 10–20 seconds…</span>}
+          {scanning && <span className="text-xs text-muted">Testing ports across the range from the internet. This can take up to a minute…</span>}
         </div>
         {scan && (
           <div className="divide-y divide-line rounded-md border border-line">
-            {[...(scan.current ? [{ ...scan.current, current: true }] : []), ...scan.candidates.map((c) => ({ ...c, current: false }))].map((r) => (
-              <div key={r.port} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[13px]">
-                <span className="w-14 font-mono">{r.port}</span>
-                <Badge tone={tone(r)}>{label(r)}</Badge>
-                {r.current && <span className="text-xs text-subtle">current</span>}
-                <span className="min-w-0 flex-1 basis-40 text-xs text-subtle">{r.error ?? (r.ip ? `tested at ${r.ip}` : "")}</span>
-                {!r.current && <Button size="sm" variant={r.reachable ? "primary" : "ghost"} loading={moving === r.port} onClick={() => void move(r.port)}>Use this port</Button>}
-              </div>
-            ))}
-            {!scan.candidates.length && <p className="px-3 py-2 text-xs text-muted">No free ports left between {scan.range.start} and {scan.range.end}. Widen the range in Settings → Integrations → Minecraft runtime.</p>}
+            {scan.current && row(scan.current, true)}
+            {reachable.map((r) => row(r, false))}
+            {!!blocked.length && (
+              <details className="px-3 py-2 text-xs text-muted">
+                <summary className="cursor-pointer">{blocked.length} other port{blocked.length === 1 ? "" : "s"} tested across {scan.range.start}–{scan.range.end} {blocked.length === 1 ? "wasn't" : "weren't"} reachable</summary>
+                <p className="mt-1 font-mono">{blocked.map((b) => b.port).join(", ")}</p>
+              </details>
+            )}
+            {!scan.freeInRange && <p className="px-3 py-2 text-xs text-muted">No free ports left between {scan.range.start} and {scan.range.end}. Widen the range in Settings → Integrations → Minecraft runtime.</p>}
           </div>
         )}
-        {scan?.current?.reachable === false && !scan.candidates.some((c) => c.reachable) && (
-          <p className="text-xs text-muted">Nothing tested was reachable. That usually means a firewall in front of the node (your provider&apos;s, or a router without port forwarding) blocks the whole range. Open the range there, or forward a port and enter it below. A firewall on the host itself (such as ufw) can also block the test listener for stopped servers.</p>
+        {scan && !reachable.length && scan.current?.reachable !== true && !!scan.candidates.length && (
+          <p className="text-xs text-muted">No reachable port found in {scan.range.start}–{scan.range.end}{scan.current ? `, including the current one` : ""}. Something in front of the node (your provider&apos;s firewall, or a router without port forwarding) is blocking this range. Open a port there, then enter it below and test it before moving. A firewall on the host itself (such as ufw) can also block the test listener for stopped servers.</p>
         )}
-        <form onSubmit={(e) => { e.preventDefault(); const n = Number(custom); if (Number.isInteger(n)) void move(n); }} className="flex flex-wrap items-end gap-2">
-          <div className="min-w-0 flex-1 basis-40"><Field label="Or move to a specific port" htmlFor="mc-port"><input id="mc-port" inputMode="numeric" className="input font-mono" value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 25570" /></Field></div>
-          <Button type="submit" disabled={!custom || Number(custom) < 1024 || Number(custom) > 65535 || Number(custom) === s.port} loading={moving !== null && moving === Number(custom)}>Move</Button>
+        {scan && !reachable.length && scan.current?.reachable === true && (
+          <p className="text-xs text-muted">The current port is reachable. No other free port in the range was, so moving isn&apos;t recommended.</p>
+        )}
+        <form onSubmit={(e) => { e.preventDefault(); if (customValid) void testCustom(customPort); }} className="space-y-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 flex-1 basis-40"><Field label="Or use a specific port (for example one you've forwarded)" htmlFor="mc-port"><input id="mc-port" inputMode="numeric" className="input font-mono" value={custom} onChange={(e) => { setCustom(e.target.value.replace(/\D/g, "")); setTested(null); }} placeholder="e.g. 25570" /></Field></div>
+            <Button type="submit" disabled={!customValid} loading={testing}>Test</Button>
+            <Button type="button" variant={tested?.reachable ? "primary" : "secondary"} disabled={!customValid} loading={moving !== null && moving === customPort} onClick={() => void move(customPort)}>Move</Button>
+          </div>
+          {tested && tested.port === customPort && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line px-3 py-2 text-[13px]">
+              <span className="w-14 font-mono">{tested.port}</span>
+              <Badge tone={tone(tested)}>{label(tested)}</Badge>
+              <span className="min-w-0 flex-1 basis-40 text-xs text-subtle">{tested.error ?? (tested.reachable ? "Players can reach this port. Move to it, then restart." : "Not reachable from the internet. Check the forward or firewall rule points at this node and this port.")}</span>
+            </div>
+          )}
         </form>
       </div>
     </section>

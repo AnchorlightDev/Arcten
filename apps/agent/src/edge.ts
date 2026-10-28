@@ -249,6 +249,27 @@ export class Edge {
     rmSync(path.join(this.dynamicDir, `svc-${serviceId}.yml`), { force: true });
   }
 
+  /** Hostnames the edge currently routes for a service, read from its live route file (probe routers excluded). */
+  routedHosts(serviceId: string): { hostname: string; entryPoints: string[] }[] {
+    const file = path.join(this.dynamicDir, `svc-${serviceId}.yml`);
+    if (!existsSync(file)) return [];
+    try {
+      const cfg = JSON.parse(readFileSync(file, "utf8")) as { http?: { routers?: Record<string, { rule?: string; entryPoints?: string[] }> } };
+      const out = new Map<string, Set<string>>();
+      for (const [name, r] of Object.entries(cfg.http?.routers ?? {})) {
+        if (name.endsWith("-probe")) continue;
+        const host = /^Host\(`([^`]+)`\)$/.exec(r.rule ?? "")?.[1];
+        if (!host) continue;
+        const eps = out.get(host) ?? new Set<string>();
+        for (const e of r.entryPoints ?? []) eps.add(e);
+        out.set(host, eps);
+      }
+      return [...out].map(([hostname, eps]) => ({ hostname, entryPoints: [...eps] }));
+    } catch {
+      return [];
+    }
+  }
+
   currentTarget(serviceId: string): string | null {
     const file = path.join(this.dynamicDir, `svc-${serviceId}.yml`);
     if (!existsSync(file)) return null;

@@ -27636,10 +27636,40 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/port/scan": {
       "post": {
-        "summary": "Test the current public port and a few free ones from the internet, to pick a reachable port",
+        "summary": "Test the current public port and free ports across the range from the internet, to pick a reachable port. Pass `ports` to test specific ports instead.",
         "tags": [
           "Minecraft"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "not": {}
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ports": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1024,
+                          "maximum": 65535
+                        },
+                        "minItems": 1,
+                        "maxItems": 5
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "schema": {
@@ -27755,12 +27785,16 @@
                         "end"
                       ],
                       "additionalProperties": false
+                    },
+                    "freeInRange": {
+                      "type": "number"
                     }
                   },
                   "required": [
                     "current",
                     "candidates",
-                    "range"
+                    "range",
+                    "freeInRange"
                   ],
                   "additionalProperties": false
                 }

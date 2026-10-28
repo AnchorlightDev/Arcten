@@ -771,6 +771,12 @@ export class Workloads {
     return { domains: domains.map((d) => d.hostname), target: c?.name ?? null };
   }
 
+  /** What the edge proxy is doing for this service right now: the upstream it forwards to and the hostnames it answers. */
+  async routeInfo(serviceId: string) {
+    const c = await this.current(serviceId).catch(() => null);
+    return { container: c?.name ?? null, upstream: this.edge.currentTarget(serviceId), routes: this.edge.routedHosts(serviceId) };
+  }
+
   async logs(serviceId: string, tail: number) {
     const c = await this.current(serviceId);
     if (!c) return { container: null, lines: [] };

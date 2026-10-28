@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, timeAgo } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -72,6 +72,11 @@ export default function DomainsTab() {
   }
 
   const ip = q.data?.items[0]?.expectedIp;
+  const directDomains = q.data?.items.filter((d) => d.exposure !== "tunnel") ?? [];
+  const tunnelDomains = q.data?.items.filter((d) => d.exposure === "tunnel") ?? [];
+  // Tunnel domains need no A record and are proxied by Cloudflare already; the A-record and
+  // origin-protection guidance only applies to direct domains (or to adding one).
+  const showDirect = directDomains.length > 0 || (!!q.data && !tunnelDomains.length) || (!viaTunnel && editable);
   const anyProxyRequested = !!protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested);
   const allProtected = !!protection.data?.endpoints.length && protection.data.endpoints.every((endpoint) => endpoint.status === "protected");
   const applyingAllowlist = !!protection.data?.cloudflareRangesAvailable && !!protection.data?.endpoints.some((endpoint) => endpoint.proxyRequested && endpoint.originMatches && ((protection.data?.sharedIngressRequired && !endpoint.originFirewallActive) || !endpoint.nodeFirewallActive));
@@ -81,21 +86,26 @@ export default function DomainsTab() {
     <div className="max-w-3xl">
       <p className="mb-4 text-sm text-muted">
         Requests for these hostnames reach this service through the edge proxy on <span className="font-mono">{s.node?.name ?? "its node"}</span>.
-        Point an A record at {ip ? <span className="font-mono text-fg">{ip}</span> : "the node's public IP (set it on the node page)"}. Routing changes apply immediately, with no redeploy.
+        {showDirect
+          ? <> For direct domains, point an A record at {ip ? <span className="font-mono text-fg">{ip}</span> : "the node's public IP (set it on the node page)"}.</>
+          : <> Tunnel domains need no DNS changes: Arcten manages the route and the proxied record.</>}
+        {" "}Routing changes apply immediately, with no redeploy.
       </p>
-      <div className="mb-4 rounded border border-line bg-raised/40 p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-subtle" />
-          <span className="text-xs font-medium">Cloudflare HTTP protection</span>
-          <Badge tone={allProtected ? "ok" : "neutral"}>{protectionLabel}</Badge>
-          {canManageDns && <Button size="sm" variant="secondary" loading={busy === "cloudflare"} disabled={!q.data?.items.length}
-            onClick={() => void setCloudflareProxy(!anyProxyRequested)}>
-            {anyProxyRequested ? "Disable proxy" : "Enable Cloudflare proxy"}
-          </Button>}
+      {showDirect && (
+        <div className="mb-4 rounded border border-line bg-raised/40 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-subtle" />
+            <span className="text-xs font-medium">Cloudflare HTTP protection</span>
+            <Badge tone={allProtected ? "ok" : "neutral"}>{protectionLabel}</Badge>
+            {canManageDns && <Button size="sm" variant="secondary" loading={busy === "cloudflare"} disabled={!directDomains.length}
+              onClick={() => void setCloudflareProxy(!anyProxyRequested)}>
+              {anyProxyRequested ? "Disable proxy" : "Enable Cloudflare proxy"}
+            </Button>}
+          </div>
+          <p className="mt-1 text-2xs text-muted">Verified when each Cloudflare A record points at the configured origin and Cloudflare source ranges are enforced at the node edge, plus shared ingress when configured. If the range list expires, Arcten blocks traffic for proxied hostnames until a fresh list is available. This covers proxied HTTP and HTTPS hostnames. It does not protect Minecraft TCP/UDP, other DNS records, or unproxied hostnames.{tunnelDomains.length ? " Tunnel domains aren't listed here: they have no open origin to protect." : ""}</p>
+          {protection.data?.endpoints.map((endpoint) => <p key={endpoint.hostname} className="mt-1 text-2xs text-subtle">{endpoint.hostname}: {endpoint.status.replaceAll("_", " ")}{endpoint.originMatches === false ? " · origin does not match" : ""}{protection.data?.sharedIngressRequired && endpoint.proxyRequested && !endpoint.originFirewallActive ? " · ingress policy pending" : ""}{endpoint.proxyRequested && !endpoint.nodeFirewallActive ? " · node policy pending" : ""}</p>)}
         </div>
-        <p className="mt-1 text-2xs text-muted">Verified when each Cloudflare A record points at the configured origin and Cloudflare source ranges are enforced at the node edge, plus shared ingress when configured. If the range list expires, Arcten blocks traffic for proxied hostnames until a fresh list is available. This covers proxied HTTP and HTTPS hostnames. It does not protect Minecraft TCP/UDP, other DNS records, or unproxied hostnames.</p>
-        {protection.data?.endpoints.map((endpoint) => <p key={endpoint.hostname} className="mt-1 text-2xs text-subtle">{endpoint.hostname}: {endpoint.status.replaceAll("_", " ")}{endpoint.originMatches === false ? " · origin does not match" : ""}{protection.data?.sharedIngressRequired && endpoint.proxyRequested && !endpoint.originFirewallActive ? " · ingress policy pending" : ""}{endpoint.proxyRequested && !endpoint.nodeFirewallActive ? " · node policy pending" : ""}</p>)}
-      </div>
+      )}
       {err && <div className="mb-3"><ErrorBanner message={err} /></div>}
       {editable && (
         <form onSubmit={add} className="mb-4 space-y-2">
@@ -155,7 +165,91 @@ export default function DomainsTab() {
           </div>
         ))}
       </div>
-      <p className="mt-3 text-2xs text-subtle">Public traffic enters through the shared Arcten ingress. Point each domain at its IP, then verify DNS here. HTTPS certificates are issued there using the control-plane ACME email.</p>
+      {canManageDns && !!q.data?.items.length && <RoutingDetails />}
+      {directDomains.length > 0 && <p className="mt-3 text-2xs text-subtle">Direct domains: public traffic enters through the shared Arcten ingress. Point each one at its IP, then verify DNS here. HTTPS certificates are issued there using the control-plane ACME email.</p>}
+      {tunnelDomains.length > 0 && <p className="mt-3 text-2xs text-subtle">Tunnel domains: Cloudflare serves HTTPS and sends requests through the tunnel to {s.node?.name ?? "the node"}&apos;s edge proxy. If one shows an error page, check the tunnel&apos;s origin in Settings → Integrations → Cloudflare points at that edge proxy&apos;s HTTP port.</p>}
     </div>
+  );
+}
+
+/** Every hop to this service with the addresses and ports Arcten uses, plus commands to check each by hand. */
+function RoutingDetails() {
+  const { service: s } = useService();
+  const { org } = useOrg();
+  const [open, setOpen] = useState(false);
+  const r = useQuery({
+    queryKey: ["service-routing", s.id],
+    enabled: open,
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/routing", { params: { path: { orgId: org.id, serviceId: s.id } } })),
+  });
+  const d = r.data;
+  const edgeUrl = d?.edge.httpPort ? `http://127.0.0.1:${d.edge.httpPort}` : null;
+  const routed = (host: string) => !!d?.live.routes.some((x) => x.hostname === host);
+  const Cmd = ({ where, children }: { where: string; children: string }) => (
+    <div className="mt-1">
+      <div className="text-2xs text-subtle">{where}</div>
+      <code className="block select-all break-all rounded bg-raised px-2 py-1 font-mono text-2xs">{children}</code>
+    </div>
+  );
+  const Hop = ({ n, title, ok, children }: { n: number; title: string; ok?: boolean | null; children: ReactNode }) => (
+    <li className="space-y-0.5">
+      <div className="flex items-center gap-2 text-xs font-medium">
+        <span className="font-mono text-subtle">{n}.</span>{title}
+        {ok === true && <CheckCircle2 className="h-3.5 w-3.5 text-ok" />}{ok === false && <XCircle className="h-3.5 w-3.5 text-danger" />}
+      </div>
+      <div className="pl-5 text-xs text-muted">{children}</div>
+    </li>
+  );
+
+  return (
+    <details className="mt-4 rounded border border-line" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer px-3 py-2 text-xs font-medium">Routing details: addresses, ports and test commands</summary>
+      <div className="space-y-4 border-t border-line px-3 py-3">
+        {r.isLoading && <p className="text-xs text-muted">Reading the live route from the node and Cloudflare…</p>}
+        {r.isError && <ErrorBanner message={errorMessage(r.error)} />}
+        {d && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>Node <span className="font-mono text-fg">{d.node.name ?? "—"}</span> · public IP <span className="font-mono text-fg">{d.node.publicIp ?? "not set"}</span> · edge proxy HTTP <span className="font-mono text-fg">{d.edge.httpPort ?? "?"}</span>, HTTPS <span className="font-mono text-fg">{d.edge.httpsPort ?? "?"}</span>{d.sharedIngress && <> · shared ingress <span className="font-mono text-fg">{d.sharedIngress.ip}</span></>}</span>
+              <Button size="sm" variant="ghost" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={r.isFetching} onClick={() => void r.refetch()}>Refresh</Button>
+            </div>
+            {d.live.error && <p className="text-xs text-danger">{d.live.error}</p>}
+            {d.tunnels.map((t) => {
+              const originDiffers = !!t.cloudflareService && !!t.origin && t.cloudflareService.replace(/\/+$/, "") !== t.origin.replace(/\/+$/, "");
+              const edgePortMismatch = !!t.cloudflareService && !!d.edge.httpPort && !d.sharedIngress && !t.cloudflareService.endsWith(`:${d.edge.httpPort}`);
+              return (
+                <div key={t.hostname} className="space-y-2">
+                  <div className="font-mono text-[13px]">{t.hostname} <span className="font-sans text-2xs text-subtle">via tunnel {t.tunnelName ?? t.tunnelId ?? "?"}</span></div>
+                  <ol className="space-y-3">
+                    <Hop n={1} title="Cloudflare → tunnel origin" ok={t.error ? false : t.cloudflareService ? true : null}>
+                      {t.error ?? <>Cloudflare sends this hostname to <span className="font-mono text-fg">{t.cloudflareService}</span>{t.cloudflareHostHeader && <> with Host <span className="font-mono text-fg">{t.cloudflareHostHeader}</span></>}.</>}
+                      {originDiffers && <p className="text-warn">Arcten&apos;s saved origin for this tunnel is <span className="font-mono">{t.origin}</span>, which differs from the live rule.</p>}
+                      {edgePortMismatch && <p className="text-warn">That isn&apos;t the edge proxy&apos;s HTTP port ({d.edge.httpPort}). If cloudflared runs on {d.node.name ?? "the node"}, requests are reaching something else.</p>}
+                      {t.cloudflareService && <Cmd where="Run where cloudflared runs: should return this app's response, not 404">{`curl -sSI -H 'Host: ${t.hostname}' ${t.cloudflareService.replace(/\/+$/, "")}/`}</Cmd>}
+                    </Hop>
+                    <Hop n={2} title={`Edge proxy on ${d.node.name ?? "the node"}`} ok={d.live.checked ? routed(t.hostname) : null}>
+                      {d.live.checked ? (routed(t.hostname) ? <>Routes this hostname on <span className="font-mono text-fg">{edgeUrl ?? "its HTTP port"}</span>.</> : <>Has no route for this hostname, so it answers 404. Redeploy the service to rewrite its routes.</>) : "Live route not read."}
+                      {edgeUrl && <Cmd where={`Run on ${d.node.name ?? "the node"}`}>{`curl -sSI -H 'Host: ${t.hostname}' ${edgeUrl}/`}</Cmd>}
+                    </Hop>
+                    <Hop n={3} title="Container" ok={d.live.checked ? !!d.live.upstream : null}>
+                      {d.live.upstream ? <>The edge forwards to <span className="font-mono text-fg">{d.live.upstream}</span>{d.live.container && <> (container <span className="font-mono text-fg">{d.live.container}</span>)</>}.</> : d.live.checked ? "No running revision is routed." : "Live route not read."}
+                      {d.live.upstream && <Cmd where={`Run on ${d.node.name ?? "the node"} (from inside the edge proxy's network)`}>{`docker exec arcten-edge wget -S -O /dev/null ${d.live.upstream}${s.healthPath || "/"}`}</Cmd>}
+                    </Hop>
+                  </ol>
+                </div>
+              );
+            })}
+            {d.live.checked && d.live.routes.filter((x) => !d.tunnels.some((t) => t.hostname === x.hostname)).map((x) => (
+              <div key={x.hostname} className="space-y-1 text-xs text-muted">
+                <div className="font-mono text-[13px] text-fg">{x.hostname} <span className="font-sans text-2xs text-subtle">direct · {x.entryPoints.join(", ")}</span></div>
+                {d.node.publicIp && d.edge.httpPort && <Cmd where="Run from anywhere: checks the node's edge proxy directly">{`curl -sSI -H 'Host: ${x.hostname}' http://${d.node.publicIp}:${d.edge.httpPort}/`}</Cmd>}
+                {d.sharedIngress && <Cmd where="Run from anywhere: checks the shared ingress">{`curl -sSI -H 'Host: ${x.hostname}' http://${d.sharedIngress.ip}/`}</Cmd>}
+                {d.live.upstream && <p>Edge forwards to <span className="font-mono text-fg">{d.live.upstream}</span>.</p>}
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </details>
   );
 }

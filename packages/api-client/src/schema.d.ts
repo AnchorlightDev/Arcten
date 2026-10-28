@@ -12161,7 +12161,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Test the current public port and a few free ones from the internet, to pick a reachable port */
+        /** Test the current public port and free ports across the range from the internet, to pick a reachable port. Pass `ports` to test specific ports instead. */
         post: {
             parameters: {
                 query?: never;
@@ -12172,7 +12172,13 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": unknown | {
+                        ports?: number[];
+                    };
+                };
+            };
             responses: {
                 /** @description Default Response */
                 200: {
@@ -12197,6 +12203,7 @@ export interface paths {
                                 start: number;
                                 end: number;
                             };
+                            freeInRange: number;
                         };
                     };
                 };

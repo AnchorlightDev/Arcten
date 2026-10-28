@@ -6,7 +6,7 @@ import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
-import { firstFreePort, livePortsInUse, portConflict, probeReachable, probeUrl, reachableFreePort } from "../port-finder.js";
+import { firstFreePort, livePortsInUse, portConflict, probeReachable, probeUrl, reachableFreePort, spreadFreePorts, type ReachResult } from "../port-finder.js";
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
 import { diagnoseMinecraftFailure } from "../minecraft-diagnostics.js";
 import { cloudflareSourceRanges } from "../cloudflare.js";
@@ -373,9 +373,10 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post("/organizations/:orgId/minecraft/servers/:serverId/port/scan", {
     schema: {
-      tags: ["Minecraft"], summary: "Test the current public port and a few free ones from the internet, to pick a reachable port",
+      tags: ["Minecraft"], summary: "Test the current public port and free ports across the range from the internet, to pick a reachable port. Pass `ports` to test specific ports instead.",
       params: SrvParams,
-      response: { 200: z.object({ current: Reach.nullable(), candidates: z.array(Reach), range: z.object({ start: z.number(), end: z.number() }) }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+      body: z.object({ ports: z.array(z.number().int().min(1024).max(65535)).min(1).max(5).optional() }).optional(),
+      response: { 200: z.object({ current: Reach.nullable(), candidates: z.array(Reach), range: z.object({ start: z.number(), end: z.number() }), freeInRange: z.number() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
     },
   }, async (req) => {
     const auth = requireAuth(req);
@@ -388,15 +389,46 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const s = await settings();
     const publish = (n: string) => app.agent.bus.publish(n, { type: "dispatch" });
     const live = await livePortsInUse(sql, publish, r.node_id, auth.userId);
-    const allocated = new Set((await sql<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${r.node_id} AND protocol = 'tcp'`).map((p) => p.port));
-    const free: number[] = [];
-    for (let p = s.portRangeStart; p <= s.portRangeEnd && free.length < 4; p++) if (!portConflict(p, "tcp", allocated, live)) free.push(p);
-    const ports = [...(r.port ? [r.port] : []), ...free];
-    const results = await probeReachable(sql, publish, r.node_id, auth.userId, ports);
-    if (!results) throw new ApiError(409, "probe_unavailable", "The node couldn't run the check. Update its agent, or try again when it's online.");
-    const byPort = new Map(results.map((x) => [x.port, x]));
+    const allocated = new Set((await sql<{ port: number }[]>`SELECT port FROM port_allocations WHERE node_id = ${r.node_id} AND protocol = 'tcp' AND NOT (owner_type = 'minecraft_server' AND owner_id = ${r.id})`).map((p) => p.port));
+    const own = new Set(r.port ? [r.port] : []);
+    let freeInRange = 0;
+    for (let p = s.portRangeStart; p <= s.portRangeEnd; p++) if (!own.has(p) && !portConflict(p, "tcp", allocated, live)) freeInRange++;
     const unknown = (port: number) => ({ port, reachable: null, ip: null, error: "Not checked (the probe service stopped answering)." });
-    return { current: r.port ? byPort.get(r.port) ?? unknown(r.port) : null, candidates: free.map((p) => byPort.get(p) ?? unknown(p)), range: { start: s.portRangeStart, end: s.portRangeEnd } };
+    const range = { start: s.portRangeStart, end: s.portRangeEnd };
+
+    // Specific ports (e.g. one the user forwarded on their router), which may sit outside the range.
+    if (req.body?.ports) {
+      const ports = [...new Set(req.body.ports)].filter((p) => !own.has(p));
+      for (const p of ports) { const c = portConflict(p, "tcp", allocated, live, r.node_name ?? "the node"); if (c) throw new ApiError(409, "port_in_use", c); }
+      const results = ports.length ? await probeReachable(sql, publish, r.node_id, auth.userId, ports) : [];
+      if (!results) throw new ApiError(409, "probe_unavailable", "The node couldn't run the check. Update its agent, or try again when it's online.");
+      const byPort = new Map(results.map((x) => [x.port, x]));
+      return { current: null, candidates: ports.map((p) => byPort.get(p) ?? unknown(p)), range, freeInRange };
+    }
+
+    // Sample free ports across the whole range (a firewall that blocks the next few ports usually
+    // blocks the whole neighbourhood), in up to two rounds, stopping once a few reachable ones turn up.
+    const WANT = 3, ROUNDS = 2, PER_ROUND = 10;
+    const tested = new Set<number>(own);
+    const found: ReachResult[] = [];
+    let current: ReachResult | null = null;
+    for (let round = 0; round < ROUNDS && found.filter((x) => x.reachable).length < WANT; round++) {
+      const first = round === 0 && r.port ? [r.port] : [];
+      const sample = spreadFreePorts(s.portRangeStart, s.portRangeEnd, "tcp", allocated, live, PER_ROUND - first.length, tested);
+      if (!sample.length && !first.length) break;
+      sample.forEach((p) => tested.add(p));
+      const ports = [...first, ...sample];
+      const results = await probeReachable(sql, publish, r.node_id, auth.userId, ports, { stopAfter: WANT - found.filter((x) => x.reachable).length + first.length });
+      if (!results) {
+        if (round === 0) throw new ApiError(409, "probe_unavailable", "The node couldn't run the check. Update its agent, or try again when it's online.");
+        break;
+      }
+      const byPort = new Map(results.map((x) => [x.port, x]));
+      if (first.length) current = byPort.get(r.port!) ?? unknown(r.port!);
+      found.push(...sample.flatMap((p) => byPort.get(p) ?? []));
+      if (results.some((x) => x.reachable === null && x.error?.startsWith("Probe service"))) break; // service trouble: don't keep hammering it
+    }
+    return { current, candidates: found.sort((a, b) => a.port - b.port), range, freeInRange };
   });
 
   app.put("/organizations/:orgId/minecraft/servers/:serverId/port", {

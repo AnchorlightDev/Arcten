@@ -208,6 +208,10 @@ export class Executor {
         const r = await w!.routes(sid(), (p.domains as never) ?? [], String(p.healthPath ?? "/"), p.edge as never, log);
         return { message: "Routes updated", data: r };
       }
+      case "service.route_info": {
+        const r = await w!.routeInfo(sid());
+        return { message: r.upstream ? `Edge forwards to ${r.upstream}` : "No edge route for this service", data: r };
+      }
       case "service.logs": {
         const r = await w!.logs(sid(), Number(p.tail ?? 200));
         return { message: "Logs collected", data: r };
@@ -275,7 +279,7 @@ export class Executor {
       }
       case "node.port_reachable": {
         const ports = Array.isArray(p.ports) ? (p.ports as unknown[]).filter((x): x is number => Number.isInteger(x)) : [];
-        const results = await probePorts(ports, { probeUrl: typeof p.probeUrl === "string" ? p.probeUrl : undefined, stopAtFirst: p.stopAtFirst === true });
+        const results = await probePorts(ports, { probeUrl: typeof p.probeUrl === "string" ? p.probeUrl : undefined, stopAtFirst: p.stopAtFirst === true, stopAfter: Number.isInteger(p.stopAfter) ? Number(p.stopAfter) : undefined });
         return { message: results.map((r) => `${r.port}: ${r.reachable === null ? "unknown" : r.reachable ? "reachable" : "not reachable"}`).join(", ") || "No ports", data: { results } };
       }
       case "node.listening_ports": {

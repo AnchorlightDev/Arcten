@@ -54,14 +54,19 @@ export async function probePort(port: number, probeUrl = DEFAULT_PROBE_URL, fetc
   }
 }
 
-/** Probes ports one at a time (probe services rate-limit), stopping at the first reachable one when asked. */
-export async function probePorts(ports: number[], o: { probeUrl?: string; stopAtFirst?: boolean; gapMs?: number } = {}, fetchImpl: typeof fetch = fetch): Promise<ReachResult[]> {
+/**
+ * Probes ports one at a time (probe services rate-limit). `stopAfter` ends the run once that many
+ * reachable ports were found (`stopAtFirst` is `stopAfter: 1`).
+ */
+export async function probePorts(ports: number[], o: { probeUrl?: string; stopAtFirst?: boolean; stopAfter?: number; gapMs?: number } = {}, fetchImpl: typeof fetch = fetch): Promise<ReachResult[]> {
   const out: ReachResult[] = [];
+  const stopAfter = o.stopAtFirst ? 1 : o.stopAfter && o.stopAfter > 0 ? o.stopAfter : Infinity;
+  let hits = 0;
   for (const [i, p] of ports.slice(0, 10).entries()) {
     if (i) await new Promise((r) => setTimeout(r, o.gapMs ?? 1200));
     const r = await probePort(p, o.probeUrl, fetchImpl);
     out.push(r);
-    if (o.stopAtFirst && r.reachable) break;
+    if (r.reachable && ++hits >= stopAfter) break;
     if (r.reachable === null && r.error?.startsWith("Probe service")) break; // service down: don't hammer it
   }
   return out;

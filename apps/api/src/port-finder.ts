@@ -41,6 +41,20 @@ export function portConflict(port: number, protocol: Protocol, allocated: Set<nu
   return null;
 }
 
+/**
+ * Up to `count` free ports spread evenly across [start, end], skipping `exclude`. Firewalls usually
+ * open or block blocks of neighbouring ports, so sampling the whole range finds an open block
+ * that testing the next few ports in a row would miss.
+ */
+export function spreadFreePorts(start: number, end: number, protocol: Protocol, allocated: Set<number>, live: PortsInUse | null, count: number, exclude: Set<number> = new Set()): number[] {
+  const free: number[] = [];
+  for (let p = start; p <= end; p++) if (!exclude.has(p) && !portConflict(p, protocol, allocated, live)) free.push(p);
+  if (free.length <= count) return free;
+  const picked = new Set<number>();
+  for (let i = 0; i < count; i++) picked.add(free[Math.floor((i * (free.length - 1)) / Math.max(count - 1, 1))]!);
+  return [...picked];
+}
+
 /** The first port in [start, end] that is neither allocated nor in use on the node. */
 export function firstFreePort(start: number, end: number, protocol: Protocol, allocated: Set<number>, live: PortsInUse | null): number | null {
   for (let p = start; p <= end; p++) if (!portConflict(p, protocol, allocated, live)) return p;
@@ -61,7 +75,7 @@ export function probeUrl(): string | null {
 }
 
 /** Asks the node to test `ports` from the internet. Null when probing is off or the node can't answer. */
-export async function probeReachable(sql: Sql, publish: (nodeId: string) => Promise<unknown>, nodeId: string, userId: string | null, ports: number[], o: { stopAtFirst?: boolean } = {}): Promise<ReachResult[] | null> {
+export async function probeReachable(sql: Sql, publish: (nodeId: string) => Promise<unknown>, nodeId: string, userId: string | null, ports: number[], o: { stopAtFirst?: boolean; stopAfter?: number } = {}): Promise<ReachResult[] | null> {
   const url = probeUrl();
   if (!url || !ports.length) return null;
   const [node] = await sql<{ connection_state: string | null }[]>`SELECT connection_state FROM nodes WHERE id = ${nodeId}`;
@@ -69,7 +83,7 @@ export async function probeReachable(sql: Sql, publish: (nodeId: string) => Prom
   const id = newId();
   const timeoutMs = 25_000 * Math.min(ports.length, 10);
   await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
-            VALUES (${id}, ${nodeId}, 'node.port_reachable', ${sql.json({ ports, probeUrl: url, stopAtFirst: !!o.stopAtFirst })}, ${userId}, now() + ${`${Math.ceil(timeoutMs / 1000) + 10} seconds`}::interval)`;
+            VALUES (${id}, ${nodeId}, 'node.port_reachable', ${sql.json({ ports, probeUrl: url, stopAtFirst: !!o.stopAtFirst, ...(o.stopAfter ? { stopAfter: o.stopAfter } : {}) })}, ${userId}, now() + ${`${Math.ceil(timeoutMs / 1000) + 10} seconds`}::interval)`;
   await publish(nodeId).catch(() => {});
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -83,14 +97,13 @@ export async function probeReachable(sql: Sql, publish: (nodeId: string) => Prom
 
 /**
  * Picks a public TCP port the internet can actually reach: the first of up to `tries` free ports that
- * passes the probe. Falls back to the first free port when probing is off, unavailable, or nothing
+ * passes the probe (spread across the range, starting with the first free one). Falls back to the first free port when probing is off, unavailable, or nothing
  * passes (so allocation never fails just because the probe service is down). Call outside a
  * transaction, then re-check the port is still free inside it.
  */
 export async function reachableFreePort(sql: Sql, publish: (nodeId: string) => Promise<unknown>, nodeId: string, userId: string | null,
   start: number, end: number, allocated: Set<number>, live: PortsInUse | null, tries = 5): Promise<{ port: number | null; checked: boolean; reachable: boolean | null }> {
-  const candidates: number[] = [];
-  for (let p = start; p <= end && candidates.length < tries; p++) if (!portConflict(p, "tcp", allocated, live)) candidates.push(p);
+  const candidates = spreadFreePorts(start, end, "tcp", allocated, live, tries);
   if (!candidates.length) return { port: null, checked: false, reachable: null };
   const results = await probeReachable(sql, publish, nodeId, userId, candidates, { stopAtFirst: true }).catch(() => null);
   const hit = results?.find((r) => r.reachable);

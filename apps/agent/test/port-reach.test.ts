@@ -38,4 +38,10 @@ describe("port reachability", () => {
     const r = await probePorts([a, b], { probeUrl: "https://probe.test/{port}", stopAtFirst: true, gapMs: 0 }, reply('{"reachable":true}'));
     expect(r.map((x) => x.port)).toEqual([a]);
   });
+
+  it("stops once enough reachable ports were found", async () => {
+    const [a, b, c] = [await freePort(), await freePort(), await freePort()];
+    const r = await probePorts([a, b, c], { probeUrl: "https://probe.test/{port}", stopAfter: 2, gapMs: 0 }, reply('{"reachable":true}'));
+    expect(r.map((x) => x.port)).toEqual([a, b]);
+  });
 });
