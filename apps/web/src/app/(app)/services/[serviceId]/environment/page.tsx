@@ -1,11 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Eye, Hammer, Link2, Lock, Plus, RotateCw, Trash2, Undo2, Unlink } from "lucide-react";
+import { ClipboardPaste, Database, Eye, Hammer, Link2, Lock, Plus, RotateCw, Trash2, Undo2, Unlink } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useConfirmedAction } from "@/components/confirm-action";
 import { useEffect, useMemo, useState } from "react";
-import { Badge, Button, cx, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
+import { Badge, Button, cx, ErrorBanner, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
@@ -19,6 +19,31 @@ function envText(items: EnvLine[]) {
   return [...items].sort((a, b) => a.key.localeCompare(b.key))
     .map((v) => `${v.key}=${v.isSecret ? (v.secretChanged ? "•••••••• (new value)" : "••••••••") : v.value}${v.isSecret ? "  [secret]" : ""}${v.buildTime ? "  [build]" : ""}`)
     .join("\n");
+}
+
+/**
+ * Parses pasted .env text: KEY=value per line, `export ` prefixes, # comments, blank lines,
+ * and single/double-quoted values (double quotes understand \n). Later duplicates win.
+ */
+function parseDotenv(text: string): { vars: { key: string; value: string }[]; skipped: number } {
+  const out = new Map<string, string>();
+  let skipped = 0;
+  for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) { skipped++; continue; }
+    let value = m[2]!;
+    const q = value[0];
+    if ((q === '"' || q === "'") && value.lastIndexOf(q) > 0) {
+      value = value.slice(1, value.lastIndexOf(q));
+      if (q === '"') value = value.replace(/\\n/g, "\n").replace(/\\"/g, '"');
+    } else {
+      value = value.replace(/\s+#.*$/, "").trim();
+    }
+    out.set(m[1]!.toUpperCase(), value);
+  }
+  return { vars: [...out].map(([key, value]) => ({ key, value })), skipped };
 }
 
 type Row = { key: string; value: string; isSecret: boolean; buildTime: boolean; existing: boolean; changed: boolean; removed: boolean; revealed?: boolean; updatedAt?: string; updatedBy?: string | null };
@@ -56,6 +81,21 @@ export default function EnvironmentTab() {
   const [busy, setBusy] = useState(false);
   const [bindingKey, setBindingKey] = useState("DATABASE_URL");
   const [databaseId, setDatabaseId] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteSecret, setPasteSecret] = useState(true);
+  const pasted = useMemo(() => parseDotenv(pasteText), [pasteText]);
+  /** Merges pasted variables into the table as unsaved changes; the normal review-and-save applies them. */
+  function applyPaste() {
+    const next = [...rows];
+    for (const v of pasted.vars) {
+      const i = next.findIndex((r) => r.key === v.key);
+      if (i >= 0) next[i] = { ...next[i]!, value: v.value, removed: false, changed: true, revealed: next[i]!.isSecret ? true : next[i]!.revealed };
+      else next.push({ key: v.key, value: v.value, isSecret: pasteSecret, buildTime: false, existing: false, changed: true, removed: false });
+    }
+    setRows(next);
+    setPasteOpen(false); setPasteText("");
+  }
   const [bindingBusy, setBindingBusy] = useState(false);
 
   useEffect(() => {
@@ -238,10 +278,26 @@ export default function EnvironmentTab() {
       </div>
       {editable && (
         <div className="mt-3 flex items-center justify-between">
-          <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setRows([...rows, { key: "", value: "", isSecret: true, buildTime: false, existing: false, changed: true, removed: false }])}>Add variable</Button>
+          <div className="flex gap-2">
+            <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setRows([...rows, { key: "", value: "", isSecret: true, buildTime: false, existing: false, changed: true, removed: false }])}>Add variable</Button>
+            <Button size="sm" icon={<ClipboardPaste className="h-3.5 w-3.5" />} onClick={() => setPasteOpen(true)}>Paste .env</Button>
+          </div>
         </div>
       )}
       <SaveBar dirty={dirty} count={changeCount} saving={busy} saveLabel="Review and save" onSave={() => { setError(null); setReview(true); }} onDiscard={discard} />
+      <Modal open={pasteOpen} onOpenChange={setPasteOpen} size="lg" title="Paste environment variables"
+        description="One KEY=value per line, as in a .env file. Existing variables are overwritten; nothing is saved until you review and save."
+        footer={<><Button variant="ghost" onClick={() => setPasteOpen(false)}>Cancel</Button><Button variant="primary" disabled={!pasted.vars.length} onClick={applyPaste}>{pasted.vars.length ? `Add ${pasted.vars.length} variable${pasted.vars.length === 1 ? "" : "s"}` : "Add variables"}</Button></>}>
+        <textarea className="input min-h-[14rem] w-full font-mono text-xs" spellCheck={false} autoFocus aria-label=".env contents"
+          placeholder={"DATABASE_URL=postgres://...\nSESSION_SECRET=...\n# comments are ignored"} value={pasteText} onChange={(e) => setPasteText(e.target.value)} />
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <label className="inline-flex items-center gap-2"><input type="checkbox" checked={pasteSecret} onChange={(e) => setPasteSecret(e.target.checked)} /> Mark new variables as secret</label>
+          <span>
+            {pasted.vars.filter((v) => rows.some((r) => r.key === v.key)).length} will be updated, {pasted.vars.filter((v) => !rows.some((r) => r.key === v.key)).length} added
+            {pasted.skipped ? `, ${pasted.skipped} line${pasted.skipped === 1 ? "" : "s"} not understood` : ""}
+          </span>
+        </div>
+      </Modal>
       <ReviewChangesModal open={review} onOpenChange={setReview} busy={busy} onConfirm={() => void save()} before={beforeText} after={afterText}
         description="Secret values are masked. Changes apply on the next deployment." />
       <p className="mt-4 text-2xs text-subtle">PORT is set automatically from the service's port. Build-time variables are passed as Docker build arguments and are visible in the image history, which is why they can't be secrets.</p>

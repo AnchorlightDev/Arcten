@@ -1,19 +1,31 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight } from "lucide-react";
+import { AlertTriangle, ArrowRight, RotateCw } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { useConfirmedAction } from "@/components/confirm-action";
 import { fmtBytes, fmtCpu, TimeChart } from "@/components/charts";
 import { LiveUsage } from "@/components/live-usage";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
-import { Skeleton, timeAgo } from "@/components/ui";
+import { Button, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, unwrap } from "@/lib/api";
+import { useResourceAccess } from "@/lib/resource-access";
 import { useOrg } from "@/lib/org";
 import { useService } from "@/lib/service-context";
 
 export default function ServiceOverview() {
-  const { service: s } = useService();
+  const { service: s, refresh } = useService();
   const { org } = useOrg();
+  const router = useRouter();
+  const access = useResourceAccess("service", s.id);
+  const [redeployError, setRedeployError] = useState<string | null>(null);
+  // Re-runs the live revision with today's environment (no rebuild) — seconds, not a full build.
+  const redeploy = useConfirmedAction(
+    (o) => unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { revisionId: s.currentRevision!.id, ...(o.confirmed ? { confirmed: true } : {}) } })),
+    { actionLabel: "Redeploy", onError: setRedeployError, onSuccess: (d) => { refresh(); router.push(`/services/${s.id}/deployments/${d.id}`); } },
+  );
   const deps = useQuery({
     queryKey: ["deployments", s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId: s.id }, query: { limit: 5 } } })),
@@ -47,12 +59,17 @@ export default function ServiceOverview() {
                 {what} since the running revision{r ? ` (r${r.number})` : ""} started.{" "}
                 {active ? <>Deployment #{d!.number} is in progress{d!.stage ? ` (${d!.stage})` : ""} and applies them once it&apos;s live.</>
                   : failed ? <>The last deployment, #{d!.number}, failed{d!.previousKept ? " and the previous revision kept running" : ""}, so they aren&apos;t applied yet{d!.error ? <>: <span className="text-muted">{d!.error}</span></> : "."} </>
-                  : "Redeploy to apply them. "}
-                {!active && <Link href={`/services/${s.id}/deployments`} className="text-accent-text hover:underline">{failed ? "View deployments" : "Redeploy"}</Link>}
+                  : "Restart keeps the old values. Redeploy re-runs this revision with the new ones, no rebuild. "}
+                {failed && <Link href={`/services/${s.id}/deployments`} className="text-accent-text hover:underline">View deployments</Link>}
               </span>
+              {!active && r && access.has("service.deploy") && (
+                <Button size="sm" variant="primary" className="ml-auto shrink-0" icon={<RotateCw className="h-3.5 w-3.5" />} loading={redeploy.busy} onClick={() => { setRedeployError(null); void redeploy.execute(); }}>Redeploy now</Button>
+              )}
             </div>
           );
         })()}
+        {redeploy.dialog}
+        {redeployError && <ErrorBanner message={redeployError} />}
         <section className="card p-4">
           <h2 className="text-[13px] font-semibold">Running revision</h2>
           {r ? (

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
 import Link from "next/link";
 import { DeploymentStatusBadge, shortSha, TRIGGER_LABEL } from "@/components/service-status";
-import { EmptyState, ErrorBanner, PageHeader, Skeleton, timeAgo } from "@/components/ui";
+import { EmptyState, ErrorBanner, PageHeader, Skeleton, timeAgo, fmtDuration } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -42,7 +42,7 @@ export default function DeploymentsPage() {
                     <div className="font-mono text-2xs text-subtle">{shortSha(d.commitSha)}{d.revision ? ` · r${d.revision.number}` : ""}{d.status === "failed" && d.error ? <span className="break-anywhere font-sans text-danger"> · {d.error}</span> : null}</div>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-muted">{TRIGGER_LABEL[d.trigger]}{d.requestedBy ? ` · ${d.requestedBy}` : ""}</td>
-                  <td className="px-4 py-2.5 text-right text-xs text-subtle">{timeAgo(d.createdAt)}{d.durationSeconds != null ? ` · ${d.durationSeconds}s` : ""}</td>
+                  <td className="px-4 py-2.5 text-right text-xs text-subtle">{timeAgo(d.createdAt)}{d.durationSeconds != null ? ` · ${fmtDuration(d.durationSeconds)}` : ""}</td>
                 </tr>
               ))}
             </tbody>

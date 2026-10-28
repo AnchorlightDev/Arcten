@@ -7,7 +7,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeployPipeline, derivePipeline, groupBuildLog } from "@/components/deploy-pipeline";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
-import { Button, cx, ErrorBanner, Modal, Skeleton } from "@/components/ui";
+import { Button, cx, ErrorBanner, Modal, Skeleton, fmtDuration } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
@@ -176,7 +176,7 @@ export default function DeploymentPage() {
       </Modal>
       {d.status === "succeeded" && d.revision && (
         <div className="mb-4 rounded-md border border-ok/30 bg-ok/[.07] px-3 py-2.5 text-[13px]">
-          Revision <span className="font-mono">r{d.revision.number}</span> (<span className="font-mono text-xs">{shortDigest(d.revision.imageDigest)}</span>) went live{d.durationSeconds != null ? ` in ${d.durationSeconds}s` : ""}.
+          Revision <span className="font-mono">r{d.revision.number}</span> (<span className="font-mono text-xs">{shortDigest(d.revision.imageDigest)}</span>) went live{d.durationSeconds != null ? ` in ${fmtDuration(d.durationSeconds)}` : ""}.
         </div>
       )}
 

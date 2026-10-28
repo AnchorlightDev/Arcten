@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { DeploymentStatusBadge, shortDigest, shortSha, TRIGGER_LABEL } from "@/components/service-status";
-import { Badge, Button, EmptyState, ErrorBanner, Modal, Skeleton, timeAgo } from "@/components/ui";
+import { Badge, Button, EmptyState, ErrorBanner, Modal, Skeleton, timeAgo, fmtDuration } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useConfirmedAction } from "@/components/confirm-action";
 import { useOrg } from "@/lib/org";
@@ -66,7 +66,7 @@ export default function DeploymentsTab() {
                 {d.commitSha && <span className="font-mono">{shortSha(d.commitSha)}</span>}
                 {d.revision && <span className="font-mono">r{d.revision.number}</span>}
                 {d.requestedBy && <span>by {d.requestedBy}</span>}
-                {d.durationSeconds != null && <span>{d.durationSeconds}s</span>}
+                {d.durationSeconds != null && <span>{fmtDuration(d.durationSeconds)}</span>}
                 {["building", "deploying", "queued"].includes(d.status) && d.stage && <span className="text-accent-text">{d.stage}</span>}
               </div>
               {d.status === "failed" && (

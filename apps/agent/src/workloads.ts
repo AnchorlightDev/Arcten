@@ -237,8 +237,22 @@ export class Workloads {
       const builderDir = mkdtempSync(path.join(this.stateDir, "builds", ".builder-"));
       const buildkitConfig = path.join(builderDir, "buildkitd.toml");
       writeFileSync(buildkitConfig, "[worker.oci]\n  max-parallelism = 1\n", { mode: 0o600 });
+      // Per-service layer cache. The builder itself stays throwaway (isolation), but its layers are
+      // exported here and imported next time, so unchanged base images and dependency installs are
+      // reused instead of rebuilt. Bounded: a cache over the cap is dropped and rebuilt.
+      const cacheDir = path.join(this.stateDir, "build-cache", p.serviceId.replace(/[^A-Za-z0-9-]/g, ""));
+      const cacheCap = (Number(process.env.ARCTEN_BUILD_CACHE_MAX_MB) || 3072) * 1024 * 1024;
+      if (existsSync(cacheDir) && dirSize(cacheDir, cacheCap) > cacheCap) {
+        safeLog("Build cache is over its size limit; starting a fresh one", "system");
+        rmSync(cacheDir, { recursive: true, force: true });
+      }
+      mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+      const hasCache = existsSync(path.join(cacheDir, "index.json"));
+      safeLog(hasCache ? "Reusing this service's build cache" : "No build cache yet; this build will create one", "system");
       const args = [
         "build", "--builder", builderName, "--progress=plain", "--pull=false", "--load",
+        ...(hasCache ? ["--cache-from", `type=local,src=${cacheDir}`] : []),
+        "--cache-to", `type=local,dest=${cacheDir},mode=max,ignore-error=true`,
         // One key=value per --resource flag: buildx parses each value as a single number.
         "--resource", `memory=${memoryBytes}`, "--resource", `cpu-quota=${cpuMillis * 100}`, "--resource", "cpu-period=100000",
         "-f", dockerfile, "-t", tag, "--iidfile", iid,
@@ -1298,4 +1312,22 @@ function validateRegistry(registry: NonNullable<BuildParams["registry"]>) {
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Total size of regular files under dir, stopping early once it passes stopAt. */
+function dirSize(dir: string, stopAt: number): number {
+  let total = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop()!;
+    let entries;
+    try { entries = readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) stack.push(full);
+      else if (e.isFile()) { try { total += statSync(full).size; } catch { /* vanished */ } }
+      if (total > stopAt) return total;
+    }
+  }
+  return total;
 }

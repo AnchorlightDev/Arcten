@@ -29,6 +29,8 @@ interface DepRow {
 }
 
 const BUILD_TIMEOUT_S = 20 * 60;
+const BUILD_MIN_CPU_MILLIS = Number(process.env.ARCTEN_BUILD_MIN_CPU_MILLIS) || 2000;
+const BUILD_MIN_MEMORY_BYTES = (Number(process.env.ARCTEN_BUILD_MIN_MEMORY_MB) || 2048) * 1024 * 1024;
 
 export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
   const select = sql`
@@ -159,7 +161,8 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
           const opId = await op(d.target_node_id, "image.build", {
             serviceId: d.service_id, deploymentId: d.id, slug: d.slug, repoUrl: d.repo_url, ref,
             dockerfilePath: d.dockerfile_path, buildContext: d.build_context, buildArgs: {}, timeoutSeconds: BUILD_TIMEOUT_S,
-            cpuMillis: d.cpu_millis, memoryBytes: Number(d.memory_bytes),
+            // Builds get their own floor: a 0.5 vCPU service shouldn't compile on half a core.
+            cpuMillis: Math.max(d.cpu_millis, BUILD_MIN_CPU_MILLIS), memoryBytes: Math.max(Number(d.memory_bytes), BUILD_MIN_MEMORY_BYTES),
             builder: d.builder, buildCommand: d.build_command, startCommand: d.start_command, outputDir: d.output_dir, runtimeVersion: d.runtime_version,
             $inject: {
               buildArgs: { serviceId: d.service_id },
@@ -222,6 +225,10 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
                    WHERE id = ${d.service_id}`;
           await tx`UPDATE deployments SET status = 'succeeded', stage = ${d.kind === "background_worker" ? "Worker running" : d.kind === "scheduled_job" ? "Job image ready" : "Live"}, finished_at = now() WHERE id = ${d.id}`;
           await tx`DELETE FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${d.service_id} AND pending_delete`;
+          // A live deployment applied every binding change made before it was queued. Without this the
+          // "waiting for a deployment" banner (and "Automatic redeploy failed") never clears.
+          await tx`UPDATE service_database_bindings SET needs_redeploy = false, redeploy_failed = false, updated_at = now()
+                   WHERE service_id = ${d.service_id} AND updated_at <= (SELECT created_at FROM deployments WHERE id = ${d.id})`;
           // Automatic port detection found the app on another port: remember it, so the next deploy
           // passes it as PORT straight away and the settings page shows the real port.
           const detected = d.op_result?.port;

@@ -7,7 +7,7 @@
  *
  * The generator is pure (easy to test); detection reads the checkout.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 export type Builder = "auto" | "dockerfile" | "node" | "static" | "python" | "php" | "go" | "java" | "ruby" | "dotnet" | "rust";
@@ -44,6 +44,12 @@ export interface Detected {
   needsOpenssl?: boolean;
   /** Runtime dependencies that only make sense in a long-running server (ORMs, HTTP frameworks, DB drivers). */
   hasServerDeps: boolean;
+  /**
+   * Files to COPY before installing dependencies, so the install layer is reused from the build
+   * cache until a manifest changes. null when that isn't safe (workspaces, root lifecycle scripts,
+   * Yarn Berry), and the whole tree is copied first as before.
+   */
+  manifestFiles?: string[] | null;
   /** package.json "main", when it's a plain relative file: the start fallback for a server with no "start" script. */
   mainEntry?: string | null;
   /** The "start" script's command line, and the devDependency names (to tell whether the app runs with dev tools). */
@@ -97,10 +103,12 @@ export function detectNode(contextDir: string): Detected {
   let devDependencies: string[] = [];
   let deps: Record<string, string> = {};
   let mainEntry: string | null = null;
+  let hasWorkspaces = false;
   const hasPackageJson = existsSync(pkgPath);
   if (hasPackageJson) {
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; main?: unknown };
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; main?: unknown; workspaces?: unknown };
+      hasWorkspaces = pkg.workspaces != null;
       devDependencies = Object.keys(pkg.devDependencies ?? {});
       scripts = pkg.scripts ?? {};
       deps = pkg.dependencies ?? {};
@@ -160,6 +168,14 @@ export function detectNode(contextDir: string): Detected {
           : existsSync(path.join(contextDir, "go.mod")) ? "go"
             : existsSync(path.join(contextDir, "pom.xml")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "java"
               : rustBinary ? "rust" : "unknown";
+  const lifecycle = ["preinstall", "install", "postinstall", "prepare"].some((k) => typeof scripts[k] === "string");
+  const yarnBerry = existsSync(path.join(contextDir, ".yarnrc.yml")) || existsSync(path.join(contextDir, ".yarn"));
+  const manifestFiles = !hasPackageJson || hasWorkspaces || lifecycle || yarnBerry || existsSync(path.join(contextDir, "pnpm-workspace.yaml"))
+    ? null
+    : ["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", ".npmrc"]
+      .filter((f) => existsSync(path.join(contextDir, f)))
+      // Prisma's client generates from the schema during install.
+      .concat(existsSync(path.join(contextDir, "prisma")) && statSync(path.join(contextDir, "prisma")).isDirectory() ? ["prisma"] : []);
   const javaBuildTool = existsSync(path.join(contextDir, "pom.xml")) ? "maven"
     : existsSync(path.join(contextDir, "gradlew")) || existsSync(path.join(contextDir, "build.gradle")) || existsSync(path.join(contextDir, "build.gradle.kts")) ? "gradle" : null;
   return {
@@ -170,6 +186,7 @@ export function detectNode(contextDir: string): Detected {
     needsNativeToolchain,
     hasServerDeps: SERVER_DEPS.some((d) => Object.prototype.hasOwnProperty.call(deps, d)),
     mainEntry,
+    manifestFiles,
     needsOpenssl: ["prisma", "@prisma/client"].some((d) => Object.prototype.hasOwnProperty.call(deps, d) || devDependencies.includes(d)),
     startScript: typeof scripts.start === "string" ? scripts.start : null,
     devDependencies,
@@ -188,6 +205,16 @@ function installCmd(pm: PackageManager): string {
   if (pm === "pnpm") return "corepack enable && (pnpm install --frozen-lockfile || pnpm install)";
   if (pm === "yarn") return "corepack enable && (yarn install --frozen-lockfile || yarn install)";
   return "npm ci || npm install";
+}
+/** COPY manifests (and Prisma's schema), install, then copy the rest. */
+function manifestFirst(files: string[], install: string): string[] {
+  const manifests = files.filter((f) => f !== "prisma");
+  return [
+    ...(manifests.length ? [`COPY ${JSON.stringify([...manifests, "./"])}`] : []),
+    ...(files.includes("prisma") ? ['COPY ["prisma", "./prisma/"]'] : []),
+    `RUN ${install}`,
+    "COPY . .",
+  ];
 }
 function runScript(pm: PackageManager, script: string): string {
   if (pm === "pnpm") return `pnpm run ${script}`;
@@ -231,8 +258,8 @@ export function generateDockerfile(builder: Exclude<Builder, "auto" | "dockerfil
       ...(detected.needsNativeToolchain ? ["RUN apk add --no-cache python3 make g++ linux-headers"] : []),
       ...(detected.needsOpenssl ? ["RUN apk add --no-cache openssl"] : []),
       "WORKDIR /app",
-      "COPY . .",
-      `RUN ${install}`,
+      // Manifests first: unchanged dependencies reuse the cached install layer on the next build.
+      ...(detected.manifestFiles?.length ? manifestFirst(detected.manifestFiles, install) : ["COPY . .", `RUN ${install}`]),
       ...(build ? [`RUN ${build}`] : []),
       // Dev dependencies were needed to build, not to run: drop them so the image (and its scan) only
       // carries what the app loads. A failed prune keeps them rather than failing the build.
