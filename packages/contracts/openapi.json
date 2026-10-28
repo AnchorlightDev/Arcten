@@ -22467,6 +22467,313 @@
         }
       }
     },
+    "/api/v1/organizations/{orgId}/services/{serviceId}/routing": {
+      "get": {
+        "summary": "The addresses and ports each hop uses to reach this service, for checking a route by hand",
+        "tags": [
+          "Domains"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "serviceId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "node": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "publicIp": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "connected": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "publicIp",
+                        "connected"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "edge": {
+                      "type": "object",
+                      "properties": {
+                        "httpPort": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "httpsPort": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "httpPort",
+                        "httpsPort"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "sharedIngress": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "ip": {
+                          "type": "string"
+                        },
+                        "sourceIp": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "ip",
+                        "sourceIp"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "checked": {
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "container": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "upstream": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "routes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "hostname": {
+                                "type": "string"
+                              },
+                              "entryPoints": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "hostname",
+                              "entryPoints"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "checked",
+                        "error",
+                        "container",
+                        "upstream",
+                        "routes"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "tunnels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "hostname": {
+                            "type": "string"
+                          },
+                          "tunnelName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "tunnelId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "origin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cloudflareService": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cloudflareHostHeader": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "hostname",
+                          "tunnelName",
+                          "tunnelId",
+                          "origin",
+                          "cloudflareService",
+                          "cloudflareHostHeader",
+                          "error"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "node",
+                    "edge",
+                    "sharedIngress",
+                    "live",
+                    "tunnels"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{orgId}/services/{serviceId}/domains/{domainId}": {
       "delete": {
         "summary": "Remove a domain",

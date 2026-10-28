@@ -9807,6 +9807,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The addresses and ports each hop uses to reach this service, for checking a route by hand */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            node: {
+                                name: string | null;
+                                publicIp: string | null;
+                                connected: boolean;
+                            };
+                            edge: {
+                                httpPort: number | null;
+                                httpsPort: number | null;
+                            };
+                            sharedIngress: {
+                                ip: string;
+                                sourceIp: string | null;
+                            } | null;
+                            live: {
+                                checked: boolean;
+                                error: string | null;
+                                container: string | null;
+                                upstream: string | null;
+                                routes: {
+                                    hostname: string;
+                                    entryPoints: string[];
+                                }[];
+                            };
+                            tunnels: {
+                                hostname: string;
+                                tunnelName: string | null;
+                                tunnelId: string | null;
+                                origin: string | null;
+                                cloudflareService: string | null;
+                                cloudflareHostHeader: string | null;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/services/{serviceId}/domains/{domainId}": {
         parameters: {
             query?: never;
