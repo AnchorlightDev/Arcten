@@ -256,6 +256,17 @@ body {
   color: rgb(var(--fg));
 }
 
+/* Dialogs lock scrolling by putting overflow: hidden on body (react-remove-scroll, via Radix). Because
+   html sets its own overflow above, that would turn body into a scroll container, and the sticky
+   sidebar would jump to the top of the page and stop short of the bottom while a dialog is open.
+   Lock the viewport (html) instead and leave body alone. */
+html:has(> body[data-scroll-locked]) {
+  overflow: hidden;
+}
+html body[data-scroll-locked] {
+  overflow: visible !important;
+}
+
 /* Brand lockup: colour variant on light surfaces, white variant on dark ones.
    Dark scopes (sidebar, hero, terminal) always take the white variant. */
 .brand-lockup-dark { display: none; }

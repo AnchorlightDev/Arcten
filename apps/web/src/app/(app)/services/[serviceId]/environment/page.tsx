@@ -77,21 +77,34 @@ export default function EnvironmentTab() {
   const discard = () => { if (q.data) setRows(q.data.items.map((v) => ({ key: v.key, value: v.value ?? "", isSecret: v.isSecret, buildTime: v.buildTime, existing: true, changed: false, removed: false, updatedAt: v.updatedAt, updatedBy: v.updatedBy }))); };
   const update = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch, changed: true } : r)));
 
-  async function reveal(i: number) {
+  /** Stored secrets arrive without a value; this marks which existing rows were secret when loaded. */
+  const storedSecret = (key: string) => !!q.data?.items.find((v) => v.key === key)?.isSecret;
+
+  async function reveal(i: number, patch: Partial<Row> = {}) {
     const r = rows[i]!;
     setError(null);
+    // Something was typed over the stored secret: show that text instead of replacing it with the stored value.
+    if (r.value !== "") { setRows((cur) => cur.map((x) => (x.key === r.key ? { ...x, ...patch, revealed: true, ...(Object.keys(patch).length ? { changed: true } : {}) } : x))); return; }
     try {
       const v = await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/env/{key}/reveal", { params: { path: { orgId: org.id, serviceId: s.id, key: r.key } } }));
-      setRows(rows.map((x, j) => (j === i ? { ...x, value: v.value, revealed: true } : x)));
+      // Functional update by key: edits made to other rows while the request was in flight are kept.
+      setRows((cur) => cur.map((x) => (x.key === r.key ? { ...x, ...patch, value: x.value !== "" ? x.value : v.value, revealed: true, ...(Object.keys(patch).length ? { changed: true } : {}) } : x)));
     } catch (err) { setError(errorMessage(err)); }
+  }
+
+  /** Lock button. Making an unrevealed secret plain reveals it first, so the field shows (and keeps) the stored value. */
+  function toggleSecret(i: number) {
+    const r = rows[i]!;
+    if (r.isSecret && r.existing && !r.revealed && r.value === "" && access.has("secret.reveal")) { void reveal(i, { isSecret: false }); return; }
+    update(i, { isSecret: !r.isSecret, buildTime: r.isSecret ? r.buildTime : false });
   }
 
   async function save() {
     setBusy(true); setError(null); setSaved(false);
     const set = rows.filter((r) => !r.removed && r.key && (r.changed || !r.existing)).map((r) => ({
       key: r.key, isSecret: r.isSecret, buildTime: r.buildTime,
-      // A secret that wasn't revealed or retyped keeps its stored value.
-      ...(r.isSecret && r.existing && !r.revealed && r.value === "" ? {} : { value: r.value }),
+      // A stored secret that wasn't revealed or retyped keeps its stored value, even if it's being made plain.
+      ...(r.existing && storedSecret(r.key) && !r.revealed && r.value === "" ? {} : { value: r.value }),
     }));
     const remove = rows.filter((r) => r.removed && r.existing).map((r) => r.key);
     try {
@@ -192,7 +205,7 @@ export default function EnvironmentTab() {
             <div className="flex gap-1.5">
               <input className="input h-8 font-mono text-xs" disabled={!editable || r.removed} aria-label={`Value for ${r.key || "new variable"}`}
                 type={r.isSecret && !r.revealed ? "password" : "text"}
-                placeholder={r.isSecret && r.existing && !r.revealed ? "•••••••• (unchanged)" : "value"}
+                placeholder={r.existing && storedSecret(r.key) && !r.revealed ? "•••••••• (unchanged)" : r.revealed ? "(empty value)" : "value"}
                 value={r.value} onChange={(e) => update(i, { value: e.target.value })} />
               {r.isSecret && r.existing && !r.revealed && access.has("secret.reveal") && (
                 <Button size="sm" variant="ghost" className="h-8" icon={<Eye className="h-3.5 w-3.5" />} onClick={() => reveal(i)} aria-label={`Reveal ${r.key}`}>Reveal</Button>
@@ -203,7 +216,7 @@ export default function EnvironmentTab() {
               {editable && (
                 <>
                   <button type="button" title={r.isSecret ? "Secret (click to make plain)" : "Plain (click to make secret)"} aria-pressed={r.isSecret} disabled={r.removed}
-                    onClick={() => update(i, { isSecret: !r.isSecret, buildTime: r.isSecret ? r.buildTime : false })}
+                    onClick={() => toggleSecret(i)}
                     className={cx("grid h-8 w-8 place-items-center rounded border", r.isSecret ? "border-accent/50 text-accent-text" : "border-line-strong text-subtle")}>
                     <Lock className="h-3.5 w-3.5" /><span className="sr-only">Secret</span>
                   </button>
