@@ -95,7 +95,7 @@ export default function PlatformUpdatesPage() {
                         <span className="text-muted truncate flex-1">{r.commitMessage ?? ""}</span>
                         <span className="text-subtle text-xs">{timeAgo(r.finishedAt ?? r.startedAt ?? r.createdAt)}</span>
                       </div>
-                      {r.error && <div className="mt-1 text-xs text-danger">{r.error}</div>}
+                      {r.error && <div className={`mt-1 text-xs ${r.status === "succeeded" ? "text-muted" : "text-danger"}`}>{r.error}</div>}
                       {r.agentRolloutId && <Link href="/nodes/updates" className="mt-1 block text-xs text-accent-text">Agent rollout started →</Link>}
                       {r.status === "running"
                         ? <RunLog log={r.logTail} live />

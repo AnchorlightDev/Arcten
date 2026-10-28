@@ -3,6 +3,15 @@
 set -Eeuo pipefail
 umask 077
 
+# The update checks out a new commit, which rewrites this very file. Bash reads a script as it runs,
+# so it would carry on from the old byte offset in the new file and die before reporting back.
+# Run from a private copy instead.
+if [[ -z "${ARCTEN_UPDATER_SELF_COPY:-}" ]]; then
+  self_copy="$(mktemp "${TMPDIR:-/tmp}/arcten-updater.XXXXXX")"
+  cp -- "$0" "$self_copy"
+  ARCTEN_UPDATER_SELF_COPY="$self_copy" exec bash "$self_copy" "$@"
+fi
+
 API_URL="${ARCTEN_UPDATER_API_URL:?Set ARCTEN_UPDATER_API_URL to the public Arcten API URL}"
 API_BASE="${API_URL%/}/api/v1"
 REPO_DIR="${ARCTEN_UPDATER_REPO_DIR:-/opt/arcten}"
@@ -20,7 +29,7 @@ TOKEN="$(<"$TOKEN_FILE")"
 # Panel-created tokens are arcupd_…; install.sh writes 64 hex characters. Both are accepted.
 [[ "$TOKEN" =~ ^arcupd_[A-Za-z0-9_-]{40,60}$ || "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || { echo "Updater token file has an invalid token." >&2; exit 2; }
 CURL_CONFIG="$(mktemp "$LOG_DIR/.curl-config.XXXXXX")"
-trap 'rm -f -- "$CURL_CONFIG"' EXIT
+trap 'rm -f -- "$CURL_CONFIG" "$ARCTEN_UPDATER_SELF_COPY"' EXIT
 chmod 600 "$CURL_CONFIG"
 printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" >"$CURL_CONFIG"
 
@@ -60,7 +69,7 @@ stream_log() {
 }
 stream_log &
 STREAM_PID=$!
-trap 'kill "$STREAM_PID" 2>/dev/null || true; rm -f -- "$CURL_CONFIG"' EXIT
+trap 'kill "$STREAM_PID" 2>/dev/null || true; rm -f -- "$CURL_CONFIG" "$ARCTEN_UPDATER_SELF_COPY"' EXIT
 STATUS=failed
 DEPLOYED=""
 ERROR="Update failed before the health gate completed. See the host log for details."

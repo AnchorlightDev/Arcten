@@ -1,7 +1,9 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Eye, Hammer, Link2, Lock, Plus, Trash2, Undo2, Unlink } from "lucide-react";
+import { Database, Eye, Hammer, Link2, Lock, Plus, RotateCw, Trash2, Undo2, Unlink } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useConfirmedAction } from "@/components/confirm-action";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, cx, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -43,6 +45,13 @@ export default function EnvironmentTab() {
   });
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  const canDeploy = access.has("service.deploy");
+  // Re-runs the live revision with the new environment and bindings (no rebuild).
+  const redeploy = useConfirmedAction(
+    (o) => unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/deployments", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { revisionId: s.currentRevision!.id, ...(o.confirmed ? { confirmed: true } : {}) } })),
+    { actionLabel: "Redeploy", onError: setError, onSuccess: (d) => { refresh(); router.push(`/services/${s.id}/deployments/${d.id}`); } },
+  );
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [bindingKey, setBindingKey] = useState("DATABASE_URL");
@@ -127,8 +136,14 @@ export default function EnvironmentTab() {
       </p>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       {(saved || s.envPendingRedeploy) && !dirty && (
-        <div className="mb-3 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">Environment or database binding changes are waiting for a deployment.</div>
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
+          <span className="min-w-0 flex-1 basis-56">Environment or database binding changes are waiting for a deployment.</span>
+          {canDeploy && s.currentRevision && (
+            <Button size="sm" variant="primary" icon={<RotateCw className="h-3.5 w-3.5" />} loading={redeploy.busy} onClick={() => void redeploy.execute()}>Redeploy now</Button>
+          )}
+        </div>
       )}
+      {redeploy.dialog}
       <section className="card mb-4 p-4">
         <div className="flex items-start gap-3">
           <Database className="mt-0.5 h-4 w-4 text-accent-text" />
