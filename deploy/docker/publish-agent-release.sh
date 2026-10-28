@@ -62,9 +62,22 @@ rm -f -- "$WORK/sign-input.json"
 jq --argjson rollout "$ROLLOUT" '. + {rollout: $rollout}' "$WORK/signed.json" >"$WORK/publish.json"
 TOKEN="$(<"$TOKEN_FILE")"
 printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" >"$WORK/curl-config"
-result="$(curl --fail-with-body --silent --show-error --max-time 120 --config "$WORK/curl-config" \
-  --url "${ARCTEN_UPDATER_API_URL%/}/api/v1/updater/agent-releases" --request POST \
-  --header 'Content-Type: application/json' --data-binary "@$WORK/publish.json")" || { echo "Publishing agent $version failed: $result" >&2; exit 1; }
+# Right after an upgrade the panel may still be starting behind its tunnel, so keep trying for a few
+# minutes. Without this the release is never published and the post-update rollout finds nothing new.
+result=""
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  code="$(curl --silent --max-time 120 --config "$WORK/curl-config" --output "$WORK/response.json" --write-out '%{http_code}' \
+    --url "${ARCTEN_UPDATER_API_URL%/}/api/v1/updater/agent-releases" --request POST \
+    --header 'Content-Type: application/json' --data-binary "@$WORK/publish.json" || true)"
+  result="$(cat "$WORK/response.json" 2>/dev/null || true)"
+  [[ "$code" == 2?? ]] && break
+  # A 4xx is a real rejection (bad signature, untrusted key, bad token): retrying won't help.
+  # Connection failures (000) and 5xx while the panel starts are retried.
+  [[ "$code" == 4?? ]] && { echo "Publishing agent $version was rejected (HTTP $code): $result" >&2; exit 1; }
+  [[ "$attempt" == 10 ]] && { echo "Publishing agent $version failed after $attempt attempts (HTTP $code): $result" >&2; exit 1; }
+  echo "The panel isn't accepting the agent release yet (HTTP $code, attempt $attempt); retrying in 20s."
+  sleep 20
+done
 if [[ "$(jq -r '.created' <<<"$result")" == true ]]; then
   echo "Published agent release $version."
 else

@@ -184,9 +184,13 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     // still has as 'running' was orphaned (the process stopped, or its report never got through while
     // the panel restarted). Settle it from what's actually installed instead of leaving it spinning.
     if (req.body.installedCommit) {
-      await sql`UPDATE platform_update_runs SET status = 'succeeded', finished_at = now(),
+      const settled = await sql<{ id: string; roll_out_agents: boolean; requested_by: string | null }[]>`
+        UPDATE platform_update_runs SET status = 'succeeded', finished_at = now(),
                   error = 'The updater stopped before reporting, but this commit is installed.'
-                WHERE status = 'running' AND updater_host = ${req.body.host} AND commit_sha = ${req.body.installedCommit}`;
+                WHERE status = 'running' AND updater_host = ${req.body.host} AND commit_sha = ${req.body.installedCommit}
+                RETURNING id, roll_out_agents, requested_by`;
+      // The report usually goes missing because the panel was restarting; the nodes still need the new agent.
+      for (const run of settled) if (run.roll_out_agents) await rollOutAfterUpdate(run, req.log);
     }
     await sql`UPDATE platform_update_runs SET status = 'failed', finished_at = now(),
                 error = 'The updater stopped before reporting, and this commit isn''t installed. Check the host log, then schedule it again.'
@@ -197,6 +201,17 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
       RETURNING id, branch, commit_sha`;
     return { run: run ? { id: run.id, branch: run.branch, commitSha: run.commit_sha } : null };
   });
+
+  /** After a successful control-plane update: update every node (not held back) to the newest agent release. */
+  async function rollOutAfterUpdate(run: { id: string; requested_by: string | null }, log: { warn: (o: object, m: string) => void }) {
+    try {
+      await importNewAgentReleases(sql, (m, meta) => log.warn(meta ?? {}, m));
+      const rolloutId = await rollOutNewestAgent(sql, run.requested_by);
+      if (rolloutId) await sql`UPDATE platform_update_runs SET agent_rollout_id = ${rolloutId} WHERE id = ${run.id}`;
+    } catch (err) {
+      await sql`UPDATE platform_update_runs SET error = ${`Control plane updated, but the agent rollout didn't start: ${(err as Error).message}`.slice(0, 2000)} WHERE id = ${run.id}`;
+    }
+  }
 
   // The host updater signs the agent it just built with the host's release key and publishes it here.
   // The package is verified against the trusted keys exactly like an uploaded one, so this token alone
@@ -270,15 +285,7 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     if (req.body.status === "succeeded") {
       await patchPlatformUpdateSettings(sql, { installedCommit: req.body.deployedCommit ?? run.commit_sha });
-      if (run.roll_out_agents) {
-        try {
-          await importNewAgentReleases(sql, (m, meta) => req.log.warn(meta ?? {}, m));
-          const rolloutId = await rollOutNewestAgent(sql, run.requested_by);
-          if (rolloutId) await sql`UPDATE platform_update_runs SET agent_rollout_id = ${rolloutId} WHERE id = ${run.id}`;
-        } catch (err) {
-          await sql`UPDATE platform_update_runs SET error = ${`Control plane updated, but the agent rollout didn't start: ${(err as Error).message}`.slice(0, 2000)} WHERE id = ${run.id}`;
-        }
-      }
+      if (run.roll_out_agents) await rollOutAfterUpdate(run, req.log);
     }
     await audit(sql, req, { action: `platform_updates.${req.body.status}`, targetType: "platform_update_run", targetId: run.id, outcome: req.body.status === "succeeded" ? "success" : "failure", actorLabel: "host-updater", metadata: { commit: run.commit_sha } });
     return { ok: true };
