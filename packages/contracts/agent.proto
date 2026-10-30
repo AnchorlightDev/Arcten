@@ -147,6 +147,7 @@ message MinecraftState {
   bool network_telemetry_available = 29; // true only when both rates come from valid monotonic container counters
   double network_rx_bytes_per_second = 30;
   double network_tx_bytes_per_second = 31;
+  bool stopping = 32;           // shutting down (Arcten sent stop, or the server printed its shutdown line) and not exited yet
 }
 
 // Console output from a Minecraft server (batched).

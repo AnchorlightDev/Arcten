@@ -478,7 +478,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       await provision(r, auth.userId, a !== "apply" || r.desired_state === "running");
     } else {
       const opId = await queueOp(r.node_id, `mc.${a}`, { serverId: r.id }, auth.userId, a === "kill" ? 60 : 300);
-      const transitional = a === "stop" ? "stopping" : a === "kill" ? "stopping" : "starting";
+      // Restart stops first; "starting" here would be overwritten by the heartbeat's "running" until the old process exits.
+      const transitional = a === "start" ? "starting" : "stopping";
       await sql`UPDATE minecraft_servers SET pending_operation_id = ${opId}, pending_action = ${a}, observed_state = ${transitional},
                 desired_state = ${a === "stop" || a === "kill" ? "stopped" : "running"}, last_error = NULL, updated_at = now() WHERE id = ${r.id}`;
     }

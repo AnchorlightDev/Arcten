@@ -32,6 +32,8 @@ const STOP_TIMEOUT_MS = 90_000;
 /** Paper, Purpur, Vanilla ("Done (3.2s)! For help, type …") and Velocity ("Done (1.2s)!") all print this when ready. */
 const READY = /Done \([\d.,]+s\)!|Server started\./;
 const SAVED = /Saved the game|Saved the world/;
+/** Printed when a shutdown begins, however it was triggered (panel, console, in-game /stop, a plugin). */
+const STOPPING = /\bStopping (?:the )?server\b|Shutting down the proxy/;
 const MAX_FILE_READ = 2 * 1024 * 1024;
 const MAX_FILE_WRITE = 48 * 1024 * 1024;
 const PROPERTY_KEY = /^[a-z0-9][a-z0-9.-]{0,63}$/;
@@ -109,6 +111,7 @@ export interface MinecraftStatus {
   serverId: string;
   containerState: string;
   ready: boolean;
+  stopping: boolean;
   playersOnline: number;
   playersMax: number;
   version: string;
@@ -145,6 +148,9 @@ export class Minecraft {
   private followers = new Map<string, { handle: FollowHandle; containerId: string }>();
   private lastSeen = new Map<string, number>();         // serverId → last console timestamp (unix seconds)
   private ready = new Map<string, boolean>();
+  private stoppingSince = new Map<string, number>(); // serverId → when its shutdown began (ms)
+  private panelStopping = new Set<string>();          // gracefulStop in flight; it enforces its own timeout
+  private forceStopping = new Set<string>();
   private startedAt = new Map<string, string>();
   private recent = new Map<string, ConsoleLine[]>();     // small ring for wait-for-line
   private waiters = new Set<{ serverId: string; re: RegExp; resolve: () => void }>();
@@ -647,6 +653,7 @@ export class Minecraft {
     const c = await this.container(serverId);
     if (!c) throw new Error("This server hasn't been set up on the node yet.");
     this.ready.set(serverId, false);
+    this.stoppingSince.delete(serverId);
     const before = await this.runtime.inspect(c.id);
     if (usesMetricsPlugin(before?.labels)) this.installMetricsPlugin(serverId, log);
     await this.runtime.setRestartPolicy(c.id, "unless-stopped");
@@ -684,6 +691,19 @@ export class Minecraft {
   }
 
   private async gracefulStop(serverId: string, containerId: string, log: Log) {
+    this.panelStopping.add(serverId);
+    this.ready.set(serverId, false);
+    if (!this.stoppingSince.has(serverId)) this.stoppingSince.set(serverId, Date.now());
+    try {
+      await this.gracefulStopInner(containerId, log);
+    } finally {
+      this.panelStopping.delete(serverId);
+      this.stoppingSince.delete(serverId);
+      this.ready.set(serverId, false);
+    }
+  }
+
+  private async gracefulStopInner(containerId: string, log: Log) {
     // Stop the runtime from restarting it when the process exits cleanly.
     await this.runtime.setRestartPolicy(containerId, "no");
     // Velocity's shutdown command is "end"; Minecraft servers use "stop".
@@ -700,7 +720,32 @@ export class Minecraft {
       log(`Server didn't stop within ${STOP_TIMEOUT_MS / 1000} s; stopping the container (SIGTERM, then SIGKILL)`, "system");
       await this.runtime.stop(containerId, 20);
     }
-    this.ready.set(serverId, false);
+  }
+
+  /**
+   * A shutdown Arcten didn't start (console "stop", in-game /stop, a plugin) that never finishes leaves the
+   * process alive and unjoinable. Treat it like gracefulStop's timeout, then start it again: a clean exit
+   * would have been restarted by the "unless-stopped" policy anyway.
+   */
+  private async forceStopHung(serverId: string, containerId: string) {
+    if (this.forceStopping.has(serverId)) return;
+    this.forceStopping.add(serverId);
+    const say = (text: string) => this.opts.onConsole?.(serverId, [{ atUnixMs: Date.now(), stream: "system", text }]);
+    try {
+      say(`Server has been shutting down for over ${STOP_TIMEOUT_MS / 1000} s; stopping the container (SIGTERM, then SIGKILL)`);
+      await this.runtime.stop(containerId, 20);
+      this.stoppingSince.delete(serverId);
+      this.ready.set(serverId, false);
+      await this.runtime.start(containerId);
+      const ins = await this.runtime.inspect(containerId);
+      if (ins) this.startedAt.set(serverId, ins.state.startedAt);
+      say("Server process started again after the hung shutdown");
+      this.ensureFollowing(serverId, containerId);
+    } catch (e) {
+      say(`Couldn't recover the hung shutdown: ${(e as Error).message}`);
+    } finally {
+      this.forceStopping.delete(serverId);
+    }
   }
 
   async command(serverId: string, command: string) {
@@ -750,7 +795,13 @@ export class Minecraft {
       const at = l.at ? Date.parse(l.at) : Date.now();
       this.lastSeen.set(serverId, at / 1000 + 0.000001);
       const line = { atUnixMs: at, stream: l.stream, text: l.text.slice(0, 4000) };
-      if (READY.test(l.text)) this.ready.set(serverId, true);
+      if (READY.test(l.text)) {
+        this.ready.set(serverId, true);
+        this.stoppingSince.delete(serverId);
+      } else if (STOPPING.test(stripConsoleFormatting(l.text)) && !this.stoppingSince.has(serverId)) {
+        this.ready.set(serverId, false);
+        this.stoppingSince.set(serverId, Date.now());
+      }
       const ring = this.recent.get(serverId) ?? [];
       ring.push(line);
       if (ring.length > 200) ring.shift();
@@ -933,6 +984,7 @@ export class Minecraft {
         const prevStart = this.startedAt.get(serverId);
         if (prevStart && prevStart !== ins.state.startedAt) {
           this.ready.set(serverId, false); // restarted (crash or runtime restart)
+          this.stoppingSince.delete(serverId);
           this.tickQueryAt.delete(serverId);
           this.tickMetricsUnsupported.delete(serverId);
           this.tickMetrics.delete(serverId);
@@ -944,6 +996,10 @@ export class Minecraft {
           void this.runtime.logs(c.id, 3000).then((ls) => { if (ls.some((l) => READY.test(l.text))) this.ready.set(serverId, true); }).catch(() => {});
         }
         this.ensureFollowing(serverId, c.id);
+        const since = this.stoppingSince.get(serverId);
+        if (since && !this.panelStopping.has(serverId) && Date.now() - since > STOP_TIMEOUT_MS) void this.forceStopHung(serverId, c.id);
+      } else if (!running && !this.panelStopping.has(serverId)) {
+        this.stoppingSince.delete(serverId);
       }
       let ping: Awaited<ReturnType<typeof slp>> = null;
       let usage: Awaited<ReturnType<Runtime["stats"]>> = null;
@@ -989,6 +1045,7 @@ export class Minecraft {
         serverId,
         containerState: c.state,
         ready: running && !!this.ready.get(serverId),
+        stopping: running && this.stoppingSince.has(serverId),
         playersOnline: ping?.online ?? -1,
         playersMax: ping?.max ?? -1,
         version: ping?.version ?? "",

@@ -43,7 +43,7 @@ type Metrics = {
   tcpEstablishedConnections: number; tcpSynReceivedConnections: number; connectionTelemetryAvailable: boolean;
 };
 type McState = {
-  serverId: string; containerState: string; ready: boolean; playersOnline: number; playersMax: number; version: string;
+  serverId: string; containerState: string; ready: boolean; stopping?: boolean; playersOnline: number; playersMax: number; version: string;
   cpuPercent: number; memoryUsedBytes: number; exitCode: number; restartCount: number; tpsOneMinute: number; tpsFiveMinutes: number; tpsFifteenMinutes: number; msptMean: number; msptMin: number; msptMinAvailable: boolean; msptMedian: number; msptMedianAvailable: boolean; msptP95: number; msptP95Available: boolean; msptMax: number; msptMaxAvailable: boolean; tickMetricsAvailable: boolean;
   dataUsedBytes: number; dataInodeCount: number; dataUsageSampledAtUnixMs: number; dataUsageAvailable: boolean; tickMetricsSampledAtUnixMs: number;
   networkTelemetryAvailable?: boolean; networkRxBytesPerSecond?: number; networkTxBytesPerSecond?: number;
@@ -662,7 +662,7 @@ export class AgentGateway {
     for (const m of states.slice(0, 200)) {
       seen.add(m.serverId);
       const running = m.containerState === "running";
-      const observed = running ? (m.ready ? "running" : "starting")
+      const observed = running ? (m.stopping ? "stopping" : m.ready ? "running" : "starting")
         : m.containerState === "restarting" ? "crashed"
         : m.containerState === "exited" && m.exitCode !== 0 && m.exitCode !== 143 ? "crashed"
         : "stopped";
