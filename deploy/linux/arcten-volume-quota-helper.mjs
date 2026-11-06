@@ -2,7 +2,7 @@
 // Narrow root helper for XFS project quotas on scheduled-workload data folders.
 // Requests arrive only over a systemd-owned Unix socket restricted to arcten-agent.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { chownSync, closeSync, existsSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -228,6 +228,32 @@ function quotaUsage(input) {
   return { initialized: true, usedBytes, inodeCount };
 }
 
+function volumeChown(input) {
+  // Docker chowns a fresh named volume to the image's user; bind mounts do not, so a container whose
+  // user is not the agent account (an image with no USER runs as root) cannot write its own volume.
+  // Only the service's own data directory, under the agent state volumes root, may be chowned.
+  const uid = Number(input.uid);
+  const gid = Number(input.gid);
+  if (!Number.isSafeInteger(uid) || uid < 0 || uid > 2_147_483_647
+    || !Number.isSafeInteger(gid) || gid < 0 || gid > 2_147_483_647) {
+    throw new Error("Service volume owner uid and gid must be integers between 0 and 2147483647.");
+  }
+  const { root } = quotaIdentity(input);
+  const actual = path.resolve(root);
+  const boundary = path.resolve(stateDir, "volumes");
+  if (!actual.startsWith(`${boundary}${path.sep}`)) throw new Error("Volume path is outside its permitted root.");
+  // Reject symlinks anywhere between the volumes root and the target so the chown cannot be redirected.
+  let cursor = actual;
+  while (cursor.startsWith(boundary)) {
+    const info = lstatSync(cursor);
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error("Volume path must contain only real directories, not symbolic links.");
+    if (cursor === boundary) break;
+    cursor = path.dirname(cursor);
+  }
+  chownSync(actual, uid, gid);
+  return { chowned: true, uid, gid };
+}
+
 function reply(res, status, body) {
   const payload = Buffer.from(JSON.stringify(body));
   res.writeHead(status, { "content-type": "application/json", "content-length": payload.length, "connection": "close" });
@@ -235,7 +261,7 @@ function reply(res, status, body) {
 }
 
 const server = http.createServer((req, res) => {
-  if (req.method !== "POST" || !["/v1/status", "/v1/apply", "/v1/clear", "/v1/minecraft/apply", "/v1/minecraft/clear", "/v1/minecraft/usage", "/v1/database/apply", "/v1/database/clear"].includes(req.url || "")) return reply(res, 404, { error: "not found" });
+  if (req.method !== "POST" || !["/v1/status", "/v1/apply", "/v1/clear", "/v1/chown", "/v1/minecraft/apply", "/v1/minecraft/clear", "/v1/minecraft/usage", "/v1/database/apply", "/v1/database/clear"].includes(req.url || "")) return reply(res, 404, { error: "not found" });
   const length = Number(req.headers["content-length"] ?? 0);
   if (!Number.isInteger(length) || length < 0 || length > 8192) return reply(res, 413, { error: "request too large" });
   const chunks = []; let size = 0;
@@ -245,6 +271,7 @@ const server = http.createServer((req, res) => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       if (req.url === "/v1/status") return reply(res, 200, { ...statusFor(), ...databaseVolumeStatus() });
       if (req.url === "/v1/apply") return reply(res, 200, quotaApply(body));
+      if (req.url === "/v1/chown") return reply(res, 200, volumeChown(body));
       if (req.url === "/v1/minecraft/apply") return reply(res, 200, quotaApply({ ...body, kind: "minecraft" }));
       if (req.url === "/v1/minecraft/clear") return reply(res, 200, quotaClear({ ...body, kind: "minecraft" }));
       if (req.url === "/v1/minecraft/usage") return reply(res, 200, quotaUsage(body));

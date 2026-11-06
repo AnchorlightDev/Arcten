@@ -46,6 +46,16 @@ export async function clearPersistentVolumeQuota(serviceId: string, scheduleId: 
   await request("/v1/clear", { serviceId, scheduleId });
 }
 
+/**
+ * Give a service's persistent volume to the container's user. Bind mounts, unlike Docker named
+ * volumes, are not chowned to the image user, so a container that does not run as the agent account
+ * (e.g. an image with no USER, which runs as root) cannot write its own volume. The root helper owns
+ * the chown; the path is validated against the agent state directory inside the helper.
+ */
+export async function chownPersistentVolume(serviceId: string, scheduleId: string, uid: number, gid: number): Promise<void> {
+  await request("/v1/chown", { serviceId, scheduleId, uid, gid });
+}
+
 export async function applyMinecraftDataQuota(serverId: string, bytes: number, inodes = 10_000_000): Promise<void> {
   // XFS project assignment walks the existing world directory and can take
   // several minutes for large worlds; the helper itself caps that work at 120s.

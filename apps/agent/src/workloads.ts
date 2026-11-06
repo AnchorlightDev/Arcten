@@ -16,7 +16,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import http from "node:http";
-import { applyPersistentVolumeQuota, clearPersistentVolumeQuota } from "./volume-quota.js";
+import { applyPersistentVolumeQuota, chownPersistentVolume, clearPersistentVolumeQuota } from "./volume-quota.js";
 import { detectNode, generateDockerfile, resolveAutoBuilder } from "./builders.js";
 import { choosePort, COMMON_PORTS, openPorts, parseExposedPorts, tcpOpen } from "./port-detect.js";
 import type { Runtime } from "./docker.js";
@@ -386,6 +386,22 @@ export class Workloads {
       if (!lstatSync(persistentMounts[0]!.source).isDirectory() || lstatSync(persistentMounts[0]!.source).isSymbolicLink()) throw new Error("The persistent service volume is unsafe.");
       await applyPersistentVolumeQuota(p.serviceId, p.serviceId, p.persistentDataLimitBytes!, p.persistentDataLimitInodes!);
       log(`Persistent service volume quotas enforced: ${p.persistentDataLimitBytes} bytes and ${p.persistentDataLimitInodes} inodes`, "system");
+      // Bind mounts are not chowned to the image user the way Docker named volumes are, so give the
+      // volume to the container's user. Images with no USER run as root (0:0); buildpack images use a
+      // numeric uid:gid. A non-numeric (named) user can't be resolved to an id here, so it's left alone.
+      const owner = parseImageUserIds(await this.runtime.imageUser(p.image).catch(() => ""));
+      if (owner) {
+        // Best effort: a quota helper too old to support chown (node not yet reinstalled) must not
+        // fail the deploy. The container then crashes with "permission denied" as before, no worse.
+        try {
+          await chownPersistentVolume(p.serviceId, p.serviceId, owner[0], owner[1]);
+          log(`Persistent service volume owned by ${owner[0]}:${owner[1]} (the container's user)`, "system");
+        } catch (e) {
+          log(`Could not give the persistent volume to the container's user (${owner[0]}:${owner[1]}); the container may fail to write it. Re-run the node installer to update the volume-quota helper. ${(e as Error).message}`, "system");
+        }
+      } else {
+        log("Persistent service volume left as is: the image runs as a named user whose id can't be resolved; it must run as root or a numeric uid to write the volume.", "system");
+      }
     }
     const name = `ls-${p.slug}-${p.serviceId.slice(0, 8)}-r${p.revision}-${p.deploymentId.slice(0, 6)}`;
     const previous = (await this.runtime.listByLabel(`arcten.service=${p.serviceId}`)).filter((c) => c.managed && c.kind !== "scheduled_job" && c.name !== name);
@@ -1079,6 +1095,25 @@ function within(root: string, rel: string): string {
   const abs = path.resolve(root, rel || ".");
   if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error(`Path escapes the repository: ${rel}`);
   return abs;
+}
+
+/**
+ * The numeric [uid, gid] a container runs as, from an image's `Config.User`. "" (no USER) is root,
+ * [0, 0]. "uid" or "uid:gid" with numeric parts is parsed; a group left off follows the uid (either
+ * way the uid owns the 0700 volume). A named user or group returns null: its id can't be resolved here.
+ */
+export function parseImageUserIds(user: string): [number, number] | null {
+  const value = (user || "").trim();
+  if (!value) return [0, 0];
+  const [uidPart, gidPart] = value.split(":");
+  if (!uidPart || !/^\d+$/.test(uidPart)) return null;
+  const uid = Number(uidPart);
+  if (!Number.isSafeInteger(uid)) return null;
+  if (gidPart === undefined) return [uid, uid];
+  if (!/^\d+$/.test(gidPart)) return null;
+  const gid = Number(gidPart);
+  if (!Number.isSafeInteger(gid)) return null;
+  return [uid, gid];
 }
 
 function validPersistentMountPath(value: string) {

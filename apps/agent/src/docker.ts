@@ -80,6 +80,8 @@ export interface Runtime {
   ensureNetwork(name: string): Promise<void>;
   removeNetwork(name: string): Promise<void>;
   imageExists(ref: string): Promise<boolean>;
+  /** The image's configured user (`Config.User`), e.g. "10001:10001" or "" when it runs as root. */
+  imageUser(ref: string): Promise<string>;
   removeImage(ref: string): Promise<void>;
   /** Writes to the container's stdin (requires openStdin). */
   writeStdin(id: string, data: string): Promise<void>;
@@ -331,6 +333,10 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         if (e instanceof DockerError && e.status === 404) return false;
         throw e;
       }
+    },
+    async imageUser(ref) {
+      const image = await call<{ Config?: { User?: string } }>("GET", `/images/${encodeURIComponent(ref)}/json`, 5000);
+      return image?.Config?.User ?? "";
     },
     async removeImage(ref) {
       try {

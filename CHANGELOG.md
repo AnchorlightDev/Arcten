@@ -41,6 +41,15 @@
   and 4 integration (disabled status, platform-only config, start-when-unconfigured,
   callback bad-state redirect).
 
+### Fixed
+- **Persistent web/worker volumes are now writable by the container.** A bind mount is
+  not chowned to the image user the way a Docker named volume is, so a service whose
+  image runs as root (no `USER`) or as a numeric uid could not write its own volume and
+  crashed at startup with "permission denied". On deploy the agent now gives the volume
+  to the container's user (resolved from the image's `Config.User`, root when unset) via
+  a new `chown` operation on the root quota helper, which validates the path the same way
+  as the quota operations. A named user whose id can't be resolved is left as is and logged.
+
 ## 0.1.0 — Monitoring & alerts (Milestone 5)
 
 ### Added
