@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, CornerDownLeft } from "lucide-react";
+import { ArrowDown, Check, Copy, CornerDownLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button, cx, ErrorBanner } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -17,6 +17,20 @@ function tone(l: Line) {
   if (l.stream === "stderr" || /\b(ERROR|SEVERE)\]/.test(l.text)) return "text-term-error";
   if (/\bWARN\]/.test(l.text)) return "text-term-warn";
   return "";
+}
+
+/** Clipboard API needs a secure context; plain-HTTP panels fall back to execCommand. */
+async function copyText(text: string) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { return document.execCommand("copy"); } finally { ta.remove(); }
 }
 
 function consoleText(text: string) {
@@ -37,6 +51,7 @@ export default function MinecraftConsole() {
   const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [copied, setCopied] = useState(false);
   const history = useRef<string[]>([]);
   const hIdx = useRef(-1);
   const box = useRef<HTMLDivElement>(null);
@@ -72,8 +87,23 @@ export default function MinecraftConsole() {
   }, [poll]);
 
   useEffect(() => {
-    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
+    const el = box.current;
+    if (!follow || !el) return;
+    // Don't yank the view (and the user's selection) while they're selecting text in the console.
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.anchorNode && el.contains(sel.anchorNode)) return;
+    el.scrollTop = el.scrollHeight;
   }, [lines, follow]);
+
+  async function copyConsole() {
+    const el = box.current;
+    const sel = window.getSelection();
+    const selected = sel && !sel.isCollapsed && el && sel.anchorNode && el.contains(sel.anchorNode) ? sel.toString() : "";
+    if (await copyText(selected || lines.map((l) => l.text).join("\n"))) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  }
 
   function onScroll() {
     const el = box.current;
@@ -119,9 +149,15 @@ export default function MinecraftConsole() {
     <div className="card overflow-hidden">
       <div className="flex items-center justify-between border-b border-line bg-bg/40 px-3 py-2 text-2xs text-subtle">
         <span>Streamed from {s.node?.name ?? "the node"}. The last 5,000 lines are kept. Commands are recorded in the audit log.</span>
-        {!follow && (
-          <button type="button" onClick={() => setFollow(true)} className="inline-flex items-center gap-1 text-accent-text hover:underline"><ArrowDown className="h-3 w-3" /> Jump to latest</button>
-        )}
+        <span className="flex shrink-0 items-center gap-3">
+          {!follow && (
+            <button type="button" onClick={() => setFollow(true)} className="inline-flex items-center gap-1 text-accent-text hover:underline"><ArrowDown className="h-3 w-3" /> Jump to latest</button>
+          )}
+          <button type="button" onClick={() => void copyConsole()} disabled={!lines.length} title="Copies the selection, or the whole console if nothing is selected"
+            className="inline-flex items-center gap-1 text-accent-text hover:underline disabled:opacity-50">
+            {copied ? <><Check className="h-3 w-3" /> Copied</> : <><Copy className="h-3 w-3" /> Copy</>}
+          </button>
+        </span>
       </div>
       {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
       <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label="Server console">

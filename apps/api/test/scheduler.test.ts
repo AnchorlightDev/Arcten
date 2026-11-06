@@ -52,6 +52,19 @@ describe("placement", () => {
     expect(place({ ...req, memoryBytes: 4 * GiB + 1 }, [n]).chosen).toBeNull();
   });
 
+  it("does not admission-control CPU: a fully reserved node still accepts CPU-heavy workloads", () => {
+    const n = node({ id: "a", reservedCpuMillis: 3500 }); // 0 CPU "allocatable"
+    const r = place({ ...req, cpuMillis: 4000 }, [n]);
+    expect(r.chosen?.nodeId).toBe("a");
+    expect(r.chosen!.freeAfter!.cpuMillis).toBe(0);
+  });
+
+  it("rejects a CPU limit above the node's physical cores", () => {
+    const r = place({ ...req, cpuMillis: 4001 }, [node({ id: "a" })]);
+    expect(r.chosen).toBeNull();
+    expect(r.candidates[0]!.reasons[0]).toMatch(/CPU limit too high/);
+  });
+
   it("skips disconnected, maintenance and draining nodes", () => {
     const r = place(req, [
       node({ id: "off", connected: false }),

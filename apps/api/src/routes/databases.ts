@@ -254,7 +254,8 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const logicalDiskBytes = Number(logicalDisk?.bytes ?? 0);
     const diskBytes = size.sizeBytes + Math.max(1024 * MiB, Math.ceil(size.sizeBytes / 2)) + logicalDiskBytes;
     if (!Number.isSafeInteger(diskBytes) || diskBytes <= 0) throw new ApiError(409, "replication_size_unavailable", "The standby's combined data and workload reservations exceed the supported capacity range.");
-    const availableCpu = Number(target.facts?.cpuCores ?? 0) * 1000 - Number(target.reserved_cpu);
+    // CPU is a cap, not a reservation: only the node's physical core count limits it.
+    const availableCpu = Number(target.facts?.cpuCores ?? 0) * 1000;
     const availableMemory = Number(target.facts?.memoryTotalBytes ?? 0) - Number(target.reserved_memory);
     const availableDisk = (target.free_bytes == null ? 0 : Number(target.free_bytes)) - Number(target.reserved_disk) - diskSafetyReserveBytes(target.facts?.diskTotalBytes);
     if (target.free_bytes == null || source.cpu_millis > availableCpu || Number(source.memory_bytes) > availableMemory || diskBytes > availableDisk) {

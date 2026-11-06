@@ -1,8 +1,12 @@
 /**
  * Resource-aware placement. Pure and deterministic so it can be unit tested
- * and asked to explain itself. It never places a workload on a node without
- * enough *allocatable* capacity (capacity − system reserve − existing
- * reservations, × an explicit overcommit ratio that defaults to 1.0).
+ * and asked to explain itself. Memory and disk are admission-controlled: a
+ * workload is never placed without enough *allocatable* capacity (capacity −
+ * system reserve − existing reservations, × an explicit overcommit ratio that
+ * defaults to 1.0). CPU is compressible, so it is NOT admission-controlled:
+ * a workload's CPU value is only a per-container cap, limited to the node's
+ * physical cores (Docker rejects --cpus above that). CPU headroom still
+ * influences scoring so load spreads across nodes.
  */
 
 export const NODE_ROLES = ["general", "web", "minecraft", "proxy", "database", "build"] as const;
@@ -113,7 +117,8 @@ export function place(req: PlacementRequest, nodes: NodeCapacity[]): PlacementRe
     if (!free) {
       reasons.push("Node has not reported its capacity yet");
     } else {
-      if (req.cpuMillis > free.cpuMillis) reasons.push(`Insufficient CPU: needs ${fmtCpu(req.cpuMillis)}, ${fmtCpu(free.cpuMillis)} allocatable`);
+      // CPU is a cap, not a reservation: only reject a limit the node physically cannot run.
+      if (n.cpuCores != null && req.cpuMillis > n.cpuCores * 1000) reasons.push(`CPU limit too high: ${fmtCpu(req.cpuMillis)} requested, node has ${fmtCpu(n.cpuCores * 1000)}`);
       if (req.memoryBytes > free.memoryBytes) reasons.push(`Insufficient memory: needs ${fmtGiB(req.memoryBytes)}, ${fmtGiB(free.memoryBytes)} allocatable`);
       if (req.diskBytes > free.diskBytes) reasons.push(`Insufficient disk: needs ${fmtGiB(req.diskBytes)}, ${fmtGiB(free.diskBytes)} free`);
     }
@@ -124,7 +129,7 @@ export function place(req: PlacementRequest, nodes: NodeCapacity[]): PlacementRe
     let score = 0;
     let freeAfter: Allocatable | undefined;
     if (free && reasons.length === 0) {
-      freeAfter = { cpuMillis: free.cpuMillis - req.cpuMillis, memoryBytes: free.memoryBytes - req.memoryBytes, diskBytes: free.diskBytes - req.diskBytes };
+      freeAfter = { cpuMillis: Math.max(0, free.cpuMillis - req.cpuMillis), memoryBytes: free.memoryBytes - req.memoryBytes, diskBytes: free.diskBytes - req.diskBytes };
       // Prefer matching roles strongly, then spread load: most memory and CPU headroom left (ratio of allocatable).
       if (req.preferredRoles?.some((r) => n.roles.includes(r))) score += 100;
       else if (n.roles.length === 0 || n.roles.includes("general")) score += 10;

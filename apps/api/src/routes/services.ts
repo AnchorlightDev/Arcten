@@ -447,11 +447,12 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const requiredCpu = service.cpu_millis;
       const requiredMemory = Number(service.memory_bytes);
       const requiredDisk = Number(diskBytes[0]?.disk_bytes ?? service.persistent_data_limit_bytes);
-      const availableCpu = target.cpu_cores == null ? -1 : Math.floor((Number(target.cpu_cores) * 1000 - target.system_cpu) * Number(target.cpu_overcommit)) - target.reserved_cpu;
       const availableMemory = target.memory_total == null ? -1 : Math.floor((Number(target.memory_total) - Number(target.system_memory)) * Number(target.memory_overcommit)) - Number(target.reserved_memory);
       const availableDisk = target.disk_free == null ? -1 : Number(target.disk_free) - Number(target.reserved_disk) - diskSafetyReserveBytes(target.disk_total == null ? null : Number(target.disk_total));
-      if (availableCpu < requiredCpu || availableMemory < requiredMemory || availableDisk < requiredDisk) {
-        throw new ApiError(409, "recovery_capacity_changed", "The recovery node no longer has enough reserved CPU, memory, or disk. Choose another node or free capacity.");
+      // CPU is a cap, not a reservation: only the node's physical core count limits it.
+      const cpuTooHigh = target.cpu_cores == null || requiredCpu > Number(target.cpu_cores) * 1000;
+      if (cpuTooHigh || availableMemory < requiredMemory || availableDisk < requiredDisk) {
+        throw new ApiError(409, "recovery_capacity_changed", "The recovery node no longer has enough CPU cores, memory, or disk. Choose another node or free capacity.");
       }
       const [portConflict] = await tx`SELECT 1 FROM port_allocations target_port JOIN port_allocations source_port ON source_port.owner_type = 'service' AND source_port.owner_id = ${service.id} AND source_port.node_id = ${service.node_id} AND NOT source_port.pending_delete
         AND source_port.port = target_port.port AND source_port.protocol = target_port.protocol
