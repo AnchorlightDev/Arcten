@@ -249,7 +249,7 @@ function UserMenu() {
   );
 }
 
-const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "0.1.0";
+const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "1.0.0";
 const ARCTEN_COMMIT = process.env.NEXT_PUBLIC_ARCTEN_COMMIT || "";
 const COPYRIGHT_YEAR = new Date().getFullYear();
 

@@ -1,7 +1,19 @@
 # Changelog
 
-> The project version stays pinned at **0.1.0**; entries below the first heading
-> are the original milestone history and keep their old version labels.
+> Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
+> and keep their old `0.1.0` development labels.
+
+## 1.0.0 — First stable release (2026-11-14)
+
+First stable release of Arcten. This version marks the development milestones
+below as shipped and promotes the platform out of early access. It includes
+identity and access controls (RBAC, MFA/TOTP, OIDC/Entra SSO), mutual-TLS node
+enrollment, Git and digest-pinned OCI web deployments, a Dockerfile-free build
+engine for Node.js and static sites, Minecraft Java and Bedrock hosting with
+Modrinth plugins/mods and additional ports, Velocity networks, managed
+databases (PostgreSQL/MySQL/MariaDB/Redis), managed SFTP, monitoring and
+alerts, signed agent updates, workspace branding, and configurable off-node
+backups.
 
 ## 0.1.0 — OIDC / Entra ID sign-in (spec §7)
 

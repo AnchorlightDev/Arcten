@@ -1,1 +1,1 @@
-{ "name": "@arcten/contracts", "version": "0.1.0", "private": true, "exports": { "./openapi.json": "./openapi.json" } }
+{ "name": "@arcten/contracts", "version": "1.0.0", "private": true, "exports": { "./openapi.json": "./openapi.json" } }

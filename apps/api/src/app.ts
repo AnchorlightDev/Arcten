@@ -51,7 +51,7 @@ import type { CA } from "./pki.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
-export const VERSION = "0.1.0";
+export const VERSION = "1.0.0";
 
 export interface Deps {
   config: Config;

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Arcten API",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Arcten control plane API. All routes are versioned under /api/v1."
   },
   "components": {

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-2563eb">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.0.0-2563eb">
   <img alt="Status" src="https://img.shields.io/badge/status-early%20access-f59e0b">
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A522-339933">
   <img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-yes-0f172a">
@@ -95,7 +95,7 @@ Open <http://localhost:3000> and paste the setup token from the API's output. Se
 
 ## Project status
 
-Arcten is in **early access (0.1.0)**. The core platform is in daily use, and several features still need verification on more hardware and networks. [Feature status](docs/features.md) covers each area in detail, including its limits.
+Arcten is at its **first stable release (1.0.0)**. The core platform is in daily use. Some features still need verification on more hardware and networks; [Feature status](docs/features.md) covers each area in detail, including its limits.
 
 ## Documentation
 

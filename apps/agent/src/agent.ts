@@ -18,7 +18,7 @@ import { Databases } from "./database.js";
 import { WireGuard } from "./wireguard.js";
 import { HostFirewall } from "./host-firewall.js";
 
-export const AGENT_VERSION = "0.1.0";
+export const AGENT_VERSION = "1.0.0";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
