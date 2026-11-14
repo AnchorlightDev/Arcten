@@ -813,6 +813,46 @@ export class Workloads {
     return { container: c.name, lines: await this.runtime.logs(c.id, tail) };
   }
 
+  /**
+   * Runs a one-off shell command inside the service's running container (like `docker exec`),
+   * streaming output into the operation log. Non-interactive: no TTY and no stdin.
+   */
+  async exec(serviceId: string, command: string, timeoutSeconds: number, log: Log) {
+    if (!command.trim() || command.length > 4000 || command.includes("\0")) throw new Error("Invalid command.");
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 5 || timeoutSeconds > 3600) throw new Error("Invalid command timeout.");
+    if (!this.runtime.exec) throw new Error("This agent's container runtime can't run commands. Update the node agent.");
+    const c = await this.current(serviceId);
+    if (!c) throw new Error("This service has no container on this node. Deploy it first.");
+    if (c.state !== "running") throw new Error("The service isn't running. Start it, then run the command again.");
+    // The control plane keeps at most 5,000 log lines per operation; stop just short so the notice is stored.
+    const MAX_LINES = 4_990;
+    let emitted = 0;
+    let truncated = false;
+    const partial = { stdout: "", stderr: "" };
+    const emit = (stream: "stdout" | "stderr", line: string) => {
+      if (emitted >= MAX_LINES) {
+        if (!truncated) { truncated = true; log(`Output truncated after ${MAX_LINES.toLocaleString("en-AU")} lines; the command keeps running until it finishes or hits the time limit.`, "system"); }
+        return;
+      }
+      emitted++;
+      log(line.replace(/\r$/, ""), stream);
+    };
+    const r = await this.runtime.exec(c.id, ["/bin/sh", "-c", command], {
+      timeoutMs: timeoutSeconds * 1000,
+      onOutput: (stream, chunk) => {
+        const parts = (partial[stream] + chunk).split("\n");
+        partial[stream] = parts.pop() ?? "";
+        for (const line of parts) emit(stream, line);
+      },
+    });
+    for (const stream of ["stdout", "stderr"] as const) if (partial[stream]) emit(stream, partial[stream]);
+    if (r.timedOut) throw new Error(r.killed === false
+      ? `The command hit its ${timeoutSeconds}-second limit, but Arcten couldn't stop it; it may still be running in the container.`
+      : `The command was stopped after ${timeoutSeconds} seconds.`);
+    if ((r.exitCode === 126 || r.exitCode === 127) && emitted === 0) log("The container may not include /bin/sh (distroless or scratch images can't run shell commands).", "system");
+    return { container: c.name, exitCode: r.exitCode };
+  }
+
   async runScheduledJob(p: ScheduledJobParams, log: Log) {
     if (![p.serviceId, p.scheduleId, p.runId].every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) throw new Error("Invalid scheduled job identity.");
     if (!/^sha256:[0-9a-f]{64}$/.test(p.image) && !/^arcten\/[a-z0-9-]+:[0-9a-f]{8}$/.test(p.image) && !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/.test(p.image)) throw new Error("Scheduled jobs must use an Arcten image or immutable registry digest.");

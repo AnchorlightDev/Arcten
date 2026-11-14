@@ -120,6 +120,7 @@ describe("launcher", () => {
     writeFileSync(path.join(prefix, "arcten-agent.mjs"), "builtin");
     expect(run(fakeNode(base), prefix, state).stdout).toContain(`RUN ${prefix}/arcten-agent.mjs`);
     writeFileSync(path.join(state, "releases/0.5.1/arcten-agent.mjs"), "v0.5.1");
+    writeFileSync(path.join(state, "releases/0.5.1/agent.proto"), "proto");
     execFileSync("ln", ["-s", path.join(state, "releases/0.5.1"), path.join(state, "releases/current")]);
     expect(run(fakeNode(base), prefix, state).stdout).toContain(`RUN ${state}/releases/current/arcten-agent.mjs`);
   });
@@ -131,6 +132,7 @@ describe("launcher", () => {
     writeFileSync(path.join(prefix, "arcten-agent.mjs"), "builtin");
     writeFileSync(path.join(rel, "0.5.1/arcten-agent.mjs"), "good");
     writeFileSync(path.join(rel, "0.5.2/arcten-agent.mjs"), "BROKEN");
+    for (const v of ["0.5.1", "0.5.2"]) writeFileSync(path.join(rel, v, "agent.proto"), "proto");
     execFileSync("ln", ["-s", path.join(rel, "0.5.2"), path.join(rel, "current")]);
     writeFileSync(path.join(rel, "previous"), path.join(rel, "0.5.1"));
     writeFileSync(path.join(rel, "pending.json"), JSON.stringify({ version: "0.5.2", from: "0.5.1", stagedAt: new Date().toISOString(), confirmWithinSeconds: 120 }));

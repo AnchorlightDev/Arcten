@@ -18,11 +18,12 @@ describe("engineConfig", () => {
     expect(m.env).toMatchObject({ MARIADB_ROOT_PASSWORD: "s3cret-pw", MARIADB_DATABASE: "app" });
   });
 
-  it("redis requires a password via the command and has no env", () => {
+  it("redis requires a password passed through env, never on the command line", () => {
     const c = engineConfig("redis", creds);
     expect(c.containerPort).toBe(6379);
-    expect(c.env).toEqual({});
-    expect(c.cmd).toEqual(["redis-server", "--requirepass", "s3cret-pw", "--appendonly", "yes"]);
+    expect(c.env).toEqual({ REDIS_PASSWORD: "s3cret-pw" });
+    expect(c.cmd).toEqual(["sh", "-lc", 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"']);
+    expect(c.cmd!.join(" ")).not.toContain("s3cret-pw");
   });
 
   it("derives stable container and volume names", () => {

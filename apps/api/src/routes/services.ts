@@ -1365,6 +1365,70 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // ── Console (run one-off commands in the running container) ────────────────
+
+  app.post(
+    "/organizations/:orgId/services/:serviceId/exec",
+    {
+      schema: {
+        tags: ["Services"], summary: "Run a shell command inside the service's running container (audited)", params: SvcParams,
+        body: z.object({
+          command: z.string().trim().min(1).max(4000).refine((c) => !c.includes("\0"), "Commands can't contain null bytes"),
+          timeoutSeconds: z.number().int().min(5).max(3600).default(300),
+        }),
+        response: { 202: z.object({ operationId: z.string() }), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.console");
+      await assertServiceNotRecovering(s.id);
+      if (s.kind === "scheduled_job") throw new ApiError(409, "no_container", "Scheduled jobs don't keep a container running. Use a scheduled job's Run now instead.");
+      if (!s.node_id || !s.current_revision_id) throw new ApiError(409, "not_deployed", "This service hasn't been deployed.");
+      if (!s.node_connected) throw new ApiError(409, "node_offline", "The node is offline, so commands can't run right now.");
+      const { command, timeoutSeconds } = req.body;
+      const opId = await queueOp(s.node_id, "service.exec", { serviceId: s.id, command, timeoutSeconds }, auth.userId, timeoutSeconds + 60);
+      await audit(sql, req, { organizationId: req.params.orgId, action: "service.console.command", targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name, command, operationId: opId } });
+      return reply.code(202).send({ operationId: opId });
+    },
+  );
+
+  app.get(
+    "/organizations/:orgId/services/:serviceId/exec/:operationId",
+    {
+      schema: {
+        tags: ["Services"], summary: "Output and status of a console command (pass after to poll for new lines)",
+        params: SvcParams.extend({ operationId: Id }),
+        querystring: z.object({ after: z.coerce.number().int().min(0).default(0) }),
+        response: {
+          200: z.object({
+            status: z.enum(["queued", "running", "succeeded", "failed"]),
+            exitCode: z.number().int().nullable(),
+            error: z.string().nullable(),
+            lines: z.array(z.object({ seq: z.number(), at: z.string(), stream: z.string(), line: z.string() })),
+          }),
+          403: ErrorBody, 404: ErrorBody,
+        },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "service.console");
+      const [o] = await sql<{ status: string; result: { exitCode?: number | null } | null; error: string | null }[]>`
+        SELECT status, result, error FROM operations
+        WHERE id = ${req.params.operationId} AND kind = 'service.exec' AND params->>'serviceId' = ${s.id}`;
+      if (!o) throw notFound("Command");
+      const lines = (await sql<{ seq: number; at: Date; stream: string; line: string }[]>`
+        SELECT seq, at, stream, line FROM operation_logs WHERE operation_id = ${req.params.operationId} AND seq > ${req.query.after} ORDER BY seq LIMIT 2000`)
+        .map((l) => ({ ...l, at: isoReq(l.at) }));
+      const status: "queued" | "running" | "succeeded" | "failed" = o.status === "succeeded" ? "succeeded" : o.status === "queued" ? "queued" : o.status === "dispatched" ? "running" : "failed";
+      const error = status !== "failed" ? null : o.error ?? (o.status === "timed_out" ? "The node didn't finish the command before its deadline." : o.status === "cancelled" ? "The command was cancelled." : "The command failed.");
+      return { status, exitCode: typeof o.result?.exitCode === "number" ? o.result.exitCode : null, error, lines };
+    },
+  );
+
   // ── Environment ─────────────────────────────────────────────────────────────
 
   const RegistryHost = z.string().trim().toLowerCase().min(1).max(255)

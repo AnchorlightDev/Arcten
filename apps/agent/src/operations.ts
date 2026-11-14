@@ -81,7 +81,8 @@ export class Executor {
     let lane = "agent";
     try {
       const prm = JSON.parse(op.paramsJson || "{}");
-      if (typeof prm.serviceId === "string") lane = `service:${prm.serviceId}`;
+      // Console commands run in their own lane so they never wait behind (or hold up) a deploy.
+      if (typeof prm.serviceId === "string") lane = op.kind === "service.exec" ? `svcexec:${prm.serviceId}` : `service:${prm.serviceId}`;
       else if (typeof prm.serverId === "string" && op.kind.startsWith("db.")) lane = `dbserver:${prm.serverId}`;
       // Console commands and file reads shouldn't queue behind a long backup; everything else on a server is ordered.
       else if (typeof prm.serverId === "string") lane = op.kind === "mc.command" || op.kind.startsWith("mc.files.") || op.kind.startsWith("mc.plugins.") ? `mcfast:${prm.serverId}` : `mc:${prm.serverId}`;
@@ -211,6 +212,10 @@ export class Executor {
       case "service.route_info": {
         const r = await w!.routeInfo(sid());
         return { message: r.upstream ? `Edge forwards to ${r.upstream}` : "No edge route for this service", data: r };
+      }
+      case "service.exec": {
+        const r = await w!.exec(sid(), String(p.command ?? ""), Number(p.timeoutSeconds ?? 300), log);
+        return { message: r.exitCode == null ? "Command finished" : `Command exited with code ${r.exitCode}`, data: r };
       }
       case "service.logs": {
         const r = await w!.logs(sid(), Number(p.tail ?? 200));

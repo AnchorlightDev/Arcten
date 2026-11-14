@@ -67,6 +67,12 @@ interface Session {
   closed: boolean;
   /** Set once desired-running workloads have been restored after this connection's first heartbeat. */
   reconciled?: boolean;
+  /**
+   * Per-operation write chains. Log batches and the final result for one operation are applied in
+   * the order the agent sent them: concurrent batches would race on max(seq) and collide on the
+   * primary key (dropping the batch), and a result could land before its last log lines.
+   */
+  opChains?: Map<string, Promise<void>>;
 }
 
 export function loadAgentProto() {
@@ -169,7 +175,15 @@ export class AgentGateway {
     log.info({ nodeId }, "agent connected");
     call.write({ welcome: { nodeId, heartbeatIntervalSeconds: this.deps.config.heartbeatIntervalS, releasePublicKeys: await trustedReleaseKeys(sql).catch(() => []) } });
 
-    call.on("data", (m: AgentMessage) => void this.onMessage(session, m).catch((err) => log.error({ err, nodeId }, "agent message failed")));
+    call.on("data", (m: AgentMessage) => {
+      const opId = m.operationLog?.operationId ?? m.operationResult?.operationId;
+      const handle = () => this.onMessage(session, m).catch((err) => log.error({ err, nodeId }, "agent message failed"));
+      if (!opId) { void handle(); return; }
+      const chains = (session.opChains ??= new Map());
+      const next = (chains.get(opId) ?? Promise.resolve()).then(handle);
+      chains.set(opId, next);
+      void next.then(() => { if (chains.get(opId) === next) chains.delete(opId); });
+    });
     const end = () => void this.onEnd(session);
     call.on("end", end);
     call.on("error", end);
@@ -298,6 +312,11 @@ export class AgentGateway {
     if (m.hello) {
       await sql`UPDATE nodes SET agent_version = ${m.hello.agentVersion.slice(0, 40)}, facts = ${sql.json(m.hello.facts as never)},
                 updated_at = now() WHERE id = ${s.nodeId}`;
+      // A console command in flight when the connection dropped is never re-sent: if the agent restarted it
+      // would run a second time (a migration twice), and if it didn't, the original may still be running.
+      await sql`UPDATE operations SET status = 'failed', finished_at = now(),
+                  error = 'Lost contact with the node while the command was running. It may have finished or still be running; it was not run again.'
+                WHERE node_id = ${s.nodeId} AND status = 'dispatched' AND kind = 'service.exec'`;
       // Re-send anything queued or in flight; the agent replays stored results for operations it already ran.
       await sql`UPDATE operations SET status = 'queued' WHERE node_id = ${s.nodeId} AND status = 'dispatched' AND deadline_at > now()`;
       // Reconcile credentials on every SFTP-capable node connection. This

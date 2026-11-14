@@ -25,9 +25,10 @@ const node = (o: Partial<NodeCapacity> & { id: string }): NodeCapacity => ({
 const req = { cpuMillis: 1000, memoryBytes: 4 * GiB, diskBytes: 10 * GiB, ports: [] as { port: number; protocol: "tcp" | "udp" }[] };
 
 describe("allocatable capacity", () => {
-  it("subtracts the system reserve and existing reservations", () => {
+  it("subtracts the system reserve, existing reservations and the disk safety reserve", () => {
+    // No reported disk total, so the minimum 512 MiB safety reserve applies.
     expect(allocatable(node({ id: "a", reservedCpuMillis: 1000, reservedMemoryBytes: 5 * GiB }))).toEqual({
-      cpuMillis: 2500, memoryBytes: 10 * GiB, diskBytes: 200 * GiB,
+      cpuMillis: 2500, memoryBytes: 10 * GiB, diskBytes: 200 * GiB - 512 * 1024 ** 2,
     });
   });
   it("only grows with an explicit overcommit ratio", () => {

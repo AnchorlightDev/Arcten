@@ -26,6 +26,7 @@ const TABS = [
   ["/sftp", "SFTP"],
   ["/ports", "Ports"],
   ["/logs", "Logs"],
+  ["/console", "Console"],
   ["/environment", "Environment"],
   ["/domains", "Domains"],
   ["/settings", "Settings"],

@@ -3,7 +3,9 @@
  * dependency-free so the agent bundles to a single file. Docker is the
  * initial runtime; the agent talks to it only through the Runtime interface.
  */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
+import { StringDecoder } from "node:string_decoder";
 
 export interface ContainerSummary {
   id: string;
@@ -98,6 +100,22 @@ export interface Runtime {
    * container is kept, renamed, until the new one exists, so a failure leaves it as it was.
    */
   recreateWithCapabilities?(id: string, add: string[]): Promise<string>;
+  /**
+   * Runs a command inside a running container (docker exec, no TTY, no stdin) and streams its
+   * output. Resolves with the exit code, or timedOut when the deadline passed and it was killed.
+   */
+  exec?(id: string, cmd: string[], opts: ExecOptions): Promise<ExecResult>;
+}
+
+export interface ExecOptions {
+  timeoutMs: number;
+  onOutput: (stream: "stdout" | "stderr", chunk: string) => void;
+}
+export interface ExecResult {
+  exitCode: number | null;
+  timedOut: boolean;
+  /** Only set on timeout: whether the command's processes were stopped. */
+  killed?: boolean;
 }
 
 export const MANAGED_LABEL = "arcten.managed";
@@ -190,6 +208,101 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
       req.on("error", reject);
       req.end(payload);
     });
+  }
+
+  /** Starts a created exec and streams its multiplexed output. Resolves true if the deadline passed first. */
+  function streamExec(execId: string, onOutput: ExecOptions["onOutput"], timeoutMs: number): Promise<boolean> {
+    return new Promise<boolean>((resolve, reject) => {
+      let settled = false;
+      const finish = (v: boolean) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
+      const fail = (e: Error) => { if (!settled) { settled = true; clearTimeout(timer); reject(e); } };
+      // One decoder per stream so a UTF-8 character split across frames isn't mangled.
+      const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
+      const out = (stream: "stdout" | "stderr", b: Buffer) => { const t = decoders[stream].write(b); if (t) onOutput(stream, t); };
+      const payload = Buffer.from(JSON.stringify({ Detach: false, Tty: false }));
+      const req = http.request({
+        socketPath, method: "POST", path: `/v1.41/exec/${execId}/start`,
+        headers: { "content-type": "application/json", "content-length": payload.length },
+      }, (res) => {
+        if ((res.statusCode ?? 0) >= 300) {
+          let b = "";
+          res.on("data", (c) => (b += c));
+          res.on("end", () => {
+            let msg = b;
+            try { msg = JSON.parse(b).message ?? b; } catch { /* plain */ }
+            fail(new DockerError(res.statusCode ?? 0, msg.slice(0, 300) || "Docker couldn't start the command"));
+          });
+          return;
+        }
+        let buf = Buffer.alloc(0);
+        const done = () => {
+          for (const stream of ["stdout", "stderr"] as const) { const t = decoders[stream].end(); if (t) onOutput(stream, t); }
+          finish(false);
+        };
+        res.on("data", (c: Buffer) => {
+          buf = Buffer.concat([buf, c]);
+          while (buf.length >= 8) {
+            if ((buf[0] !== 1 && buf[0] !== 2) || buf[1] !== 0) { out("stdout", buf); buf = Buffer.alloc(0); break; }
+            const len = buf.readUInt32BE(4);
+            if (buf.length < 8 + len) break;
+            out(buf[0] === 2 ? "stderr" : "stdout", buf.subarray(8, 8 + len));
+            buf = buf.subarray(8 + len);
+          }
+        });
+        res.on("end", done);
+        res.on("error", done);
+      });
+      const timer = setTimeout(() => { finish(true); req.destroy(); }, timeoutMs);
+      req.on("error", (e) => fail(e));
+      req.end(payload);
+    });
+  }
+
+  /**
+   * Stops a timed-out exec and everything it started. The agent isn't root, so it can't signal container
+   * processes from the host; instead it maps the exec's process tree to PIDs inside the container and
+   * runs `kill` there as root. The tree is only trusted if the exec's cgroup names this container.
+   */
+  async function killExecTree(containerId: string, hostPid: number): Promise<boolean> {
+    try {
+      const full = (await call<{ Id: string }>("GET", `/containers/${encodeURIComponent(containerId)}/json`, 5000)).Id;
+      if (!readFileSync(`/proc/${hostPid}/cgroup`, "utf8").includes(full)) return false;
+      const children = new Map<number, number[]>();
+      for (const name of readdirSync("/proc")) {
+        if (!/^\d+$/.test(name)) continue;
+        try {
+          const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+          const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+          children.set(ppid, [...(children.get(ppid) ?? []), Number(name)]);
+        } catch { /* exited while listing */ }
+      }
+      const tree: number[] = [];
+      for (const queue = [hostPid]; queue.length;) {
+        const pid = queue.shift()!;
+        tree.push(pid);
+        queue.push(...(children.get(pid) ?? []));
+      }
+      const nsPids = tree.flatMap((pid) => {
+        try {
+          const line = readFileSync(`/proc/${pid}/status`, "utf8").split("\n").find((l) => l.startsWith("NSpid:"));
+          const inner = Number(line?.trim().split(/\s+/).at(-1));
+          return Number.isInteger(inner) && inner > 1 ? [inner] : [];
+        } catch { return []; }
+      });
+      if (!nsPids.length) return false;
+      const k = await send<{ Id: string }>("POST", `/containers/${encodeURIComponent(containerId)}/exec`, {
+        AttachStdin: false, AttachStdout: true, AttachStderr: true, Tty: false, User: "0",
+        Cmd: ["/bin/sh", "-c", `kill -KILL ${nsPids.join(" ")} 2>/dev/null; true`],
+      }, 10_000);
+      await streamExec(encodeURIComponent(k.Id), () => {}, 10_000);
+      for (let i = 0; i < 20; i++) {
+        if (!existsSync(`/proc/${hostPid}`)) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   return {
@@ -427,6 +540,25 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
       } catch {
         return null;
       }
+    },
+    async exec(id, cmd, o) {
+      const created = await send<{ Id: string }>("POST", `/containers/${encodeURIComponent(id)}/exec`, {
+        AttachStdin: false, AttachStdout: true, AttachStderr: true, Tty: false, Cmd: cmd,
+      }, 10_000);
+      const execId = encodeURIComponent(created.Id);
+      const timedOut = await streamExec(execId, o.onOutput, o.timeoutMs);
+      if (timedOut) {
+        const info = await call<{ Pid?: number; Running?: boolean }>("GET", `/exec/${execId}/json`, 5000).catch(() => null);
+        if (!info?.Running) return { exitCode: null, timedOut: true, killed: true };
+        return { exitCode: null, timedOut: true, killed: info.Pid ? await killExecTree(id, info.Pid) : false };
+      }
+      // The stream can close a moment before the daemon records the exit code.
+      for (let i = 0; i < 10; i++) {
+        const info = await call<{ ExitCode: number | null; Running: boolean }>("GET", `/exec/${execId}/json`, 5000);
+        if (!info.Running) return { exitCode: info.ExitCode, timedOut: false };
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return { exitCode: null, timedOut: false };
     },
     async setRestartPolicy(id, policy) {
       await send("POST", `/containers/${encodeURIComponent(id)}/update`, { RestartPolicy: { Name: policy } });
