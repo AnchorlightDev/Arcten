@@ -10,6 +10,7 @@ import { firstFreePort, livePortsInUse, portConflict, probeReachable, probeUrl, 
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
 import { diagnoseMinecraftFailure } from "../minecraft-diagnostics.js";
 import { cloudflareSourceRanges } from "../cloudflare.js";
+import { requireStepUp } from "../step-up.js";
 import { toCapacity } from "./nodes.js";
 import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 
@@ -496,6 +497,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const r = await load(req.params.orgId, req.params.serverId);
     await requireServerAccess(auth, req.params.orgId, r.id, "service.delete");
+    await requireStepUp(sql, app.deps.redis, req);
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
     const [spectrumPolicy] = await sql<{ enabled: boolean; node_id: string; port: number; protocol: "tcp" | "udp" }[]>`SELECT enabled, node_id, port, protocol FROM minecraft_spectrum_firewalls WHERE server_id = ${r.id}`;

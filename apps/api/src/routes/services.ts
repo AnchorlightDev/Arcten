@@ -5,6 +5,7 @@ import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
 import { computeServiceStatus, SERVICE_STATUSES, type ServiceStatus as CoreServiceStatus } from "@arcten/core/service-status";
 import { emitServiceUpdate, emitDeploymentUpdate } from "../event-bus.js";
+import { requireStepUp } from "../step-up.js";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { diskSafetyReserveBytes, place } from "../scheduler.js";
@@ -813,6 +814,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.delete");
+      await requireStepUp(sql, app.deps.redis, req);
       if (s.persistent_mount_path) throw new ApiError(409, "persistent_data_attached", "This service still has attached persistent data. Service deletion and explicit volume erasure are not yet supported, so no files were removed.");
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
       requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.query.confirmed === "true", `Delete ${s.name}? It runs in a production environment and its containers and routes will be removed.`);

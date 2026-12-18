@@ -11,6 +11,7 @@ import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { emitDatabaseUpdate } from "../event-bus.js";
+import { requireStepUp } from "../step-up.js";
 import { toCapacity } from "./nodes.js";
 
 const MiB = 1024 * 1024;
@@ -951,6 +952,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const r = await load(req.params.orgId, req.params.dbId);
       await requireDatabaseAccess(auth, req.params.orgId, r, "service.delete");
+      await requireStepUp(sql, app.deps.redis, req);
       if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
       // Reserve deletion before touching the engine so backup, restore, and
       // lifecycle requests cannot race the destructive logical-database drop.
