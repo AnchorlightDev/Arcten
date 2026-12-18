@@ -23972,6 +23972,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/alert-rules": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: string; name: string; enabled: boolean; conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low"; targetType: "service" | "node" | "database" | "minecraft_server" | "all"; targetId: string | null; threshold: Record<string, unknown>; severity: "info" | "warning" | "critical"; cooldownMinutes: number; notifyChannels: string[]; lastTriggeredAt: string | null; createdAt: string; updatedAt: string }[] } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody: { content: { "application/json": { name: string; conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low"; targetType: "service" | "node" | "database" | "minecraft_server" | "all"; targetId?: string; threshold?: Record<string, unknown>; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number; notifyChannels?: string[] } } };
+            responses: {
+                201: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; name: string; enabled: boolean; conditionType: string; targetType: string; targetId: string | null; threshold: Record<string, unknown>; severity: string; cooldownMinutes: number; notifyChannels: string[]; lastTriggeredAt: string | null; createdAt: string; updatedAt: string } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/alert-rules/{ruleId}": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get?: never; put?: never; post?: never;
+        delete: {
+            parameters: { query?: never; header?: never; path: { orgId: string; ruleId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                204: { headers: { [name: string]: unknown }; content: { "application/json": null } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        options?: never; head?: never;
+        patch: {
+            parameters: { query?: never; header?: never; path: { orgId: string; ruleId: string }; cookie?: never };
+            requestBody: { content: { "application/json": { name?: string; enabled?: boolean; conditionType?: string; targetType?: string; targetId?: string | null; threshold?: Record<string, unknown>; severity?: string; cooldownMinutes?: number; notifyChannels?: string[] } } };
+            responses: {
+                204: { headers: { [name: string]: unknown }; content: { "application/json": null } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/logs": {
         parameters: {
             query?: never;

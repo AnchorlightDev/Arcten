@@ -5,6 +5,7 @@ import { hasAccess, type Scope } from "../access.js";
 import { Cloudflare, getCloudflareConfig, zoneForDomain } from "../cloudflare.js";
 import { demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id, isoReq } from "../schemas.js";
+import { newId } from "../security.js";
 
 const OrgParams = z.object({ orgId: Id });
 
@@ -675,6 +676,151 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const res = await sql`UPDATE alerts SET ${set} WHERE id = ${req.params.alertId} AND ${scope} AND status <> 'resolved' RETURNING id`;
       if (!res.length) throw notFound("Alert");
       await audit(sql, req, { organizationId: req.params.orgId, action: `alert.${req.params.action}`, targetType: "alert", targetId: req.params.alertId, outcome: "success" });
+      return noContent(reply);
+    },
+  );
+
+  // ── Alert rules ───────────────────────────────────────────────────────────
+
+  const CONDITION_TYPES = ["service_down", "service_unhealthy", "node_offline", "cpu_threshold", "memory_threshold", "error_log_rate", "deployment_failed", "database_unhealthy", "minecraft_tps_low"] as const;
+  const TARGET_TYPES = ["service", "node", "database", "minecraft_server", "all"] as const;
+  const SEVERITIES = ["info", "warning", "critical"] as const;
+
+  const AlertRuleSchema = z.object({
+    id: Id, name: z.string(), enabled: z.boolean(),
+    conditionType: z.enum(CONDITION_TYPES), targetType: z.enum(TARGET_TYPES), targetId: z.string().nullable(),
+    threshold: z.record(z.unknown()), severity: z.enum(SEVERITIES),
+    cooldownMinutes: z.number().int(), notifyChannels: z.array(z.string()),
+    lastTriggeredAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string(),
+  });
+
+  app.get(
+    "/organizations/:orgId/alert-rules",
+    {
+      schema: {
+        tags: ["Monitoring"], summary: "List alert rules for the organisation",
+        params: OrgParams,
+        response: { 200: z.object({ items: z.array(AlertRuleSchema) }), 403: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await orgSubject(sql, auth, req.params.orgId);
+      demand(s, "project.read");
+      type Row = { id: string; name: string; enabled: boolean; condition_type: string; target_type: string; target_id: string | null; threshold: Record<string, unknown>; severity: string; cooldown_minutes: number; notify_channels: string[]; last_triggered_at: Date | null; created_at: Date; updated_at: Date };
+      const rows = await sql<Row[]>`SELECT * FROM alert_rules WHERE organization_id = ${req.params.orgId} ORDER BY created_at DESC`;
+      return {
+        items: rows.map((r) => ({
+          id: r.id, name: r.name, enabled: r.enabled,
+          conditionType: r.condition_type as "service_down", targetType: r.target_type as "all",
+          targetId: r.target_id, threshold: r.threshold, severity: r.severity as "warning",
+          cooldownMinutes: r.cooldown_minutes, notifyChannels: r.notify_channels,
+          lastTriggeredAt: r.last_triggered_at ? isoReq(r.last_triggered_at) : null,
+          createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
+        })),
+      };
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/alert-rules",
+    {
+      schema: {
+        tags: ["Monitoring"], summary: "Create an alert rule",
+        params: OrgParams,
+        body: z.object({
+          name: z.string().trim().min(1).max(120),
+          conditionType: z.enum(CONDITION_TYPES),
+          targetType: z.enum(TARGET_TYPES),
+          targetId: Id.optional(),
+          threshold: z.record(z.unknown()).default({}),
+          severity: z.enum(SEVERITIES).default("warning"),
+          cooldownMinutes: z.number().int().min(1).max(1440).default(15),
+          notifyChannels: z.array(Id).max(10).default([]),
+        }),
+        response: { 201: AlertRuleSchema, 403: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      const s = await orgSubject(sql, auth, req.params.orgId);
+      demand(s, "service.operate");
+      const id = newId();
+      const b = req.body;
+      const [row] = await sql<{ created_at: Date; updated_at: Date }[]>`
+        INSERT INTO alert_rules (id, organization_id, name, condition_type, target_type, target_id, threshold, severity, cooldown_minutes, notify_channels, created_by)
+        VALUES (${id}, ${req.params.orgId}, ${b.name}, ${b.conditionType}, ${b.targetType}, ${b.targetId ?? null}, ${sql.json(b.threshold as never)}, ${b.severity}, ${b.cooldownMinutes}, ${b.notifyChannels}, ${auth.userId})
+        RETURNING created_at, updated_at`;
+      await audit(sql, req, { organizationId: req.params.orgId, action: "alert.rule.create", targetType: "alert_rule", targetId: id, outcome: "success", metadata: { name: b.name, conditionType: b.conditionType } });
+      return reply.code(201).send({
+        id, name: b.name, enabled: true, conditionType: b.conditionType, targetType: b.targetType,
+        targetId: b.targetId ?? null, threshold: b.threshold, severity: b.severity,
+        cooldownMinutes: b.cooldownMinutes, notifyChannels: b.notifyChannels,
+        lastTriggeredAt: null, createdAt: isoReq(row!.created_at), updatedAt: isoReq(row!.updated_at),
+      });
+    },
+  );
+
+  app.patch(
+    "/organizations/:orgId/alert-rules/:ruleId",
+    {
+      schema: {
+        tags: ["Monitoring"], summary: "Update an alert rule",
+        params: z.object({ orgId: Id, ruleId: Id }),
+        body: z.object({
+          name: z.string().trim().min(1).max(120).optional(),
+          enabled: z.boolean().optional(),
+          conditionType: z.enum(CONDITION_TYPES).optional(),
+          targetType: z.enum(TARGET_TYPES).optional(),
+          targetId: Id.nullable().optional(),
+          threshold: z.record(z.unknown()).optional(),
+          severity: z.enum(SEVERITIES).optional(),
+          cooldownMinutes: z.number().int().min(1).max(1440).optional(),
+          notifyChannels: z.array(Id).max(10).optional(),
+        }).refine((b) => Object.keys(b).length > 0),
+        response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      const s = await orgSubject(sql, auth, req.params.orgId);
+      demand(s, "service.operate");
+      const b = req.body;
+      const res = await sql`
+        UPDATE alert_rules SET
+          name = coalesce(${b.name ?? null}, name),
+          enabled = coalesce(${b.enabled ?? null}, enabled),
+          condition_type = coalesce(${b.conditionType ?? null}, condition_type),
+          target_type = coalesce(${b.targetType ?? null}, target_type),
+          target_id = ${b.targetId !== undefined ? b.targetId : sql`target_id`},
+          threshold = ${b.threshold ? sql.json(b.threshold as never) : sql`threshold`},
+          severity = coalesce(${b.severity ?? null}, severity),
+          cooldown_minutes = coalesce(${b.cooldownMinutes ?? null}, cooldown_minutes),
+          notify_channels = ${b.notifyChannels ? sql`${b.notifyChannels}` : sql`notify_channels`},
+          updated_at = now()
+        WHERE id = ${req.params.ruleId} AND organization_id = ${req.params.orgId} RETURNING id`;
+      if (!res.length) throw notFound("Alert rule");
+      await audit(sql, req, { organizationId: req.params.orgId, action: "alert.rule.update", targetType: "alert_rule", targetId: req.params.ruleId, outcome: "success" });
+      return noContent(reply);
+    },
+  );
+
+  app.delete(
+    "/organizations/:orgId/alert-rules/:ruleId",
+    {
+      schema: {
+        tags: ["Monitoring"], summary: "Delete an alert rule",
+        params: z.object({ orgId: Id, ruleId: Id }),
+        response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      const s = await orgSubject(sql, auth, req.params.orgId);
+      demand(s, "service.operate");
+      const res = await sql`DELETE FROM alert_rules WHERE id = ${req.params.ruleId} AND organization_id = ${req.params.orgId} RETURNING id`;
+      if (!res.length) throw notFound("Alert rule");
+      await audit(sql, req, { organizationId: req.params.orgId, action: "alert.rule.delete", targetType: "alert_rule", targetId: req.params.ruleId, outcome: "success" });
       return noContent(reply);
     },
   );
