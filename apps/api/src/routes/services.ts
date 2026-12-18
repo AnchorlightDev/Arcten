@@ -783,27 +783,26 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
             await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
               VALUES (${opId}, ${nodeId}, 'db.shared.provision', ${tx.json({ serverId: pool.id, databaseId: dbId, engine: b.database!.engine, dbName, username: dbUsername, $inject: { dbSecret: { databaseId: dbId } } } as never)}, ${auth.userId}, now() + interval '900 seconds')`;
             await tx`INSERT INTO service_database_bindings (id, service_id, env_key, database_id, enabled, needs_redeploy, redeploy_failed, created_by) VALUES (${newId()}, ${id}, ${b.database!.envKey}, ${dbId}, true, true, false, ${auth.userId})`;
-          });
-          await app.agent.bus.publish(nodeId, { type: "dispatch" });
-        }
 
-        if (b.database.importFrom) {
-          const parsed = parseImportUri(b.database.importFrom, b.database.engine);
-          const importId = newId();
-          const importOpId = newId();
-          const importSealed = sealValue(mk, parsed.password, `db-import-source:${importId}`);
-          await sql`INSERT INTO database_imports (id, database_id, operation_id, engine, source_host, source_password_cipher, source_password_key_version, requested_by, status)
-            VALUES (${importId}, ${dbId}, ${importOpId}, ${b.database.engine}, ${parsed.host}, ${importSealed.cipher}, ${importSealed.version}, ${auth.userId}, 'running')`;
-          await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
-            VALUES (${importOpId}, ${nodeId}, 'db.import', ${sql.json({
-              databaseId: dbId,
-              ...(pools.length ? { serverId: pools[0]!.id } : {}),
-              engine: b.database.engine,
-              targetDbName: dbName,
-              targetUsername: dbUsername,
-              sourceHost: parsed.host, sourcePort: parsed.port, sourceDbName: parsed.dbName, sourceUsername: parsed.username, sourceSsl: parsed.ssl,
-              $inject: { dbSecret: { databaseId: dbId }, dbImportSource: { importId } },
-            } as never)}, ${auth.userId}, now() + interval '8 hours')`;
+            if (b.database!.importFrom) {
+              const parsed = parseImportUri(b.database!.importFrom, b.database!.engine);
+              const importId = newId();
+              const importOpId = newId();
+              const importSealed = sealValue(mk, parsed.password, `db-import-source:${importId}`);
+              await tx`INSERT INTO database_imports (id, database_id, operation_id, engine, source_host, source_password_cipher, source_password_key_version, requested_by, status)
+                VALUES (${importId}, ${dbId}, ${importOpId}, ${b.database!.engine}, ${parsed.host}, ${importSealed.cipher}, ${importSealed.version}, ${auth.userId}, 'running')`;
+              await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+                VALUES (${importOpId}, ${nodeId}, 'db.import', ${tx.json({
+                  databaseId: dbId,
+                  serverId: pool.id,
+                  engine: b.database!.engine,
+                  targetDbName: dbName,
+                  targetUsername: dbUsername,
+                  sourceHost: parsed.host, sourcePort: parsed.port, sourceDbName: parsed.dbName, sourceUsername: parsed.username, sourceSsl: parsed.ssl,
+                  $inject: { dbSecret: { databaseId: dbId }, dbImportSource: { importId } },
+                } as never)}, ${auth.userId}, now() + interval '8 hours')`;
+            }
+          });
           await app.agent.bus.publish(nodeId, { type: "dispatch" });
         }
       }

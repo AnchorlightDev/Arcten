@@ -972,7 +972,9 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     status: z.enum(["running", "succeeded", "failed"]),
     engine: z.enum(ENGINES),
     sourceHost: z.string(),
+    error: z.string().nullable().optional(),
     createdAt: z.string(),
+    finishedAt: z.string().nullable().optional(),
   });
 
   app.post("/organizations/:orgId/databases/:dbId/import", {
@@ -1047,11 +1049,13 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const r = await load(req.params.orgId, req.params.dbId);
     await requireDatabaseAccess(auth, req.params.orgId, r, "service.view");
-    const rows = await sql<{ id: string; database_id: string; engine: Engine; source_host: string; status: string; created_at: Date }[]>`
-      SELECT i.id, i.database_id, i.engine, i.source_host, CASE WHEN o.status = 'succeeded' THEN 'succeeded' WHEN o.status IN ('failed', 'timed_out') THEN 'failed' ELSE i.status END AS status, i.created_at
+    const rows = await sql<{ id: string; database_id: string; engine: Engine; source_host: string; status: string; error: string | null; created_at: Date; finished_at: Date | null }[]>`
+      SELECT i.id, i.database_id, i.engine, i.source_host,
+        CASE WHEN o.status = 'succeeded' THEN 'succeeded' WHEN o.status IN ('failed', 'timed_out') THEN 'failed' ELSE i.status END AS status,
+        COALESCE(i.error, o.error) AS error, i.created_at, i.finished_at
       FROM database_imports i LEFT JOIN operations o ON o.id = i.operation_id
       WHERE i.database_id = ${r.id} ORDER BY i.created_at DESC`;
-    return { items: rows.map((row) => ({ id: row.id, databaseId: row.database_id, status: row.status as "running", engine: row.engine, sourceHost: row.source_host, createdAt: isoReq(row.created_at) })) };
+    return { items: rows.map((row) => ({ id: row.id, databaseId: row.database_id, status: row.status as "running", engine: row.engine, sourceHost: row.source_host, error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })) };
   });
 
   app.delete(

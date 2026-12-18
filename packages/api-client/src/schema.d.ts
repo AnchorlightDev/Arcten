@@ -23913,6 +23913,7 @@ export interface paths {
                         "application/json": {
                             items: {
                                 id: string;
+                                databaseId: string;
                                 engine: string;
                                 sourceHost: string;
                                 status: "running" | "succeeded" | "failed";
