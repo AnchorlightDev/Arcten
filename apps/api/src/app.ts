@@ -48,6 +48,7 @@ import { searchRoutes } from "./routes/search.js";
 import { streamRoutes } from "./routes/streams.js";
 import { logRoutes } from "./routes/logs.js";
 import { eventRoutes } from "./routes/events.js";
+import { uptimeRoutes } from "./routes/uptime.js";
 import type { Bus } from "./bus.js";
 import type { EventBus } from "./event-bus.js";
 import { rateLimitHook } from "./rate-limit.js";
@@ -293,6 +294,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(streamRoutes);
       await v1.register(logRoutes);
       await v1.register(eventRoutes);
+      await v1.register(uptimeRoutes);
     },
     { prefix: "/api/v1" },
   );

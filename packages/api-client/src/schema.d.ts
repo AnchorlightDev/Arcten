@@ -27027,6 +27027,133 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/uptime-monitors": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: string; name: string; url: string; method: string; intervalSeconds: number; timeoutSeconds: number; expectedStatus: number; enabled: boolean; lastCheckedAt: string | null; lastStatus: string | null; lastLatencyMs: number | null; lastError: string | null; consecutiveFailures: number; createdAt: string }[] } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody: { content: { "application/json": { name: string; url: string; method?: string; intervalSeconds?: number; timeoutSeconds?: number; expectedStatus?: number; headers?: Record<string, string> } } };
+            responses: {
+                201: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; name: string; url: string; method: string; intervalSeconds: number; timeoutSeconds: number; expectedStatus: number; enabled: boolean; lastCheckedAt: string | null; lastStatus: string | null; lastLatencyMs: number | null; lastError: string | null; consecutiveFailures: number; createdAt: string } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/uptime-monitors/{monitorId}": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get?: never; put?: never; post?: never;
+        delete: {
+            parameters: { query?: never; header?: never; path: { orgId: string; monitorId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                204: { headers: { [name: string]: unknown }; content?: never };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        options?: never; head?: never;
+        patch: {
+            parameters: { query?: never; header?: never; path: { orgId: string; monitorId: string }; cookie?: never };
+            requestBody: { content: { "application/json": { name?: string; url?: string; method?: string; intervalSeconds?: number; timeoutSeconds?: number; expectedStatus?: number; enabled?: boolean } } };
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; name: string } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/uptime-monitors/{monitorId}/checks": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: {
+            parameters: { query?: { limit?: number }; header?: never; path: { orgId: string; monitorId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: number; checkedAt: string; status: string; latencyMs: number | null; statusCode: number | null; error: string | null }[] } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/uptime-summary": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { totalMonitors: number; monitorsUp: number; monitorsDown: number; overallStatus: "operational" | "degraded" | "outage" } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/incidents": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: {
+            parameters: { query?: { limit?: number; offset?: number; status?: string }; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: string; title: string; status: string; severity: string; message: string; startedAt: string; resolvedAt: string | null; createdAt: string }[]; total: number } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody: { content: { "application/json": { title: string; severity?: string; message?: string } } };
+            responses: {
+                201: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; title: string; status: string; severity: string; message: string; startedAt: string; resolvedAt: string | null; createdAt: string } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/incidents/{incidentId}": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get?: never; put?: never; post?: never;
+        delete: {
+            parameters: { query?: never; header?: never; path: { orgId: string; incidentId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                204: { headers: { [name: string]: unknown }; content?: never };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        options?: never; head?: never;
+        patch: {
+            parameters: { query?: never; header?: never; path: { orgId: string; incidentId: string }; cookie?: never };
+            requestBody: { content: { "application/json": { status?: string; severity?: string; message?: string; title?: string } } };
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; title: string; status: string; severity: string; message: string; startedAt: string; resolvedAt: string | null; createdAt: string } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/resource-usage": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: {
+            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            requestBody?: never;
+            responses: {
+                200: { headers: { [name: string]: unknown }; content: { "application/json": { services: { total: number; running: number; stopped: number }; databases: { total: number; running: number; stopped: number }; nodes: { total: number; online: number; offline: number }; compute: { totalCpuPercent: number; totalMemoryBytes: number; totalNetworkRxBytesPerSecond: number; totalNetworkTxBytesPerSecond: number }; topServices: { id: string; name: string; cpuPercent: number; memoryBytes: number; networkRxBytesPerSecond: number | null; networkTxBytesPerSecond: number | null }[]; storageBytes: number } } };
+                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            };
+        };
+        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
