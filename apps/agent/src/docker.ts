@@ -7,6 +7,20 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { StringDecoder } from "node:string_decoder";
 
+const OWN_INITS = new Set(["init", "s6-svscan", "systemd", "tini", "tini-static", "dumb-init"]);
+
+/**
+ * Whether the image runs its own init system (s6-overlay, tini, dumb-init),
+ * so Docker's init must NOT be inserted in front of it. s6-overlay's `/init`
+ * refuses to start under another init, and tini/dumb-init already reap
+ * zombies and forward signals.
+ */
+function imageRunsOwnInit(entrypoint: string[], cmd: string[]): boolean {
+  const isInit = (arg: string | undefined) =>
+    !!arg && OWN_INITS.has(arg.split("/").pop() ?? "");
+  return isInit(entrypoint[0]) || isInit(cmd[0]);
+}
+
 export interface ContainerSummary {
   id: string;
   name: string;
@@ -84,6 +98,8 @@ export interface Runtime {
   imageExists(ref: string): Promise<boolean>;
   /** The image's configured user (`Config.User`), e.g. "10001:10001" or "" when it runs as root. */
   imageUser(ref: string): Promise<string>;
+  /** The image's entrypoint and cmd, for init-detection. */
+  imageEntrypoint(ref: string): Promise<{ entrypoint: string[]; cmd: string[] }>;
   removeImage(ref: string): Promise<void>;
   /** Writes to the container's stdin (requires openStdin). */
   writeStdin(id: string, data: string): Promise<void>;
@@ -356,6 +372,17 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         exposed[`${p.container}/${p.protocol}`] = {};
         bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host), ...((p.hostIp ?? bindIp) ? { HostIp: p.hostIp ?? bindIp } : {}) }];
       }
+      // Docker's init (tini) reaps zombies and forwards signals. Skip it only
+      // when the image ships its own init system (s6-overlay, tini, dumb-init)
+      // that refuses to run unless it is PID 1.
+      let useInit = true;
+      try {
+        const img = await call<{ Config?: { Entrypoint?: string[] | null; Cmd?: string[] | null } }>(
+          "GET", `/images/${encodeURIComponent(spec.image)}/json`, 5000);
+        const ep = img?.Config?.Entrypoint ?? [];
+        const cmd = spec.cmd ?? spec.entrypoint ?? img?.Config?.Cmd ?? [];
+        useInit = !imageRunsOwnInit(ep, cmd);
+      } catch { /* image inspect failed: default to init */ }
       const res = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(spec.name)}`, {
         Image: spec.image,
         ...(spec.entrypoint ? { Entrypoint: spec.entrypoint } : {}),
@@ -374,6 +401,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           MemorySwap: spec.memoryBytes, // no swap beyond the limit
           NanoCpus: spec.cpuMillis * 1_000_000,
           ...(spec.storageBytes ? { StorageOpt: { size: `${spec.storageBytes}b` } } : {}),
+          Init: useInit,
           PidsLimit: 1024,
           CapDrop: ["ALL"],
           CapAdd: spec.capAdd ?? [],
@@ -450,6 +478,10 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     async imageUser(ref) {
       const image = await call<{ Config?: { User?: string } }>("GET", `/images/${encodeURIComponent(ref)}/json`, 5000);
       return image?.Config?.User ?? "";
+    },
+    async imageEntrypoint(ref) {
+      const image = await call<{ Config?: { Entrypoint?: string[] | null; Cmd?: string[] | null } }>("GET", `/images/${encodeURIComponent(ref)}/json`, 5000);
+      return { entrypoint: image?.Config?.Entrypoint ?? [], cmd: image?.Config?.Cmd ?? [] };
     },
     async removeImage(ref) {
       try {
