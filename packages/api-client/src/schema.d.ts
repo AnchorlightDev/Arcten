@@ -23972,6 +23972,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search stored log entries across all services */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    offset?: number;
+                    serviceId?: string;
+                    stream?: "stdout" | "stderr";
+                    level?: "debug" | "info" | "warn" | "error" | "fatal";
+                    minLevel?: "debug" | "info" | "warn" | "error" | "fatal";
+                    search?: string;
+                    since?: string;
+                    until?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: number;
+                                serviceId: string;
+                                serviceName: string;
+                                occurredAt: string;
+                                stream: "stdout" | "stderr";
+                                level: "debug" | "info" | "warn" | "error" | "fatal";
+                                message: string;
+                                nodeName: string | null;
+                            }[];
+                            total: number;
+                            limit: number;
+                            offset: number;
+                        };
+                    };
+                };
+                403: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
+                };
+                404: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/log-retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: { orgId: string };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": { retentionDays: number; updatedAt: string | null } };
+                };
+                403: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: { orgId: string };
+                cookie?: never;
+            };
+            requestBody: {
+                content: { "application/json": { retentionDays: number } };
+            };
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": { retentionDays: number } };
+                };
+                403: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/monitoring/thresholds": {
         parameters: {
             query?: never;

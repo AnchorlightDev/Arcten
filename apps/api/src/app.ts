@@ -46,6 +46,7 @@ import { notificationRoutes } from "./routes/notifications.js";
 import { backupStorageRoutes } from "./routes/backup-storage.js";
 import { searchRoutes } from "./routes/search.js";
 import { streamRoutes } from "./routes/streams.js";
+import { logRoutes } from "./routes/logs.js";
 import { eventRoutes } from "./routes/events.js";
 import type { Bus } from "./bus.js";
 import type { EventBus } from "./event-bus.js";
@@ -290,6 +291,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(searchRoutes);
       await v1.register(dnsRoutes);
       await v1.register(streamRoutes);
+      await v1.register(logRoutes);
       await v1.register(eventRoutes);
     },
     { prefix: "/api/v1" },

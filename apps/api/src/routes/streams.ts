@@ -55,7 +55,22 @@ export const streamRoutes: FastifyPluginAsyncZod = async (app) => {
           else { lastAt = l.at; seenAtLast = new Set([key]); }
           fresh.push(l);
         }
-        if (fresh.length) send("lines", fresh);
+        if (fresh.length) {
+          send("lines", fresh);
+          persistLines(s, fresh).catch((err) => req.log.warn({ err }, "failed to persist log lines"));
+        }
+      };
+      const persistLines = async (svc: { id: string; node_id: string | null }, lines: { at: string; stream: string; text: string }[]) => {
+        const [orgRow] = await sql<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${svc.id}`;
+        if (!orgRow) return;
+        await sql`
+          INSERT INTO service_logs (organization_id, service_id, node_id, occurred_at, stream, level, message)
+          SELECT ${orgRow.organization_id}, ${svc.id}, ${svc.node_id},
+            l.at::timestamptz, l.stream,
+            CASE WHEN l.stream = 'stderr' THEN 'error' ELSE 'info' END,
+            left(l.text, 4000)
+          FROM unnest(${lines.map((l) => l.at)}::text[], ${lines.map((l) => l.stream)}::text[], ${lines.map((l) => l.text)}::text[])
+            AS l(at, stream, text)`;
       };
 
       let tail = req.query.tail;
