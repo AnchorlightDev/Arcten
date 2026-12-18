@@ -2,6 +2,7 @@
 #   docker build -f deploy/docker/Dockerfile --target api    -t arcten/api .
 #   docker build -f deploy/docker/Dockerfile --target worker -t arcten/worker .
 #   docker build -f deploy/docker/Dockerfile --target web    -t arcten/web .
+#   docker build -f deploy/docker/Dockerfile --target cli    -t arcten/cli .
 
 FROM node:22-alpine AS base
 RUN npm install -g pnpm@10.18.0 && apk add --no-cache tini
@@ -14,6 +15,7 @@ COPY apps/worker/package.json apps/worker/
 COPY apps/web/package.json apps/web/
 COPY apps/cli/package.json apps/cli/
 COPY apps/agent/package.json apps/agent/
+COPY packages/core/package.json packages/core/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/observability/package.json packages/observability/
@@ -29,7 +31,7 @@ ARG NEXT_PUBLIC_ARCTEN_VERSION=0.1.0
 ARG NEXT_PUBLIC_ARCTEN_COMMIT=
 ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUBLIC_ARCTEN_SENTRY_DSN NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_ARCTEN_VERSION=$NEXT_PUBLIC_ARCTEN_VERSION NEXT_PUBLIC_ARCTEN_COMMIT=$NEXT_PUBLIC_ARCTEN_COMMIT
-RUN pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
+RUN pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build && pnpm --filter @arcten/cli build
 RUN pnpm --filter @arcten/api deploy --prod --legacy /out/api && pnpm --filter @arcten/worker deploy --prod --legacy /out/worker
 # Automatic agent releases: stamp the version from deploy/docker/agent-version.sh into the bundle, so
 # the agent the panel serves and the signed release it rolls out report the same version. Kept last so
@@ -84,3 +86,12 @@ USER arcten
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "apps/web/server.js"]
+
+FROM node:22-alpine AS cli
+RUN addgroup -S arcten && adduser -S -G arcten arcten
+WORKDIR /app
+COPY --from=build --chown=arcten:arcten /repo/apps/cli/dist ./dist
+COPY --from=build --chown=arcten:arcten /repo/apps/cli/package.json ./
+ENV NODE_ENV=production
+USER arcten
+ENTRYPOINT ["node", "dist/main.js"]
