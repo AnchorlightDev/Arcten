@@ -4,6 +4,7 @@ import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
 import { computeServiceStatus, SERVICE_STATUSES, type ServiceStatus as CoreServiceStatus } from "@arcten/core/service-status";
+import { isDeploymentStatus, pipelineView, type DeploymentStage, type DeploymentStatus, type PipelineStepState } from "@arcten/core/deployment";
 import { emitServiceUpdate, emitDeploymentUpdate } from "../event-bus.js";
 import { requireStepUp } from "../step-up.js";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
@@ -50,6 +51,12 @@ const Source = z.discriminatedUnion("type", [
 
 const ServiceStatus = z.enum(SERVICE_STATUSES);
 
+const PipelineStepOut = z.object({
+  stage: z.string(),
+  label: z.string(),
+  state: z.enum(["pending", "running", "done", "failed", "skipped"]),
+});
+
 const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
@@ -61,7 +68,7 @@ const ServiceOut = z.object({
   deployStrategy: z.enum(["blue_green", "recreate"]), stabilisationSeconds: z.number().int(), imageScanPolicy: z.enum(["block", "warn"]),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
   lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable(),
-    stage: z.string().nullable(), error: z.string().nullable(), previousKept: z.boolean().nullable() }).nullable(),
+    stage: z.string().nullable(), error: z.string().nullable(), previousKept: z.boolean().nullable(), pipeline: z.array(PipelineStepOut) }).nullable(),
   domains: z.array(z.string()),
   envPendingRedeploy: z.boolean(),
   /** Why a redeploy is pending: environment variables edited, or a bound database's endpoint changed. */
@@ -77,7 +84,24 @@ const DeploymentOut = z.object({
   error: z.string().nullable(), previousKept: z.boolean().nullable(), requestedBy: z.string().nullable(),
   createdAt: z.string(), startedAt: z.string().nullable(), finishedAt: z.string().nullable(), durationSeconds: z.number().nullable(),
   scanOverride: z.boolean(),
+  pipeline: z.array(PipelineStepOut),
 });
+
+const STAGE_MAP: Record<string, DeploymentStage> = {
+  queued: "source",
+  "fetching source": "source", "cloning": "source", "pulling source": "source",
+  "building image": "build", building: "build", "build": "build",
+  "security scan": "scan", scanning: "scan", "scan": "scan",
+  "pushing image": "push", pushing: "push", "push": "push",
+  "deploying container": "deploy", deploying: "deploy", "starting container": "deploy", "deploy": "deploy",
+  "health check": "health", "waiting for health": "health", "health": "health",
+  live: "live", running: "live", succeeded: "live",
+};
+
+function parseStage(stage: string | null): DeploymentStage | null {
+  if (!stage) return null;
+  return STAGE_MAP[stage.toLowerCase()] ?? null;
+}
 
 const Revision = z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string(), current: z.boolean() });
 
@@ -131,7 +155,8 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
       : null,
     lastDeployment: r.dep_id ? { id: r.dep_id, number: r.dep_number!, status: r.dep_status!, trigger: r.dep_trigger!, createdAt: isoReq(r.dep_created!), finishedAt: iso(r.dep_finished),
-      stage: r.dep_stage, error: r.dep_error, previousKept: r.dep_previous_kept } : null,
+      stage: r.dep_stage, error: r.dep_error, previousKept: r.dep_previous_kept,
+      pipeline: pipelineView(isDeploymentStatus(r.dep_status!) ? r.dep_status! : "queued", parseStage(r.dep_stage)).steps } : null,
     domains: r.domains ?? [],
     envPendingRedeploy: !!r.database_binding_pending || !!(r.env_changed && r.rev_created && r.env_changed > r.rev_created),
     envPendingReasons: [
@@ -1043,15 +1068,21 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     SELECT d.*, r.number AS rev_number, r.image_digest AS rev_digest, f.number AS from_number, u.display_name AS requester
     FROM deployments d LEFT JOIN service_revisions r ON r.id = d.revision_id LEFT JOIN service_revisions f ON f.id = d.from_revision_id
     LEFT JOIN users u ON u.id = d.requested_by`;
-  const toDep = (d: DepRow): z.infer<typeof DeploymentOut> => ({
-    id: d.id, serviceId: d.service_id, number: d.number, trigger: d.trigger, status: d.status, stage: d.stage,
-    commitSha: d.commit_sha, commitMessage: d.commit_message, commitAuthor: d.commit_author,
-    revision: d.revision_id && d.rev_number != null ? { id: d.revision_id, number: d.rev_number, imageDigest: d.rev_digest! } : null,
-    fromRevisionNumber: d.from_number, error: d.error, previousKept: d.previous_kept, requestedBy: d.requester,
-    createdAt: isoReq(d.created_at), startedAt: iso(d.started_at), finishedAt: iso(d.finished_at),
-    durationSeconds: d.started_at && d.finished_at ? Math.round((d.finished_at.getTime() - d.started_at.getTime()) / 1000) : null,
-    scanOverride: d.scan_override,
-  });
+  const toDep = (d: DepRow): z.infer<typeof DeploymentOut> => {
+    const status = isDeploymentStatus(d.status) ? d.status : "queued" as DeploymentStatus;
+    const currentStage = parseStage(d.stage);
+    const view = pipelineView(status, currentStage);
+    return {
+      id: d.id, serviceId: d.service_id, number: d.number, trigger: d.trigger, status: d.status, stage: d.stage,
+      commitSha: d.commit_sha, commitMessage: d.commit_message, commitAuthor: d.commit_author,
+      revision: d.revision_id && d.rev_number != null ? { id: d.revision_id, number: d.rev_number, imageDigest: d.rev_digest! } : null,
+      fromRevisionNumber: d.from_number, error: d.error, previousKept: d.previous_kept, requestedBy: d.requester,
+      createdAt: isoReq(d.created_at), startedAt: iso(d.started_at), finishedAt: iso(d.finished_at),
+      durationSeconds: d.started_at && d.finished_at ? Math.round((d.finished_at.getTime() - d.started_at.getTime()) / 1000) : null,
+      scanOverride: d.scan_override,
+      pipeline: view.steps,
+    };
+  };
 
   app.get(
     "/organizations/:orgId/services/:serviceId/deployments",
@@ -1185,7 +1216,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!r.length) throw new ApiError(409, "not_cancellable", "Only queued or building deployments can be cancelled.");
       await audit(sql, req, { organizationId: req.params.orgId, action: "deployment.cancel", targetType: "deployment", targetId: req.params.deploymentId, outcome: "success" });
       const [row] = await sql<DepRow[]>`${selectDeps} WHERE d.id = ${req.params.deploymentId}`;
-      return reply.code(202).send(toDep(row!));
+      const dep = toDep(row!);
+      emitDeploymentUpdate(app.deps.eventBus, req.params.orgId, req.params.deploymentId, { serviceId: req.params.serviceId, number: dep.number, status: dep.status });
+      return reply.code(202).send(dep);
     },
   );
 

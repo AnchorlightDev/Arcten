@@ -16,6 +16,7 @@ import { issueServerCert, signNodeCsr, type CA } from "./pki.js";
 import { newId } from "./security.js";
 import { expand } from "./inject.js";
 import type { MasterKey } from "./secrets.js";
+import { emitDeploymentUpdate, type EventBus } from "./event-bus.js";
 import { loadPackage, trustedReleaseKeys } from "./updates.js";
 
 export const PROTO_PATH =
@@ -93,7 +94,7 @@ export class AgentGateway {
   public port = 0;
 
   constructor(
-    private deps: { sql: Sql; config: Config; bus: Bus; ca: CA; log: FastifyBaseLogger; mk: MasterKey },
+    private deps: { sql: Sql; config: Config; bus: Bus; ca: CA; log: FastifyBaseLogger; mk: MasterKey; eventBus: EventBus },
   ) {}
 
   connectedNodeIds(): string[] {
