@@ -96,6 +96,25 @@ function privateNodeIp(addresses: string[] | undefined): string | null {
 const OrgParams = z.object({ orgId: Id });
 const DbParams = z.object({ orgId: Id, dbId: Id });
 
+interface ParsedUri { host: string; port: number; dbName: string; username: string; password: string; ssl: boolean }
+
+function parseExternalUri(uri: string, engine: Engine): ParsedUri {
+  if (engine === "redis") {
+    const m = /^rediss?:\/\/(?:([^:@]*):)?([^@]*)@([^:/]+):?(\d+)?\/?(\d+)?$/i.exec(uri);
+    if (!m) throw new ApiError(400, "invalid_connection_string", "Provide a Redis URI: redis://[:password]@host[:port][/db]");
+    return { host: m[3]!, port: Number(m[4] ?? 6379), dbName: m[5] ?? "0", username: m[1] || "default", password: m[2] ?? "", ssl: uri.startsWith("rediss://") };
+  }
+  let url: URL;
+  try { url = new URL(uri); } catch { throw new ApiError(400, "invalid_connection_string", `Provide a valid ${ENGINE_INFO[engine].name} connection URI.`); }
+  const host = url.hostname;
+  if (!host) throw new ApiError(400, "invalid_connection_string", "The connection string must include a hostname.");
+  const defaultPort = ENGINE_INFO[engine].port;
+  const port = url.port ? Number(url.port) : defaultPort;
+  const dbName = url.pathname.replace(/^\//, "") || "app";
+  const ssl = url.searchParams.get("sslmode") !== "disable" && url.searchParams.get("ssl") !== "false";
+  return { host, port, dbName, username: decodeURIComponent(url.username || (engine === "postgres" ? "postgres" : "root")), password: decodeURIComponent(url.password || ""), ssl };
+}
+
 export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk } = app.deps;
   const bus = () => app.agent.bus;
@@ -943,6 +962,96 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       return updated!.protected_at;
     });
     return { protectedAt: iso(result) };
+  });
+
+  // ── Import from external database ──────────────────────────────────────────
+
+  const ImportOut = z.object({
+    id: Id,
+    databaseId: Id,
+    status: z.enum(["running", "succeeded", "failed"]),
+    engine: z.enum(ENGINES),
+    sourceHost: z.string(),
+    createdAt: z.string(),
+  });
+
+  app.post("/organizations/:orgId/databases/:dbId/import", {
+    schema: {
+      tags: ["Databases"],
+      summary: "Import data from an external database into this managed database",
+      params: DbParams,
+      body: z.object({
+        connectionString: z.string().min(10).max(2048).describe("Connection URI of the external database (e.g. postgresql://user:pass@host:5432/dbname)"),
+        confirm: z.literal(true),
+      }),
+      response: { 202: ImportOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "backups.restore");
+    if (!r.node_id || !r.node_connected) throw new ApiError(409, "node_offline", "The database node must be connected to run an import.");
+    if (r.observed_state !== "running") throw new ApiError(409, "database_not_running", "Start the database before importing data.");
+
+    const parsed = parseExternalUri(req.body.connectionString, r.engine);
+    const id = newId();
+    const opId = newId();
+    const sealedSourcePassword = sealValue(mk, parsed.password, `db-import-source:${id}`);
+
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
+      const [active] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND deleted_at IS NULL FOR UPDATE`;
+      if (!active) throw notFound("Database");
+      if (active.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${active.pending_action} operation to finish before importing.`);
+      const [busyBackup] = await tx`SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status IN ('running', 'deleting') LIMIT 1`;
+      if (busyBackup) throw new ApiError(409, "backup_in_progress", "A backup operation is already running for this database.");
+      const [busyRestore] = await tx`SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending' LIMIT 1`;
+      if (busyRestore) throw new ApiError(409, "restore_in_progress", "Wait for the active restore to finish before importing.");
+
+      await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+        VALUES (${opId}, ${r.node_id!}, 'db.import', ${tx.json({
+          databaseId: r.id,
+          ...(r.server_mode === "shared" ? { serverId: r.server_id } : {}),
+          engine: r.engine,
+          targetDbName: r.db_name,
+          targetUsername: r.engine === "redis" && r.server_mode !== "shared" ? "default" : r.username,
+          ...(r.engine === "redis" && r.server_mode === "shared" ? { keyPrefix: `${r.db_name}:` } : {}),
+          sourceHost: parsed.host,
+          sourcePort: parsed.port,
+          sourceDbName: parsed.dbName,
+          sourceUsername: parsed.username,
+          sourceSsl: parsed.ssl,
+          $inject: { dbSecret: { databaseId: r.id }, dbImportSource: { importId: id } },
+        } as never)}, ${auth.userId}, now() + interval '8 hours')`;
+
+      await tx`INSERT INTO database_imports (id, database_id, operation_id, engine, source_host, source_password_cipher, source_password_key_version, requested_by, status)
+        VALUES (${id}, ${r.id}, ${opId}, ${r.engine}, ${parsed.host}, ${sealedSourcePassword.cipher}, ${sealedSourcePassword.version}, ${auth.userId}, 'running')`;
+
+      await audit(tx, req, {
+        organizationId: req.params.orgId, action: "database.import", targetType: "managed_database", targetId: r.id,
+        outcome: "success", metadata: { importId: id, engine: r.engine, sourceHost: parsed.host },
+      });
+    });
+    await bus().publish(r.node_id, { type: "dispatch" });
+    return reply.code(202).send({ id, databaseId: r.id, status: "running" as const, engine: r.engine, sourceHost: parsed.host, createdAt: new Date().toISOString() });
+  });
+
+  app.get("/organizations/:orgId/databases/:dbId/imports", {
+    schema: {
+      tags: ["Databases"],
+      summary: "List database imports",
+      params: DbParams,
+      response: { 200: z.object({ items: z.array(ImportOut) }), 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.dbId);
+    await requireDatabaseAccess(auth, req.params.orgId, r, "service.view");
+    const rows = await sql<{ id: string; database_id: string; engine: Engine; source_host: string; status: string; created_at: Date }[]>`
+      SELECT i.id, i.database_id, i.engine, i.source_host, CASE WHEN o.status = 'succeeded' THEN 'succeeded' WHEN o.status IN ('failed', 'timed_out') THEN 'failed' ELSE i.status END AS status, i.created_at
+      FROM database_imports i LEFT JOIN operations o ON o.id = i.operation_id
+      WHERE i.database_id = ${r.id} ORDER BY i.created_at DESC`;
+    return { items: rows.map((row) => ({ id: row.id, databaseId: row.database_id, status: row.status as "running", engine: row.engine, sourceHost: row.source_host, createdAt: isoReq(row.created_at) })) };
   });
 
   app.delete(

@@ -30,6 +30,8 @@ export interface Inject {
   dbServerSecret?: { serverId: string };
   /** A PostgreSQL physical replication password, decrypted only for replication operations. */
   dbReplicationSecret?: { replicationId: string };
+  /** An external database's password for import, decrypted into params.sourcePassword. */
+  dbImportSource?: { importId: string };
   backupStorage?: { serverId?: string; databaseId?: string; serviceId?: string; scheduleId?: string; backupId: string; action: "upload" | "download" | "delete"; storageKey?: string; optional?: boolean };
 }
 
@@ -169,6 +171,13 @@ export async function expand(sql: Sql, mk: MasterKey, params: Record<string, unk
       SELECT replication_password_cipher, replication_key_version FROM database_server_replications WHERE id = ${inj.dbReplicationSecret.replicationId}`;
     if (!replication) throw new Error("Database replication credential was not found.");
     out.replicationPassword = openValue(mk, replication.replication_password_cipher, replication.replication_key_version, `db-replication-password:${inj.dbReplicationSecret.replicationId}`);
+  }
+
+  if (inj.dbImportSource) {
+    const [imp] = await sql<{ source_password_cipher: Buffer; source_password_key_version: number }[]>`
+      SELECT source_password_cipher, source_password_key_version FROM database_imports WHERE id = ${inj.dbImportSource.importId}`;
+    if (!imp) throw new Error("Database import record not found for credential injection");
+    out.sourcePassword = openValue(mk, imp.source_password_cipher, imp.source_password_key_version, `db-import-source:${inj.dbImportSource.importId}`);
   }
 
   if (inj.backupStorage) {

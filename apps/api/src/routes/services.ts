@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { randomBytes } from "node:crypto";
 import { promises as dns } from "node:dns";
 import { z } from "zod";
 import { audit } from "../audit.js";
@@ -226,6 +227,26 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT value FROM platform_settings WHERE key = 'edge'`;
     return { ...row!.value, rateLimitAverage: row!.value.rateLimitAverage ?? 1000, rateLimitBurst: row!.value.rateLimitBurst ?? 2000,
       acmeEmail: config.sharedIngressIp ? null : row!.value.acmeEmail, trustedIngressIp: config.ingressSourceIp };
+  }
+
+  function parseImportUri(uri: string, engine: string): { host: string; port: number; dbName: string; username: string; password: string; ssl: boolean } {
+    const defaultPorts: Record<string, number> = { postgres: 5432, mysql: 3306, mariadb: 3306, redis: 6379 };
+    if (engine === "redis") {
+      const m = /^rediss?:\/\/(?:([^:@]*):)?([^@]*)@([^:/]+):?(\d+)?\/?(\d+)?$/i.exec(uri);
+      if (!m) throw new ApiError(400, "invalid_connection_string", "Provide a Redis URI: redis://[:password]@host[:port][/db]");
+      return { host: m[3]!, port: Number(m[4] ?? 6379), dbName: m[5] ?? "0", username: m[1] || "default", password: m[2] ?? "", ssl: uri.startsWith("rediss://") };
+    }
+    let url: URL;
+    try { url = new URL(uri); } catch { throw new ApiError(400, "invalid_connection_string", "Provide a valid database connection URI."); }
+    if (!url.hostname) throw new ApiError(400, "invalid_connection_string", "The connection string must include a hostname.");
+    return {
+      host: url.hostname,
+      port: url.port ? Number(url.port) : (defaultPorts[engine] ?? 5432),
+      dbName: url.pathname.replace(/^\//, "") || "app",
+      username: decodeURIComponent(url.username || (engine === "postgres" ? "postgres" : "root")),
+      password: decodeURIComponent(url.password || ""),
+      ssl: url.searchParams.get("sslmode") !== "disable" && url.searchParams.get("ssl") !== "false",
+    };
   }
 
   /** Queues an agent operation and signals the gateway. Never put secret values in params. */
@@ -618,6 +639,12 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           domainTunnelId: z.string().uuid().optional(),
           env: z.array(z.object({ key: EnvKey, value: z.string().max(32_768), isSecret: z.boolean().default(true), buildTime: z.boolean().default(false) })).max(200).default([]),
           deploy: z.boolean().default(true),
+          database: z.object({
+            engine: z.enum(["postgres", "mysql", "mariadb", "redis"]),
+            version: z.string().trim().min(1).max(32).optional(),
+            envKey: z.string().regex(/^[A-Z][A-Z0-9_]{0,99}$/).default("DATABASE_URL"),
+            importFrom: z.string().min(10).max(2048).optional().describe("External connection string to import data from after provisioning"),
+          }).optional(),
         }),
         response: { 201: ServiceOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
@@ -718,6 +745,68 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         organizationId: req.params.orgId, action: "service.create", targetType: "service", targetId: id, outcome: "success",
         metadata: { name: b.name, kind: b.kind ?? (b.builder === "static" ? "static_site" : "web_application"), node: placement.chosen.nodeName, source: b.source.type, repo: b.source.type === "github" ? b.source.repoFullName : b.source.type === "git" ? b.source.repoUrl : b.source.imageRef, envKeys: b.env.map((e) => e.key) },
       });
+      if (b.database) {
+        const nodeId = placement.chosen!.nodeId;
+        const dbId = newId();
+        const dbEngines: Record<string, { repo: string; versions: string[]; port: number }> = {
+          postgres: { repo: "postgres", versions: ["17", "16", "15"], port: 5432 },
+          mysql: { repo: "mysql", versions: ["8.4", "8.0"], port: 3306 },
+          mariadb: { repo: "mariadb", versions: ["11", "10.11"], port: 3306 },
+          redis: { repo: "redis", versions: ["7", "7.2"], port: 6379 },
+        };
+        const dbInfo = dbEngines[b.database.engine]!;
+        const dbVersion = b.database.version ?? dbInfo.versions[0]!;
+        const dbImage = `${dbInfo.repo}:${dbVersion}`;
+        const dbPassword = randomBytes(18).toString("base64url");
+        const dbSuffix = dbId.replace(/-/g, "").slice(0, 8);
+        const dbName = `app_${dbSuffix}`;
+        const dbUsername = `app_${dbSuffix}`;
+        const dbSealed = sealValue(mk, dbPassword, `db-password:${dbId}`);
+        const dbSlug = slugify(`${b.name}-db`).slice(0, 40).replace(/-$/, "");
+
+        const pools = await sql<{ id: string; node_id: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string; bind_ip: string | null }[]>`
+          SELECT s.id, s.node_id, s.version, s.image, s.port, s.cpu_millis, s.memory_bytes, s.admin_username, host(s.bind_ip) AS bind_ip
+          FROM database_servers s JOIN nodes n ON n.id = s.node_id
+          WHERE s.engine = ${b.database.engine} AND s.mode = 'shared' AND s.replication_role = 'primary' AND s.deleted_at IS NULL AND s.version = ${dbVersion}
+            AND n.removed_at IS NULL AND n.connection_state = 'connected'
+            AND coalesce((n.facts->>'databaseVolumeQuotaSupported')::boolean, false)
+            AND s.node_id = ${nodeId}
+          ORDER BY s.created_at LIMIT 1`;
+
+        if (pools.length) {
+          const pool = pools[0]!;
+          await sql.begin(async (tx) => {
+            await tx`INSERT INTO managed_databases (id, organization_id, project_id, name, slug, engine, version, image, db_name, username, password_cipher, password_key_version, cpu_millis, memory_bytes, disk_bytes, node_id, server_id, desired_state, observed_state)
+              VALUES (${dbId}, ${req.params.orgId}, ${req.params.projectId}, ${`${b.name} Database`}, ${dbSlug}, ${b.database!.engine}, ${dbVersion}, ${dbImage}, ${dbName}, ${dbUsername}, ${dbSealed.cipher}, ${dbSealed.version}, 500, ${512 * 1024 * 1024}, ${5 * 1024 * 1024 * 1024}, ${nodeId}, ${pool.id}, 'running', 'provisioning')`;
+            await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${newId()}, ${nodeId}, 'database', ${dbId}, 0, 0, ${5 * 1024 * 1024 * 1024})`;
+            const opId = newId();
+            await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+              VALUES (${opId}, ${nodeId}, 'db.shared.provision', ${tx.json({ serverId: pool.id, databaseId: dbId, engine: b.database!.engine, dbName, username: dbUsername, $inject: { dbSecret: { databaseId: dbId } } } as never)}, ${auth.userId}, now() + interval '900 seconds')`;
+            await tx`INSERT INTO service_database_bindings (id, service_id, env_key, database_id, enabled, needs_redeploy, redeploy_failed, created_by) VALUES (${newId()}, ${id}, ${b.database!.envKey}, ${dbId}, true, true, false, ${auth.userId})`;
+          });
+          await app.agent.bus.publish(nodeId, { type: "dispatch" });
+        }
+
+        if (b.database.importFrom) {
+          const parsed = parseImportUri(b.database.importFrom, b.database.engine);
+          const importId = newId();
+          const importOpId = newId();
+          const importSealed = sealValue(mk, parsed.password, `db-import-source:${importId}`);
+          await sql`INSERT INTO database_imports (id, database_id, operation_id, engine, source_host, source_password_cipher, source_password_key_version, requested_by, status)
+            VALUES (${importId}, ${dbId}, ${importOpId}, ${b.database.engine}, ${parsed.host}, ${importSealed.cipher}, ${importSealed.version}, ${auth.userId}, 'running')`;
+          await sql`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+            VALUES (${importOpId}, ${nodeId}, 'db.import', ${sql.json({
+              databaseId: dbId,
+              ...(pools.length ? { serverId: pools[0]!.id } : {}),
+              engine: b.database.engine,
+              targetDbName: dbName,
+              targetUsername: dbUsername,
+              sourceHost: parsed.host, sourcePort: parsed.port, sourceDbName: parsed.dbName, sourceUsername: parsed.username, sourceSsl: parsed.ssl,
+              $inject: { dbSecret: { databaseId: dbId }, dbImportSource: { importId } },
+            } as never)}, ${auth.userId}, now() + interval '8 hours')`;
+          await app.agent.bus.publish(nodeId, { type: "dispatch" });
+        }
+      }
       if (b.deploy) await createDeployment(id, "manual", auth.userId);
       return reply.code(201).send(toService(await load(req.params.orgId, id)));
     },
