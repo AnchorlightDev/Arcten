@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@arcten/core": "workspace:*",
     "@arcten/observability": "workspace:*",
     "ioredis": "5",
     "postgres": "3"

@@ -17,6 +17,7 @@ import type { WireGuard } from "./wireguard.js";
 import type { HostFirewall } from "./host-firewall.js";
 import { listeningPorts } from "./listening-ports.js";
 import { probePorts } from "./port-reach.js";
+import { isOperationKind, type OperationKind } from "@arcten/core/operations";
 
 export interface OpRequest {
   id: string;

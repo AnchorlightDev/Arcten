@@ -24,6 +24,7 @@
     "vitest": "3"
   },
   "dependencies": {
+    "@arcten/core": "workspace:*",
     "@arcten/observability": "workspace:*",
     "@grpc/grpc-js": "1.14",
     "@grpc/proto-loader": "0.8",

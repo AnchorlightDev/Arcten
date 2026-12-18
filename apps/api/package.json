@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@arcten/core": "workspace:*",
     "@arcten/observability": "workspace:*",
     "@fastify/cookie": "11",
     "@fastify/helmet": "13",

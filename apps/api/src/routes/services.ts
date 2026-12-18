@@ -3,6 +3,7 @@ import { promises as dns } from "node:dns";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
+import { computeServiceStatus, SERVICE_STATUSES, type ServiceStatus as CoreServiceStatus } from "@arcten/core/service-status";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { diskSafetyReserveBytes, place } from "../scheduler.js";
@@ -45,7 +46,7 @@ const Source = z.discriminatedUnion("type", [
   z.object({ type: z.literal("image"), imageRef: z.string().max(512).regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/, "Use a fully qualified image pinned by sha256 digest") }),
 ]);
 
-const ServiceStatus = z.enum(["deploying", "running", "stopped", "failed", "unknown", "never_deployed", "node_offline"]);
+const ServiceStatus = z.enum(SERVICE_STATUSES);
 
 const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
@@ -105,14 +106,13 @@ type SvcRow = {
   domains: string[] | null; env_changed: Date | null; database_binding_pending: boolean | null;
 };
 
-function status(r: SvcRow): z.infer<typeof ServiceStatus> {
-  if (r.dep_status && ["queued", "building", "deploying"].includes(r.dep_status)) return "deploying";
-  if (!r.current_revision_id) return r.dep_status === "failed" ? "failed" : "never_deployed";
-  if (r.node_connected === false) return "node_offline";
-  if (r.observed_state === "running") return "running";
-  if (r.observed_state === "stopped") return "stopped";
-  if (r.observed_state === "failed" || r.observed_state === "unhealthy") return "failed";
-  return "unknown";
+function status(r: SvcRow): CoreServiceStatus {
+  return computeServiceStatus({
+    observedState: r.observed_state as any,
+    lastDeploymentStatus: r.dep_status as any,
+    hasCurrentRevision: !!r.current_revision_id,
+    nodeConnected: r.node_connected,
+  });
 }
 
 function toService(r: SvcRow): z.infer<typeof ServiceOut> {
