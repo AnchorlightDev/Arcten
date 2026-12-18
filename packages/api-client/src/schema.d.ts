@@ -2095,6 +2095,12 @@ export interface paths {
                     limit?: number;
                     offset?: number;
                     action?: string;
+                    outcome?: "success" | "failure" | "denied";
+                    actor?: string;
+                    targetType?: string;
+                    since?: string;
+                    until?: string;
+                    search?: string;
                 };
                 header?: never;
                 path: {

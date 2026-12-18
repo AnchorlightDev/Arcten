@@ -131,7 +131,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
           SELECT id, name, environment, updated_at FROM projects
           WHERE organization_id = ${orgId} AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 5`,
         can(s, "org.audit.read")
-          ? fetchAudit(orgId, 8, 0)
+          ? fetchAudit(orgId, 8, 0, sql``)
           : Promise.resolve([] as AuditRow[]),
       ]);
       const byEnvironment = { development: 0, staging: 0, production: 0 };
@@ -153,7 +153,15 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
         tags: ["Audit"],
         summary: "Audit log for an organisation, newest first",
         params: OrgParams,
-        querystring: PageQuery.extend({ action: z.string().max(64).optional() }),
+        querystring: PageQuery.extend({
+          action: z.string().max(64).optional(),
+          outcome: z.enum(["success", "failure", "denied"]).optional(),
+          actor: z.string().max(128).optional(),
+          targetType: z.string().max(64).optional(),
+          since: z.string().datetime({ offset: true }).optional(),
+          until: z.string().datetime({ offset: true }).optional(),
+          search: z.string().max(128).optional(),
+        }),
         response: { 200: Page(AuditEvent), 403: ErrorBody, 404: ErrorBody },
       },
     },
@@ -161,11 +169,11 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await orgSubject(sql, auth, req.params.orgId);
       demand(s, "org.audit.read");
-      const { limit, offset, action } = req.query;
+      const { limit, offset, action, outcome, actor, targetType, since, until, search } = req.query;
+      const filters = buildAuditFilters({ action, outcome, actor, targetType, since, until, search });
       const [rows, [count]] = await Promise.all([
-        fetchAudit(req.params.orgId, limit, offset, action),
-        sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_events
-          WHERE ${scope(req.params.orgId)} ${action ? sql`AND action LIKE ${action + "%"}` : sql``}`,
+        fetchAudit(req.params.orgId, limit, offset, filters),
+        sql<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_events WHERE ${scope(req.params.orgId)} ${filters}`,
       ]);
       return { items: rows.map(toAudit), total: count!.n, limit, offset };
     },
@@ -186,11 +194,22 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
       OR (target_type = 'user' AND target_id IN (SELECT user_id::text FROM organization_memberships WHERE organization_id = ${orgId})))))`;
   }
 
-  function fetchAudit(orgId: string, limit: number, offset: number, action?: string) {
+  function buildAuditFilters(f: { action?: string; outcome?: string; actor?: string; targetType?: string; since?: string; until?: string; search?: string }) {
+    return sql`
+      ${f.action ? sql`AND action LIKE ${f.action + "%"}` : sql``}
+      ${f.outcome ? sql`AND outcome = ${f.outcome}` : sql``}
+      ${f.actor ? sql`AND actor_label ILIKE ${"%" + f.actor + "%"}` : sql``}
+      ${f.targetType ? sql`AND target_type = ${f.targetType}` : sql``}
+      ${f.since ? sql`AND occurred_at >= ${f.since}::timestamptz` : sql``}
+      ${f.until ? sql`AND occurred_at <= ${f.until}::timestamptz` : sql``}
+      ${f.search ? sql`AND (actor_label ILIKE ${"%" + f.search + "%"} OR action ILIKE ${"%" + f.search + "%"} OR target_type ILIKE ${"%" + f.search + "%"} OR target_id ILIKE ${"%" + f.search + "%"})` : sql``}
+    `;
+  }
+
+  function fetchAudit(orgId: string, limit: number, offset: number, filters: ReturnType<typeof buildAuditFilters>) {
     return sql<AuditRow[]>`
       SELECT id, occurred_at, actor_label, action, target_type, target_id, outcome, host(ip_address) AS ip, correlation_id, metadata
-      FROM audit_events WHERE ${scope(orgId)}
-      ${action ? sql`AND action LIKE ${action + "%"}` : sql``}
+      FROM audit_events WHERE ${scope(orgId)} ${filters}
       ORDER BY occurred_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`;
   }
 
