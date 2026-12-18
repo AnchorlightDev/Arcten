@@ -49,6 +49,7 @@ import { streamRoutes } from "./routes/streams.js";
 import { eventRoutes } from "./routes/events.js";
 import type { Bus } from "./bus.js";
 import type { EventBus } from "./event-bus.js";
+import { rateLimitHook } from "./rate-limit.js";
 import type { CA } from "./pki.js";
 
 export const SESSION_COOKIE = "arcten_session";
@@ -192,6 +193,12 @@ export async function buildApp(deps: Deps) {
     };
     if (s.stale) await sql`UPDATE sessions SET last_seen_at = now() WHERE id = ${s.session_id}`;
   });
+
+  app.addHook("onRequest", rateLimitHook(deps.redis, {
+    readLimit: config.apiRateLimitRead,
+    writeLimit: config.apiRateLimitWrite,
+    windowSeconds: config.apiRateLimitWindowS,
+  }));
 
   app.setErrorHandler((err, req, reply) => {
     const correlationId = String(req.id);
