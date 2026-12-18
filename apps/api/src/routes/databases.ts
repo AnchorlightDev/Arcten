@@ -10,6 +10,7 @@ import { newId, slugify } from "../security.js";
 import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
+import { emitDatabaseUpdate } from "../event-bus.js";
 import { toCapacity } from "./nodes.js";
 
 const MiB = 1024 * 1024;
@@ -681,6 +682,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
         await audit(tx, req, { organizationId: req.params.orgId, action: `database.${a}`, targetType: "managed_database", targetId: r.id, outcome: "success" });
       });
       await bus().publish(r.node_id, { type: "dispatch" });
+      emitDatabaseUpdate(app.deps.eventBus, req.params.orgId, r.id, { action: a, desiredState: a === "stop" ? "stopped" : "running" });
       return reply.code(202).send({ operationId: opId });
     },
   );

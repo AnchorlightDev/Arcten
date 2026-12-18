@@ -4,6 +4,7 @@ import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
 import { computeServiceStatus, SERVICE_STATUSES, type ServiceStatus as CoreServiceStatus } from "@arcten/core/service-status";
+import { emitServiceUpdate, emitDeploymentUpdate } from "../event-bus.js";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { diskSafetyReserveBytes, place } from "../scheduler.js";
@@ -265,6 +266,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       throw error;
     }
     await app.deps.redis?.publish("arcten:deployments", id).catch(() => {});
+    const [svcOrg] = await sql<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${serviceId}`;
+    if (svcOrg) emitDeploymentUpdate(app.deps.eventBus, svcOrg.organization_id, id, { serviceId, number: d!.number, status: "queued" });
     return { id, number: d!.number };
   }
 
@@ -1321,6 +1324,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
                   updated_at = now() WHERE id = ${s.id}`;
       });
       const operationId = await queueOp(s.node_id, `service.${action}`, { serviceId: s.id }, auth.userId);
+      emitServiceUpdate(app.deps.eventBus, req.params.orgId, s.id, { action, desiredState: action === "stop" ? "stopped" : "running" });
       await audit(sql, req, { organizationId: req.params.orgId, action: `service.${action}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name } });
       return reply.code(202).send({ operationId });
     },

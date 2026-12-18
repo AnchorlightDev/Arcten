@@ -46,7 +46,9 @@ import { notificationRoutes } from "./routes/notifications.js";
 import { backupStorageRoutes } from "./routes/backup-storage.js";
 import { searchRoutes } from "./routes/search.js";
 import { streamRoutes } from "./routes/streams.js";
+import { eventRoutes } from "./routes/events.js";
 import type { Bus } from "./bus.js";
+import type { EventBus } from "./event-bus.js";
 import type { CA } from "./pki.js";
 
 export const SESSION_COOKIE = "arcten_session";
@@ -58,6 +60,7 @@ export interface Deps {
   sql: Sql;
   redis: Redis | null;
   agent: { ca: CA; bus: Bus };
+  eventBus: EventBus;
   mk: import("./secrets.js").MasterKey;
 }
 
@@ -280,6 +283,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(searchRoutes);
       await v1.register(dnsRoutes);
       await v1.register(streamRoutes);
+      await v1.register(eventRoutes);
     },
     { prefix: "/api/v1" },
   );
