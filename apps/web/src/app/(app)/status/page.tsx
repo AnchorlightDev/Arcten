@@ -82,7 +82,7 @@ function CreateMonitorModal({ orgId, open, onOpenChange }: { orgId: string; open
       params: { path: { orgId } },
       body: { name, url, method: method as "GET" | "HEAD" | "POST", intervalSeconds: Number(interval), timeoutSeconds: Number(timeout), expectedStatus: Number(expectedStatus) },
     })),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["uptime-monitors"] }); qc.invalidateQueries({ queryKey: ["uptime-summary"] }); onOpenChange(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["uptime-monitors"] }); qc.invalidateQueries({ queryKey: ["uptime-summary"] }); setName(""); setUrl(""); setMethod("GET"); setInterval("60"); setTimeout("10"); setExpectedStatus("200"); onOpenChange(false); },
   });
 
   return (
@@ -137,7 +137,7 @@ function CreateIncidentModal({ orgId, open, onOpenChange }: { orgId: string; ope
       params: { path: { orgId } },
       body: { title, severity, message },
     })),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["incidents"] }); onOpenChange(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["incidents"] }); setTitle(""); setSeverity("minor"); setMessage(""); onOpenChange(false); },
   });
 
   return (
@@ -221,7 +221,7 @@ export default function StatusPage() {
     <div className="mx-auto w-full max-w-5xl space-y-6 p-6">
       <PageHeader title="Status" />
 
-      {summary.data && <OverallStatus summary={summary.data} />}
+      {summary.data && summary.data.totalMonitors > 0 && <OverallStatus summary={summary.data} />}
       {summary.isLoading && <Skeleton className="h-16 rounded-lg" />}
 
       <div className="flex items-center gap-2 border-b border-line">
