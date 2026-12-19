@@ -18,6 +18,7 @@
     "@types/node": "22",
     "@types/node-forge": "1",
     "@types/ssh2": "1",
+    "@types/ws": "^8.18.2",
     "esbuild": "0.25",
     "tsx": "4",
     "typescript": "5.8",
@@ -31,6 +32,7 @@
     "adm-zip": "0.5.16",
     "node-forge": "1.4",
     "ssh2": "1.16.0",
+    "ws": "^8.23.4",
     "yaml": "2.8.1"
   }
 }

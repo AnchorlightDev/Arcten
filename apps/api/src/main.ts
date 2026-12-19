@@ -34,11 +34,14 @@ async function main() {
   const eventBus = redisUp ? redisEventBus(redis) : localEventBus();
 
   const app = await buildApp({ config, sql, redis, agent: { ca, bus }, eventBus, mk });
+
+  const gateway = new AgentGateway({ sql, config, bus, ca, log: app.log, mk, eventBus });
+  app.deps.gateway = gateway;
+
   await app.listen({ host: config.host, port: config.port });
   const stopAutoUpdate = startAutoUpdatePoller({ sql, mk, redis: redisUp ? redis : null, log: app.log });
   const stopPlatformWatch = startPlatformUpdateWatcher({ sql, mk, log: app.log });
 
-  const gateway = new AgentGateway({ sql, config, bus, ca, log: app.log, mk, eventBus });
   const gwPort = await gateway.start();
   app.log.info({ port: gwPort, advertised: config.gatewayAddress }, "agent gateway listening (gRPC, mutual TLS)");
 

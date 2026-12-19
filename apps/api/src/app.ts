@@ -49,10 +49,12 @@ import { streamRoutes } from "./routes/streams.js";
 import { logRoutes } from "./routes/logs.js";
 import { eventRoutes } from "./routes/events.js";
 import { uptimeRoutes } from "./routes/uptime.js";
+import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
 import type { Bus } from "./bus.js";
 import type { EventBus } from "./event-bus.js";
 import { rateLimitHook } from "./rate-limit.js";
 import type { CA } from "./pki.js";
+import type { AgentGateway } from "./gateway.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
@@ -65,6 +67,7 @@ export interface Deps {
   agent: { ca: CA; bus: Bus };
   eventBus: EventBus;
   mk: import("./secrets.js").MasterKey;
+  gateway?: AgentGateway;
 }
 
 declare module "fastify" {
@@ -295,6 +298,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(logRoutes);
       await v1.register(eventRoutes);
       await v1.register(uptimeRoutes);
+      await v1.register(agentTunnelRoutes);
     },
     { prefix: "/api/v1" },
   );
