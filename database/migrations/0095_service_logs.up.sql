@@ -6,7 +6,7 @@ CREATE TABLE service_logs (
     organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     service_id      uuid NOT NULL REFERENCES services(id) ON DELETE CASCADE,
     node_id         uuid REFERENCES nodes(id) ON DELETE SET NULL,
-    revision_id     uuid REFERENCES revisions(id) ON DELETE SET NULL,
+    revision_id     uuid REFERENCES service_revisions(id) ON DELETE SET NULL,
     occurred_at     timestamptz NOT NULL DEFAULT now(),
     stream          text NOT NULL DEFAULT 'stdout' CHECK (stream IN ('stdout', 'stderr')),
     level           text NOT NULL DEFAULT 'info' CHECK (level IN ('debug', 'info', 'warn', 'error', 'fatal')),
