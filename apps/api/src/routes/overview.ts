@@ -70,11 +70,15 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     const ids = { service: new Set(serviceIds), minecraft_server: new Set(servers.map((r) => r.id)), database: new Set(databaseIds) };
     const nodeIds = [...new Set([...services, ...servers, ...databases].flatMap((r) => (r.node_id ? [r.node_id] : [])))];
 
-    const [uptimeRows] = await Promise.all([
-      sql<{ total: string; up: string }[]>`SELECT count(*) AS total, count(*) FILTER (WHERE last_status = 'up' OR last_status IS NULL) AS up FROM uptime_monitors WHERE organization_id = ${org} AND enabled = true`,
-    ]);
-    const monitorsTotal = Number(uptimeRows[0]?.total ?? 0);
-    const monitorsUp = Number(uptimeRows[0]?.up ?? 0);
+    let monitorsTotal = 0;
+    let monitorsUp = 0;
+    try {
+      const uptimeRows = await sql<{ total: string; up: string }[]>`SELECT count(*) AS total, count(*) FILTER (WHERE last_status = 'up' OR last_status IS NULL) AS up FROM uptime_monitors WHERE organization_id = ${org} AND enabled = true`;
+      monitorsTotal = Number(uptimeRows[0]?.total ?? 0);
+      monitorsUp = Number(uptimeRows[0]?.up ?? 0);
+    } catch {
+      // uptime_monitors table may not exist if migration 0097 has not been applied yet
+    }
     const overallStatus = monitorsTotal === 0 ? "none" as const : monitorsUp === monitorsTotal ? "operational" as const : monitorsUp === 0 ? "outage" as const : "degraded" as const;
 
     const [nodeRows, deployRows, domainRows, backupRows, alertRows] = await Promise.all([

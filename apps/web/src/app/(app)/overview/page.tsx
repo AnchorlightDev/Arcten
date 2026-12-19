@@ -63,8 +63,11 @@ function fmtB(bytes: number): string {
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path, { credentials: "include", headers: { accept: "application/json" } });
   if (!res.ok) {
-    const body = await res.json().catch(() => null) as { message?: string; error?: string } | null;
-    throw new Error(body?.message ?? body?.error ?? `Request failed (${res.status})`);
+    const body = await res.json().catch(() => null) as { message?: string; error?: { message?: string } | string } | null;
+    const msg = body?.message
+      ?? (typeof body?.error === "string" ? body.error : body?.error?.message)
+      ?? `Request failed (${res.status})`;
+    throw new Error(msg);
   }
   return res.json() as Promise<T>;
 }
