@@ -41,7 +41,9 @@ api_post() {
 }
 
 HOST="$(hostname -f 2>/dev/null || hostname)"
-INSTALLED="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || true)"
+# The repo may be owned by a different user (e.g. the deploy script extracts as root).
+rgit() { git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" "$@"; }
+INSTALLED="$(rgit rev-parse HEAD 2>/dev/null || true)"
 [[ "$INSTALLED" =~ ^[0-9a-f]{40}$ ]] || INSTALLED=""
 CLAIM="$(jq -cn --arg host "$HOST" --arg installed "$INSTALLED" '{host:$host} + (if $installed == "" then {} else {installedCommit:$installed} end)')"
 RESPONSE="$(api_post updater/claim "$CLAIM")"
@@ -77,17 +79,17 @@ if {
   echo "Claimed control-plane update $RUN_ID for $COMMIT ($BRANCH)."
   # Only edits to tracked files block an update. Untracked files (backups, .env, build output) are
   # left alone by the checkout and don't count.
-  CHANGED="$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)"
+  CHANGED="$(rgit status --porcelain --untracked-files=no)"
   if [[ -n "$CHANGED" ]]; then
     echo "Refusing update because these tracked files in $REPO_DIR were changed on the host:" >&2
     echo "$CHANGED" >&2
     echo "Discard them with: sudo -u arcten git -C $REPO_DIR checkout -- . (or commit them upstream), then retry." >&2
     exit 1
   fi
-  git -C "$REPO_DIR" fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/arcten-update" || exit 1
-  git -C "$REPO_DIR" cat-file -e "$COMMIT^{commit}" || exit 1
-  git -C "$REPO_DIR" merge-base --is-ancestor "$COMMIT" refs/remotes/origin/arcten-update || exit 1
-  git -C "$REPO_DIR" checkout --detach "$COMMIT" || exit 1
+  rgit fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/arcten-update" || exit 1
+  rgit cat-file -e "$COMMIT^{commit}" || exit 1
+  rgit merge-base --is-ancestor "$COMMIT" refs/remotes/origin/arcten-update || exit 1
+  rgit checkout --detach "$COMMIT" || exit 1
   [[ -f "$UPGRADE_SCRIPT" ]] || { echo "Upgrade script is missing: $UPGRADE_SCRIPT" >&2; exit 1; }
   bash "$UPGRADE_SCRIPT" || exit 1
 } 2>&1 | tee "$RUN_LOG"; then
