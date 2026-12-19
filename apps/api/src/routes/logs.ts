@@ -120,18 +120,24 @@ export const logRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const auth = requireAuth(req);
+      const s = await orgSubject(sql, auth, req.params.orgId);
+      demand(s, "service.operate");
       const [svc] = await sql<{ id: string; organization_id: string }[]>`
         SELECT id, organization_id FROM services WHERE id = ${req.params.serviceId} AND organization_id = ${req.params.orgId} AND deleted_at IS NULL`;
       if (!svc) throw notFound("Service");
 
       const { nodeId, revisionId, lines } = req.body;
       if (lines.length) {
+        const timestamps = lines.map((l) => {
+          const ms = new Date(l.at).getTime();
+          return Number.isFinite(ms) ? ms : Date.now();
+        });
         await sql`
           INSERT INTO service_logs (organization_id, service_id, node_id, revision_id, occurred_at, stream, level, message, metadata)
           SELECT ${svc.organization_id}, ${svc.id}, ${nodeId}, ${revisionId ?? null},
             to_timestamp(l.at_ms / 1000.0), l.stream, l.level, left(l.text, 4000), l.meta::jsonb
           FROM unnest(
-            ${lines.map((l) => { try { return new Date(l.at).getTime(); } catch { return Date.now(); } })}::float8[],
+            ${timestamps}::float8[],
             ${lines.map((l) => l.stream)}::text[],
             ${lines.map((l) => l.level)}::text[],
             ${lines.map((l) => l.text)}::text[],

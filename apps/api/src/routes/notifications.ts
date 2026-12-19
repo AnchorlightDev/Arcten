@@ -92,10 +92,16 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM alert_webhooks w LEFT JOIN LATERAL (
         SELECT status, attempts, last_error, delivered_at, created_at FROM alert_deliveries WHERE webhook_id = w.id ORDER BY created_at DESC LIMIT 1
       ) d ON true ORDER BY w.created_at`;
-    return { items: rows.map((r) => ({
-      id: r.id, name: r.name, channelType: r.channel_type, hostname: r.channel_type === "email" ? openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`) : new URL(openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`)).hostname, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
+    return { items: rows.map((r) => {
+      let hostname: string;
+      try {
+        const decrypted = openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`);
+        hostname = r.channel_type === "email" ? decrypted : new URL(decrypted).hostname;
+      } catch { hostname = "unknown"; }
+      return {
+      id: r.id, name: r.name, channelType: r.channel_type, hostname, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
       lastDelivery: r.delivery_status ? { status: r.delivery_status, attempts: r.attempts!, lastError: r.last_error, deliveredAt: r.delivered_at?.toISOString() ?? null, createdAt: r.delivery_created_at!.toISOString() } : null,
-    })) };
+    }; }) };
   });
 
   app.post("/settings/notifications/webhooks", {

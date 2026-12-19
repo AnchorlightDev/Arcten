@@ -76,8 +76,9 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
       const uptimeRows = await sql<{ total: string; up: string }[]>`SELECT count(*) AS total, count(*) FILTER (WHERE last_status = 'up' OR last_status IS NULL) AS up FROM uptime_monitors WHERE organization_id = ${org} AND enabled = true`;
       monitorsTotal = Number(uptimeRows[0]?.total ?? 0);
       monitorsUp = Number(uptimeRows[0]?.up ?? 0);
-    } catch {
-      // uptime_monitors table may not exist if migration 0097 has not been applied yet
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      if (!msg.includes("uptime_monitors") || !msg.includes("does not exist")) throw err;
     }
     const overallStatus = monitorsTotal === 0 ? "none" as const : monitorsUp === monitorsTotal ? "operational" as const : monitorsUp === 0 ? "outage" as const : "degraded" as const;
 

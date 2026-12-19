@@ -119,7 +119,11 @@ function SessionsCard() {
   const q = useQuery({ queryKey: ["sessions"], queryFn: () => unwrap(api.GET("/api/v1/auth/sessions")) });
 
   async function revoke(id: string, current: boolean) {
-    await unwrap(api.DELETE("/api/v1/auth/sessions/{sessionId}", { params: { path: { sessionId: id } } })).catch(() => {});
+    try {
+      await unwrap(api.DELETE("/api/v1/auth/sessions/{sessionId}", { params: { path: { sessionId: id } } }));
+    } catch {
+      if (!current) return;
+    }
     if (current) { qc.clear(); router.replace("/login"); }
     else qc.invalidateQueries({ queryKey: ["sessions"] });
   }

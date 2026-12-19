@@ -7,7 +7,10 @@ import { Button, cx, EmptyState, ErrorBanner, Modal, PageHeader, Skeleton } from
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
-const CONDITION_LABELS: Record<string, string> = {
+type ConditionType = "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
+type TargetType = "all" | "service" | "node" | "database" | "minecraft_server";
+
+const CONDITION_LABELS: Record<ConditionType, string> = {
   service_down: "Service down",
   service_unhealthy: "Service unhealthy",
   node_offline: "Node offline",
@@ -19,7 +22,7 @@ const CONDITION_LABELS: Record<string, string> = {
   minecraft_tps_low: "Minecraft TPS low",
 };
 
-const TARGET_LABELS: Record<string, string> = {
+const TARGET_LABELS: Record<TargetType, string> = {
   all: "All resources",
   service: "Specific service",
   node: "Specific node",
@@ -53,7 +56,7 @@ export default function AlertsPage() {
   });
 
   const createRule = useMutation({
-    mutationFn: (body: { name: string; conditionType: "service_down"; targetType: "all"; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number }) =>
+    mutationFn: (body: { name: string; conditionType: ConditionType; targetType: TargetType; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number }) =>
       unwrap(api.POST("/api/v1/organizations/{orgId}/alert-rules", { params: { path: { orgId: org.id } }, body })),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["alert-rules", org.id] }); setShowCreate(false); },
   });
@@ -251,17 +254,17 @@ export default function AlertsPage() {
   );
 }
 
-function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (data: { name: string; conditionType: "service_down"; targetType: "all"; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number }) => void; error: string | null }) {
+function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (data: { name: string; conditionType: ConditionType; targetType: TargetType; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number }) => void; error: string | null }) {
   const [name, setName] = useState("");
-  const [conditionType, setConditionType] = useState("service_down");
-  const [targetType, setTargetType] = useState("all");
+  const [conditionType, setConditionType] = useState<ConditionType>("service_down");
+  const [targetType, setTargetType] = useState<TargetType>("all");
   const [severity, setSeverity] = useState("warning");
   const [cooldown, setCooldown] = useState("15");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     onSubmit({
-      name, conditionType: conditionType as "service_down", targetType: targetType as "all",
+      name, conditionType, targetType,
       severity: severity as "warning", cooldownMinutes: Number(cooldown),
     });
   }
@@ -278,14 +281,14 @@ function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolea
 
         <label className="block">
           <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Condition</span>
-          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={conditionType} onChange={(e) => setConditionType(e.target.value)}>
+          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={conditionType} onChange={(e) => setConditionType(e.target.value as ConditionType)}>
             {Object.entries(CONDITION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
 
         <label className="block">
           <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Applies to</span>
-          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={targetType} onChange={(e) => setTargetType(e.target.value)}>
+          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={targetType} onChange={(e) => setTargetType(e.target.value as TargetType)}>
             {Object.entries(TARGET_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
