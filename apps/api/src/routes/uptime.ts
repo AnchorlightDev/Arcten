@@ -273,7 +273,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     const s = await orgSubject(sql, auth, req.params.orgId);
     demand(s, "service.operate");
     const { status, severity, message, title } = req.body;
-    const resolvedAt = status === "resolved" ? sql`now()` : status ? sql`null` : sql`resolved_at`;
+    const resolvedAt = status === "resolved" ? sql`now()` : status ? sql`NULL` : sql`resolved_at`;
     type Row = { id: string; title: string; status: string; severity: string; message: string; started_at: Date; resolved_at: Date | null; created_at: Date };
     const [row] = await sql<Row[]>`
       UPDATE incidents SET
