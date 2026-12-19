@@ -241,8 +241,8 @@ function UserMenu() {
             {user.platformRole !== "none" && <div className="mt-1.5 text-2xs text-accent-text">{ROLE_LABEL[user.platformRole]}</div>}
           </div>
           <Menu.Separator className="my-1 h-px bg-line" />
-          <Menu.Item onSelect={() => router.push("/settings/security")} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
-            <Settings className="h-3.5 w-3.5 text-subtle" /> Sessions &amp; security
+          <Menu.Item onSelect={() => router.push("/account")} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
+            <Settings className="h-3.5 w-3.5 text-subtle" /> Account
           </Menu.Item>
           <Menu.Item onSelect={signOut} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
             <LogOut className="h-3.5 w-3.5 text-subtle" /> Sign out
