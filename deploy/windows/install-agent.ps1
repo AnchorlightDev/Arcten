@@ -84,9 +84,10 @@ if ($PanelUrl -and $EnrollToken) {
     return
   }
 
-  # Single-quoted here-string: PowerShell does NOT interpolate it, so the bash
-  # keeps its own $(...) and quoting. Placeholders are substituted afterwards.
+  # Write the install script to a temp file inside WSL, then run it.
+  # Passing a multi-line string via bash -c breaks on PowerShell 5.1.
   $template = @'
+#!/bin/bash
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -98,8 +99,12 @@ fi
 curl -fsSL __URL__/api/v1/agent/install.sh | ARCTEN_URL=__URL__ ARCTEN_ENROLL_TOKEN=__TOKEN__ bash
 '@
   $bash = $template.Replace('__URL__', $PanelUrl).Replace('__TOKEN__', $EnrollToken)
+  $tmpWin = [System.IO.Path]::GetTempFileName()
+  [System.IO.File]::WriteAllText($tmpWin, $bash.Replace("`r`n", "`n"))
+  $tmpWsl = (wsl.exe -d $Distro wslpath ($tmpWin -replace '\\', '/')) | Select-Object -First 1
   Info "Installing Node.js 22 and the Arcten agent inside $Distro ..."
-  wsl.exe -d $Distro -u root bash -c $bash
+  wsl.exe -d $Distro -u root bash $tmpWsl
+  Remove-Item $tmpWin -ErrorAction SilentlyContinue
   Info "Done. The node should appear as connected in Arcten (Nodes). Its public IP is detected automatically."
 } else {
   Info "Prerequisites are set up."
