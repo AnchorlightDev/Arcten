@@ -62,7 +62,7 @@ const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), githubInstallationId: z.number().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), portAuto: z.boolean(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
@@ -147,7 +147,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, kind: r.kind, name: r.name, slug: r.slug,
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
-    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, autoUpdateIntervalMinutes: r.auto_update_interval_minutes, autoUpdateCheckedAt: r.auto_update_checked_at ? r.auto_update_checked_at.toISOString() : null, autoUpdateLastError: r.auto_update_last_error, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
+    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, githubInstallationId: r.github_installation_id ? Number(r.github_installation_id) : null, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, autoUpdateIntervalMinutes: r.auto_update_interval_minutes, autoUpdateCheckedAt: r.auto_update_checked_at ? r.auto_update_checked_at.toISOString() : null, autoUpdateLastError: r.auto_update_last_error, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
     port: r.port, portAuto: r.port_auto, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
     persistentMountPath: r.persistent_mount_path, persistentDataLimitBytes: r.persistent_data_limit_bytes == null ? null : Number(r.persistent_data_limit_bytes),
     persistentDataLimitInodes: r.persistent_data_limit_inodes, healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
@@ -821,6 +821,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         params: SvcParams,
         body: z.object({
           resourceVersion: z.number().int().positive(),
+          projectId: Id.optional(),
           name: z.string().trim().min(2).max(60).optional(),
           branch: z.string().min(1).max(200).optional(),
           dockerfilePath: RelPath.optional(),
@@ -851,6 +852,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
       await assertServiceNotRecovering(s.id);
       const b = req.body;
+      if (b.projectId && b.projectId !== s.project_id) {
+        const [targetProject] = await sql<{ id: string }[]>`SELECT id FROM projects WHERE id = ${b.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
+        if (!targetProject) throw new ApiError(404, "not_found", "Target project not found.");
+        await requireProjectAccess(auth, req.params.orgId, b.projectId, "service.settings.edit");
+        const [clash] = await sql`SELECT 1 FROM services WHERE project_id = ${b.projectId} AND slug = ${s.slug} AND deleted_at IS NULL AND id <> ${s.id}`;
+        if (clash) throw new ApiError(409, "slug_taken", "The target project already has a service with that slug.");
+      }
       const persistentMountPath = b.persistentMountPath !== undefined ? b.persistentMountPath : s.persistent_mount_path;
       if (s.persistent_mount_path && !persistentMountPath) throw new ApiError(409, "persistent_data_attached", "A configured persistent volume cannot yet be detached through service settings. Off-node backups preserve recovery options but do not remove the source volume.");
       if (persistentMountPath && s.failover_enabled) throw new ApiError(409, "persistent_volume_failover_conflict", "Disable cold failover before adding persistent data; automatic failover does not yet restore service volumes.");
@@ -889,6 +897,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       const upd = await sql`
         UPDATE services SET
+          project_id = coalesce(${b.projectId ?? null}, project_id),
           name = coalesce(${b.name ?? null}, name), branch = coalesce(${b.branch ?? null}, branch),
           dockerfile_path = coalesce(${b.dockerfilePath ?? null}, dockerfile_path), build_context = coalesce(${b.buildContext ?? null}, build_context),
           auto_deploy = coalesce(${b.autoDeploy ?? null}, auto_deploy),

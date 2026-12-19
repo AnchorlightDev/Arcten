@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { FolderInput, Trash2 } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Badge, Button, DangerConfirm, ErrorBanner, Field, Modal, timeAgo } from "@/components/ui";
@@ -257,6 +258,36 @@ function PersistentVolumeBackups({ orgId, serviceId, nodeId, persistentMountPath
   );
 }
 
+function MoveToProjectCard({ orgId, service, onMoved }: { orgId: string; service: { id: string; name: string; projectId: string; projectName: string; resourceVersion: number }; onMoved: () => void }) {
+  const projects = useQuery({
+    queryKey: ["projects", orgId],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId } } })),
+  });
+  const others = projects.data?.items.filter((p) => p.id !== service.projectId) ?? [];
+  const [targetId, setTargetId] = useState("");
+  const move = useMutation({
+    mutationFn: () => unwrap(api.PATCH("/api/v1/organizations/{orgId}/services/{serviceId}", { params: { path: { orgId, serviceId: service.id } }, body: { resourceVersion: service.resourceVersion, projectId: targetId } })),
+    onSuccess: () => { setTargetId(""); onMoved(); },
+  });
+  if (!others.length && !projects.isLoading) return null;
+  return (
+    <section className="card p-4">
+      <h2 className="flex items-center gap-2 text-[13px] font-semibold"><FolderInput className="h-4 w-4" /> Move to project</h2>
+      <p className="mt-1 text-xs text-muted">Move <strong>{service.name}</strong> from <strong>{service.projectName}</strong> to another project in this organization.</p>
+      {move.error && <div className="mt-2"><ErrorBanner message={errorMessage(move.error)} /></div>}
+      <div className="mt-3 flex items-end gap-2">
+        <Field label="Target project" htmlFor="mv-proj">
+          <select id="mv-proj" className="input text-sm" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+            <option value="">Select a project</option>
+            {others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </Field>
+        <Button variant="secondary" loading={move.isPending} disabled={!targetId} onClick={() => move.mutate()}>Move</Button>
+      </div>
+    </section>
+  );
+}
+
 const SETTING_LABELS: Record<string, string> = {
   name: "Name", branch: "Branch", dockerfilePath: "Dockerfile path", port: "Port", portAuto: "Detect port automatically", healthPath: "Health check path",
   healthTimeout: "Health check timeout (s)", cpu: "CPU (vCPU)", mem: "Memory (MiB)", diskGiB: "Disk reservation (GiB)",
@@ -279,6 +310,13 @@ export default function SettingsTab() {
     queryKey: ["service-failover", org.id, s.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services/{serviceId}/failover", { params: { path: { orgId: org.id, serviceId: s.id } } })),
     refetchInterval: (query) => query.state.data?.enabled ? 5000 : false,
+  });
+  const ghInstallationId = s.source.githubInstallationId;
+  const ghRepoFullName = s.source.repoFullName;
+  const branches = useQuery({
+    queryKey: ["gh-branches", org.id, ghInstallationId, ghRepoFullName],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/github/installations/{installationId}/branches", { params: { path: { orgId: org.id, installationId: ghInstallationId! }, query: { repo: ghRepoFullName! } } })),
+    enabled: !!ghInstallationId && !!ghRepoFullName,
   });
   const [failoverDelay, setFailoverDelay] = useState("2");
   const [failoverBusy, setFailoverBusy] = useState(false);
@@ -406,7 +444,16 @@ export default function SettingsTab() {
         <fieldset className="grid gap-4 p-4 sm:grid-cols-2" disabled={!editable}>
           <legend className="sr-only">General</legend>
           <Field label="Name" htmlFor="st-name" error={errors.name}><input id="st-name" className="input" value={f.name} onChange={set("name")} /></Field>
-          <Field label="Branch" htmlFor="st-branch" error={errors.branch}><input id="st-branch" className="input font-mono text-xs" value={f.branch} onChange={set("branch")} /></Field>
+          {s.source.type === "github" && branches.data ? (
+            <Field label="Branch" htmlFor="st-branch" error={errors.branch}>
+              <select id="st-branch" className="input font-mono text-xs" value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })}>
+                {!branches.data.items.some((b) => b.name === f.branch) && <option value={f.branch}>{f.branch}</option>}
+                {branches.data.items.map((b) => <option key={b.name} value={b.name}>{b.name}{b.isDefault ? " (default)" : ""}</option>)}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Branch" htmlFor="st-branch" error={errors.branch} hint={s.source.type === "github" && branches.isLoading ? "Loading branches\u2026" : undefined}><input id="st-branch" className="input font-mono text-xs" value={f.branch} onChange={set("branch")} /></Field>
+          )}
           <Field label="Dockerfile path" htmlFor="st-df" error={errors.dockerfilePath}><input id="st-df" className="input font-mono text-xs" value={f.dockerfilePath} onChange={set("dockerfilePath")} /></Field>
           <Field label="Start command" htmlFor="st-cmd" hint="Optional. Overrides the image's CMD."><input id="st-cmd" className="input font-mono text-xs" value={f.startCommand} onChange={set("startCommand")} /></Field>
           {s.source.type === "github" && (
@@ -470,6 +517,7 @@ export default function SettingsTab() {
         description="Build settings apply on the next deploy; runtime settings on the next deploy or redeploy."
         before={toKeyValueText(settingsLines(base))} after={toKeyValueText(settingsLines(f))} />
 
+      {editable && <MoveToProjectCard orgId={org.id} service={s} onMoved={refresh} />}
       {access.has("service.delete") && <TransferService service={{ id: s.id, name: s.name, slug: s.slug }} />}
       {editable && (
         <section className="card border-danger/30 p-4">

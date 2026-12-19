@@ -5434,6 +5434,7 @@ export interface paths {
                                     type: "github" | "git" | "image";
                                     repoUrl: string | null;
                                     repoFullName: string | null;
+                                    githubInstallationId: number | null;
                                     imageRef: string | null;
                                     branch: string | null;
                                     dockerfilePath: string;
@@ -5574,6 +5575,7 @@ export interface paths {
                                 type: "github" | "git" | "image";
                                 repoUrl: string | null;
                                 repoFullName: string | null;
+                                githubInstallationId: number | null;
                                 imageRef: string | null;
                                 branch: string | null;
                                 dockerfilePath: string;
@@ -5826,6 +5828,7 @@ export interface paths {
                                 type: "github" | "git" | "image";
                                 repoUrl: string | null;
                                 repoFullName: string | null;
+                                githubInstallationId: number | null;
                                 imageRef: string | null;
                                 branch: string | null;
                                 dockerfilePath: string;
@@ -6170,6 +6173,7 @@ export interface paths {
                                 type: "github" | "git" | "image";
                                 repoUrl: string | null;
                                 repoFullName: string | null;
+                                githubInstallationId: number | null;
                                 imageRef: string | null;
                                 branch: string | null;
                                 dockerfilePath: string;
