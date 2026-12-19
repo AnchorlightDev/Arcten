@@ -354,8 +354,8 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
         FROM services WHERE organization_id = ${orgId} AND deleted_at IS NULL`,
       sql<DbCount[]>`
         SELECT count(*)::int AS total,
-          count(*) FILTER (WHERE status = 'running')::int AS running,
-          count(*) FILTER (WHERE status != 'running')::int AS stopped
+          count(*) FILTER (WHERE desired_state = 'running')::int AS running,
+          count(*) FILTER (WHERE desired_state != 'running')::int AS stopped
         FROM managed_databases WHERE organization_id = ${orgId} AND deleted_at IS NULL`,
       sql<NodeCount[]>`
         SELECT count(DISTINCT n.id)::int AS total,
