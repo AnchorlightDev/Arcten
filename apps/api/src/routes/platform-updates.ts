@@ -12,6 +12,7 @@ import {
   checkForPlatformUpdate, importNewAgentReleases, patchPlatformUpdateSettings, platformUpdateSettings, rollOutNewestAgent,
   saveUpdaterState, scheduleAutomaticUpdate, updaterState, updaterTokenHash, verifyUpdaterToken,
 } from "../platform-updates.js";
+import { getAppConfig, listRepoBranches } from "../github.js";
 
 function requirePlatform(a: AuthContext) {
   if (a.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can manage platform updates.");
@@ -105,6 +106,21 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     await checkForPlatformUpdate(sql, mk);
     await importNewAgentReleases(sql, (m, meta) => req.log.warn(meta ?? {}, m));
     return overview();
+  });
+
+  app.get("/platform-updates/branches", {
+    schema: {
+      tags: ["Platform updates"], summary: "List branches of the tracked repository",
+      response: { 200: z.object({ branches: z.array(z.object({ name: z.string(), isDefault: z.boolean() })) }) },
+    },
+  }, async (req) => {
+    requirePlatform(requireAuth(req));
+    const s = await platformUpdateSettings(sql);
+    if (!s.githubInstallationId) throw new ApiError(400, "no_installation", "A GitHub App installation is required to list branches.");
+    const cfg = await getAppConfig(sql, mk);
+    if (!cfg) throw new ApiError(400, "no_github_app", "No GitHub App is configured.");
+    const branches = await listRepoBranches(cfg, s.githubInstallationId, s.repoFullName);
+    return { branches };
   });
 
   app.post("/platform-updates/runs", {
