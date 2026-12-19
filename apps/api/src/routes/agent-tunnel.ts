@@ -31,7 +31,9 @@ export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
 
     reply.hijack();
     wss.handleUpgrade(rawReq, socket, Buffer.alloc(0), (ws) => {
+      req.log.info("tunnel WebSocket upgrade accepted");
       const authTimeout = setTimeout(() => {
+        req.log.warn("tunnel auth timeout");
         ws.close(4001, "Authentication timeout");
       }, 10_000);
 
@@ -43,12 +45,15 @@ export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
             type: string; certPem: string; timestamp: number; signature: string;
           };
           if (msg.type !== "auth" || !msg.certPem || !msg.timestamp || !msg.signature) {
+            req.log.warn("tunnel auth rejected: invalid message format");
             ws.close(4002, "Invalid auth message");
             return;
           }
 
           // Timestamp must be within 60 seconds to prevent replay.
-          if (Math.abs(Date.now() / 1000 - msg.timestamp) > 60) {
+          const drift = Math.abs(Date.now() / 1000 - msg.timestamp);
+          if (drift > 60) {
+            req.log.warn({ drift: Math.round(drift) }, "tunnel auth rejected: timestamp expired");
             ws.close(4003, "Auth timestamp expired");
             return;
           }
@@ -58,10 +63,12 @@ export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
           try {
             cert = forge.pki.certificateFromPem(msg.certPem);
             if (!ca.cert.verify(cert)) {
+              req.log.warn("tunnel auth rejected: cert not issued by CA");
               ws.close(4004, "Certificate not issued by this CA");
               return;
             }
           } catch {
+            req.log.warn("tunnel auth rejected: invalid certificate PEM");
             ws.close(4004, "Invalid certificate");
             return;
           }
@@ -73,6 +80,7 @@ export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
             FROM node_certificates c JOIN nodes n ON n.id = c.node_id
             WHERE ltrim(c.serial, '0') = ${serial}`;
           if (!row || row.revoked || row.expired || row.removed) {
+            req.log.warn({ serial, found: !!row, revoked: row?.revoked, expired: row?.expired, removed: row?.removed }, "tunnel auth rejected: credentials invalid");
             ws.close(4005, "Credentials revoked or unknown");
             return;
           }
@@ -83,12 +91,14 @@ export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
           const verifier = createVerify("RSA-SHA256");
           verifier.update(payload);
           if (!verifier.verify(publicKeyPem, msg.signature, "base64")) {
+            req.log.warn({ serial }, "tunnel auth rejected: signature mismatch");
             ws.close(4006, "Signature verification failed");
             return;
           }
 
           authenticated = true;
           const peerIp = req.ip;
+          req.log.info({ nodeId: row.node_id, serial, peerIp }, "tunnel auth succeeded");
           await gateway.addTunnelSession(row.node_id, serial, peerIp, ws);
         } catch (err) {
           req.log.error({ err }, "tunnel auth failed");

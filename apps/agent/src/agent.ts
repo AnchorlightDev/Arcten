@@ -50,6 +50,8 @@ interface StreamLike {
 class TunnelStream implements StreamLike {
   private handlers = new Map<string, ((...args: any[]) => void)[]>();
   reenroll = false;
+  closeCode = 0;
+  closeReason = "";
   constructor(private ws: WebSocket) {
     ws.on("message", (raw) => {
       try {
@@ -57,8 +59,10 @@ class TunnelStream implements StreamLike {
         for (const h of this.handlers.get("data") ?? []) h(msg);
       } catch { /* malformed */ }
     });
-    ws.on("close", (code) => {
+    ws.on("close", (code, reason) => {
       if (code === 4005) this.reenroll = true;
+      this.closeCode = code;
+      this.closeReason = reason?.toString() || "";
       for (const h of this.handlers.get("end") ?? []) h();
     });
     ws.on("error", (err) => {
@@ -434,7 +438,13 @@ export async function runAgent(o: AgentOptions): Promise<void> {
         if (!o.signal?.aborted) log("connection error", { error: e.details || e.message, welcomed });
         finish("retry");
       });
-      s.on("end", () => finish(useTunnel && (s as TunnelStream).reenroll ? "reenroll" : "retry"));
+      s.on("end", () => {
+        if (useTunnel) {
+          const ts = s as TunnelStream;
+          if (ts.closeCode) log("tunnel closed", { code: ts.closeCode, reason: ts.closeReason });
+        }
+        finish(useTunnel && (s as TunnelStream).reenroll ? "reenroll" : "retry");
+      });
     });
 
     if (outcome === "stopped") return;
