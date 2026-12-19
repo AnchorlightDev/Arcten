@@ -1,6 +1,8 @@
 -- Centralized log storage for services. Agents push log batches; the control
 -- plane stores and indexes them for search and retention.
 
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 CREATE TABLE service_logs (
     id              bigint GENERATED ALWAYS AS IDENTITY,
     organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
