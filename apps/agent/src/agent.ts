@@ -81,7 +81,7 @@ function connectTunnel(controlPlaneUrl: string, creds: { key: string; cert: stri
   return new Promise((resolve, reject) => {
     const base = controlPlaneUrl.replace(/\/$/, "");
     const wsUrl = base.replace(/^http/, "ws") + "/api/v1/agent/tunnel";
-    const ws = new WebSocket(wsUrl, { ca: creds.ca, rejectUnauthorized: true });
+    const ws = new WebSocket(wsUrl);
 
     const timeout = setTimeout(() => {
       ws.close();
