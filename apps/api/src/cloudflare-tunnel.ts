@@ -85,6 +85,17 @@ export async function publishThroughTunnel(sql: Sql, mk: MasterKey, hostname: st
   }
 }
 
+/** Re-add the tunnel ingress rule for `hostname` if it is missing from Cloudflare's config. The CNAME stays; only the ingress rule is repaired. */
+export async function repairTunnelRule(sql: Sql, mk: MasterKey, hostname: string, tunnelId?: string | null): Promise<boolean> {
+  const { cf, tunnel } = await client(sql, mk, tunnelId);
+  const rule = tunnelRule(hostname, tunnel.origin);
+  const before = await cf.tunnelConfig(tunnel.accountId, tunnel.tunnelId);
+  const planned = addTunnelRule(before, rule);
+  if (!planned.changed) return false;
+  await cf.putTunnelConfig(tunnel.accountId, tunnel.tunnelId, planned.config);
+  return true;
+}
+
 /** Remove exactly the route and record Arcten created for `hostname`. Changed records are left alone. */
 export async function unpublishFromTunnel(sql: Sql, mk: MasterKey, hostname: string, zoneId: string | null, recordId: string | null, tunnelId?: string | null) {
   const { cf, tunnel } = await client(sql, mk, tunnelId);

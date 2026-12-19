@@ -17,7 +17,7 @@ import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
-import { getTunnelSettings, publishThroughTunnel, unpublishFromTunnel } from "../cloudflare-tunnel.js";
+import { getTunnelSettings, publishThroughTunnel, repairTunnelRule, unpublishFromTunnel } from "../cloudflare-tunnel.js";
 import { allCloudflareAddresses, Cloudflare, getCloudflareConfig, proxiedRecordTargets } from "../cloudflare.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
@@ -2493,6 +2493,31 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await pushRoutes(s, auth.userId);
       await audit(sql, req, { organizationId: req.params.orgId, action: "domain.remove", targetType: "service", targetId: s.id, outcome: "success", metadata: { hostname: r[0]!.hostname } });
       return noContent(reply);
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/services/:serviceId/domains/:domainId/repair-tunnel",
+    {
+      schema: {
+        tags: ["Domains"], summary: "Re-add a missing Cloudflare Tunnel ingress rule for this domain",
+        params: SvcParams.extend({ domainId: Id }),
+        response: { 200: z.object({ repaired: z.boolean() }), 404: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "domains.manage");
+      const [d] = await sql<{ hostname: string; exposure: string; tunnel_id: string | null }[]>`
+        SELECT hostname, exposure, tunnel_id FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id}`;
+      if (!d) throw notFound("Domain");
+      if (d.exposure !== "tunnel") throw new ApiError(409, "not_tunnel", "This domain isn't published through a tunnel.");
+      const repaired = await repairTunnelRule(sql, mk, d.hostname, d.tunnel_id);
+      if (repaired) {
+        await audit(sql, req, { organizationId: req.params.orgId, action: "domain.repair_tunnel", targetType: "service", targetId: s.id, outcome: "success", metadata: { hostname: d.hostname } });
+      }
+      return { repaired };
     },
   );
 

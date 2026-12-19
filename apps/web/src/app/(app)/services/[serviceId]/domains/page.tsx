@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, Globe, HelpCircle, Plus, RefreshCw, ShieldCheck, Trash2, Wrench, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, timeAgo } from "@/components/ui";
@@ -165,7 +165,7 @@ export default function DomainsTab() {
           </div>
         ))}
       </div>
-      {canManageDns && !!q.data?.items.length && <RoutingDetails />}
+      {canManageDns && !!q.data?.items.length && <RoutingDetails domains={q.data.items} onRepaired={reload} />}
       {directDomains.length > 0 && <p className="mt-3 text-2xs text-subtle">Direct domains: public traffic enters through the shared Arcten ingress. Point each one at its IP, then verify DNS here. HTTPS certificates are issued there using the control-plane ACME email.</p>}
       {tunnelDomains.length > 0 && <p className="mt-3 text-2xs text-subtle">Tunnel domains: Cloudflare serves HTTPS and sends requests through the tunnel to {s.node?.name ?? "the node"}&apos;s edge proxy. If one shows an error page, check the tunnel&apos;s origin in Settings → Integrations → Cloudflare points at that edge proxy&apos;s HTTP port.</p>}
     </div>
@@ -173,10 +173,11 @@ export default function DomainsTab() {
 }
 
 /** Every hop to this service with the addresses and ports Arcten uses, plus commands to check each by hand. */
-function RoutingDetails() {
+function RoutingDetails({ domains, onRepaired }: { domains: { id: string; hostname: string; exposure: string }[]; onRepaired: () => void }) {
   const { service: s } = useService();
   const { org } = useOrg();
   const [open, setOpen] = useState(false);
+  const [repairing, setRepairing] = useState<string | null>(null);
   const r = useQuery({
     queryKey: ["service-routing", s.id],
     enabled: open,
@@ -223,6 +224,7 @@ function RoutingDetails() {
                   <ol className="space-y-3">
                     <Hop n={1} title="Cloudflare → tunnel origin" ok={t.error ? false : t.cloudflareService ? true : null}>
                       {t.error ?? <>Cloudflare sends this hostname to <span className="font-mono text-fg">{t.cloudflareService}</span>{t.cloudflareHostHeader && <> with Host <span className="font-mono text-fg">{t.cloudflareHostHeader}</span></>}.</>}
+                      {t.error && (() => { const dom = domains.find((dd) => dd.hostname === t.hostname && dd.exposure === "tunnel"); return dom ? <Button size="sm" variant="secondary" icon={<Wrench className="h-3.5 w-3.5" />} className="mt-1" loading={repairing === dom.id} onClick={async () => { setRepairing(dom.id); try { await unwrap(api.POST("/api/v1/organizations/{orgId}/services/{serviceId}/domains/{domainId}/repair-tunnel" as never, { params: { path: { orgId: org.id, serviceId: s.id, domainId: dom.id } } } as never)); onRepaired(); void r.refetch(); } catch {} finally { setRepairing(null); } }}>Repair tunnel rule</Button> : null; })()}
                       {originDiffers && <p className="text-warn">Arcten&apos;s saved origin for this tunnel is <span className="font-mono">{t.origin}</span>, which differs from the live rule.</p>}
                       {edgePortMismatch && <p className="text-warn">That isn&apos;t the edge proxy&apos;s HTTP port ({d.edge.httpPort}). If cloudflared runs on {d.node.name ?? "the node"}, requests are reaching something else.</p>}
                       {t.cloudflareService && <Cmd where="Run where cloudflared runs: should return this app's response, not 404">{`curl -sSI -H 'Host: ${t.hostname}' ${t.cloudflareService.replace(/\/+$/, "")}/`}</Cmd>}
