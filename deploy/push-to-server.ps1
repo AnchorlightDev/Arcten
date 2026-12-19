@@ -42,10 +42,10 @@ Write-Host "  Remote: $RemoteDir" -ForegroundColor DarkGray
 Write-Host ""
 
 # 1. Package
-Write-Host "[1/5] Packaging repo (excluding node_modules, .git, .next)..." -ForegroundColor Yellow
+Write-Host "[1/5] Packaging repo (excluding node_modules, .next)..." -ForegroundColor Yellow
 if (Test-Path $TarFile) { Remove-Item $TarFile -Force }
 $Parent = Split-Path -Parent $RepoRoot
-tar --exclude node_modules --exclude .git --exclude .next -czf $TarFile -C $Parent $RepoName
+tar --exclude node_modules --exclude .next -czf $TarFile -C $Parent $RepoName
 $sizeMB = [math]::Round((Get-Item $TarFile).Length / 1MB, 1)
 Write-Host "  Archive: $sizeMB MB" -ForegroundColor DarkGray
 
@@ -102,7 +102,7 @@ rm -f "`$TARBALL"
 rm -rf "`$STAGING"
 
 echo "[`$(ts)] Fixing line endings (Windows CRLF to Unix LF)..."
-find "`$REMOTE_DIR" -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.yaml' -o -name 'Dockerfile' -o -name '.env' \) -exec sed -i 's/\r$//' {} +
+find "`$REMOTE_DIR" -path "`$REMOTE_DIR/.git" -prune -o -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.yaml' -o -name 'Dockerfile' -o -name '.env' \) -print -exec sed -i 's/\r$//' {} +
 echo "[`$(ts)] Line endings fixed."
 
 LOGFILE="/tmp/arcten-deploy.log"
