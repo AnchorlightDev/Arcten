@@ -349,8 +349,8 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     const [svcRows, dbRows, nodeRows, topRows, storageRows] = await Promise.all([
       sql<SvcCount[]>`
         SELECT count(*)::int AS total,
-          count(*) FILTER (WHERE status = 'running')::int AS running,
-          count(*) FILTER (WHERE status != 'running')::int AS stopped
+          count(*) FILTER (WHERE observed_state = 'running')::int AS running,
+          count(*) FILTER (WHERE observed_state != 'running')::int AS stopped
         FROM services WHERE organization_id = ${orgId} AND deleted_at IS NULL`,
       sql<DbCount[]>`
         SELECT count(*)::int AS total,
