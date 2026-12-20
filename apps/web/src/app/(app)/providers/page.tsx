@@ -1,8 +1,9 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cloud, Download, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Cloud, Download, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -116,6 +117,17 @@ export default function ProvidersPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
     },
+  });
+
+  const router = useRouter();
+
+  const createMigration = useMutation({
+    mutationFn: ({ bindingId, projectId }: { bindingId: string; projectId: string }) =>
+      unwrap(api.POST("/api/v1/organizations/{orgId}/migrations" as any, {
+        params: { path: { orgId: org.id } },
+        body: { projectId, sourceBindingId: bindingId, migrationType: "backup_based" },
+      })),
+    onSuccess: () => router.push("/migrations"),
   });
 
   const removeConn = useMutation({
@@ -279,6 +291,16 @@ export default function ProvidersPage() {
                                 }}
                                 loading={importServer.isPending && (importServer.variables as any)?.bindingId === s.id}>
                                 Import
+                              </Button>
+                            )}
+                            {s.arctenServerId && projects.data?.items?.length && can("migrations.manage") && (
+                              <Button size="sm" icon={<ArrowRightLeft className="h-3.5 w-3.5" />}
+                                onClick={() => {
+                                  const p = projects.data.items[0];
+                                  if (p) createMigration.mutate({ bindingId: s.id, projectId: p.id });
+                                }}
+                                loading={createMigration.isPending && (createMigration.variables as any)?.bindingId === s.id}>
+                                Migrate
                               </Button>
                             )}
                           </>
