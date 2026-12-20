@@ -134,6 +134,7 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     const s = await platformUpdateSettings(sql);
     const commit = req.body.commitSha ?? s.latest?.commit;
     if (!commit) throw new ApiError(409, "no_commit", "No commit is known for the tracked branch yet. Check for updates first.");
+    if (commit === s.installedCommit) throw new ApiError(409, "already_installed", "That commit is already installed.");
     const at = req.body.scheduledFor ? new Date(req.body.scheduledFor) : new Date();
     if (at.getTime() > Date.now() + 90 * 86_400_000) throw new ApiError(409, "too_far", "Schedule updates within the next 90 days.");
     const id = newId();

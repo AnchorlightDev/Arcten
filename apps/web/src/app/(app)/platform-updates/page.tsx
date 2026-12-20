@@ -77,7 +77,7 @@ export default function PlatformUpdatesPage() {
                   <Field label="When" htmlFor="pu-when" hint="Leave empty to update now. Uses your local time.">
                     <input id="pu-when" type="datetime-local" className="input text-xs" value={when} onChange={(e) => setWhen(e.target.value)} />
                   </Field>
-                  <Button type="submit" disabled={busy || !d.latest || !d.updater.online}>{when ? "Schedule update" : "Update now"}</Button>
+                  <Button type="submit" disabled={busy || !d.updateAvailable || !d.updater.online}>{when ? "Schedule update" : "Update now"}</Button>
                   <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} /> Roll the newest agent release out to nodes afterwards</label>
                   {!d.updater.online && <p className="text-xs text-warn sm:col-span-2">The host updater must check in before an update can be scheduled. Set it up or bring it online first.</p>}
                 </form>
