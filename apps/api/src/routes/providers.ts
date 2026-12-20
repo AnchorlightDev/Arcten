@@ -57,20 +57,50 @@ function isoOrNull(d: Date | null | undefined): string | null {
   return d ? d.toISOString() : null;
 }
 
+let _configureAdapter: ((a: ShockbyteAdapter) => void) | null = null;
+
 function getAdapter(providerType: ProviderType): ShockbyteAdapter {
-  if (providerType === "shockbyte") return new ShockbyteAdapter();
+  if (providerType === "shockbyte") {
+    const a = new ShockbyteAdapter();
+    _configureAdapter?.(a);
+    return a;
+  }
   throw new ApiError(400, "unsupported_provider", `Provider type "${providerType}" is not supported`);
 }
 
-function buildConnectionContext(authData: Record<string, unknown>): { mode: "api" | "cli"; accessToken?: string; cliPath?: string } {
+function buildConnectionContext(authData: Record<string, unknown>): import("../providers/shockbyte.js").ConnectionContext {
   if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
-    return { mode: "api", accessToken: authData.accessToken };
+    return {
+      mode: "api",
+      accessToken: authData.accessToken,
+      refreshToken: typeof authData.refreshToken === "string" ? authData.refreshToken : undefined,
+      expiresAt: typeof authData.expiresAt === "string" ? authData.expiresAt : undefined,
+    };
   }
   return { mode: "cli", cliPath: (authData.cliPath as string) ?? "panel" };
 }
 
 export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk, eventBus } = app.deps;
+
+  _configureAdapter = configureAdapter;
+
+  function configureAdapter(adapter: ShockbyteAdapter): void {
+    adapter.setOAuthConfig(app.deps.config.shockbyteClientId, app.deps.config.shockbyteClientSecret);
+    adapter.setOnTokenRefresh(async (connectionId, tokens) => {
+      const authPayload = JSON.stringify({
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresAt: tokens.expiresAt,
+        authMethod: "oauth",
+      });
+      const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${connectionId}`);
+      await sql`
+        UPDATE hosting_provider_connections
+        SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version}, updated_at = now()
+        WHERE id = ${connectionId}`;
+    });
+  }
 
   // --- Provider metadata ---
 

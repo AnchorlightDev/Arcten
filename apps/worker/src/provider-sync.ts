@@ -8,6 +8,7 @@ type Sql = postgres.Sql;
 const execFileAsync = promisify(execFile);
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const API_BASE = "https://panel.shockbyte.com/api/client";
+const TOKEN_URL = "https://panel.shockbyte.com/oauth/token";
 
 function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
   if (version !== 1) throw new Error(`Provider uses unsupported master-key version ${version}.`);
@@ -15,6 +16,30 @@ function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
   d.setAAD(Buffer.from(aad));
   d.setAuthTag(cipher.subarray(12, 28));
   return Buffer.concat([d.update(cipher.subarray(28)), d.final()]).toString("utf8");
+}
+
+async function refreshToken(authData: Record<string, unknown>): Promise<string | null> {
+  const clientId = process.env.ARCTEN_SHOCKBYTE_CLIENT_ID;
+  const refreshTok = authData.refreshToken as string | undefined;
+  if (!clientId || !refreshTok) return null;
+
+  const res = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      client_secret: process.env.ARCTEN_SHOCKBYTE_CLIENT_SECRET ?? "",
+      refresh_token: refreshTok,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return null;
+  const tokens = await res.json() as { access_token: string; refresh_token?: string; expires_in?: number };
+  authData.accessToken = tokens.access_token;
+  if (tokens.refresh_token) authData.refreshToken = tokens.refresh_token;
+  if (tokens.expires_in) authData.expiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString();
+  return tokens.access_token;
 }
 
 async function listServersApi(accessToken: string): Promise<Record<string, unknown>[]> {
@@ -65,7 +90,23 @@ export function providerSyncWorker(sql: Sql, masterKeyBase64: string | undefined
 
         let servers: Record<string, unknown>[];
         if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
-          servers = await listServersApi(authData.accessToken);
+          try {
+            servers = await listServersApi(authData.accessToken);
+          } catch (apiErr) {
+            const newToken = await refreshToken(authData);
+            if (newToken) {
+              servers = await listServersApi(newToken);
+              const { createCipheriv, randomBytes } = await import("node:crypto");
+              const iv = randomBytes(12);
+              const payload = Buffer.from(JSON.stringify(authData), "utf8");
+              const cipher = createCipheriv("aes-256-gcm", mk, iv);
+              cipher.setAAD(Buffer.from(`provider:${conn.id}`));
+              const enc = Buffer.concat([iv, cipher.update(payload), cipher.final(), cipher.getAuthTag()]);
+              await sql`UPDATE hosting_provider_connections SET encrypted_auth = ${enc}, updated_at = now() WHERE id = ${conn.id}`;
+            } else {
+              throw apiErr;
+            }
+          }
         } else {
           servers = await listServersCli(authData.cliPath ?? "panel");
         }

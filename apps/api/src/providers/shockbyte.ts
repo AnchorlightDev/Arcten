@@ -50,17 +50,35 @@ interface CliResult {
   exitCode: number;
 }
 
-interface ConnectionContext {
+export interface ConnectionContext {
   mode: "api" | "cli";
   accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: string;
   cliPath?: string;
   env?: string;
 }
+
+export type OnTokenRefresh = (connectionId: string, tokens: { accessToken: string; refreshToken: string | null; expiresAt: string | null }) => Promise<void>;
+
+const SHOCKBYTE_TOKEN_URL = "https://panel.shockbyte.com/oauth/token";
 
 export class ShockbyteAdapter implements ProviderAdapter {
   readonly type = "shockbyte" as const;
 
   private connections = new Map<string, ConnectionContext>();
+  private onTokenRefresh: OnTokenRefresh | null = null;
+  private clientId: string | null = null;
+  private clientSecret: string | null = null;
+
+  setOAuthConfig(clientId: string | null, clientSecret: string | null): void {
+    this.clientId = clientId;
+    this.clientSecret = clientSecret;
+  }
+
+  setOnTokenRefresh(cb: OnTokenRefresh): void {
+    this.onTokenRefresh = cb;
+  }
 
   registerConnection(connectionId: string, ctx: ConnectionContext): void {
     this.connections.set(connectionId, ctx);
@@ -76,19 +94,74 @@ export class ShockbyteAdapter implements ProviderAdapter {
     return c;
   }
 
+  private isTokenExpired(ctx: ConnectionContext): boolean {
+    if (!ctx.expiresAt) return false;
+    return new Date(ctx.expiresAt).getTime() < Date.now() + 60_000;
+  }
+
+  private async refreshAccessToken(connectionId: string): Promise<string> {
+    const c = this.ctx(connectionId);
+    if (!c.refreshToken) throw new ProviderError("PROVIDER_AUTH_REQUIRED", "No refresh token available");
+    if (!this.clientId) throw new ProviderError("PROVIDER_AUTH_REQUIRED", "OAuth client not configured");
+
+    const res = await fetch(SHOCKBYTE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: this.clientId,
+        client_secret: this.clientSecret ?? "",
+        refresh_token: c.refreshToken,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!res.ok) {
+      throw new ProviderError("PROVIDER_AUTH_REQUIRED", `Token refresh failed (HTTP ${res.status})`, false);
+    }
+
+    const tokens = await res.json() as { access_token: string; refresh_token?: string; expires_in?: number };
+    const newExpiry = tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null;
+
+    c.accessToken = tokens.access_token;
+    c.refreshToken = tokens.refresh_token ?? c.refreshToken;
+    c.expiresAt = newExpiry ?? undefined;
+
+    if (this.onTokenRefresh) {
+      await this.onTokenRefresh(connectionId, {
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token ?? c.refreshToken ?? null,
+        expiresAt: newExpiry,
+      });
+    }
+
+    return tokens.access_token;
+  }
+
+  private async getValidToken(connectionId: string): Promise<string> {
+    const c = this.ctx(connectionId);
+    if (!c.accessToken) throw new ProviderError("PROVIDER_AUTH_REQUIRED", "No access token");
+    if (this.isTokenExpired(c) && c.refreshToken) {
+      return this.refreshAccessToken(connectionId);
+    }
+    return c.accessToken;
+  }
+
   // --- API mode helpers ---
 
   private async apiFetch<T>(
+    connectionId: string,
     path: string,
-    opts: { method?: string; body?: unknown; accessToken: string; timeoutMs?: number } ,
+    opts: { method?: string; body?: unknown; timeoutMs?: number; _retried?: boolean } = {},
   ): Promise<T> {
+    const token = await this.getValidToken(connectionId);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? API_TIMEOUT_MS);
     try {
       const res = await fetch(`${API_BASE}${path}`, {
         method: opts.method ?? "GET",
         headers: {
-          Authorization: `Bearer ${opts.accessToken}`,
+          Authorization: `Bearer ${token}`,
           Accept: "application/json",
           ...(opts.body ? { "Content-Type": "application/json" } : {}),
         },
@@ -96,6 +169,15 @@ export class ShockbyteAdapter implements ProviderAdapter {
         signal: controller.signal,
       });
 
+      if (res.status === 401 && !opts._retried) {
+        try {
+          await this.refreshAccessToken(connectionId);
+          clearTimeout(timer);
+          return this.apiFetch<T>(connectionId, path, { ...opts, _retried: true });
+        } catch {
+          throw new ProviderError("PROVIDER_AUTH_REQUIRED", "Authentication expired and refresh failed", false);
+        }
+      }
       if (res.status === 401 || res.status === 403) {
         throw new ProviderError("PROVIDER_AUTH_REQUIRED", `Authentication required (HTTP ${res.status})`, false);
       }
@@ -179,7 +261,7 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const c = this.ctx(connectionId);
     try {
       if (c.mode === "api" && c.accessToken) {
-        const data = await this.apiFetch<{ attributes?: { email?: string; first_name?: string; last_name?: string; id?: number } }>("/account", { accessToken: c.accessToken });
+        const data = await this.apiFetch<{ attributes?: { email?: string; first_name?: string; last_name?: string; id?: number } }>(connectionId, "/account", {});
         const attrs = data.attributes ?? data as Record<string, unknown>;
         const email = (attrs.email as string) ?? null;
         const name = [attrs.first_name, attrs.last_name].filter(Boolean).join(" ") || email;
@@ -205,7 +287,7 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const start = Date.now();
     try {
       if (c.mode === "api" && c.accessToken) {
-        await this.apiFetch("/account", { accessToken: c.accessToken, timeoutMs: 10_000 });
+        await this.apiFetch(connectionId, "/account", { timeoutMs: 10_000 });
         return { healthy: true, latencyMs: Date.now() - start, error: null };
       }
 
@@ -220,7 +302,7 @@ export class ShockbyteAdapter implements ProviderAdapter {
   async listServers(connectionId: string): Promise<DiscoveredServer[]> {
     const c = this.ctx(connectionId);
     if (c.mode === "api" && c.accessToken) {
-      const data = await this.apiFetch<{ data?: unknown[] }>("/", { accessToken: c.accessToken });
+      const data = await this.apiFetch<{ data?: unknown[] }>(connectionId, "/", {});
       const servers = data.data ?? (Array.isArray(data) ? data : []);
       return servers.map((s) => {
         const attrs = (s as Record<string, unknown>).attributes ?? s;
@@ -237,9 +319,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const c = this.ctx(connectionId);
     try {
       if (c.mode === "api" && c.accessToken) {
-        const data = await this.apiFetch<{ attributes?: Record<string, unknown> }>(
+        const data = await this.apiFetch<{ attributes?: Record<string, unknown> }>(connectionId,
           `/servers/${validateServerId(externalServerId)}`,
-          { accessToken: c.accessToken },
+          {},
         );
         const attrs = data.attributes ?? data;
         return this.mapServerDetails(attrs as Record<string, unknown>);
@@ -258,9 +340,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const c = this.ctx(connectionId);
     if (c.mode === "api" && c.accessToken) {
       try {
-        const data = await this.apiFetch<{ attributes?: { current_state?: string } }>(
+        const data = await this.apiFetch<{ attributes?: { current_state?: string } }>(connectionId,
           `/servers/${validateServerId(externalServerId)}/resources`,
-          { accessToken: c.accessToken },
+          {},
         );
         return this.mapServerStatus((data.attributes?.current_state) ?? "unknown");
       } catch {
@@ -289,9 +371,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     try {
       if (c.mode === "api" && c.accessToken) {
         const signal = action === "stop" ? "stop" : action === "restart" ? "restart" : "start";
-        await this.apiFetch(
+        await this.apiFetch(connectionId,
           `/servers/${validateServerId(externalServerId)}/power`,
-          { method: "POST", body: { signal }, accessToken: c.accessToken, timeoutMs: 60_000 },
+          { method: "POST", body: { signal }, timeoutMs: 60_000 },
         );
         return { success: true, error: null };
       }
@@ -311,9 +393,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const c = this.ctx(connectionId);
     try {
       if (c.mode === "api" && c.accessToken) {
-        await this.apiFetch(
+        await this.apiFetch(connectionId,
           `/servers/${validateServerId(externalServerId)}/command`,
-          { method: "POST", body: { command }, accessToken: c.accessToken },
+          { method: "POST", body: { command } },
         );
         return { success: true, output: null, error: null };
       }
@@ -352,9 +434,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
     if (c.mode === "api" && c.accessToken) {
       const encoded = encodeURIComponent(safePath);
-      const data = await this.apiFetch<{ data?: unknown[] }>(
+      const data = await this.apiFetch<{ data?: unknown[] }>(connectionId,
         `/servers/${validateServerId(externalServerId)}/files/list?directory=${encoded}`,
-        { accessToken: c.accessToken },
+        {},
       );
       const items = data.data ?? (Array.isArray(data) ? data : []);
       return items.map((f) => {
@@ -390,9 +472,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
     if (c.mode === "api" && c.accessToken) {
       const encoded = encodeURIComponent(safePath);
-      const content = await this.apiFetch<string>(
+      const content = await this.apiFetch<string>(connectionId,
         `/servers/${validateServerId(externalServerId)}/files/contents?file=${encoded}`,
-        { accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+        { timeoutMs: CLI_LONG_TIMEOUT_MS },
       );
       return typeof content === "string" ? content : JSON.stringify(content);
     }
@@ -412,9 +494,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
     if (c.mode === "api" && c.accessToken) {
       const encoded = encodeURIComponent(safePath);
-      await this.apiFetch(
+      await this.apiFetch(connectionId,
         `/servers/${validateServerId(externalServerId)}/files/write?file=${encoded}`,
-        { method: "POST", body: content, accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+        { method: "POST", body: content, timeoutMs: CLI_LONG_TIMEOUT_MS },
       );
       return;
     }
@@ -428,9 +510,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const safePath = validatePath(filePath);
 
     if (c.mode === "api" && c.accessToken) {
-      await this.apiFetch(
+      await this.apiFetch(connectionId,
         `/servers/${validateServerId(externalServerId)}/files/delete`,
-        { method: "POST", body: { root: "/", files: [safePath] }, accessToken: c.accessToken },
+        { method: "POST", body: { root: "/", files: [safePath] } },
       );
       return;
     }
@@ -444,9 +526,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const safePath = validatePath(dirPath);
 
     if (c.mode === "api" && c.accessToken) {
-      await this.apiFetch(
+      await this.apiFetch(connectionId,
         `/servers/${validateServerId(externalServerId)}/files/create-folder`,
-        { method: "POST", body: { root: "/", name: safePath }, accessToken: c.accessToken },
+        { method: "POST", body: { root: "/", name: safePath } },
       );
       return;
     }
@@ -461,9 +543,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const safeNew = validatePath(newPath);
 
     if (c.mode === "api" && c.accessToken) {
-      await this.apiFetch(
+      await this.apiFetch(connectionId,
         `/servers/${validateServerId(externalServerId)}/files/rename`,
-        { method: "PUT", body: { root: "/", files: [{ from: safeOld, to: safeNew }] }, accessToken: c.accessToken },
+        { method: "PUT", body: { root: "/", files: [{ from: safeOld, to: safeNew }] } },
       );
       return;
     }
@@ -475,9 +557,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
   async listBackups(connectionId: string, externalServerId: string): Promise<BackupEntry[]> {
     const c = this.ctx(connectionId);
     if (c.mode === "api" && c.accessToken) {
-      const data = await this.apiFetch<{ data?: unknown[] }>(
+      const data = await this.apiFetch<{ data?: unknown[] }>(connectionId,
         `/servers/${validateServerId(externalServerId)}/backups`,
-        { accessToken: c.accessToken },
+        {},
       );
       const items = data.data ?? (Array.isArray(data) ? data : []);
       return items.map((b) => {
@@ -516,9 +598,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const c = this.ctx(connectionId);
 
     if (c.mode === "api" && c.accessToken) {
-      const data = await this.apiFetch<{ attributes?: { uuid?: string } }>(
+      const data = await this.apiFetch<{ attributes?: { uuid?: string } }>(connectionId,
         `/servers/${validateServerId(externalServerId)}/backups`,
-        { method: "POST", body: { name: safeName }, accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+        { method: "POST", body: { name: safeName }, timeoutMs: CLI_LONG_TIMEOUT_MS },
       );
       const attrs = data.attributes ?? data as Record<string, unknown>;
       return { id: String((attrs as Record<string, unknown>).uuid ?? ""), status: "created" };
@@ -535,9 +617,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
     try {
       if (c.mode === "api" && c.accessToken) {
-        await this.apiFetch(
+        await this.apiFetch(connectionId,
           `/servers/${validateServerId(externalServerId)}/backups/${backupId}/restore`,
-          { method: "POST", accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+          { method: "POST", timeoutMs: CLI_LONG_TIMEOUT_MS },
         );
         return { success: true, error: null };
       }
@@ -556,9 +638,9 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
     try {
       if (c.mode === "api" && c.accessToken) {
-        const data = await this.apiFetch<{ attributes?: { url?: string } }>(
+        const data = await this.apiFetch<{ attributes?: { url?: string } }>(connectionId,
           `/servers/${validateServerId(externalServerId)}/backups/${backupId}/download`,
-          { accessToken: c.accessToken },
+          {},
         );
         const attrs = data.attributes ?? data as Record<string, unknown>;
         return typeof (attrs as Record<string, unknown>).url === "string" ? (attrs as Record<string, unknown>).url as string : null;
