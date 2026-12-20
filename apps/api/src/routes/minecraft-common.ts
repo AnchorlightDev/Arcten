@@ -26,6 +26,7 @@ export const ServerOut = z.object({
   properties: z.record(z.string()), playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
   reportedVersion: z.string().nullable(), lastError: z.string().nullable(), startedAt: z.string().nullable(),
   restartRequired: z.boolean(), eulaAcceptedAt: z.string(),
+  hostingProvider: z.string().nullable(), externalBindingId: z.string().nullable(),
   resourceVersion: z.number(), createdAt: z.string(), updatedAt: z.string(),
 });
 
@@ -41,6 +42,7 @@ export type Row = {
   node_id: string | null; node_name: string | null; node_connected: boolean | null; node_ip: string | null;
   node_wg_address: string | null; node_facts: Record<string, unknown> | null;
   network_node_id: string | null; network_node_wg_address: string | null; network_node_facts: Record<string, unknown> | null;
+  hosting_provider: string | null; external_binding_id: string | null;
   resource_version: string; created_at: Date; updated_at: Date;
   plugin_auto_update?: boolean; plugins_checked_at?: Date | null;
 };
@@ -56,7 +58,7 @@ export function toOut(r: Row): z.infer<typeof ServerOut> {
     id: r.id, organizationId: r.organization_id, projectId: r.project_id, projectName: r.project_name, name: r.name, slug: r.slug,
     kind: r.kind, edition: r.edition, network: r.network_id ? { id: r.network_id, name: r.network_name ?? "", backendName: r.backend_name } : null,
     jar: r.jar_id ? { id: r.jar_id, name: r.jar_name ?? "Uploaded jar" } : null,
-    software: r.software, softwareName: r.edition === "bedrock" ? "Bedrock Dedicated Server" : r.jar_id ? "Uploaded JAR" : SOFTWARE_INFO[r.software as Software].name, version: r.mc_version, build: r.build, javaVersion: r.java_version,
+    software: r.software, softwareName: r.edition === "bedrock" ? "Bedrock Dedicated Server" : r.jar_id ? "Uploaded JAR" : SOFTWARE_INFO[r.software as Software]?.name ?? r.software, version: r.mc_version, build: r.build, javaVersion: r.java_version,
     status: status(r), desiredState: r.desired_state, pendingAction: r.pending_action,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
     // Network members are reached through their proxy. Cross-node backend
@@ -67,6 +69,7 @@ export function toOut(r: Row): z.infer<typeof ServerOut> {
     lastError: r.last_error, startedAt: iso(r.started_at),
     restartRequired: !!(r.config_changed_at && (!r.applied_at || r.config_changed_at > r.applied_at)),
     eulaAcceptedAt: isoReq(r.eula_accepted_at),
+    hostingProvider: r.hosting_provider ?? null, externalBindingId: r.external_binding_id ?? null,
     resourceVersion: Number(r.resource_version), createdAt: isoReq(r.created_at), updatedAt: isoReq(r.updated_at),
   };
 }

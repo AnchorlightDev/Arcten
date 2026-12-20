@@ -662,6 +662,311 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     }
   });
 
+  // --- Import: link an external server to an Arcten minecraft_server record ---
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/import", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Import an external server into Arcten as a managed minecraft_server",
+      params: BindingParams,
+      body: z.object({ projectId: Id }),
+      response: {
+        200: z.object({ serverId: Id, bindingId: Id }),
+        403: ErrorBody,
+        404: ErrorBody,
+        409: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const [binding] = await sql<{
+      id: string; connection_id: string; external_server_id: string;
+      external_name: string; external_edition: string; external_software: string | null;
+      external_version: string | null; external_address: string | null;
+      external_port: number | null; external_status: string;
+      minecraft_server_id: string | null; external_metadata: Record<string, unknown>;
+    }[]>`
+      SELECT id, connection_id, external_server_id, external_name, external_edition,
+             external_software, external_version, external_address, external_port,
+             external_status, minecraft_server_id, external_metadata
+      FROM external_server_bindings
+      WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
+    if (!binding) throw notFound("External server");
+    if (binding.minecraft_server_id) throw new ApiError(409, "already_imported", "This external server is already linked to an Arcten server");
+
+    const [project] = await sql<{ id: string }[]>`
+      SELECT id FROM projects WHERE id = ${req.body.projectId} AND organization_id = ${req.params.orgId}`;
+    if (!project) throw notFound("Project");
+
+    const [conn] = await sql<{ id: string; provider_type: string }[]>`
+      SELECT id, provider_type FROM hosting_provider_connections WHERE id = ${binding.connection_id}`;
+    if (!conn) throw notFound("Provider connection");
+
+    const serverId = newId();
+    const slug = binding.external_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || `ext-${serverId.slice(0, 8)}`;
+    const edition = binding.external_edition === "bedrock" ? "bedrock" : "java";
+    const software = binding.external_software ?? (edition === "bedrock" ? "bedrock" : "paper");
+    const version = binding.external_version ?? "1.21";
+    const memoryBytes = binding.external_metadata?.allocatedMemoryBytes as number | undefined;
+
+    await sql`
+      INSERT INTO minecraft_servers (
+        id, project_id, organization_id, name, slug, kind, edition,
+        software, mc_version, hosting_provider, external_binding_id,
+        memory_bytes, cpu_millis, disk_bytes,
+        jar_url, jar_checksum, port,
+        jvm_preset, jvm_extra_args, properties,
+        observed_state, desired_state,
+        eula_accepted_at, created_by
+      ) VALUES (
+        ${serverId}, ${req.body.projectId}, ${req.params.orgId}, ${binding.external_name}, ${slug},
+        'server', ${edition}, ${software}, ${version},
+        ${conn.provider_type}, ${binding.id},
+        ${memoryBytes ?? 2147483648}, ${1000}, ${10737418240},
+        'external', 'external:none', ${binding.external_port},
+        'none', '', '{}',
+        ${binding.external_status === "online" ? "running" : "stopped"},
+        ${binding.external_status === "online" ? "running" : "stopped"},
+        now(), ${auth.userId}
+      )`;
+
+    await sql`
+      UPDATE external_server_bindings
+      SET minecraft_server_id = ${serverId}, imported_at = now(), updated_at = now()
+      WHERE id = ${binding.id}`;
+
+    await audit(sql, req, {
+      organizationId: req.params.orgId,
+      action: "provider.server.import",
+      targetType: "external_server_binding",
+      targetId: binding.id,
+      outcome: "success",
+      metadata: { serverId, externalServerId: binding.external_server_id, projectId: req.body.projectId },
+    });
+
+    eventBus.emit({
+      type: "external_server.imported",
+      organizationId: req.params.orgId,
+      data: { bindingId: binding.id, serverId, providerType: conn.provider_type },
+    });
+
+    return { serverId, bindingId: binding.id };
+  });
+
+  // --- Server detail for external servers ---
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/details", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Get detailed information about an external server",
+      params: BindingParams,
+      response: {
+        200: z.object({
+          id: z.string(), name: z.string(), status: z.string(),
+          edition: z.string(), software: z.string().nullable(), version: z.string().nullable(),
+          address: z.string().nullable(), port: z.number().nullable(),
+          uptimeSeconds: z.number().nullable(),
+          cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), diskUsedBytes: z.number().nullable(),
+          playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
+        }),
+        403: ErrorBody, 404: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.view");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      const details = await adapter.getServer(conn.id, binding.external_server_id);
+      if (!details) throw notFound("Server not reachable at provider");
+      return {
+        id: details.externalId, name: details.name, status: details.status,
+        edition: details.edition, software: details.software, version: details.version,
+        address: details.address, port: details.port,
+        uptimeSeconds: details.uptimeSeconds,
+        cpuPercent: details.cpuPercent, memoryUsedBytes: details.memoryUsedBytes, diskUsedBytes: details.diskUsedBytes,
+        playersOnline: details.playersOnline, playersMax: details.playersMax,
+      };
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  // --- File read/write/delete/mkdir/rename ---
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/files/read", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Read a file from an external server",
+      params: BindingParams,
+      querystring: z.object({ path: z.string().min(1) }),
+      response: { 200: z.object({ content: z.string() }), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.view");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      const content = await adapter.readFile(conn.id, binding.external_server_id, req.query.path);
+      return { content };
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  app.put("/organizations/:orgId/providers/servers/:bindingId/files/write", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Write a file on an external server",
+      params: BindingParams,
+      body: z.object({ path: z.string().min(1), content: z.string() }),
+      response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      await adapter.writeFile(conn.id, binding.external_server_id, req.body.path, req.body.content);
+      return noContent(reply);
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  app.delete("/organizations/:orgId/providers/servers/:bindingId/files", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Delete a file on an external server",
+      params: BindingParams,
+      querystring: z.object({ path: z.string().min(1) }),
+      response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      await adapter.deleteFile(conn.id, binding.external_server_id, req.query.path);
+      return noContent(reply);
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/files/mkdir", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Create a directory on an external server",
+      params: BindingParams,
+      body: z.object({ path: z.string().min(1) }),
+      response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      await adapter.createDirectory(conn.id, binding.external_server_id, req.body.path);
+      return noContent(reply);
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/files/rename", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Rename/move a file on an external server",
+      params: BindingParams,
+      body: z.object({ oldPath: z.string().min(1), newPath: z.string().min(1) }),
+      response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      await adapter.renameFile(conn.id, binding.external_server_id, req.body.oldPath, req.body.newPath);
+      return noContent(reply);
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  // --- Backup restore and download ---
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/backups/:backupId/restore", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Restore a backup on an external server",
+      params: z.object({ orgId: Id, bindingId: Id, backupId: z.string().min(1).max(64) }),
+      response: {
+        200: z.object({ success: z.boolean(), error: z.string().nullable() }),
+        403: ErrorBody, 404: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      const result = await adapter.restoreBackup(conn.id, binding.external_server_id, req.params.backupId);
+      await audit(sql, req, {
+        organizationId: req.params.orgId,
+        action: "provider.backup.restore",
+        targetType: "external_server_binding",
+        targetId: binding.id,
+        outcome: result.success ? "success" : "failure",
+        metadata: { backupId: req.params.backupId, error: result.error },
+      });
+      return result;
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/backups/:backupId/download", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Get a download URL for a backup",
+      params: z.object({ orgId: Id, bindingId: Id, backupId: z.string().min(1).max(64) }),
+      response: {
+        200: z.object({ url: z.string().nullable() }),
+        403: ErrorBody, 404: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.view");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    try {
+      const url = await adapter.downloadBackupUrl(conn.id, binding.external_server_id, req.params.backupId);
+      return { url };
+    } finally {
+      adapter.removeConnection(conn.id);
+    }
+  });
+
   async function resolveBinding(orgId: string, bindingId: string) {
     const [binding] = await sql<{ id: string; connection_id: string; external_server_id: string }[]>`
       SELECT b.id, b.connection_id, b.external_server_id

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cloud, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
+import { Cloud, Download, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -88,6 +88,33 @@ export default function ProvidersPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
       qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+    },
+  });
+
+  const projects = useQuery({
+    queryKey: ["projects", org.id, "all"],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })),
+  });
+
+  const importServer = useMutation({
+    mutationFn: ({ bindingId, projectId }: { bindingId: string; projectId: string }) =>
+      unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/import" as any, {
+        params: { path: { orgId: org.id, bindingId } },
+        body: { projectId },
+      })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
+    },
+  });
+
+  const powerAction = useMutation({
+    mutationFn: ({ bindingId, action }: { bindingId: string; action: "start" | "stop" | "restart" }) =>
+      unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/power" as any, {
+        params: { path: { orgId: org.id, bindingId } },
+        body: { action },
+      })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
     },
   });
 
@@ -198,13 +225,17 @@ export default function ProvidersPage() {
                   <th className="px-4 py-2.5 font-medium">Software</th>
                   <th className="px-4 py-2.5 font-medium">Address</th>
                   <th className="px-4 py-2.5 text-right font-medium">Memory</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {servers.data.map((s: ExternalServer) => (
                   <tr key={s.id} className="hover:bg-raised/40">
                     <td className="px-4 py-3">
-                      <div className="font-medium">{s.name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{s.name}</span>
+                        {s.arctenServerId && <Badge tone="ok">Imported</Badge>}
+                      </div>
                       <div className="text-2xs text-subtle font-mono">{s.externalId}</div>
                     </td>
                     <td className="px-4 py-3"><Badge tone={SERVER_STATUS_TONE[s.status] ?? "neutral"}>{s.status}</Badge></td>
@@ -212,6 +243,43 @@ export default function ProvidersPage() {
                     <td className="px-4 py-3 text-xs">{s.software ?? "-"} {s.version ?? ""}</td>
                     <td className="px-4 py-3 font-mono text-xs text-muted">{s.address ? `${s.address}:${s.port}` : "-"}</td>
                     <td className="px-4 py-3 text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? `${s.allocatedMemoryMb} MB` : "-"}</td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        {can("providers.manage") && (
+                          <>
+                            {s.status === "offline" && (
+                              <Button size="sm" icon={<Play className="h-3.5 w-3.5" />}
+                                onClick={() => powerAction.mutate({ bindingId: s.id, action: "start" })}
+                                loading={powerAction.isPending && (powerAction.variables as any)?.bindingId === s.id}>
+                                Start
+                              </Button>
+                            )}
+                            {s.status === "online" && (
+                              <Button size="sm" icon={<Square className="h-3.5 w-3.5" />}
+                                onClick={() => powerAction.mutate({ bindingId: s.id, action: "stop" })}
+                                loading={powerAction.isPending && (powerAction.variables as any)?.bindingId === s.id}>
+                                Stop
+                              </Button>
+                            )}
+                            <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />}
+                              onClick={() => powerAction.mutate({ bindingId: s.id, action: "restart" })}
+                              loading={powerAction.isPending && (powerAction.variables as any)?.bindingId === s.id}>
+                              Restart
+                            </Button>
+                            {!s.arctenServerId && projects.data?.items?.length && (
+                              <Button size="sm" variant="primary" icon={<Download className="h-3.5 w-3.5" />}
+                                onClick={() => {
+                                  const p = projects.data.items[0];
+                                  if (p) importServer.mutate({ bindingId: s.id, projectId: p.id });
+                                }}
+                                loading={importServer.isPending && (importServer.variables as any)?.bindingId === s.id}>
+                                Import
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
