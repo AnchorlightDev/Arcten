@@ -115,6 +115,16 @@ export async function resolveScopeChain(
       scopes.push({ type: "project", id: s.project_id }, { type: "organization", id: orgId });
       return { scopes, networkScopeId: s.network_id };
     }
+
+    case "external_server": {
+      const [b] = await sql<{ id: string }[]>`
+        SELECT id FROM external_server_bindings WHERE id = ${target.id} AND organization_id = ${orgId}`;
+      if (!b) return null;
+      return { scopes: [{ type: "external_server", id: target.id }, { type: "organization", id: orgId }], networkScopeId: null };
+    }
+
+    default:
+      return null;
   }
 }
 
