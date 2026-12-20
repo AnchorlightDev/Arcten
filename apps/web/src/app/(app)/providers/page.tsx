@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Cloud, Download, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Cloud, Download, ExternalLink, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
@@ -141,6 +141,15 @@ export default function ProvidersPage() {
     },
   });
 
+  const initiateOAuth = useMutation({
+    mutationFn: async (connectionId: string) => {
+      const result = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/initiate" as any, {
+        params: { path: { orgId: org.id, connectionId } },
+      }));
+      window.location.href = (result as any).authUrl;
+    },
+  });
+
   const actions = can("providers.manage") && (
     <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setShowAdd(true)}>
       Connect provider
@@ -187,9 +196,13 @@ export default function ProvidersPage() {
                     {c.providerType}{c.accountName ? ` - ${c.accountName}` : ""}
                     {c.lastSyncAt ? ` - synced ${new Date(c.lastSyncAt).toLocaleDateString()}` : ""}
                   </div>
-                  {c.status === "authentication_required" && (
-                    <div className="mt-1 text-xs text-yellow-600 dark:text-yellow-400">
-                      Run <code className="rounded bg-raised px-1 py-0.5 font-mono text-[11px]">panel auth login</code> on the server where Arcten is hosted, then click Validate.
+                  {c.status === "authentication_required" && can("providers.manage") && (
+                    <div className="mt-1.5">
+                      <Button size="sm" icon={<ExternalLink className="h-3.5 w-3.5" />}
+                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); initiateOAuth.mutate(c.id); }}
+                        loading={initiateOAuth.isPending && initiateOAuth.variables === c.id}>
+                        Authenticate
+                      </Button>
                     </div>
                   )}
                 </div>

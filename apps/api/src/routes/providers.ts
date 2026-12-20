@@ -252,6 +252,166 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     return noContent(reply);
   });
 
+  // --- OAuth authentication ---
+
+  const SHOCKBYTE_AUTH_URL = "https://panel.shockbyte.com/oauth/authorize";
+  const SHOCKBYTE_TOKEN_URL = "https://panel.shockbyte.com/oauth/token";
+  const SHOCKBYTE_USERINFO_URL = "https://panel.shockbyte.com/api/account";
+
+  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/initiate", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Start OAuth flow for a provider connection",
+      params: ConnParams,
+      response: {
+        200: z.object({ authUrl: z.string(), state: z.string() }),
+        403: ErrorBody, 404: ErrorBody, 400: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const clientId = app.deps.config.shockbyteClientId;
+    if (!clientId) throw new ApiError(400, "oauth_not_configured", "Shockbyte OAuth is not configured. Set ARCTEN_SHOCKBYTE_CLIENT_ID.");
+
+    const [conn] = await sql<{ id: string; provider_type: string }[]>`
+      SELECT id, provider_type FROM hosting_provider_connections
+      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
+    if (!conn) throw notFound("Provider connection");
+
+    const { randomBytes, createHash } = await import("node:crypto");
+    const state = randomBytes(32).toString("hex");
+    const codeVerifier = randomBytes(32).toString("base64url");
+    const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+
+    const oauthState = JSON.stringify({ state, codeVerifier, connectionId: conn.id, orgId: req.params.orgId });
+    const encState = encrypt(mk, Buffer.from(oauthState, "utf8"), `oauth:${conn.id}`);
+    await sql`
+      UPDATE hosting_provider_connections
+      SET encrypted_auth = ${encState}, auth_key_version = ${mk.version}, updated_at = now()
+      WHERE id = ${conn.id}`;
+
+    const redirectUri = `${app.deps.config.publicUrl}/api/v1/providers/oauth/callback`;
+    const params = new URLSearchParams({
+      client_id: clientId,
+      response_type: "code",
+      redirect_uri: redirectUri,
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      scope: "servers:read servers:write account:read",
+    });
+
+    return { authUrl: `${SHOCKBYTE_AUTH_URL}?${params}`, state };
+  });
+
+  app.get("/providers/oauth/callback", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "OAuth callback from Shockbyte",
+      querystring: z.object({ code: z.string(), state: z.string() }),
+    },
+  }, async (req, reply) => {
+    const { code, state } = req.query;
+
+    const connections = await sql<{ id: string; organization_id: string; encrypted_auth: Buffer; auth_key_version: number }[]>`
+      SELECT id, organization_id, encrypted_auth, auth_key_version
+      FROM hosting_provider_connections
+      WHERE status IN ('pending', 'authentication_required')`;
+
+    let matched: typeof connections[0] | undefined;
+    let oauthData: { state: string; codeVerifier: string; connectionId: string; orgId: string } | undefined;
+
+    for (const c of connections) {
+      try {
+        const dec = decrypt(mk, c.encrypted_auth, `oauth:${c.id}`).toString("utf8");
+        const parsed = JSON.parse(dec);
+        if (parsed.state === state) {
+          matched = c;
+          oauthData = parsed;
+          break;
+        }
+      } catch {
+        // Not an OAuth state, skip
+      }
+    }
+
+    if (!matched || !oauthData) {
+      return reply.redirect(`${app.deps.config.publicUrl}/providers?error=invalid_state`);
+    }
+
+    const clientId = app.deps.config.shockbyteClientId ?? "";
+    const clientSecret = app.deps.config.shockbyteClientSecret ?? "";
+    const redirectUri = `${app.deps.config.publicUrl}/api/v1/providers/oauth/callback`;
+
+    if (!clientId) {
+      return reply.redirect(`${app.deps.config.publicUrl}/providers?error=oauth_not_configured`);
+    }
+
+    try {
+      const tokenRes = await fetch(SHOCKBYTE_TOKEN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          redirect_uri: redirectUri,
+          code_verifier: oauthData.codeVerifier,
+        }),
+      });
+
+      if (!tokenRes.ok) {
+        return reply.redirect(`${app.deps.config.publicUrl}/providers?error=token_exchange_failed`);
+      }
+
+      const tokens = await tokenRes.json() as { access_token: string; refresh_token?: string; expires_in?: number };
+
+      const authPayload = JSON.stringify({
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token ?? null,
+        expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null,
+        authMethod: "oauth",
+      });
+      const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${matched.id}`);
+
+      let accountId: string | null = null;
+      let accountName: string | null = null;
+      try {
+        const userRes = await fetch(SHOCKBYTE_USERINFO_URL, {
+          headers: { Authorization: `Bearer ${tokens.access_token}` },
+        });
+        if (userRes.ok) {
+          const user = await userRes.json() as { id?: string; email?: string; name?: string };
+          accountId = user.id?.toString() ?? user.email ?? null;
+          accountName = user.name ?? user.email ?? null;
+        }
+      } catch {
+        // Non-critical
+      }
+
+      await sql`
+        UPDATE hosting_provider_connections
+        SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
+            status = 'connected', account_id = ${accountId}, account_name = ${accountName},
+            updated_at = now()
+        WHERE id = ${matched.id}`;
+
+      eventBus.emit({
+        type: "provider.connected",
+        organizationId: matched.organization_id,
+        data: { connectionId: matched.id, providerType: "shockbyte" },
+      });
+
+      return reply.redirect(`${app.deps.config.publicUrl}/providers?connected=${matched.id}`);
+    } catch {
+      return reply.redirect(`${app.deps.config.publicUrl}/providers?error=oauth_failed`);
+    }
+  });
+
   // --- Connection health check ---
 
   app.post("/organizations/:orgId/providers/connections/:connectionId/validate", {
