@@ -29,6 +29,7 @@ import { databaseBindingRedeployer } from "./database-bindings.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerSyncWorker } from "./provider-sync.js";
+import { migrationWorker } from "./migration-worker.js";
 import { captureException } from "@arcten/observability/sentry";
 
 const DATABASE_URL = process.env.ARCTEN_DATABASE_URL;
@@ -193,6 +194,12 @@ const JOBS: Job[] = [
     everyMs: 5 * 60_000,
     timeoutMs: 60_000,
     run: providerSyncWorker(sql, process.env.ARCTEN_MASTER_KEY),
+  },
+  {
+    name: "process-migrations",
+    everyMs: 30_000,
+    timeoutMs: 120_000,
+    run: migrationWorker(sql, process.env.ARCTEN_MASTER_KEY),
   },
 ];
 
