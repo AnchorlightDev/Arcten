@@ -28,6 +28,7 @@ import { serviceVolumeBackupReconciler } from "./service-volume-backups.js";
 import { databaseBindingRedeployer } from "./database-bindings.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
+import { providerSyncWorker } from "./provider-sync.js";
 import { captureException } from "@arcten/observability/sentry";
 
 const DATABASE_URL = process.env.ARCTEN_DATABASE_URL;
@@ -186,6 +187,12 @@ const JOBS: Job[] = [
       const r = await sql`UPDATE users SET locked_until = NULL, failed_login_count = 0 WHERE locked_until < now()`;
       return { unlocked: r.count };
     },
+  },
+  {
+    name: "sync-hosting-providers",
+    everyMs: 5 * 60_000,
+    timeoutMs: 60_000,
+    run: providerSyncWorker(sql, process.env.ARCTEN_MASTER_KEY),
   },
 ];
 

@@ -63,6 +63,16 @@ export const ACCESS_PERMISSIONS: readonly PermissionDef[] = [
   { key: "nodes.manage", group: "Infrastructure", label: "Manage nodes" },
   { key: "firewall.manage", group: "Infrastructure", label: "Manage firewall rules" },
   { key: "protection.manage", group: "Infrastructure", label: "Manage protection providers" },
+
+  // External Hosting Providers
+  { key: "providers.view", group: "Hosting Providers", label: "View hosting providers" },
+  { key: "providers.manage", group: "Hosting Providers", label: "Connect and manage providers" },
+  { key: "providers.import", group: "Hosting Providers", label: "Import external servers" },
+
+  // Migrations
+  { key: "migrations.view", group: "Migrations", label: "View migrations" },
+  { key: "migrations.manage", group: "Migrations", label: "Create and manage migrations" },
+  { key: "migrations.cutover", group: "Migrations", label: "Approve production cutover" },
 ] as const;
 
 export const ACCESS_PERMISSION_KEYS: readonly string[] = ACCESS_PERMISSIONS.map((p) => p.key);
@@ -106,6 +116,10 @@ export const ORG_PERMISSIONS = [
   "backups.manage",
   "database.delete",
   "node.manage",
+  "providers.view",
+  "providers.manage",
+  "migrations.view",
+  "migrations.manage",
 ] as const;
 
 export type OrgPermission = (typeof ORG_PERMISSIONS)[number];

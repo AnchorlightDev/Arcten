@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS migration_events;
+DROP TABLE IF EXISTS migration_transfers;
+DROP TABLE IF EXISTS server_migrations;
+ALTER TABLE minecraft_servers DROP COLUMN IF EXISTS external_binding_id;
+ALTER TABLE minecraft_servers DROP COLUMN IF EXISTS hosting_provider;
+DROP TABLE IF EXISTS provider_sync_history;
+DROP TABLE IF EXISTS provider_operations;
+DROP TABLE IF EXISTS external_server_bindings;
+ALTER TABLE hosting_provider_connections DROP CONSTRAINT IF EXISTS hosting_provider_connections_connector_fk;
+DROP TABLE IF EXISTS hosting_provider_connectors;
+DROP TABLE IF EXISTS hosting_provider_connections;

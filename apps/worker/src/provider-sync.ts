@@ -1,0 +1,114 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createDecipheriv } from "node:crypto";
+import type postgres from "postgres";
+
+type Sql = postgres.Sql;
+
+const execFileAsync = promisify(execFile);
+const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
+  if (version !== 1) throw new Error(`Provider uses unsupported master-key version ${version}.`);
+  const d = createDecipheriv("aes-256-gcm", mk, cipher.subarray(0, 12));
+  d.setAAD(Buffer.from(aad));
+  d.setAuthTag(cipher.subarray(12, 28));
+  return Buffer.concat([d.update(cipher.subarray(28)), d.final()]).toString("utf8");
+}
+
+export function providerSyncWorker(sql: Sql, masterKeyBase64: string | undefined) {
+  const mk = masterKeyBase64 ? Buffer.from(masterKeyBase64, "base64") : null;
+
+  return async function syncProviders(): Promise<Record<string, number>> {
+    if (!mk) return { skipped: 1 };
+
+    const connections = await sql<{
+      id: string;
+      organization_id: string;
+      provider_type: string;
+      encrypted_auth: Buffer;
+      auth_key_version: number;
+      status: string;
+    }[]>`
+      SELECT id, organization_id, provider_type, encrypted_auth, auth_key_version, status
+      FROM hosting_provider_connections
+      WHERE status = 'connected'
+        AND (last_sync_at IS NULL OR last_sync_at < now() - interval '5 minutes')
+      ORDER BY last_sync_at ASC NULLS FIRST
+      LIMIT 5`;
+
+    let synced = 0;
+    let errors = 0;
+
+    for (const conn of connections) {
+      try {
+        const authData = JSON.parse(openSecret(mk, conn.encrypted_auth, conn.auth_key_version, `provider:${conn.id}`));
+        const cliPath: string = authData.cliPath ?? "panel";
+
+        const { stdout } = await execFileAsync(cliPath, ["server", "list", "--json"], {
+          timeout: 30_000,
+          maxBuffer: 10 * 1024 * 1024,
+          windowsHide: true,
+          env: { ...process.env, NODE_NO_WARNINGS: "1" },
+        });
+
+        const servers = JSON.parse(stdout) as Record<string, unknown>[];
+
+        for (const s of servers) {
+          const externalId = String(s.id ?? s.serverId ?? s.server_id ?? "");
+          if (!externalId || !SAFE_ID.test(externalId)) continue;
+
+          const name = String(s.name ?? s.hostname ?? "");
+          const status = mapStatus(s.status ?? s.state);
+          const address = typeof s.address === "string" ? s.address : typeof s.ip === "string" ? s.ip : null;
+          const port = typeof s.port === "number" ? s.port : typeof s.primaryPort === "number" ? s.primaryPort : null;
+
+          const existing = await sql<{ id: string }[]>`
+            SELECT id FROM external_server_bindings
+            WHERE connection_id = ${conn.id} AND external_server_id = ${externalId}`;
+
+          if (existing.length > 0) {
+            await sql`
+              UPDATE external_server_bindings
+              SET external_name = ${name}, external_status = ${status},
+                  external_address = ${address}, external_port = ${port},
+                  last_seen_at = now(), updated_at = now()
+              WHERE id = ${existing[0]!.id}`;
+          }
+        }
+
+        await sql`
+          UPDATE hosting_provider_connections
+          SET last_sync_at = now(), last_sync_error = NULL, updated_at = now()
+          WHERE id = ${conn.id}`;
+
+        await sql`
+          INSERT INTO provider_sync_history (id, connection_id, organization_id, sync_type, status, servers_found, started_at, completed_at)
+          VALUES (gen_random_uuid(), ${conn.id}, ${conn.organization_id}, 'periodic', 'completed', ${servers.length}, now(), now())`;
+
+        synced++;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown sync error";
+        await sql`
+          UPDATE hosting_provider_connections
+          SET last_sync_error = ${msg.slice(0, 500)}, updated_at = now()
+          WHERE id = ${conn.id}`;
+        errors++;
+      }
+    }
+
+    return { synced, errors };
+  };
+}
+
+function mapStatus(raw: unknown): string {
+  const s = String(raw ?? "unknown").toLowerCase();
+  const map: Record<string, string> = {
+    running: "online", online: "online",
+    starting: "starting", stopping: "stopping",
+    stopped: "offline", offline: "offline",
+    crashed: "crashed", installing: "starting",
+    suspended: "maintenance",
+  };
+  return map[s] ?? "unknown";
+}

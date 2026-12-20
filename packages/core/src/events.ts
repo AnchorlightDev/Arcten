@@ -24,6 +24,14 @@ export const EVENT_TYPES = [
   "domain.dns_checked",
   "notification.created",
   "member.updated",
+  "provider.connected",
+  "provider.disconnected",
+  "provider.sync",
+  "provider.error",
+  "external_server.imported",
+  "external_server.updated",
+  "external_server.removed",
+  "migration.updated",
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

@@ -5,7 +5,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity, Archive, Bell, Boxes, Check, ChevronsUpDown, Cpu, FolderKanban, Gauge, Globe, LayoutDashboard, LogOut, Menu as MenuIcon,
-  Monitor, Moon, Rocket, ScrollText, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp, Plus } from "lucide-react";
+  Monitor, Moon, Rocket, ScrollText, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp, Plus, Cloud } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -36,6 +36,7 @@ const NAV: { group?: string; items: NavItem[] }[] = [
       { href: "/databases", label: "Databases", icon: Database },
       { href: "/nodes", label: "Nodes", icon: Server },
       { href: "/deployments", label: "Deployments", icon: Rocket },
+      { href: "/providers", label: "Providers", icon: Cloud },
     ],
   },
   {

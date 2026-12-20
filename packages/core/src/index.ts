@@ -11,3 +11,4 @@ export * from "./deployment.js";
 export * from "./service-status.js";
 export * from "./operations.js";
 export * from "./events.js";
+export * from "./providers.js";

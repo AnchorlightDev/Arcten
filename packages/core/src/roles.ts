@@ -17,14 +17,14 @@ const ORG_ROLE_PERMS: Record<OrgRole, readonly OrgPermission[]> = {
   org_admin: [
     "org.read", "org.members.manage", "org.audit.read", "project.read", "project.create",
     "project.update", "project.delete", "service.deploy", "service.operate", "secret.reveal",
-    "backups.manage", "database.delete",
+    "backups.manage", "database.delete", "providers.view", "providers.manage", "migrations.view", "migrations.manage",
   ],
   operator: [
     "org.read", "org.audit.read", "project.read", "project.create", "project.update",
-    "service.deploy", "service.operate", "backups.manage",
+    "service.deploy", "service.operate", "backups.manage", "providers.view", "migrations.view",
   ],
   developer: ["org.read", "project.read", "service.deploy"],
-  viewer: ["org.read", "project.read"],
+  viewer: ["org.read", "project.read", "providers.view", "migrations.view"],
 };
 
 export const ROLE_LABELS: Record<OrgRole | PlatformRole, string> = {
@@ -62,10 +62,10 @@ export function canAssignRole(s: Subject, role: OrgRole): boolean {
 
 // ── Resource-scoped built-in roles ─────────────────────────────────────────
 
-export type ScopeType = "organization" | "project" | "service" | "minecraft_server" | "minecraft_network";
+export type ScopeType = "organization" | "project" | "service" | "minecraft_server" | "minecraft_network" | "external_server";
 
 export const SCOPE_TYPES: readonly ScopeType[] = [
-  "organization", "project", "service", "minecraft_server", "minecraft_network",
+  "organization", "project", "service", "minecraft_server", "minecraft_network", "external_server",
 ];
 
 export interface RoleDef {
