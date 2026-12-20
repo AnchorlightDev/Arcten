@@ -1,7 +1,7 @@
 /**
- * Shockbyte provider adapter: wraps the official @shockbyte/panel-cli to
- * execute structured provider operations. All CLI interactions go through
- * execCli(), which enforces argument validation, timeouts and output parsing.
+ * Shockbyte provider adapter: supports two connection modes:
+ * 1. API mode (OAuth): uses the Shockbyte panel REST API with stored tokens
+ * 2. CLI mode (legacy): wraps the @shockbyte/panel-cli via execFile
  *
  * The adapter never constructs shell commands from user input. Server IDs
  * are validated as safe identifiers before being passed as arguments.
@@ -31,6 +31,8 @@ const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const SAFE_PATH = /^[^\0]+$/;
 const CLI_TIMEOUT_MS = 30_000;
 const CLI_LONG_TIMEOUT_MS = 120_000;
+const API_BASE = "https://panel.shockbyte.com/api/client";
+const API_TIMEOUT_MS = 30_000;
 
 function validateServerId(id: string): string {
   if (!SAFE_ID.test(id)) throw new ProviderError("PROVIDER_INVALID_SERVER_ID", `Invalid server identifier: ${id}`);
@@ -49,7 +51,9 @@ interface CliResult {
 }
 
 interface ConnectionContext {
-  cliPath: string;
+  mode: "api" | "cli";
+  accessToken?: string;
+  cliPath?: string;
   env?: string;
 }
 
@@ -72,6 +76,52 @@ export class ShockbyteAdapter implements ProviderAdapter {
     return c;
   }
 
+  // --- API mode helpers ---
+
+  private async apiFetch<T>(
+    path: string,
+    opts: { method?: string; body?: unknown; accessToken: string; timeoutMs?: number } ,
+  ): Promise<T> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? API_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: opts.method ?? "GET",
+        headers: {
+          Authorization: `Bearer ${opts.accessToken}`,
+          Accept: "application/json",
+          ...(opts.body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        signal: controller.signal,
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        throw new ProviderError("PROVIDER_AUTH_REQUIRED", `Authentication required (HTTP ${res.status})`, false);
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new ProviderError("PROVIDER_API_ERROR", `API error ${res.status}: ${text.slice(0, 200)}`, res.status >= 500);
+      }
+
+      const contentType = res.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        return await res.json() as T;
+      }
+      return await res.text() as unknown as T;
+    } catch (e) {
+      if (e instanceof ProviderError) throw e;
+      if ((e as Error).name === "AbortError") {
+        throw new ProviderError("PROVIDER_TIMEOUT", "API request timed out", true);
+      }
+      throw new ProviderError("PROVIDER_API_ERROR", `API request failed: ${(e as Error).message}`, true);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // --- CLI mode helpers ---
+
   private async execCli(
     connectionId: string,
     args: string[],
@@ -84,7 +134,7 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const timeout = opts.timeoutMs ?? CLI_TIMEOUT_MS;
 
     try {
-      const { stdout, stderr } = await execFileAsync(c.cliPath, fullArgs, {
+      const { stdout, stderr } = await execFileAsync(c.cliPath ?? "panel", fullArgs, {
         timeout,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
@@ -115,6 +165,8 @@ export class ShockbyteAdapter implements ProviderAdapter {
     }
   }
 
+  // --- Interface implementation ---
+
   getMetadata(): ProviderMetadata {
     return PROVIDER_REGISTRY.shockbyte;
   }
@@ -124,7 +176,16 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async validateConnection(connectionId: string): Promise<{ valid: boolean; accountId: string | null; accountName: string | null; error: string | null }> {
+    const c = this.ctx(connectionId);
     try {
+      if (c.mode === "api" && c.accessToken) {
+        const data = await this.apiFetch<{ attributes?: { email?: string; first_name?: string; last_name?: string; id?: number } }>("/account", { accessToken: c.accessToken });
+        const attrs = data.attributes ?? data as Record<string, unknown>;
+        const email = (attrs.email as string) ?? null;
+        const name = [attrs.first_name, attrs.last_name].filter(Boolean).join(" ") || email;
+        return { valid: true, accountId: attrs.id?.toString() ?? email, accountName: name, error: null };
+      }
+
       const result = await this.execCli(connectionId, ["whoami"]);
       const data = this.parseJson<{ id?: string; email?: string; name?: string; username?: string }>(result, "whoami");
       return {
@@ -140,8 +201,14 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async getConnectionHealth(connectionId: string): Promise<{ healthy: boolean; latencyMs: number; error: string | null }> {
+    const c = this.ctx(connectionId);
     const start = Date.now();
     try {
+      if (c.mode === "api" && c.accessToken) {
+        await this.apiFetch("/account", { accessToken: c.accessToken, timeoutMs: 10_000 });
+        return { healthy: true, latencyMs: Date.now() - start, error: null };
+      }
+
       const result = await this.execCli(connectionId, ["whoami"], { timeoutMs: 10_000 });
       this.parseJson(result, "health-check");
       return { healthy: true, latencyMs: Date.now() - start, error: null };
@@ -151,23 +218,56 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async listServers(connectionId: string): Promise<DiscoveredServer[]> {
+    const c = this.ctx(connectionId);
+    if (c.mode === "api" && c.accessToken) {
+      const data = await this.apiFetch<{ data?: unknown[] }>("/", { accessToken: c.accessToken });
+      const servers = data.data ?? (Array.isArray(data) ? data : []);
+      return servers.map((s) => {
+        const attrs = (s as Record<string, unknown>).attributes ?? s;
+        return this.mapDiscoveredServer(attrs as Record<string, unknown>);
+      });
+    }
+
     const result = await this.execCli(connectionId, ["server", "list"]);
     const data = this.parseJson<unknown[]>(result, "server list");
     return data.map((s) => this.mapDiscoveredServer(s as Record<string, unknown>));
   }
 
   async getServer(connectionId: string, externalServerId: string): Promise<ServerDetails | null> {
+    const c = this.ctx(connectionId);
     try {
+      if (c.mode === "api" && c.accessToken) {
+        const data = await this.apiFetch<{ attributes?: Record<string, unknown> }>(
+          `/servers/${validateServerId(externalServerId)}`,
+          { accessToken: c.accessToken },
+        );
+        const attrs = data.attributes ?? data;
+        return this.mapServerDetails(attrs as Record<string, unknown>);
+      }
+
       const result = await this.execCli(connectionId, ["server", "show"], { serverId: externalServerId });
       const data = this.parseJson<Record<string, unknown>>(result, "server show");
       return this.mapServerDetails(data);
     } catch (e) {
-      if (e instanceof ProviderError && e.code === "PROVIDER_CLI_ERROR") return null;
+      if (e instanceof ProviderError && (e.code === "PROVIDER_CLI_ERROR" || e.code === "PROVIDER_API_ERROR")) return null;
       throw e;
     }
   }
 
   async getServerStatus(connectionId: string, externalServerId: string): Promise<ExternalServerStatus> {
+    const c = this.ctx(connectionId);
+    if (c.mode === "api" && c.accessToken) {
+      try {
+        const data = await this.apiFetch<{ attributes?: { current_state?: string } }>(
+          `/servers/${validateServerId(externalServerId)}/resources`,
+          { accessToken: c.accessToken },
+        );
+        return this.mapServerStatus((data.attributes?.current_state) ?? "unknown");
+      } catch {
+        return "unknown";
+      }
+    }
+
     const server = await this.getServer(connectionId, externalServerId);
     return server?.status ?? "unknown";
   }
@@ -185,7 +285,17 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   private async powerAction(connectionId: string, externalServerId: string, action: "start" | "stop" | "restart"): Promise<{ success: boolean; error: string | null }> {
+    const c = this.ctx(connectionId);
     try {
+      if (c.mode === "api" && c.accessToken) {
+        const signal = action === "stop" ? "stop" : action === "restart" ? "restart" : "start";
+        await this.apiFetch(
+          `/servers/${validateServerId(externalServerId)}/power`,
+          { method: "POST", body: { signal }, accessToken: c.accessToken, timeoutMs: 60_000 },
+        );
+        return { success: true, error: null };
+      }
+
       const result = await this.execCli(connectionId, ["server", action], { serverId: externalServerId, timeoutMs: 60_000 });
       if (result.exitCode !== 0) {
         return { success: false, error: result.stderr.trim() || `Failed to ${action} server` };
@@ -198,7 +308,16 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
   async sendConsoleCommand(connectionId: string, externalServerId: string, command: string): Promise<{ success: boolean; output: string | null; error: string | null }> {
     if (!command.trim()) return { success: false, output: null, error: "Empty command" };
+    const c = this.ctx(connectionId);
     try {
+      if (c.mode === "api" && c.accessToken) {
+        await this.apiFetch(
+          `/servers/${validateServerId(externalServerId)}/command`,
+          { method: "POST", body: { command }, accessToken: c.accessToken },
+        );
+        return { success: true, output: null, error: null };
+      }
+
       const result = await this.execCli(connectionId, ["console", "send", command], { serverId: externalServerId });
       if (result.exitCode !== 0) {
         return { success: false, output: null, error: result.stderr.trim() || "Failed to send console command" };
@@ -210,6 +329,13 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async getConsoleHistory(connectionId: string, externalServerId: string): Promise<ConsoleOutput> {
+    const c = this.ctx(connectionId);
+    if (c.mode === "api" && c.accessToken) {
+      // The panel websocket is the primary console channel; for the REST path
+      // we can only fetch current resource state, not console history.
+      return { lines: [], timestamp: new Date().toISOString() };
+    }
+
     const result = await this.execCli(connectionId, ["console", "history"], { serverId: externalServerId });
     const data = this.parseJson<unknown>(result, "console history");
     if (Array.isArray(data)) {
@@ -221,7 +347,30 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async listFiles(connectionId: string, externalServerId: string, dirPath: string): Promise<FileEntry[]> {
-    const result = await this.execCli(connectionId, ["file", "ls", validatePath(dirPath)], { serverId: externalServerId });
+    const c = this.ctx(connectionId);
+    const safePath = validatePath(dirPath);
+
+    if (c.mode === "api" && c.accessToken) {
+      const encoded = encodeURIComponent(safePath);
+      const data = await this.apiFetch<{ data?: unknown[] }>(
+        `/servers/${validateServerId(externalServerId)}/files/list?directory=${encoded}`,
+        { accessToken: c.accessToken },
+      );
+      const items = data.data ?? (Array.isArray(data) ? data : []);
+      return items.map((f) => {
+        const attrs = (f as Record<string, unknown>).attributes ?? f;
+        const entry = attrs as Record<string, unknown>;
+        return {
+          name: String(entry.name ?? ""),
+          path: `${safePath === "/" ? "" : safePath}/${entry.name ?? ""}`,
+          isDirectory: entry.mime_type === "inode/directory" || entry.is_file === false,
+          size: typeof entry.size === "number" ? entry.size : null,
+          modifiedAt: typeof entry.modified_at === "string" ? entry.modified_at : null,
+        };
+      });
+    }
+
+    const result = await this.execCli(connectionId, ["file", "ls", safePath], { serverId: externalServerId });
     const data = this.parseJson<unknown[]>(result, "file ls");
     return data.map((f) => {
       const entry = f as Record<string, unknown>;
@@ -236,7 +385,19 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async readFile(connectionId: string, externalServerId: string, filePath: string): Promise<string> {
-    const result = await this.execCli(connectionId, ["file", "read", validatePath(filePath)], { serverId: externalServerId, timeoutMs: CLI_LONG_TIMEOUT_MS });
+    const c = this.ctx(connectionId);
+    const safePath = validatePath(filePath);
+
+    if (c.mode === "api" && c.accessToken) {
+      const encoded = encodeURIComponent(safePath);
+      const content = await this.apiFetch<string>(
+        `/servers/${validateServerId(externalServerId)}/files/contents?file=${encoded}`,
+        { accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+      );
+      return typeof content === "string" ? content : JSON.stringify(content);
+    }
+
+    const result = await this.execCli(connectionId, ["file", "read", safePath], { serverId: externalServerId, timeoutMs: CLI_LONG_TIMEOUT_MS });
     if (result.exitCode !== 0) throw new ProviderError("PROVIDER_CLI_ERROR", `Failed to read file: ${result.stderr.trim()}`);
     try {
       return JSON.parse(result.stdout) as string;
@@ -246,26 +407,94 @@ export class ShockbyteAdapter implements ProviderAdapter {
   }
 
   async writeFile(connectionId: string, externalServerId: string, filePath: string, content: string): Promise<void> {
-    const result = await this.execCli(connectionId, ["file", "write", validatePath(filePath), content], { serverId: externalServerId, timeoutMs: CLI_LONG_TIMEOUT_MS });
+    const c = this.ctx(connectionId);
+    const safePath = validatePath(filePath);
+
+    if (c.mode === "api" && c.accessToken) {
+      const encoded = encodeURIComponent(safePath);
+      await this.apiFetch(
+        `/servers/${validateServerId(externalServerId)}/files/write?file=${encoded}`,
+        { method: "POST", body: content, accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+      );
+      return;
+    }
+
+    const result = await this.execCli(connectionId, ["file", "write", safePath, content], { serverId: externalServerId, timeoutMs: CLI_LONG_TIMEOUT_MS });
     if (result.exitCode !== 0) throw new ProviderError("PROVIDER_CLI_ERROR", `Failed to write file: ${result.stderr.trim()}`);
   }
 
   async deleteFile(connectionId: string, externalServerId: string, filePath: string): Promise<void> {
-    const result = await this.execCli(connectionId, ["file", "rm", validatePath(filePath), "--yes"], { serverId: externalServerId });
+    const c = this.ctx(connectionId);
+    const safePath = validatePath(filePath);
+
+    if (c.mode === "api" && c.accessToken) {
+      await this.apiFetch(
+        `/servers/${validateServerId(externalServerId)}/files/delete`,
+        { method: "POST", body: { root: "/", files: [safePath] }, accessToken: c.accessToken },
+      );
+      return;
+    }
+
+    const result = await this.execCli(connectionId, ["file", "rm", safePath, "--yes"], { serverId: externalServerId });
     if (result.exitCode !== 0) throw new ProviderError("PROVIDER_CLI_ERROR", `Failed to delete file: ${result.stderr.trim()}`);
   }
 
   async createDirectory(connectionId: string, externalServerId: string, dirPath: string): Promise<void> {
-    const result = await this.execCli(connectionId, ["file", "mkdir", validatePath(dirPath)], { serverId: externalServerId });
+    const c = this.ctx(connectionId);
+    const safePath = validatePath(dirPath);
+
+    if (c.mode === "api" && c.accessToken) {
+      await this.apiFetch(
+        `/servers/${validateServerId(externalServerId)}/files/create-folder`,
+        { method: "POST", body: { root: "/", name: safePath }, accessToken: c.accessToken },
+      );
+      return;
+    }
+
+    const result = await this.execCli(connectionId, ["file", "mkdir", safePath], { serverId: externalServerId });
     if (result.exitCode !== 0) throw new ProviderError("PROVIDER_CLI_ERROR", `Failed to create directory: ${result.stderr.trim()}`);
   }
 
   async renameFile(connectionId: string, externalServerId: string, oldPath: string, newPath: string): Promise<void> {
-    const result = await this.execCli(connectionId, ["file", "mv", validatePath(oldPath), validatePath(newPath)], { serverId: externalServerId });
+    const c = this.ctx(connectionId);
+    const safeOld = validatePath(oldPath);
+    const safeNew = validatePath(newPath);
+
+    if (c.mode === "api" && c.accessToken) {
+      await this.apiFetch(
+        `/servers/${validateServerId(externalServerId)}/files/rename`,
+        { method: "PUT", body: { root: "/", files: [{ from: safeOld, to: safeNew }] }, accessToken: c.accessToken },
+      );
+      return;
+    }
+
+    const result = await this.execCli(connectionId, ["file", "mv", safeOld, safeNew], { serverId: externalServerId });
     if (result.exitCode !== 0) throw new ProviderError("PROVIDER_CLI_ERROR", `Failed to rename file: ${result.stderr.trim()}`);
   }
 
   async listBackups(connectionId: string, externalServerId: string): Promise<BackupEntry[]> {
+    const c = this.ctx(connectionId);
+    if (c.mode === "api" && c.accessToken) {
+      const data = await this.apiFetch<{ data?: unknown[] }>(
+        `/servers/${validateServerId(externalServerId)}/backups`,
+        { accessToken: c.accessToken },
+      );
+      const items = data.data ?? (Array.isArray(data) ? data : []);
+      return items.map((b) => {
+        const attrs = (b as Record<string, unknown>).attributes ?? b;
+        const entry = attrs as Record<string, unknown>;
+        return {
+          id: String(entry.uuid ?? entry.id ?? ""),
+          name: String(entry.name ?? ""),
+          resourceType: "INSTANCE",
+          status: entry.is_successful ? "completed" : entry.completed_at ? "failed" : "pending",
+          size: typeof entry.bytes === "number" ? entry.bytes : null,
+          createdAt: String(entry.created_at ?? new Date().toISOString()),
+          completedAt: typeof entry.completed_at === "string" ? entry.completed_at : null,
+        };
+      });
+    }
+
     const result = await this.execCli(connectionId, ["backup", "list"], { serverId: externalServerId });
     const data = this.parseJson<unknown[]>(result, "backup list");
     return data.map((b) => {
@@ -284,6 +513,17 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
   async createBackup(connectionId: string, externalServerId: string, name: string): Promise<{ id: string; status: string }> {
     const safeName = name.replace(/[^\w\s.-]/g, "").slice(0, 80);
+    const c = this.ctx(connectionId);
+
+    if (c.mode === "api" && c.accessToken) {
+      const data = await this.apiFetch<{ attributes?: { uuid?: string } }>(
+        `/servers/${validateServerId(externalServerId)}/backups`,
+        { method: "POST", body: { name: safeName }, accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+      );
+      const attrs = data.attributes ?? data as Record<string, unknown>;
+      return { id: String((attrs as Record<string, unknown>).uuid ?? ""), status: "created" };
+    }
+
     const result = await this.execCli(connectionId, ["backup", "create", "--name", safeName, "--yes"], { serverId: externalServerId, timeoutMs: CLI_LONG_TIMEOUT_MS });
     const data = this.parseJson<Record<string, unknown>>(result, "backup create");
     return { id: String(data.id ?? data.uuid ?? ""), status: String(data.status ?? "created") };
@@ -291,7 +531,17 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
   async restoreBackup(connectionId: string, externalServerId: string, backupId: string): Promise<{ success: boolean; error: string | null }> {
     if (!SAFE_ID.test(backupId)) throw new ProviderError("PROVIDER_INVALID_BACKUP_ID", "Invalid backup identifier");
+    const c = this.ctx(connectionId);
+
     try {
+      if (c.mode === "api" && c.accessToken) {
+        await this.apiFetch(
+          `/servers/${validateServerId(externalServerId)}/backups/${backupId}/restore`,
+          { method: "POST", accessToken: c.accessToken, timeoutMs: CLI_LONG_TIMEOUT_MS },
+        );
+        return { success: true, error: null };
+      }
+
       const result = await this.execCli(connectionId, ["backup", "restore", backupId, "--yes"], { serverId: externalServerId, timeoutMs: CLI_LONG_TIMEOUT_MS });
       if (result.exitCode !== 0) return { success: false, error: result.stderr.trim() || "Backup restore failed" };
       return { success: true, error: null };
@@ -302,7 +552,18 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
   async downloadBackupUrl(connectionId: string, externalServerId: string, backupId: string): Promise<string | null> {
     if (!SAFE_ID.test(backupId)) throw new ProviderError("PROVIDER_INVALID_BACKUP_ID", "Invalid backup identifier");
+    const c = this.ctx(connectionId);
+
     try {
+      if (c.mode === "api" && c.accessToken) {
+        const data = await this.apiFetch<{ attributes?: { url?: string } }>(
+          `/servers/${validateServerId(externalServerId)}/backups/${backupId}/download`,
+          { accessToken: c.accessToken },
+        );
+        const attrs = data.attributes ?? data as Record<string, unknown>;
+        return typeof (attrs as Record<string, unknown>).url === "string" ? (attrs as Record<string, unknown>).url as string : null;
+      }
+
       const result = await this.execCli(connectionId, ["backup", "download", backupId], { serverId: externalServerId });
       const data = this.parseJson<Record<string, unknown>>(result, "backup download");
       return typeof data.url === "string" ? data.url : null;
@@ -310,6 +571,8 @@ export class ShockbyteAdapter implements ProviderAdapter {
       return null;
     }
   }
+
+  // --- Mapping helpers ---
 
   private mapServerStatus(raw: unknown): ExternalServerStatus {
     const s = String(raw ?? "unknown").toLowerCase();
@@ -329,19 +592,20 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
   private mapDiscoveredServer(data: Record<string, unknown>): DiscoveredServer {
     return {
-      externalId: String(data.id ?? data.serverId ?? data.server_id ?? ""),
+      externalId: String(data.identifier ?? data.id ?? data.serverId ?? data.server_id ?? ""),
       name: String(data.name ?? data.hostname ?? ""),
       gameType: String(data.gameType ?? data.game_type ?? data.game ?? "minecraft"),
       edition: this.detectEdition(data),
       software: typeof data.software === "string" ? data.software : typeof data.platform === "string" ? data.platform : null,
       version: typeof data.version === "string" ? data.version : typeof data.gameVersion === "string" ? data.gameVersion : null,
-      status: this.mapServerStatus(data.status ?? data.state),
+      status: this.mapServerStatus(data.status ?? data.state ?? data.current_state),
       address: typeof data.address === "string" ? data.address : typeof data.ip === "string" ? data.ip : null,
       port: typeof data.port === "number" ? data.port : typeof data.primaryPort === "number" ? data.primaryPort : null,
       location: typeof data.location === "string" ? data.location : typeof data.datacenter === "string" ? data.datacenter : null,
-      allocatedMemoryBytes: this.parseMemory(data.memory ?? data.ram ?? data.allocatedMemory),
-      allocatedStorageBytes: this.parseBytes(data.storage ?? data.disk ?? data.allocatedStorage),
-      allocatedCpuMillis: typeof data.cpu === "number" ? Math.round(data.cpu * 1000) : null,
+      allocatedMemoryBytes: this.parseMemory(data.memory ?? data.ram ?? data.allocatedMemory ?? (data.limits as Record<string, unknown>)?.memory),
+      allocatedStorageBytes: this.parseBytes(data.storage ?? data.disk ?? data.allocatedStorage ?? (data.limits as Record<string, unknown>)?.disk),
+      allocatedCpuMillis: typeof data.cpu === "number" ? Math.round(data.cpu * 1000) :
+        typeof (data.limits as Record<string, unknown>)?.cpu === "number" ? Math.round(((data.limits as Record<string, unknown>).cpu as number) * 10) : null,
       playersOnline: typeof data.playersOnline === "number" ? data.playersOnline : typeof data.players === "number" ? data.players : null,
       playersMax: typeof data.playersMax === "number" ? data.playersMax : typeof data.maxPlayers === "number" ? data.maxPlayers : null,
       metadata: data,

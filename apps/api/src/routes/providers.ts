@@ -62,6 +62,13 @@ function getAdapter(providerType: ProviderType): ShockbyteAdapter {
   throw new ApiError(400, "unsupported_provider", `Provider type "${providerType}" is not supported`);
 }
 
+function buildConnectionContext(authData: Record<string, unknown>): { mode: "api" | "cli"; accessToken?: string; cliPath?: string } {
+  if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
+    return { mode: "api", accessToken: authData.accessToken };
+  }
+  return { mode: "cli", cliPath: (authData.cliPath as string) ?? "panel" };
+}
+
 export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk, eventBus } = app.deps;
 
@@ -438,7 +445,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = getAdapter(conn.provider_type);
     const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, { cliPath: authData.cliPath ?? "panel" });
+    adapter.registerConnection(conn.id, buildConnectionContext(authData));
 
     try {
       const result = await adapter.validateConnection(conn.id);
@@ -477,7 +484,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = getAdapter(conn.provider_type);
     const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, { cliPath: authData.cliPath ?? "panel" });
+    adapter.registerConnection(conn.id, buildConnectionContext(authData));
 
     try {
       const servers = await adapter.listServers(conn.id);
@@ -641,7 +648,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = getAdapter(conn.provider_type);
     const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, { cliPath: authData.cliPath ?? "panel" });
+    adapter.registerConnection(conn.id, buildConnectionContext(authData));
 
     try {
       const { action } = req.body;
@@ -695,7 +702,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = getAdapter(conn.provider_type);
     const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, { cliPath: authData.cliPath ?? "panel" });
+    adapter.registerConnection(conn.id, buildConnectionContext(authData));
 
     try {
       return await adapter.sendConsoleCommand(conn.id, binding.external_server_id, req.body.command);
@@ -733,7 +740,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = getAdapter(conn.provider_type);
     const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, { cliPath: authData.cliPath ?? "panel" });
+    adapter.registerConnection(conn.id, buildConnectionContext(authData));
 
     try {
       return await adapter.getConsoleHistory(conn.id, binding.external_server_id);
@@ -1141,7 +1148,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = getAdapter(conn.provider_type);
     const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, { cliPath: authData.cliPath ?? "panel" });
+    adapter.registerConnection(conn.id, buildConnectionContext(authData));
 
     return { adapter, conn, binding };
   }

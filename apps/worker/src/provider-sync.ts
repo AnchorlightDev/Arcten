@@ -1,12 +1,13 @@
+import { createDecipheriv } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createDecipheriv } from "node:crypto";
 import type postgres from "postgres";
 
 type Sql = postgres.Sql;
 
 const execFileAsync = promisify(execFile);
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const API_BASE = "https://panel.shockbyte.com/api/client";
 
 function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
   if (version !== 1) throw new Error(`Provider uses unsupported master-key version ${version}.`);
@@ -14,6 +15,24 @@ function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
   d.setAAD(Buffer.from(aad));
   d.setAuthTag(cipher.subarray(12, 28));
   return Buffer.concat([d.update(cipher.subarray(28)), d.final()]).toString("utf8");
+}
+
+async function listServersApi(accessToken: string): Promise<Record<string, unknown>[]> {
+  const res = await fetch(`${API_BASE}/`, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`API error ${res.status}`);
+  const data = await res.json() as { data?: { attributes?: Record<string, unknown> }[] };
+  return (data.data ?? []).map((s) => s.attributes ?? s as unknown as Record<string, unknown>);
+}
+
+async function listServersCli(cliPath: string): Promise<Record<string, unknown>[]> {
+  const { stdout } = await execFileAsync(cliPath, ["server", "list", "--json"], {
+    timeout: 30_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true,
+    env: { ...process.env, NODE_NO_WARNINGS: "1" },
+  });
+  return JSON.parse(stdout) as Record<string, unknown>[];
 }
 
 export function providerSyncWorker(sql: Sql, masterKeyBase64: string | undefined) {
@@ -43,23 +62,20 @@ export function providerSyncWorker(sql: Sql, masterKeyBase64: string | undefined
     for (const conn of connections) {
       try {
         const authData = JSON.parse(openSecret(mk, conn.encrypted_auth, conn.auth_key_version, `provider:${conn.id}`));
-        const cliPath: string = authData.cliPath ?? "panel";
 
-        const { stdout } = await execFileAsync(cliPath, ["server", "list", "--json"], {
-          timeout: 30_000,
-          maxBuffer: 10 * 1024 * 1024,
-          windowsHide: true,
-          env: { ...process.env, NODE_NO_WARNINGS: "1" },
-        });
-
-        const servers = JSON.parse(stdout) as Record<string, unknown>[];
+        let servers: Record<string, unknown>[];
+        if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
+          servers = await listServersApi(authData.accessToken);
+        } else {
+          servers = await listServersCli(authData.cliPath ?? "panel");
+        }
 
         for (const s of servers) {
-          const externalId = String(s.id ?? s.serverId ?? s.server_id ?? "");
+          const externalId = String(s.identifier ?? s.id ?? s.serverId ?? s.server_id ?? "");
           if (!externalId || !SAFE_ID.test(externalId)) continue;
 
           const name = String(s.name ?? s.hostname ?? "");
-          const status = mapStatus(s.status ?? s.state);
+          const status = mapStatus(s.status ?? s.state ?? s.current_state);
           const address = typeof s.address === "string" ? s.address : typeof s.ip === "string" ? s.ip : null;
           const port = typeof s.port === "number" ? s.port : typeof s.primaryPort === "number" ? s.primaryPort : null;
 
