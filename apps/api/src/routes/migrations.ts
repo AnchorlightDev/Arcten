@@ -5,12 +5,9 @@ import {
   MIGRATION_TYPES,
 } from "@arcten/core";
 import { audit } from "../audit.js";
-import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
-import { Id, Timestamp } from "../schemas.js";
+import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth } from "../http.js";
+import { Id } from "../schemas.js";
 import { newId } from "../security.js";
-import { decrypt } from "../secrets.js";
-import { ShockbyteAdapter } from "../providers/shockbyte.js";
-import type { ProviderType } from "@arcten/core";
 
 const OrgParams = z.object({ orgId: Id });
 const MigParams = z.object({ orgId: Id, migrationId: Id });
@@ -324,7 +321,7 @@ export const migrationRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "migrations.manage");
+    demand(subject, "migrations.cutover");
 
     const [mig] = await sql<any[]>`
       SELECT * FROM server_migrations

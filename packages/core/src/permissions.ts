@@ -118,8 +118,10 @@ export const ORG_PERMISSIONS = [
   "node.manage",
   "providers.view",
   "providers.manage",
+  "providers.import",
   "migrations.view",
   "migrations.manage",
+  "migrations.cutover",
 ] as const;
 
 export type OrgPermission = (typeof ORG_PERMISSIONS)[number];

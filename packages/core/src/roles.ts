@@ -17,11 +17,12 @@ const ORG_ROLE_PERMS: Record<OrgRole, readonly OrgPermission[]> = {
   org_admin: [
     "org.read", "org.members.manage", "org.audit.read", "project.read", "project.create",
     "project.update", "project.delete", "service.deploy", "service.operate", "secret.reveal",
-    "backups.manage", "database.delete", "providers.view", "providers.manage", "migrations.view", "migrations.manage",
+    "backups.manage", "database.delete", "providers.view", "providers.manage", "providers.import",
+    "migrations.view", "migrations.manage", "migrations.cutover",
   ],
   operator: [
     "org.read", "org.audit.read", "project.read", "project.create", "project.update",
-    "service.deploy", "service.operate", "backups.manage", "providers.view", "migrations.view",
+    "service.deploy", "service.operate", "backups.manage", "providers.view", "providers.import", "migrations.view",
   ],
   developer: ["org.read", "project.read", "service.deploy"],
   viewer: ["org.read", "project.read", "providers.view", "migrations.view"],

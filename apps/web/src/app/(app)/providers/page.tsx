@@ -175,6 +175,11 @@ export default function ProvidersPage() {
                     {c.providerType}{c.accountName ? ` - ${c.accountName}` : ""}
                     {c.lastSyncAt ? ` - synced ${new Date(c.lastSyncAt).toLocaleDateString()}` : ""}
                   </div>
+                  {c.status === "authentication_required" && (
+                    <div className="mt-1 text-xs text-yellow-600 dark:text-yellow-400">
+                      Run <code className="rounded bg-raised px-1 py-0.5 font-mono text-[11px]">panel auth login</code> on the server where Arcten is hosted, then click Validate.
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {can("providers.manage") && (

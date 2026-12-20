@@ -680,7 +680,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.import");
 
     const [binding] = await sql<{
       id: string; connection_id: string; external_server_id: string;
@@ -804,7 +804,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Hosting Providers"],
       summary: "Read a file from an external server",
       params: BindingParams,
-      querystring: z.object({ path: z.string().min(1) }),
+      querystring: z.object({ path: z.string().min(1).max(500) }),
       response: { 200: z.object({ content: z.string() }), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
@@ -826,7 +826,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Hosting Providers"],
       summary: "Write a file on an external server",
       params: BindingParams,
-      body: z.object({ path: z.string().min(1), content: z.string() }),
+      body: z.object({ path: z.string().min(1).max(500), content: z.string().max(10 * 1024 * 1024) }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -848,7 +848,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Hosting Providers"],
       summary: "Delete a file on an external server",
       params: BindingParams,
-      querystring: z.object({ path: z.string().min(1) }),
+      querystring: z.object({ path: z.string().min(1).max(500) }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -870,7 +870,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Hosting Providers"],
       summary: "Create a directory on an external server",
       params: BindingParams,
-      body: z.object({ path: z.string().min(1) }),
+      body: z.object({ path: z.string().min(1).max(500) }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -892,7 +892,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Hosting Providers"],
       summary: "Rename/move a file on an external server",
       params: BindingParams,
-      body: z.object({ oldPath: z.string().min(1), newPath: z.string().min(1) }),
+      body: z.object({ oldPath: z.string().min(1).max(500), newPath: z.string().min(1).max(500) }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
