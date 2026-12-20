@@ -1,7 +1,7 @@
 {
   "name": "arcten",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Arcten — self-hosted application, game server and infrastructure hosting platform",
   "packageManager": "pnpm@10.18.0",
   "engines": { "node": ">=22" },

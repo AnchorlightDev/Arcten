@@ -3,6 +3,75 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## 1.1.0 (2026-12-20)
+
+### Added
+- **WebSocket tunnel for agent gateway**: nodes behind firewalls or NAT can now
+  connect to the control plane over `wss://` through the existing HTTPS endpoint,
+  bypassing the need for direct port 8443 access. Set `"tunnel": true` in the
+  node's config to enable it. Auth replicates the mTLS trust model at the
+  application layer (cert PEM + RSA-SHA256 signature).
+- **Centralized log aggregation and search**: new Logs page with full-text search
+  across service console output, filterable by service, severity, and time range.
+  Logs are persisted to the database from SSE streams.
+- **Uptime monitoring and incident management**: create HTTP/HTTPS monitors with
+  configurable intervals and thresholds. Automatic incident creation on failure,
+  with a public-facing Status page showing current and historical uptime.
+- **Resource usage dashboard**: new Resources page showing CPU, memory, and disk
+  utilization across nodes and services, with historical snapshots.
+- **Alert rules and notification channels**: configurable alert rules that trigger
+  notifications via email, webhook, or Slack when thresholds are crossed.
+- **MCP server for Claude integration**: new `@arcten/mcp` package exposes
+  services, nodes, deployments, logs, and monitoring data to Claude via the Model
+  Context Protocol.
+- **CLI commands**: `logs`, `alert-rules`, and `audit` commands added to the CLI.
+- **Real-time SSE event bus**: Redis pub/sub-backed event bus for pushing
+  platform events to connected browser clients.
+- **API rate limiting**: per-token and per-IP rate limiting for all API endpoints.
+- **Step-up MFA verification**: destructive operations (deleting services,
+  databases, and projects) now require a fresh TOTP confirmation.
+- **Account page**: users can view and update their profile, manage notification
+  preferences, and review active sessions.
+- **Overview page enrichment**: the dashboard now shows recent activity, resource
+  summaries, and uptime status at a glance.
+- **Branch dropdown in settings**: service settings and platform update tracking
+  now show a dropdown of available branches from the connected GitHub repository.
+- **Shared core domain model**: new `@arcten/core` package centralizes
+  permissions, deployment states, operation kinds, role definitions, event types,
+  and service status across API, agent, and web.
+- **Database transfer on service creation**: services can be created with a
+  database transferred from another project.
+- **Deployment pipeline stage tracking**: API responses now include per-stage
+  progress for active deployments.
+- **Cloudflare Tunnel repair endpoint**: API endpoint and UI button to
+  re-register the Cloudflare Tunnel routing rule for a node.
+
+### Changed
+- Agent secret scrubbing now redacts credentials from container output before
+  forwarding to the control plane.
+- Agent detects container init processes and reports them as metadata.
+- The Docker build includes a CLI image target for tooling.
+- The host updater script writes bash to a temp file for PowerShell 5.1
+  compatibility and passes `safe.directory` to git calls.
+- Deploy archive now includes `.git` so the platform updater can identify the
+  installed commit.
+
+### Fixed
+- Resource usage query used a non-existent `status` column instead of
+  `observed_state` on the services table.
+- Database resource usage query referenced a wrong column name.
+- Migration 0095 (service_logs) now enables `pg_trgm` before creating the
+  trigram index, and fixes a foreign key reference.
+- Overview page handles missing uptime tables gracefully and formats error
+  messages consistently.
+- Platform updater no longer schedules an update for a commit that is already
+  installed.
+- Compiled `@arcten/core` to JS so Docker node_modules imports work without
+  TypeScript.
+- SQL `NULL` fragment uses uppercase for consistency.
+- Incidents clear `resolved_at` on re-open; status page display fixes.
+- Seven additional bugs from full-repo audit (commit d4c6b6c).
+
 ## 1.0.0 — First stable release (2026-11-14)
 
 First stable release of Arcten. This version marks the development milestones
