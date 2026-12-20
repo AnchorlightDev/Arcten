@@ -141,13 +141,18 @@ export default function ProvidersPage() {
     },
   });
 
+  const [oauthError, setOauthError] = useState<string | null>(null);
+
   const initiateOAuth = useMutation({
     mutationFn: async (connectionId: string) => {
       const result = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/initiate" as any, {
         params: { path: { orgId: org.id, connectionId } },
       }));
-      window.location.href = (result as any).authUrl;
+      const url = (result as any).authUrl;
+      if (url) window.location.href = url;
+      else throw new Error("No auth URL returned");
     },
+    onError: (err) => setOauthError(errorMessage(err)),
   });
 
   const actions = can("providers.manage") && (
@@ -183,48 +188,45 @@ export default function ProvidersPage() {
             {connections.data.map((c: Connection) => (
               <div
                 key={c.id}
-                className={`flex items-center justify-between gap-4 px-4 py-3 cursor-pointer hover:bg-raised/40 ${selectedConn === c.id ? "bg-raised/60" : ""}`}
+                className={`px-4 py-3 cursor-pointer hover:bg-raised/40 ${selectedConn === c.id ? "bg-raised/60" : ""}`}
                 onClick={() => setSelectedConn(selectedConn === c.id ? null : c.id)}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <Link2 className="h-4 w-4 shrink-0 text-subtle" />
-                    <span className="font-medium truncate">{c.label}</span>
-                    <Badge tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status.replace(/_/g, " ")}</Badge>
-                  </div>
-                  <div className="mt-0.5 text-xs text-subtle">
-                    {c.providerType}{c.accountName ? ` - ${c.accountName}` : ""}
-                    {c.lastSyncAt ? ` - synced ${new Date(c.lastSyncAt).toLocaleDateString()}` : ""}
-                  </div>
-                  {c.status === "authentication_required" && can("providers.manage") && (
-                    <div className="mt-1.5">
-                      <Button size="sm" icon={<ExternalLink className="h-3.5 w-3.5" />}
+                <div className="flex items-center gap-2">
+                  <Link2 className="h-4 w-4 shrink-0 text-subtle" />
+                  <span className="font-medium truncate">{c.label}</span>
+                  <Badge tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status.replace(/_/g, " ")}</Badge>
+                </div>
+                <div className="mt-0.5 text-xs text-subtle">
+                  {c.providerType}{c.accountName ? ` : ${c.accountName}` : ""}
+                  {c.lastSyncAt ? ` : synced ${new Date(c.lastSyncAt).toLocaleDateString()}` : ""}
+                </div>
+                {can("providers.manage") && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {c.status === "authentication_required" && (
+                      <Button size="sm" variant="primary" icon={<ExternalLink className="h-3.5 w-3.5" />}
                         onClick={(e: React.MouseEvent) => { e.stopPropagation(); initiateOAuth.mutate(c.id); }}
                         loading={initiateOAuth.isPending && initiateOAuth.variables === c.id}>
                         Authenticate
                       </Button>
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {can("providers.manage") && (
-                    <>
-                      <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); validate.mutate(c.id); }}
-                        loading={validate.isPending && validate.variables === c.id}>
-                        Validate
-                      </Button>
-                      <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); discover.mutate(c.id); }}
-                        loading={discover.isPending && discover.variables === c.id}
-                        disabled={c.status !== "connected"} icon={<RefreshCw className="h-3.5 w-3.5" />}>
-                        Discover
-                      </Button>
-                      <Button size="sm" variant="danger" onClick={(e: React.MouseEvent) => {
-                        e.stopPropagation();
-                        if (confirm("Remove this provider connection? Discovered servers will remain but cannot be managed.")) removeConn.mutate(c.id);
-                      }} icon={<Trash2 className="h-3.5 w-3.5" />} />
-                    </>
-                  )}
-                </div>
+                    )}
+                    <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); validate.mutate(c.id); }}
+                      loading={validate.isPending && validate.variables === c.id}>
+                      Validate
+                    </Button>
+                    <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); discover.mutate(c.id); }}
+                      loading={discover.isPending && discover.variables === c.id}
+                      disabled={c.status !== "connected"} icon={<RefreshCw className="h-3.5 w-3.5" />}>
+                      Discover
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={(e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      if (confirm("Remove this provider connection? Discovered servers will remain but cannot be managed.")) removeConn.mutate(c.id);
+                    }} icon={<Trash2 className="h-3.5 w-3.5" />} />
+                  </div>
+                )}
+                {oauthError && initiateOAuth.variables === c.id && (
+                  <div className="mt-2"><ErrorBanner message={oauthError} /></div>
+                )}
               </div>
             ))}
           </div>
