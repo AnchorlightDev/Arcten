@@ -89,7 +89,7 @@ export function providerSyncWorker(sql: Sql, masterKeyBase64: string | undefined
         const authData = JSON.parse(openSecret(mk, conn.encrypted_auth, conn.auth_key_version, `provider:${conn.id}`));
 
         let servers: Record<string, unknown>[];
-        if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
+        if ((authData.authMethod === "oauth" || authData.authMethod === "api_key") && typeof authData.accessToken === "string") {
           try {
             servers = await listServersApi(authData.accessToken);
           } catch (apiErr) {

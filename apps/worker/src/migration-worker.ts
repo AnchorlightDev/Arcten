@@ -24,7 +24,7 @@ interface AuthContext {
 }
 
 function resolveAuth(authData: Record<string, unknown>): AuthContext {
-  if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
+  if ((authData.authMethod === "oauth" || authData.authMethod === "api_key") && typeof authData.accessToken === "string") {
     return { mode: "api", accessToken: authData.accessToken };
   }
   return { mode: "cli", cliPath: (authData.cliPath as string) ?? "panel" };

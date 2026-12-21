@@ -69,7 +69,7 @@ function getAdapter(providerType: ProviderType): ShockbyteAdapter {
 }
 
 function buildConnectionContext(authData: Record<string, unknown>): import("../providers/shockbyte.js").ConnectionContext {
-  if (authData.authMethod === "oauth" && typeof authData.accessToken === "string") {
+  if ((authData.authMethod === "oauth" || authData.authMethod === "api_key") && typeof authData.accessToken === "string") {
     return {
       mode: "api",
       accessToken: authData.accessToken,
@@ -252,6 +252,36 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       createdAt: r.created_at.toISOString(),
       updatedAt: r.updated_at.toISOString(),
     };
+  });
+
+  app.put("/organizations/:orgId/providers/connections/:connectionId/auth", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Set API key for a provider connection",
+      params: ConnParams,
+      body: z.object({ apiKey: z.string().min(1).max(500) }),
+      response: { 200: z.object({ ok: z.boolean() }), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const [conn] = await sql<{ id: string }[]>`
+      SELECT id FROM hosting_provider_connections
+      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
+    if (!conn) throw notFound("Provider connection");
+
+    const authPayload = JSON.stringify({ authMethod: "api_key", accessToken: req.body.apiKey });
+    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
+
+    await sql`
+      UPDATE hosting_provider_connections
+      SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
+          status = 'pending', updated_at = now()
+      WHERE id = ${conn.id}`;
+
+    return { ok: true };
   });
 
   app.delete("/organizations/:orgId/providers/connections/:connectionId", {

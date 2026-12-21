@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Cloud, Download, ExternalLink, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Cloud, Download, Key, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
@@ -141,18 +141,24 @@ export default function ProvidersPage() {
     },
   });
 
-  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [apiKeyConn, setApiKeyConn] = useState<string | null>(null);
+  const [apiKeyValue, setApiKeyValue] = useState("");
+  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
 
-  const initiateOAuth = useMutation({
-    mutationFn: async (connectionId: string) => {
-      const result = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/initiate" as any, {
+  const saveApiKey = useMutation({
+    mutationFn: async ({ connectionId, apiKey }: { connectionId: string; apiKey: string }) => {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth" as any, {
         params: { path: { orgId: org.id, connectionId } },
+        body: { apiKey },
       }));
-      const url = (result as any).authUrl;
-      if (url) window.location.href = url;
-      else throw new Error("No auth URL returned");
     },
-    onError: (err) => setOauthError(errorMessage(err)),
+    onSuccess: (_data, vars) => {
+      setApiKeyConn(null);
+      setApiKeyValue("");
+      setApiKeyError(null);
+      validate.mutate(vars.connectionId);
+    },
+    onError: (err) => setApiKeyError(errorMessage(err)),
   });
 
   const actions = can("providers.manage") && (
@@ -202,11 +208,10 @@ export default function ProvidersPage() {
                 </div>
                 {can("providers.manage") && (
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    {c.status === "authentication_required" && (
-                      <Button size="sm" variant="primary" icon={<ExternalLink className="h-3.5 w-3.5" />}
-                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); initiateOAuth.mutate(c.id); }}
-                        loading={initiateOAuth.isPending && initiateOAuth.variables === c.id}>
-                        Authenticate
+                    {(c.status === "authentication_required" || c.status === "pending") && (
+                      <Button size="sm" variant="primary" icon={<Key className="h-3.5 w-3.5" />}
+                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); setApiKeyConn(apiKeyConn === c.id ? null : c.id); }}>
+                        Set API key
                       </Button>
                     )}
                     <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); validate.mutate(c.id); }}
@@ -224,8 +229,31 @@ export default function ProvidersPage() {
                     }} icon={<Trash2 className="h-3.5 w-3.5" />} />
                   </div>
                 )}
-                {oauthError && initiateOAuth.variables === c.id && (
-                  <div className="mt-2"><ErrorBanner message={oauthError} /></div>
+                {apiKeyConn === c.id && (
+                  <div className="mt-2 rounded-md bg-raised/60 p-3" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
+                    <p className="mb-2 text-xs text-subtle">
+                      Paste your Shockbyte panel API key from{" "}
+                      <a href="https://panel.shockbyte.com/account/api" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+                        panel.shockbyte.com/account/api
+                      </a>
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        className="input flex-1 font-mono text-xs"
+                        type="password"
+                        placeholder="ptlc_..."
+                        value={apiKeyValue}
+                        onChange={(e) => setApiKeyValue(e.target.value)}
+                      />
+                      <Button size="sm" variant="primary"
+                        disabled={!apiKeyValue.trim()}
+                        loading={saveApiKey.isPending}
+                        onClick={() => saveApiKey.mutate({ connectionId: c.id, apiKey: apiKeyValue.trim() })}>
+                        Save
+                      </Button>
+                    </div>
+                    {apiKeyError && <div className="mt-2"><ErrorBanner message={apiKeyError} /></div>}
+                  </div>
                 )}
               </div>
             ))}
@@ -337,7 +365,6 @@ export default function ProvidersPage() {
 
 function AddConnectionModal({ orgId, open, onOpenChange }: { orgId: string; open: boolean; onOpenChange: (o: boolean) => void }) {
   const [label, setLabel] = useState("");
-  const [cliPath, setCliPath] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -349,7 +376,7 @@ function AddConnectionModal({ orgId, open, onOpenChange }: { orgId: string; open
     try {
       await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections" as any, {
         params: { path: { orgId } },
-        body: { providerType: "shockbyte", label: label.trim(), ...(cliPath.trim() ? { cliPath: cliPath.trim() } : {}) },
+        body: { providerType: "shockbyte", label: label.trim() },
       }));
       onOpenChange(false);
     } catch (err) {
@@ -363,13 +390,10 @@ function AddConnectionModal({ orgId, open, onOpenChange }: { orgId: string; open
     <Modal title="Connect hosting provider" open={open} onOpenChange={onOpenChange}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-sm text-subtle">
-          Connect a Shockbyte account to discover and manage your external servers. The Shockbyte Panel CLI must be installed and authenticated on your connector machine.
+          Connect a Shockbyte account to discover and manage your external servers. After creating the connection, set your panel API key to authenticate.
         </p>
         <Field label="Connection label" hint="A name to identify this connection, e.g. 'Production Shockbyte'" htmlFor="conn-label">
           <input id="conn-label" className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="My Shockbyte account" required />
-        </Field>
-        <Field label="CLI path (optional)" hint="Path to the Shockbyte CLI binary. Defaults to 'panel'." htmlFor="cli-path">
-          <input id="cli-path" className="input" value={cliPath} onChange={(e) => setCliPath(e.target.value)} placeholder="panel" />
         </Field>
         {error && <ErrorBanner message={error} />}
         <div className="flex justify-end gap-2">
