@@ -286,14 +286,20 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     return { ok: true };
   });
 
-  // OAuth PKCE flow: Step 1 - generate auth URL
-  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/oauth/start", {
+  // OAuth Device Grant flow: Step 1 - request device code
+  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/device/start", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Start OAuth PKCE login flow for Shockbyte panel",
+      summary: "Start OAuth device grant login flow for Shockbyte panel",
       params: ConnParams,
       response: {
-        200: z.object({ authUrl: z.string() }),
+        200: z.object({
+          verificationUri: z.string(),
+          verificationUriComplete: z.string().nullable(),
+          userCode: z.string(),
+          expiresIn: z.number(),
+          interval: z.number(),
+        }),
         403: ErrorBody, 404: ErrorBody,
       },
     },
@@ -307,95 +313,110 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
     if (!conn) throw notFound("Provider connection");
 
-    const { randomBytes, createHash } = await import("node:crypto");
-    const codeVerifier = randomBytes(32).toString("base64url");
-    const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
-    const state = randomBytes(16).toString("base64url");
-
-    const KC_AUTH_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/auth";
+    const KC_DEVICE_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/auth/device";
     const KC_CLIENT_ID = "panel-cli";
-    const callbackUrl = `${config.publicUrl}/api/v1/providers/oauth/callback`;
 
-    // Store PKCE verifier and state for the callback (expires in 10 minutes)
-    await sql`
-      INSERT INTO provider_oauth_states (id, connection_id, organization_id, code_verifier, created_at)
-      VALUES (${state}, ${conn.id}, ${req.params.orgId}, ${codeVerifier}, now())`;
-
-    const params = new URLSearchParams({
-      client_id: KC_CLIENT_ID,
-      response_type: "code",
-      redirect_uri: callbackUrl,
-      scope: "openid offline_access",
-      code_challenge: codeChallenge,
-      code_challenge_method: "S256",
-      state,
+    const deviceRes = await fetch(KC_DEVICE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: KC_CLIENT_ID,
+        scope: "openid offline_access",
+      }),
+      signal: AbortSignal.timeout(20_000),
     });
 
-    return { authUrl: `${KC_AUTH_URL}?${params}` };
-  });
-
-  // OAuth PKCE flow: Step 2 - handle callback (browser lands here)
-  app.get("/providers/oauth/callback", {
-    schema: {
-      tags: ["Hosting Providers"],
-      querystring: z.object({
-        code: z.string().optional(),
-        state: z.string().optional(),
-        error: z.string().optional(),
-        error_description: z.string().optional(),
-      }),
-    },
-  }, async (req, reply) => {
-    const { code, state, error, error_description } = req.query as {
-      code?: string; state?: string; error?: string; error_description?: string;
-    };
-
-    const html = (title: string, message: string) =>
-      `<!DOCTYPE html><html><head><title>${title}</title></head><body>` +
-      `<h1>${title}</h1><p>${message}</p>` +
-      `<script>window.opener?.postMessage({type:"arcten-oauth-done"},"*");setTimeout(()=>window.close(),2000)</script>` +
-      `</body></html>`;
-
-    if (error || !code || !state) {
-      reply.type("text/html").send(html("Login failed", error_description || error || "Missing authorization code."));
-      return;
+    if (!deviceRes.ok) {
+      const err = await deviceRes.json().catch(() => ({})) as { error_description?: string };
+      req.log.warn({ status: deviceRes.status, err }, "Keycloak device authorization failed");
+      throw new ApiError(502, "device_auth_failed", err.error_description || "Failed to start device login.");
     }
 
-    // Look up the PKCE state (valid for 10 minutes)
-    const [oauthState] = await sql<{ connection_id: string; organization_id: string; code_verifier: string; created_at: Date }[]>`
-      DELETE FROM provider_oauth_states WHERE id = ${state}
-      AND created_at > now() - interval '10 minutes'
-      RETURNING connection_id, organization_id, code_verifier, created_at`;
+    const device = await deviceRes.json() as {
+      device_code: string;
+      user_code: string;
+      verification_uri: string;
+      verification_uri_complete?: string;
+      expires_in: number;
+      interval?: number;
+    };
 
-    if (!oauthState) {
-      reply.type("text/html").send(html("Login failed", "Session expired or invalid. Please try again."));
-      return;
+    // Store device_code for polling (expires per Keycloak's expires_in)
+    await sql`
+      INSERT INTO provider_oauth_states (id, connection_id, organization_id, code_verifier, created_at)
+      VALUES (${device.device_code}, ${conn.id}, ${req.params.orgId}, ${device.device_code}, now())`;
+
+    return {
+      verificationUri: device.verification_uri,
+      verificationUriComplete: device.verification_uri_complete ?? null,
+      userCode: device.user_code,
+      expiresIn: device.expires_in,
+      interval: device.interval ?? 5,
+    };
+  });
+
+  // OAuth Device Grant flow: Step 2 - poll for token
+  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/device/poll", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Poll for device grant token after user approves",
+      params: ConnParams,
+      response: {
+        200: z.object({ status: z.enum(["pending", "connected", "expired", "error"]), error: z.string().nullable() }),
+        403: ErrorBody, 404: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const [conn] = await sql<{ id: string; provider_type: string }[]>`
+      SELECT id, provider_type FROM hosting_provider_connections
+      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
+    if (!conn) throw notFound("Provider connection");
+
+    // Find the pending device code
+    const [state] = await sql<{ id: string; code_verifier: string; created_at: Date }[]>`
+      SELECT id, code_verifier, created_at FROM provider_oauth_states
+      WHERE connection_id = ${conn.id} AND organization_id = ${req.params.orgId}
+      AND created_at > now() - interval '10 minutes'
+      ORDER BY created_at DESC LIMIT 1`;
+
+    if (!state) {
+      return { status: "expired" as const, error: "Device code expired. Please start again." };
     }
 
     const KC_TOKEN_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/token";
     const KC_CLIENT_ID = "panel-cli";
-    const callbackUrl = `${config.publicUrl}/api/v1/providers/oauth/callback`;
     const PANEL_BASE = "https://panel.shockbyte.com";
 
-    // Exchange authorization code for tokens
     const tokenRes = await fetch(KC_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
-        grant_type: "authorization_code",
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         client_id: KC_CLIENT_ID,
-        code,
-        redirect_uri: callbackUrl,
-        code_verifier: oauthState.code_verifier,
+        device_code: state.code_verifier,
       }),
       signal: AbortSignal.timeout(20_000),
     });
 
     if (!tokenRes.ok) {
-      const err = await tokenRes.json().catch(() => ({})) as { error_description?: string };
-      req.log.warn({ status: tokenRes.status, err }, "Keycloak token exchange failed");
-      reply.type("text/html").send(html("Login failed", err.error_description || "Token exchange failed."));
-      return;
+      const err = await tokenRes.json().catch(() => ({})) as { error?: string; error_description?: string };
+      if (err.error === "authorization_pending") {
+        return { status: "pending" as const, error: null };
+      }
+      if (err.error === "slow_down") {
+        return { status: "pending" as const, error: null };
+      }
+      if (err.error === "expired_token") {
+        await sql`DELETE FROM provider_oauth_states WHERE id = ${state.id}`;
+        return { status: "expired" as const, error: "Device code expired. Please start again." };
+      }
+      req.log.warn({ status: tokenRes.status, err }, "Device grant token poll failed");
+      await sql`DELETE FROM provider_oauth_states WHERE id = ${state.id}`;
+      return { status: "error" as const, error: err.error_description || "Authentication failed." };
     }
 
     const tokens = await tokenRes.json() as {
@@ -403,6 +424,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       refresh_token?: string;
       expires_in?: number;
     };
+
+    // Clean up the state
+    await sql`DELETE FROM provider_oauth_states WHERE id = ${state.id}`;
 
     // Fetch account info
     let accountName: string | null = null;
@@ -431,15 +455,15 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       keycloakTokenUrl: KC_TOKEN_URL,
       keycloakClientId: KC_CLIENT_ID,
     });
-    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${oauthState.connection_id}`);
+    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
 
     await sql`
       UPDATE hosting_provider_connections
       SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
           status = 'connected', account_name = ${accountName}, updated_at = now()
-      WHERE id = ${oauthState.connection_id} AND organization_id = ${oauthState.organization_id}`;
+      WHERE id = ${conn.id} AND organization_id = ${req.params.orgId}`;
 
-    reply.type("text/html").send(html("Connected", "Shockbyte account connected successfully. This window will close automatically."));
+    return { status: "connected" as const, error: null };
   });
 
   app.delete("/organizations/:orgId/providers/connections/:connectionId", {

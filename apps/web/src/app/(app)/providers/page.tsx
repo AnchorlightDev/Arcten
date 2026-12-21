@@ -141,39 +141,74 @@ export default function ProvidersPage() {
     },
   });
 
-  const [oauthLoading, setOauthLoading] = useState<string | null>(null);
-  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [deviceAuth, setDeviceAuth] = useState<{
+    connectionId: string;
+    userCode: string;
+    verificationUri: string;
+    verificationUriComplete: string | null;
+    interval: number;
+  } | null>(null);
+  const [deviceLoading, setDeviceLoading] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
 
-  const startOAuth = async (connectionId: string) => {
-    setOauthLoading(connectionId);
-    setOauthError(null);
+  const startDeviceAuth = async (connectionId: string) => {
+    setDeviceLoading(connectionId);
+    setDeviceError(null);
+    setDeviceAuth(null);
     try {
-      const res = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/oauth/start" as any, {
+      const res = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/start" as any, {
         params: { path: { orgId: org.id, connectionId } },
-      })) as { authUrl: string };
+      })) as { verificationUri: string; verificationUriComplete: string | null; userCode: string; expiresIn: number; interval: number };
 
-      const popup = window.open(res.authUrl, "shockbyte-auth", "width=500,height=700,popup=yes");
+      setDeviceAuth({
+        connectionId,
+        userCode: res.userCode,
+        verificationUri: res.verificationUri,
+        verificationUriComplete: res.verificationUriComplete,
+        interval: res.interval,
+      });
 
-      const onMessage = (e: MessageEvent) => {
-        if (e.data?.type === "arcten-oauth-done") {
-          window.removeEventListener("message", onMessage);
-          setOauthLoading(null);
-          qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+      // Start polling for approval
+      const pollInterval = setInterval(async () => {
+        try {
+          const poll = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/poll" as any, {
+            params: { path: { orgId: org.id, connectionId } },
+          })) as { status: string; error: string | null };
+
+          if (poll.status === "connected") {
+            clearInterval(pollInterval);
+            setDeviceAuth(null);
+            setDeviceLoading(null);
+            qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+          } else if (poll.status === "expired" || poll.status === "error") {
+            clearInterval(pollInterval);
+            setDeviceAuth(null);
+            setDeviceLoading(null);
+            setDeviceError(poll.error || "Authentication failed.");
+          }
+        } catch {
+          clearInterval(pollInterval);
+          setDeviceAuth(null);
+          setDeviceLoading(null);
+          setDeviceError("Polling failed.");
         }
-      };
-      window.addEventListener("message", onMessage);
+      }, (res.interval || 5) * 1000);
 
-      const poll = setInterval(() => {
-        if (popup?.closed) {
-          clearInterval(poll);
-          window.removeEventListener("message", onMessage);
-          setOauthLoading(null);
-          qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
-        }
-      }, 1000);
+      // Auto-expire after expiresIn seconds
+      setTimeout(() => {
+        clearInterval(pollInterval);
+        setDeviceAuth((prev) => {
+          if (prev?.connectionId === connectionId) {
+            setDeviceLoading(null);
+            setDeviceError("Device code expired. Please try again.");
+            return null;
+          }
+          return prev;
+        });
+      }, res.expiresIn * 1000);
     } catch (err) {
-      setOauthLoading(null);
-      setOauthError(errorMessage(err));
+      setDeviceLoading(null);
+      setDeviceError(errorMessage(err));
     }
   };
 
@@ -226,8 +261,8 @@ export default function ProvidersPage() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {(c.status === "authentication_required" || c.status === "pending") && (
                       <Button size="sm" variant="primary" icon={<Key className="h-3.5 w-3.5" />}
-                        loading={oauthLoading === c.id}
-                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); startOAuth(c.id); }}>
+                        loading={deviceLoading === c.id}
+                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); startDeviceAuth(c.id); }}>
                         Sign in
                       </Button>
                     )}
@@ -246,8 +281,31 @@ export default function ProvidersPage() {
                     }} icon={<Trash2 className="h-3.5 w-3.5" />} />
                   </div>
                 )}
-                {oauthError && oauthLoading === null && (
-                  <div className="mt-2"><ErrorBanner message={oauthError} /></div>
+                {deviceAuth && deviceAuth.connectionId === c.id && (
+                  <div className="mt-3 rounded-lg border border-line bg-raised/60 p-4" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
+                    <p className="text-sm font-medium mb-2">Sign in to your Shockbyte account</p>
+                    <p className="text-xs text-subtle mb-3">
+                      Open the link below and enter this code to connect your account:
+                    </p>
+                    <div className="flex items-center gap-3 mb-3">
+                      <code className="rounded bg-surface px-3 py-2 text-lg font-mono font-bold tracking-widest">{deviceAuth.userCode}</code>
+                      <Button size="sm" onClick={() => {
+                        navigator.clipboard.writeText(deviceAuth.userCode);
+                      }}>Copy code</Button>
+                    </div>
+                    <a
+                      href={deviceAuth.verificationUriComplete || deviceAuth.verificationUri}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-accent hover:underline"
+                    >
+                      {deviceAuth.verificationUri} &rarr;
+                    </a>
+                    <p className="text-xs text-subtle mt-2">Waiting for approval...</p>
+                  </div>
+                )}
+                {deviceError && deviceLoading === null && (
+                  <div className="mt-2"><ErrorBanner message={deviceError} /></div>
                 )}
               </div>
             ))}
