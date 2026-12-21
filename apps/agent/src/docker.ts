@@ -121,6 +121,10 @@ export interface Runtime {
    * output. Resolves with the exit code, or timedOut when the deadline passed and it was killed.
    */
   exec?(id: string, cmd: string[], opts: ExecOptions): Promise<ExecResult>;
+  /** Prune build cache older than the given age (e.g. "168h"). Returns bytes reclaimed. */
+  pruneBuilderCache?(filters?: { until?: string }): Promise<number>;
+  /** Prune unused images older than the given age. Returns bytes reclaimed. */
+  pruneImages?(filters?: { dangling?: boolean; until?: string }): Promise<number>;
 }
 
 export interface ExecOptions {
@@ -603,6 +607,28 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         await new Promise((r) => setTimeout(r, 300));
       }
       return false;
+    },
+    async pruneBuilderCache(filters) {
+      try {
+        const params = new URLSearchParams();
+        if (filters?.until) params.set("filters", JSON.stringify({ until: { [filters.until]: true } }));
+        const r = await call<{ SpaceReclaimed?: number }>("POST", `/build/prune${params.toString() ? `?${params}` : ""}`, 300_000);
+        return r?.SpaceReclaimed ?? 0;
+      } catch {
+        return 0;
+      }
+    },
+    async pruneImages(filters) {
+      try {
+        const f: Record<string, Record<string, boolean>> = {};
+        if (filters?.dangling != null) f.dangling = { [String(filters.dangling)]: true };
+        if (filters?.until) f.until = { [filters.until]: true };
+        const params = Object.keys(f).length ? `?filters=${encodeURIComponent(JSON.stringify(f))}` : "";
+        const r = await call<{ SpaceReclaimed?: number }>("POST", `/images/prune${params}`, 120_000);
+        return r?.SpaceReclaimed ?? 0;
+      } catch {
+        return 0;
+      }
     },
     async isManaged(id) {
       const c = await call<{ Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);

@@ -206,6 +206,22 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     log("WireGuard overlay restore failed", { error: (error as Error).message });
   }
   const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard, hostFirewall);
+  // Periodic Docker cleanup: prune build cache and unused images older than 7 days.
+  const PRUNE_INTERVAL_MS = 6 * 60 * 60_000; // every 6 hours
+  let lastPruneAt = 0;
+  const maybeDockerPrune = async () => {
+    if (Date.now() - lastPruneAt < PRUNE_INTERVAL_MS) return;
+    lastPruneAt = Date.now();
+    try {
+      const cacheBytes = await runtime.pruneBuilderCache?.({ until: "168h" }) ?? 0;
+      const imageBytes = await runtime.pruneImages?.({ dangling: false, until: "168h" }) ?? 0;
+      const totalMB = Math.round((cacheBytes + imageBytes) / 1024 / 1024);
+      if (totalMB > 0) log("docker cleanup", { reclaimedMB: totalMB, buildCacheMB: Math.round(cacheBytes / 1024 / 1024), imagesMB: Math.round(imageBytes / 1024 / 1024) });
+    } catch (e) {
+      log("docker cleanup failed", { error: (e as Error).message });
+    }
+  };
+
   const sample = metricsSampler(o.diskPath);
   let serviceMetricCursor = 0;
   const serviceNetworkCounters = new Map<string, { rx: number; tx: number; at: number }>();
@@ -346,6 +362,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
         const mc = runtimeAvailable ? await minecraft.statuses() : [];
         const wgTelemetry = await wireguard.handshakeTelemetry();
         s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), databaseMetrics: databaseMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
+        void maybeDockerPrune().catch(() => {});
         // Rotate in the background when 2/3 of the certificate's lifetime has passed.
         if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
           rotate().then((serial) => log("certificate rotated", { serial }), (e) => log("certificate rotation failed", { error: e.message }));
