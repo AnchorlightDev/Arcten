@@ -316,20 +316,28 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const KC_DEVICE_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/auth/device";
     const KC_CLIENT_ID = "panel-cli";
 
-    const deviceRes = await fetch(KC_DEVICE_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: KC_CLIENT_ID,
-        scope: "openid offline_access",
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
+    let deviceRes: Response;
+    try {
+      deviceRes = await fetch(KC_DEVICE_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: KC_CLIENT_ID,
+          scope: "openid offline_access",
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      req.log.error({ err: e }, "Keycloak device authorization network error");
+      throw new ApiError(502, "device_auth_failed", "Could not reach Shockbyte authentication server.");
+    }
 
     if (!deviceRes.ok) {
-      const err = await deviceRes.json().catch(() => ({})) as { error_description?: string };
-      req.log.warn({ status: deviceRes.status, err }, "Keycloak device authorization failed");
-      throw new ApiError(502, "device_auth_failed", err.error_description || "Failed to start device login.");
+      const body = await deviceRes.text().catch(() => "");
+      req.log.warn({ status: deviceRes.status, body }, "Keycloak device authorization failed");
+      let msg = "Failed to start device login.";
+      try { msg = (JSON.parse(body) as { error_description?: string }).error_description || msg; } catch {}
+      throw new ApiError(502, "device_auth_failed", msg);
     }
 
     const device = await deviceRes.json() as {
@@ -391,16 +399,22 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const KC_CLIENT_ID = "panel-cli";
     const PANEL_BASE = "https://panel.shockbyte.com";
 
-    const tokenRes = await fetch(KC_TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        client_id: KC_CLIENT_ID,
-        device_code: state.code_verifier,
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
+    let tokenRes: Response;
+    try {
+      tokenRes = await fetch(KC_TOKEN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          client_id: KC_CLIENT_ID,
+          device_code: state.code_verifier,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      req.log.error({ err: e }, "Keycloak token poll network error");
+      return { status: "error" as const, error: "Could not reach Shockbyte authentication server." };
+    }
 
     if (!tokenRes.ok) {
       const err = await tokenRes.json().catch(() => ({})) as { error?: string; error_description?: string };
