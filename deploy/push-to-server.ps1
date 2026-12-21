@@ -101,8 +101,8 @@ fi
 rm -f "`$TARBALL"
 rm -rf "`$STAGING"
 
-echo "[`$(ts)] Fixing line endings (Windows CRLF to Unix LF)..."
-find "`$REMOTE_DIR" -path "`$REMOTE_DIR/.git" -prune -o -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.yaml' -o -name 'Dockerfile' -o -name '.env' \) -print -exec sed -i 's/\r$//' {} +
+echo "[`$(ts)] Fixing line endings (Windows CRLF to Unix LF) on all text files..."
+find "`$REMOTE_DIR" -path "`$REMOTE_DIR/.git" -prune -o -path "`$REMOTE_DIR/node_modules" -prune -o -type f -print0 | xargs -0 grep -rlZ $'\r' 2>/dev/null | xargs -0 sed -i 's/\r$//' 2>/dev/null || true
 echo "[`$(ts)] Line endings fixed."
 
 LOGFILE="/tmp/arcten-deploy.log"
