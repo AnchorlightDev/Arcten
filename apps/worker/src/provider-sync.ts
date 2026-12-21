@@ -8,7 +8,8 @@ type Sql = postgres.Sql;
 const execFileAsync = promisify(execFile);
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const API_BASE = "https://panel.shockbyte.com/api/client";
-const TOKEN_URL = "https://panel.shockbyte.com/oauth/token";
+const KC_TOKEN_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/token";
+const KC_CLIENT_ID = "panel-spa-prod";
 
 function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
   if (version !== 1) throw new Error(`Provider uses unsupported master-key version ${version}.`);
@@ -19,19 +20,24 @@ function openSecret(mk: Buffer, cipher: Buffer, version: number, aad: string) {
 }
 
 async function refreshToken(authData: Record<string, unknown>): Promise<string | null> {
-  const clientId = process.env.ARCTEN_SHOCKBYTE_CLIENT_ID;
   const refreshTok = authData.refreshToken as string | undefined;
-  if (!clientId || !refreshTok) return null;
+  if (!refreshTok) return null;
 
-  const res = await fetch(TOKEN_URL, {
+  const tokenUrl = (authData.keycloakTokenUrl as string) || KC_TOKEN_URL;
+  const clientId = (authData.keycloakClientId as string) || KC_CLIENT_ID;
+
+  const body: Record<string, string> = {
+    grant_type: "refresh_token",
+    client_id: clientId,
+    refresh_token: refreshTok,
+  };
+  const clientSecret = process.env.ARCTEN_SHOCKBYTE_CLIENT_SECRET;
+  if (clientSecret) body.client_secret = clientSecret;
+
+  const res = await fetch(tokenUrl, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      client_id: clientId,
-      client_secret: process.env.ARCTEN_SHOCKBYTE_CLIENT_SECRET ?? "",
-      refresh_token: refreshTok,
-    }),
+    body: new URLSearchParams(body),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) return null;
@@ -146,9 +152,12 @@ export function providerSyncWorker(sql: Sql, masterKeyBase64: string | undefined
         synced++;
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Unknown sync error";
+        const isAuthError = msg.includes("401") || msg.includes("403") || msg.includes("auth") || msg.includes("token");
         await sql`
           UPDATE hosting_provider_connections
-          SET last_sync_error = ${msg.slice(0, 500)}, updated_at = now()
+          SET last_sync_error = ${msg.slice(0, 500)},
+              status = CASE WHEN ${isAuthError} THEN 'authentication_required' ELSE status END,
+              updated_at = now()
           WHERE id = ${conn.id}`;
         errors++;
       }
