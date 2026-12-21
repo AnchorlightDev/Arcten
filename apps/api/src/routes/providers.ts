@@ -341,13 +341,17 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         error?: string;
         error_description?: string;
       };
-      if (errorData.error === "invalid_grant" && errorData.error_description?.includes("totp")) {
-        if (!code) return { ok: false, needsCode: true, accountName: null };
-        throw new ApiError(400, "login_failed", "Invalid 2FA code. Please try again.");
+      req.log.warn({ kcError: errorData.error, kcDesc: errorData.error_description, status: tokenRes.status }, "Keycloak token request failed");
+      if (errorData.error === "unauthorized_client") {
+        throw new ApiError(400, "login_failed", "Direct login is not supported by this provider. The panel client does not allow password-based auth.");
       }
       if (errorData.error === "invalid_grant") {
-        if (!code && errorData.error_description?.toLowerCase().includes("otp")) {
-          return { ok: false, needsCode: true, accountName: null };
+        const desc = errorData.error_description?.toLowerCase() ?? "";
+        if (desc.includes("totp") || desc.includes("otp") || desc.includes("credential")) {
+          if (!code && (desc.includes("totp") || desc.includes("otp"))) {
+            return { ok: false, needsCode: true, accountName: null };
+          }
+          if (code) throw new ApiError(400, "login_failed", "Invalid 2FA code. Please try again.");
         }
         throw new ApiError(400, "login_failed", "Invalid email or password.");
       }
