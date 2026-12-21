@@ -141,36 +141,41 @@ export default function ProvidersPage() {
     },
   });
 
-  const [loginConn, setLoginConn] = useState<string | null>(null);
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [loginCode, setLoginCode] = useState("");
-  const [needsCode, setNeedsCode] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
+  const [oauthLoading, setOauthLoading] = useState<string | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
 
-  const panelLogin = useMutation({
-    mutationFn: async ({ connectionId, email, password, code }: { connectionId: string; email: string; password: string; code?: string }) => {
-      return await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/login" as any, {
+  const startOAuth = async (connectionId: string) => {
+    setOauthLoading(connectionId);
+    setOauthError(null);
+    try {
+      const res = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/oauth/start" as any, {
         params: { path: { orgId: org.id, connectionId } },
-        body: { email, password, ...(code ? { code } : {}) },
-      })) as { ok: boolean; needsCode?: boolean; accountName: string | null };
-    },
-    onSuccess: (data, vars) => {
-      if (data.needsCode) {
-        setNeedsCode(true);
-        setLoginError(null);
-        return;
-      }
-      setLoginConn(null);
-      setLoginEmail("");
-      setLoginPassword("");
-      setLoginCode("");
-      setNeedsCode(false);
-      setLoginError(null);
-      qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
-    },
-    onError: (err) => setLoginError(errorMessage(err)),
-  });
+      })) as { authUrl: string };
+
+      const popup = window.open(res.authUrl, "shockbyte-auth", "width=500,height=700,popup=yes");
+
+      const onMessage = (e: MessageEvent) => {
+        if (e.data?.type === "arcten-oauth-done") {
+          window.removeEventListener("message", onMessage);
+          setOauthLoading(null);
+          qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+        }
+      };
+      window.addEventListener("message", onMessage);
+
+      const poll = setInterval(() => {
+        if (popup?.closed) {
+          clearInterval(poll);
+          window.removeEventListener("message", onMessage);
+          setOauthLoading(null);
+          qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+        }
+      }, 1000);
+    } catch (err) {
+      setOauthLoading(null);
+      setOauthError(errorMessage(err));
+    }
+  };
 
   const actions = can("providers.manage") && (
     <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setShowAdd(true)}>
@@ -221,11 +226,8 @@ export default function ProvidersPage() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {(c.status === "authentication_required" || c.status === "pending") && (
                       <Button size="sm" variant="primary" icon={<Key className="h-3.5 w-3.5" />}
-                        onClick={(e: React.MouseEvent) => {
-                          e.stopPropagation();
-                          if (loginConn === c.id) { setLoginConn(null); setNeedsCode(false); setLoginError(null); }
-                          else { setLoginConn(c.id); setNeedsCode(false); setLoginError(null); setLoginEmail(""); setLoginPassword(""); setLoginCode(""); }
-                        }}>
+                        loading={oauthLoading === c.id}
+                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); startOAuth(c.id); }}>
                         Sign in
                       </Button>
                     )}
@@ -244,44 +246,8 @@ export default function ProvidersPage() {
                     }} icon={<Trash2 className="h-3.5 w-3.5" />} />
                   </div>
                 )}
-                {loginConn === c.id && (
-                  <div className="mt-2 rounded-md bg-raised/60 p-3" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
-                    <p className="mb-2 text-xs text-subtle">
-                      Sign in with your Shockbyte panel account. Your password is not stored.
-                    </p>
-                    <form className="space-y-2" onSubmit={(e) => {
-                      e.preventDefault();
-                      panelLogin.mutate({ connectionId: c.id, email: loginEmail, password: loginPassword, code: loginCode || undefined });
-                    }}>
-                      {!needsCode ? (
-                        <>
-                          <input className="input w-full text-sm" type="email" placeholder="Email" required
-                            value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} />
-                          <input className="input w-full text-sm" type="password" placeholder="Password" required
-                            value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} />
-                        </>
-                      ) : (
-                        <>
-                          <p className="text-xs text-subtle">Enter your 2FA code from your authenticator app.</p>
-                          <input className="input w-full text-sm font-mono tracking-widest" type="text" placeholder="000000"
-                            maxLength={6} autoFocus value={loginCode} onChange={(e) => setLoginCode(e.target.value.replace(/\D/g, ""))} />
-                        </>
-                      )}
-                      <div className="flex gap-2">
-                        <Button type="submit" size="sm" variant="primary"
-                          loading={panelLogin.isPending}
-                          disabled={!needsCode ? (!loginEmail || !loginPassword) : loginCode.length < 6}>
-                          {needsCode ? "Verify" : "Sign in"}
-                        </Button>
-                        {needsCode && (
-                          <Button type="button" size="sm" onClick={() => { setNeedsCode(false); setLoginCode(""); }}>
-                            Back
-                          </Button>
-                        )}
-                      </div>
-                    </form>
-                    {loginError && <div className="mt-2"><ErrorBanner message={loginError} /></div>}
-                  </div>
+                {oauthError && oauthLoading === null && (
+                  <div className="mt-2"><ErrorBanner message={oauthError} /></div>
                 )}
               </div>
             ))}

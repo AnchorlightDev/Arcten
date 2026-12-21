@@ -83,7 +83,7 @@ function buildConnectionContext(authData: Record<string, unknown>): import("../p
 }
 
 export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { sql, mk, eventBus } = app.deps;
+  const { sql, mk, eventBus, config } = app.deps;
 
   _configureAdapter = configureAdapter;
 
@@ -286,19 +286,15 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     return { ok: true };
   });
 
-  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/login", {
+  // OAuth PKCE flow: Step 1 - generate auth URL
+  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/oauth/start", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Login to Shockbyte panel via Keycloak credentials",
+      summary: "Start OAuth PKCE login flow for Shockbyte panel",
       params: ConnParams,
-      body: z.object({
-        email: z.string().email().max(200),
-        password: z.string().min(1).max(200),
-        code: z.string().max(10).optional(),
-      }),
       response: {
-        200: z.object({ ok: z.boolean(), needsCode: z.boolean().optional(), accountName: z.string().nullable() }),
-        403: ErrorBody, 404: ErrorBody, 400: ErrorBody,
+        200: z.object({ authUrl: z.string() }),
+        403: ErrorBody, 404: ErrorBody,
       },
     },
   }, async (req) => {
@@ -311,72 +307,109 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
     if (!conn) throw notFound("Provider connection");
 
-    const { email, password, code } = req.body;
-    const KC_TOKEN_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/token";
-    const KC_CLIENT_ID = "panel-spa-prod";
-    const PANEL_BASE = "https://panel.shockbyte.com";
-    const timeout = AbortSignal.timeout(20_000);
+    const { randomBytes, createHash } = await import("node:crypto");
+    const codeVerifier = randomBytes(32).toString("base64url");
+    const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+    const state = randomBytes(16).toString("base64url");
 
-    // Step 1: Try Keycloak direct access grant (Resource Owner Password Credentials)
-    const tokenBody: Record<string, string> = {
-      grant_type: "password",
+    const KC_AUTH_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/auth";
+    const KC_CLIENT_ID = "panel-cli";
+    const callbackUrl = `${config.publicUrl}/api/v1/providers/oauth/callback`;
+
+    // Store PKCE verifier and state for the callback (expires in 10 minutes)
+    await sql`
+      INSERT INTO provider_oauth_states (id, connection_id, organization_id, code_verifier, created_at)
+      VALUES (${state}, ${conn.id}, ${req.params.orgId}, ${codeVerifier}, now())`;
+
+    const params = new URLSearchParams({
       client_id: KC_CLIENT_ID,
-      username: email,
-      password,
-      scope: "openid",
+      response_type: "code",
+      redirect_uri: callbackUrl,
+      scope: "openid offline_access",
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      state,
+    });
+
+    return { authUrl: `${KC_AUTH_URL}?${params}` };
+  });
+
+  // OAuth PKCE flow: Step 2 - handle callback (browser lands here)
+  app.get("/providers/oauth/callback", {
+    schema: {
+      tags: ["Hosting Providers"],
+      querystring: z.object({
+        code: z.string().optional(),
+        state: z.string().optional(),
+        error: z.string().optional(),
+        error_description: z.string().optional(),
+      }),
+    },
+  }, async (req, reply) => {
+    const { code, state, error, error_description } = req.query as {
+      code?: string; state?: string; error?: string; error_description?: string;
     };
-    if (code) {
-      tokenBody.totp = code;
+
+    const html = (title: string, message: string) =>
+      `<!DOCTYPE html><html><head><title>${title}</title></head><body>` +
+      `<h1>${title}</h1><p>${message}</p>` +
+      `<script>window.opener?.postMessage({type:"arcten-oauth-done"},"*");setTimeout(()=>window.close(),2000)</script>` +
+      `</body></html>`;
+
+    if (error || !code || !state) {
+      reply.type("text/html").send(html("Login failed", error_description || error || "Missing authorization code."));
+      return;
     }
 
+    // Look up the PKCE state (valid for 10 minutes)
+    const [oauthState] = await sql<{ connection_id: string; organization_id: string; code_verifier: string; created_at: Date }[]>`
+      DELETE FROM provider_oauth_states WHERE id = ${state}
+      AND created_at > now() - interval '10 minutes'
+      RETURNING connection_id, organization_id, code_verifier, created_at`;
+
+    if (!oauthState) {
+      reply.type("text/html").send(html("Login failed", "Session expired or invalid. Please try again."));
+      return;
+    }
+
+    const KC_TOKEN_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/token";
+    const KC_CLIENT_ID = "panel-cli";
+    const callbackUrl = `${config.publicUrl}/api/v1/providers/oauth/callback`;
+    const PANEL_BASE = "https://panel.shockbyte.com";
+
+    // Exchange authorization code for tokens
     const tokenRes = await fetch(KC_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(tokenBody),
-      signal: timeout,
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: KC_CLIENT_ID,
+        code,
+        redirect_uri: callbackUrl,
+        code_verifier: oauthState.code_verifier,
+      }),
+      signal: AbortSignal.timeout(20_000),
     });
 
     if (!tokenRes.ok) {
-      const errorData = await tokenRes.json().catch(() => ({})) as {
-        error?: string;
-        error_description?: string;
-      };
-      req.log.warn({ kcError: errorData.error, kcDesc: errorData.error_description, status: tokenRes.status }, "Keycloak token request failed");
-      if (errorData.error === "unauthorized_client") {
-        throw new ApiError(400, "login_failed", "Direct login is not supported by this provider. The panel client does not allow password-based auth.");
-      }
-      if (errorData.error === "invalid_grant") {
-        const desc = errorData.error_description?.toLowerCase() ?? "";
-        if (desc.includes("totp") || desc.includes("otp") || desc.includes("credential")) {
-          if (!code && (desc.includes("totp") || desc.includes("otp"))) {
-            return { ok: false, needsCode: true, accountName: null };
-          }
-          if (code) throw new ApiError(400, "login_failed", "Invalid 2FA code. Please try again.");
-        }
-        throw new ApiError(400, "login_failed", "Invalid email or password.");
-      }
-      if (errorData.error === "account_disabled") {
-        throw new ApiError(400, "login_failed", "This account has been disabled.");
-      }
-      throw new ApiError(400, "login_failed", errorData.error_description || "Login failed. Please check your credentials.");
+      const err = await tokenRes.json().catch(() => ({})) as { error_description?: string };
+      req.log.warn({ status: tokenRes.status, err }, "Keycloak token exchange failed");
+      reply.type("text/html").send(html("Login failed", err.error_description || "Token exchange failed."));
+      return;
     }
 
     const tokens = await tokenRes.json() as {
       access_token: string;
       refresh_token?: string;
       expires_in?: number;
-      id_token?: string;
     };
 
-    // Step 2: Use the Keycloak access token to call the panel API
+    // Fetch account info
     let accountName: string | null = null;
     try {
       const accountRes = await fetch(`${PANEL_BASE}/api/client/account`, {
-        headers: {
-          Authorization: `Bearer ${tokens.access_token}`,
-          Accept: "application/json",
-        },
-        signal: timeout,
+        headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
       });
       if (accountRes.ok) {
         const acct = await accountRes.json() as { attributes?: { email?: string; first_name?: string; last_name?: string } };
@@ -384,10 +417,10 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         accountName = a ? [a.first_name, a.last_name].filter(Boolean).join(" ") || a.email || null : null;
       }
     } catch {
-      // Not critical, auth still succeeded
+      // Not critical
     }
 
-    // Step 3: Store the Keycloak tokens encrypted
+    // Store tokens encrypted
     const authPayload = JSON.stringify({
       authMethod: "oauth",
       accessToken: tokens.access_token,
@@ -398,15 +431,15 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       keycloakTokenUrl: KC_TOKEN_URL,
       keycloakClientId: KC_CLIENT_ID,
     });
-    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
+    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${oauthState.connection_id}`);
 
     await sql`
       UPDATE hosting_provider_connections
       SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
           status = 'connected', account_name = ${accountName}, updated_at = now()
-      WHERE id = ${conn.id}`;
+      WHERE id = ${oauthState.connection_id} AND organization_id = ${oauthState.organization_id}`;
 
-    return { ok: true, needsCode: false, accountName };
+    reply.type("text/html").send(html("Connected", "Shockbyte account connected successfully. This window will close automatically."));
   });
 
   app.delete("/organizations/:orgId/providers/connections/:connectionId", {
