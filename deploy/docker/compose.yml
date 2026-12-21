@@ -25,7 +25,7 @@ services:
     networks: [internal]
 
   api:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: api, args: { ARCTEN_AGENT_VERSION: "${ARCTEN_AGENT_VERSION:-}" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: api, args: { ARCTEN_AGENT_VERSION: "${ARCTEN_AGENT_VERSION:-}", ARCTEN_COMMIT: "${ARCTEN_COMMIT:-}" } }
     image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}api:${ARCTEN_VERSION:-0.1.0}
     restart: unless-stopped
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }

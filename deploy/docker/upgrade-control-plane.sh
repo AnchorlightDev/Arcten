@@ -37,8 +37,29 @@ if [[ "$UPDATE_SOURCE" == "published" ]]; then
   echo "Pulling published Arcten ${ARCTEN_VERSION} images before changing the running stack..."
   "${compose[@]}" pull api worker web
 else
-  echo "Building API, worker, and web images before changing the running stack..."
-  "${compose[@]}" build api worker web
+  # Detect which services have source changes since the last deployed image was built.
+  # Falls back to building everything when there is no prior image or git history is unavailable.
+  build_targets=()
+  last_built_commit="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+    "$("${compose[@]}" ps -q api 2>/dev/null || true)" 2>/dev/null || true)"
+  if [[ -n "$last_built_commit" ]] && git -C "$SCRIPT_DIR/../.." cat-file -e "$last_built_commit^{commit}" 2>/dev/null; then
+    changed="$(git -C "$SCRIPT_DIR/../.." diff --name-only "$last_built_commit" HEAD 2>/dev/null || true)"
+    if [[ -n "$changed" ]]; then
+      # Shared code (packages, lockfile, Dockerfile, tsconfig) triggers a full rebuild
+      if echo "$changed" | grep -qE '^(packages/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|deploy/docker/Dockerfile)'; then
+        build_targets=(api worker web)
+      else
+        echo "$changed" | grep -qE '^apps/api/|^database/' && build_targets+=(api)
+        echo "$changed" | grep -qE '^apps/worker/' && build_targets+=(worker)
+        echo "$changed" | grep -qE '^apps/web/' && build_targets+=(web)
+      fi
+    fi
+  fi
+  if [[ ${#build_targets[@]} -eq 0 ]]; then
+    build_targets=(api worker web)
+  fi
+  echo "Building ${build_targets[*]} before changing the running stack..."
+  "${compose[@]}" build "${build_targets[@]}"
 fi
 
 # The backup is encrypted with age. With no recipient configured, age asks for a passphrase, which

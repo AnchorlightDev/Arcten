@@ -20,7 +20,8 @@ COPY packages/api-client/package.json packages/api-client/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/observability/package.json packages/observability/
 COPY tests/e2e/package.json tests/e2e/
-RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile --filter "./apps/**" --filter "./packages/**"
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 pnpm install --frozen-lockfile --filter "./apps/**" --filter "./packages/**"
 
 FROM deps AS build
 COPY . .
@@ -45,6 +46,8 @@ RUN if [ -n "$ARCTEN_AGENT_VERSION" ]; then node -e ' \
       fs.writeFileSync(f, src.replace(re, "AGENT_VERSION = \"" + v + "\"")); console.log("Stamped agent version " + v);'; fi
 
 FROM node:22-alpine AS api
+ARG ARCTEN_COMMIT=
+LABEL org.opencontainers.image.revision="$ARCTEN_COMMIT"
 RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
 WORKDIR /app
 COPY --from=build --chown=arcten:arcten /out/api ./
