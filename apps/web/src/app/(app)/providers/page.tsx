@@ -141,24 +141,35 @@ export default function ProvidersPage() {
     },
   });
 
-  const [apiKeyConn, setApiKeyConn] = useState<string | null>(null);
-  const [apiKeyValue, setApiKeyValue] = useState("");
-  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
+  const [loginConn, setLoginConn] = useState<string | null>(null);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginCode, setLoginCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
-  const saveApiKey = useMutation({
-    mutationFn: async ({ connectionId, apiKey }: { connectionId: string; apiKey: string }) => {
-      await unwrap(api.PUT("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth" as any, {
+  const panelLogin = useMutation({
+    mutationFn: async ({ connectionId, email, password, code }: { connectionId: string; email: string; password: string; code?: string }) => {
+      return await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/login" as any, {
         params: { path: { orgId: org.id, connectionId } },
-        body: { apiKey },
-      }));
+        body: { email, password, ...(code ? { code } : {}) },
+      })) as { ok: boolean; needsCode?: boolean; accountName: string | null };
     },
-    onSuccess: (_data, vars) => {
-      setApiKeyConn(null);
-      setApiKeyValue("");
-      setApiKeyError(null);
-      validate.mutate(vars.connectionId);
+    onSuccess: (data, vars) => {
+      if (data.needsCode) {
+        setNeedsCode(true);
+        setLoginError(null);
+        return;
+      }
+      setLoginConn(null);
+      setLoginEmail("");
+      setLoginPassword("");
+      setLoginCode("");
+      setNeedsCode(false);
+      setLoginError(null);
+      qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
     },
-    onError: (err) => setApiKeyError(errorMessage(err)),
+    onError: (err) => setLoginError(errorMessage(err)),
   });
 
   const actions = can("providers.manage") && (
@@ -210,8 +221,12 @@ export default function ProvidersPage() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {(c.status === "authentication_required" || c.status === "pending") && (
                       <Button size="sm" variant="primary" icon={<Key className="h-3.5 w-3.5" />}
-                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); setApiKeyConn(apiKeyConn === c.id ? null : c.id); }}>
-                        Set API key
+                        onClick={(e: React.MouseEvent) => {
+                          e.stopPropagation();
+                          if (loginConn === c.id) { setLoginConn(null); setNeedsCode(false); setLoginError(null); }
+                          else { setLoginConn(c.id); setNeedsCode(false); setLoginError(null); setLoginEmail(""); setLoginPassword(""); setLoginCode(""); }
+                        }}>
+                        Sign in
                       </Button>
                     )}
                     <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); validate.mutate(c.id); }}
@@ -229,30 +244,43 @@ export default function ProvidersPage() {
                     }} icon={<Trash2 className="h-3.5 w-3.5" />} />
                   </div>
                 )}
-                {apiKeyConn === c.id && (
+                {loginConn === c.id && (
                   <div className="mt-2 rounded-md bg-raised/60 p-3" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
                     <p className="mb-2 text-xs text-subtle">
-                      Paste your Shockbyte panel API key from{" "}
-                      <a href="https://panel.shockbyte.com/account/api" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
-                        panel.shockbyte.com/account/api
-                      </a>
+                      Sign in with your Shockbyte panel account. Your password is not stored.
                     </p>
-                    <div className="flex gap-2">
-                      <input
-                        className="input flex-1 font-mono text-xs"
-                        type="password"
-                        placeholder="ptlc_..."
-                        value={apiKeyValue}
-                        onChange={(e) => setApiKeyValue(e.target.value)}
-                      />
-                      <Button size="sm" variant="primary"
-                        disabled={!apiKeyValue.trim()}
-                        loading={saveApiKey.isPending}
-                        onClick={() => saveApiKey.mutate({ connectionId: c.id, apiKey: apiKeyValue.trim() })}>
-                        Save
-                      </Button>
-                    </div>
-                    {apiKeyError && <div className="mt-2"><ErrorBanner message={apiKeyError} /></div>}
+                    <form className="space-y-2" onSubmit={(e) => {
+                      e.preventDefault();
+                      panelLogin.mutate({ connectionId: c.id, email: loginEmail, password: loginPassword, code: loginCode || undefined });
+                    }}>
+                      {!needsCode ? (
+                        <>
+                          <input className="input w-full text-sm" type="email" placeholder="Email" required
+                            value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} />
+                          <input className="input w-full text-sm" type="password" placeholder="Password" required
+                            value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} />
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-xs text-subtle">Enter your 2FA code from your authenticator app.</p>
+                          <input className="input w-full text-sm font-mono tracking-widest" type="text" placeholder="000000"
+                            maxLength={6} autoFocus value={loginCode} onChange={(e) => setLoginCode(e.target.value.replace(/\D/g, ""))} />
+                        </>
+                      )}
+                      <div className="flex gap-2">
+                        <Button type="submit" size="sm" variant="primary"
+                          loading={panelLogin.isPending}
+                          disabled={!needsCode ? (!loginEmail || !loginPassword) : loginCode.length < 6}>
+                          {needsCode ? "Verify" : "Sign in"}
+                        </Button>
+                        {needsCode && (
+                          <Button type="button" size="sm" onClick={() => { setNeedsCode(false); setLoginCode(""); }}>
+                            Back
+                          </Button>
+                        )}
+                      </div>
+                    </form>
+                    {loginError && <div className="mt-2"><ErrorBanner message={loginError} /></div>}
                   </div>
                 )}
               </div>

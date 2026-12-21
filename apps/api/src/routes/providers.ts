@@ -75,6 +75,8 @@ function buildConnectionContext(authData: Record<string, unknown>): import("../p
       accessToken: authData.accessToken,
       refreshToken: typeof authData.refreshToken === "string" ? authData.refreshToken : undefined,
       expiresAt: typeof authData.expiresAt === "string" ? authData.expiresAt : undefined,
+      keycloakTokenUrl: typeof authData.keycloakTokenUrl === "string" ? authData.keycloakTokenUrl : undefined,
+      keycloakClientId: typeof authData.keycloakClientId === "string" ? authData.keycloakClientId : undefined,
     };
   }
   return { mode: "cli", cliPath: (authData.cliPath as string) ?? "panel" };
@@ -282,6 +284,125 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE id = ${conn.id}`;
 
     return { ok: true };
+  });
+
+  app.post("/organizations/:orgId/providers/connections/:connectionId/auth/login", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Login to Shockbyte panel via Keycloak credentials",
+      params: ConnParams,
+      body: z.object({
+        email: z.string().email().max(200),
+        password: z.string().min(1).max(200),
+        code: z.string().max(10).optional(),
+      }),
+      response: {
+        200: z.object({ ok: z.boolean(), needsCode: z.boolean().optional(), accountName: z.string().nullable() }),
+        403: ErrorBody, 404: ErrorBody, 400: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const [conn] = await sql<{ id: string; provider_type: string }[]>`
+      SELECT id, provider_type FROM hosting_provider_connections
+      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
+    if (!conn) throw notFound("Provider connection");
+
+    const { email, password, code } = req.body;
+    const KC_TOKEN_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/token";
+    const KC_CLIENT_ID = "panel-spa-prod";
+    const PANEL_BASE = "https://panel.shockbyte.com";
+    const timeout = AbortSignal.timeout(20_000);
+
+    // Step 1: Try Keycloak direct access grant (Resource Owner Password Credentials)
+    const tokenBody: Record<string, string> = {
+      grant_type: "password",
+      client_id: KC_CLIENT_ID,
+      username: email,
+      password,
+      scope: "openid",
+    };
+    if (code) {
+      tokenBody.totp = code;
+    }
+
+    const tokenRes = await fetch(KC_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(tokenBody),
+      signal: timeout,
+    });
+
+    if (!tokenRes.ok) {
+      const errorData = await tokenRes.json().catch(() => ({})) as {
+        error?: string;
+        error_description?: string;
+      };
+      if (errorData.error === "invalid_grant" && errorData.error_description?.includes("totp")) {
+        if (!code) return { ok: false, needsCode: true, accountName: null };
+        throw new ApiError(400, "login_failed", "Invalid 2FA code. Please try again.");
+      }
+      if (errorData.error === "invalid_grant") {
+        if (!code && errorData.error_description?.toLowerCase().includes("otp")) {
+          return { ok: false, needsCode: true, accountName: null };
+        }
+        throw new ApiError(400, "login_failed", "Invalid email or password.");
+      }
+      if (errorData.error === "account_disabled") {
+        throw new ApiError(400, "login_failed", "This account has been disabled.");
+      }
+      throw new ApiError(400, "login_failed", errorData.error_description || "Login failed. Please check your credentials.");
+    }
+
+    const tokens = await tokenRes.json() as {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      id_token?: string;
+    };
+
+    // Step 2: Use the Keycloak access token to call the panel API
+    let accountName: string | null = null;
+    try {
+      const accountRes = await fetch(`${PANEL_BASE}/api/client/account`, {
+        headers: {
+          Authorization: `Bearer ${tokens.access_token}`,
+          Accept: "application/json",
+        },
+        signal: timeout,
+      });
+      if (accountRes.ok) {
+        const acct = await accountRes.json() as { attributes?: { email?: string; first_name?: string; last_name?: string } };
+        const a = acct.attributes;
+        accountName = a ? [a.first_name, a.last_name].filter(Boolean).join(" ") || a.email || null : null;
+      }
+    } catch {
+      // Not critical, auth still succeeded
+    }
+
+    // Step 3: Store the Keycloak tokens encrypted
+    const authPayload = JSON.stringify({
+      authMethod: "oauth",
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token ?? null,
+      expiresAt: tokens.expires_in
+        ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+        : null,
+      keycloakTokenUrl: KC_TOKEN_URL,
+      keycloakClientId: KC_CLIENT_ID,
+    });
+    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
+
+    await sql`
+      UPDATE hosting_provider_connections
+      SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
+          status = 'connected', account_name = ${accountName}, updated_at = now()
+      WHERE id = ${conn.id}`;
+
+    return { ok: true, needsCode: false, accountName };
   });
 
   app.delete("/organizations/:orgId/providers/connections/:connectionId", {

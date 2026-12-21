@@ -55,6 +55,8 @@ export interface ConnectionContext {
   accessToken?: string;
   refreshToken?: string;
   expiresAt?: string;
+  keycloakTokenUrl?: string;
+  keycloakClientId?: string;
   cliPath?: string;
   env?: string;
 }
@@ -102,17 +104,22 @@ export class ShockbyteAdapter implements ProviderAdapter {
   private async refreshAccessToken(connectionId: string): Promise<string> {
     const c = this.ctx(connectionId);
     if (!c.refreshToken) throw new ProviderError("PROVIDER_AUTH_REQUIRED", "No refresh token available");
-    if (!this.clientId) throw new ProviderError("PROVIDER_AUTH_REQUIRED", "OAuth client not configured");
 
-    const res = await fetch(SHOCKBYTE_TOKEN_URL, {
+    const tokenUrl = c.keycloakTokenUrl ?? SHOCKBYTE_TOKEN_URL;
+    const clientId = c.keycloakClientId ?? this.clientId;
+    if (!clientId) throw new ProviderError("PROVIDER_AUTH_REQUIRED", "OAuth client not configured");
+
+    const body: Record<string, string> = {
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: c.refreshToken,
+    };
+    if (this.clientSecret) body.client_secret = this.clientSecret;
+
+    const res = await fetch(tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: this.clientId,
-        client_secret: this.clientSecret ?? "",
-        refresh_token: c.refreshToken,
-      }),
+      body: new URLSearchParams(body),
       signal: AbortSignal.timeout(15_000),
     });
 
