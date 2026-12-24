@@ -257,16 +257,20 @@ function UserMenu() {
 }
 
 const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "1.0.0";
-const ARCTEN_COMMIT = process.env.NEXT_PUBLIC_ARCTEN_COMMIT || "";
 const COPYRIGHT_YEAR = new Date().getFullYear();
 
-/** Version, short commit and copyright, stamped in at build time. */
+/**
+ * Version, short commit and copyright. The version is stamped in at build time. The commit comes from
+ * the running container (see the root layout), so a new commit alone doesn't rebuild the web image.
+ */
 function BuildInfo() {
+  const [commit, setCommit] = useState("");
+  useEffect(() => setCommit(document.documentElement.dataset.commit ?? ""), []);
   return (
-    <div className="min-w-0 leading-tight" title={ARCTEN_COMMIT ? `Arcten ${ARCTEN_VERSION} (commit ${ARCTEN_COMMIT})` : `Arcten ${ARCTEN_VERSION}`}>
+    <div className="min-w-0 leading-tight" title={commit ? `Arcten ${ARCTEN_VERSION} (commit ${commit})` : `Arcten ${ARCTEN_VERSION}`}>
       <div className="truncate">
         Arcten v{ARCTEN_VERSION}
-        {ARCTEN_COMMIT && <> · <a href={`https://github.com/AnchorlightDev/Arcten/commit/${ARCTEN_COMMIT}`} target="_blank" rel="noreferrer" className="font-mono hover:text-fg hover:underline">{ARCTEN_COMMIT.slice(0, 7)}</a></>}
+        {commit && <> · <a href={`https://github.com/AnchorlightDev/Arcten/commit/${commit}`} target="_blank" rel="noreferrer" className="font-mono hover:text-fg hover:underline">{commit.slice(0, 7)}</a></>}
       </div>
       <div className="truncate">© {COPYRIGHT_YEAR} Anchorlight</div>
     </div>

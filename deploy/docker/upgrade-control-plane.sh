@@ -25,7 +25,7 @@ exec {upgrade_lock_fd}>"$BACKUP_DIR/.control-plane-upgrade.lock"
 flock -n "$upgrade_lock_fd" || { echo "Another control-plane upgrade is already running (lock: $BACKUP_DIR/.control-plane-upgrade.lock)." >&2; exit 1; }
 
 compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
-# Stamp the build with the checked-out commit (shown in the panel footer).
+# The checked-out commit, passed to the web container and shown in the panel footer.
 ARCTEN_COMMIT="$(git -c safe.directory="$SCRIPT_DIR/../.." -C "$SCRIPT_DIR/../.." rev-parse --short=12 HEAD 2>/dev/null || true)"
 export ARCTEN_COMMIT
 # Agent version for automatic agent releases (bumps only when agent code changes).
@@ -37,29 +37,14 @@ if [[ "$UPDATE_SOURCE" == "published" ]]; then
   echo "Pulling published Arcten ${ARCTEN_VERSION} images before changing the running stack..."
   "${compose[@]}" pull api worker web
 else
-  # Detect which services have source changes since the last deployed image was built.
-  # Falls back to building everything when there is no prior image or git history is unavailable.
-  build_targets=()
-  last_built_commit="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
-    "$("${compose[@]}" ps -q api 2>/dev/null || true)" 2>/dev/null || true)"
-  if [[ -n "$last_built_commit" ]] && git -C "$SCRIPT_DIR/../.." cat-file -e "$last_built_commit^{commit}" 2>/dev/null; then
-    changed="$(git -C "$SCRIPT_DIR/../.." diff --name-only "$last_built_commit" HEAD 2>/dev/null || true)"
-    if [[ -n "$changed" ]]; then
-      # Shared code (packages, lockfile, Dockerfile, tsconfig) triggers a full rebuild
-      if echo "$changed" | grep -qE '^(packages/|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|deploy/docker/Dockerfile)'; then
-        build_targets=(api worker web)
-      else
-        echo "$changed" | grep -qE '^apps/api/|^database/' && build_targets+=(api)
-        echo "$changed" | grep -qE '^apps/worker/' && build_targets+=(worker)
-        echo "$changed" | grep -qE '^apps/web/' && build_targets+=(web)
-      fi
-    fi
-  fi
-  if [[ ${#build_targets[@]} -eq 0 ]]; then
-    build_targets=(api worker web)
-  fi
-  echo "Building ${build_targets[*]} before changing the running stack..."
-  "${compose[@]}" build "${build_targets[@]}"
+  # Always ask for all three: BuildKit compares the actual files and reuses every stage that didn't
+  # change, so only the affected apps are rebuilt (see the per-app stages in the Dockerfile).
+  echo "Building changed images before changing the running stack (unchanged apps come from the build cache)..."
+  # Build attestations contain timestamps, so they'd give an unchanged image a new ID and restart it.
+  export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+  build_started=$SECONDS
+  "${compose[@]}" build api worker web
+  echo "Images ready after $((SECONDS - build_started))s."
 fi
 
 # The backup is encrypted with age. With no recipient configured, age asks for a passphrase, which
@@ -84,15 +69,25 @@ fi
 echo "Creating a control-plane backup before starting the upgrade..."
 ARCTEN_ENV_FILE="$ENV_FILE" bash "$SCRIPT_DIR/backup-control-plane.sh" "$BACKUP_DIR"
 
+# Start a service from the image prepared above. Compose leaves the container alone when neither its
+# image nor its settings changed.
+start_service() {
+  local service="$1" before="" after=""
+  before="$("${compose[@]}" ps -q "$service" 2>/dev/null || true)"
+  "${compose[@]}" up -d --no-deps --no-build "$service"
+  after="$("${compose[@]}" ps -q "$service")"
+  if [[ -n "$before" && "$before" == "$after" ]]; then
+    echo "$service is unchanged; left running."
+  else
+    echo "$service was started on the new version."
+  fi
+}
+
 echo "Ensuring stateful dependencies are running..."
 "${compose[@]}" up -d postgres redis
 
 echo "Starting the API first; database migrations run during API startup..."
-if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build api
-else
-  "${compose[@]}" up -d --no-deps --build api
-fi
+start_service api
 
 deadline=$((SECONDS + 10#$HEALTH_TIMEOUT_SECONDS))
 api_id=""
@@ -118,11 +113,7 @@ if [[ "$health" != "healthy" ]]; then
 fi
 
 echo "API is healthy. Updating worker..."
-if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build worker
-else
-  "${compose[@]}" up -d --no-deps --build worker
-fi
+start_service worker
 
 wait_ready() {
   local service="$1"
@@ -163,11 +154,7 @@ wait_ready() {
 
 wait_ready worker
 echo "Worker remained ready. Updating web..."
-if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build web
-else
-  "${compose[@]}" up -d --no-deps --build web
-fi
+start_service web
 wait_ready web
 
 echo "Upgrade applied. Current service state:"

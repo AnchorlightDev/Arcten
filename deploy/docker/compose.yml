@@ -25,7 +25,7 @@ services:
     networks: [internal]
 
   api:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: api, args: { ARCTEN_AGENT_VERSION: "${ARCTEN_AGENT_VERSION:-}", ARCTEN_COMMIT: "${ARCTEN_COMMIT:-}" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: api, args: { ARCTEN_AGENT_VERSION: "${ARCTEN_AGENT_VERSION:-}" } }
     image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}api:${ARCTEN_VERSION:-0.1.0}
     restart: unless-stopped
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
@@ -76,11 +76,13 @@ services:
     networks: [internal]
 
   web:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}", NEXT_PUBLIC_ARCTEN_COMMIT: "${ARCTEN_COMMIT:-}" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}" } }
     image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}web:${ARCTEN_VERSION:-0.1.0}
     restart: unless-stopped
     environment:
       ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
+      # Shown in the panel footer. Set at runtime so a new commit alone doesn't rebuild the web image.
+      ARCTEN_COMMIT: ${ARCTEN_COMMIT:-}
     depends_on: { api: { condition: service_healthy } }
     ports: ["${ARCTEN_WEB_BIND:-127.0.0.1:3000}:3000"]
     healthcheck:
