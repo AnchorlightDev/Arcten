@@ -367,7 +367,10 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
           UNION SELECT DISTINCT node_id FROM managed_databases WHERE organization_id = ${orgId} AND deleted_at IS NULL AND node_id IS NOT NULL
         )`,
       sql<TopSvc[]>`
-        SELECT DISTINCT ON (m.service_id) m.service_id AS id, s.name, m.cpu_percent, m.memory_used_bytes, m.network_rx_bytes_per_second, m.network_tx_bytes_per_second
+        -- memory_used_bytes is a bigint, which the database driver hands back as text. Read as text it broke
+        -- the totals and the response, so it is turned into an ordinary number here.
+        SELECT DISTINCT ON (m.service_id) m.service_id AS id, s.name, m.cpu_percent, m.memory_used_bytes::float8 AS memory_used_bytes,
+               m.network_rx_bytes_per_second, m.network_tx_bytes_per_second
         FROM service_metrics m
         JOIN services s ON s.id = m.service_id
         WHERE s.organization_id = ${orgId} AND s.deleted_at IS NULL AND m.sampled_at > now() - interval '5 minutes'
