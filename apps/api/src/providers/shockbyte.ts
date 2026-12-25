@@ -24,6 +24,7 @@ import {
   type ProviderAdapter,
   type ServerDetails,
 } from "./types.js";
+import { isFirewallChallenge, SHOCKBYTE_BLOCKED_MESSAGE, SHOCKBYTE_HEADERS } from "./shockbyte-auth.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -118,11 +119,12 @@ export class ShockbyteAdapter implements ProviderAdapter {
 
     const res = await fetch(tokenUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { ...SHOCKBYTE_HEADERS, "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(body),
       signal: AbortSignal.timeout(15_000),
     });
 
+    if (isFirewallChallenge(res)) throw new ProviderError("PROVIDER_API_ERROR", SHOCKBYTE_BLOCKED_MESSAGE, true);
     if (!res.ok) {
       throw new ProviderError("PROVIDER_AUTH_REQUIRED", `Token refresh failed (HTTP ${res.status})`, false);
     }
@@ -168,14 +170,15 @@ export class ShockbyteAdapter implements ProviderAdapter {
       const res = await fetch(`${API_BASE}${path}`, {
         method: opts.method ?? "GET",
         headers: {
+          ...SHOCKBYTE_HEADERS,
           Authorization: `Bearer ${token}`,
-          Accept: "application/json",
           ...(opts.body ? { "Content-Type": "application/json" } : {}),
         },
         body: opts.body ? JSON.stringify(opts.body) : undefined,
         signal: controller.signal,
       });
 
+      if (isFirewallChallenge(res)) throw new ProviderError("PROVIDER_API_ERROR", SHOCKBYTE_BLOCKED_MESSAGE, true);
       if (res.status === 401 && !opts._retried) {
         try {
           await this.refreshAccessToken(connectionId);

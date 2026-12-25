@@ -11,9 +11,19 @@ import {
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id, Timestamp } from "../schemas.js";
+import { pkce } from "../oidc.js";
 import { newId } from "../security.js";
 import { encrypt, decrypt } from "../secrets.js";
 import { ShockbyteAdapter } from "../providers/shockbyte.js";
+import {
+  isFirewallChallenge,
+  requestDeviceCode,
+  requestDeviceToken,
+  SHOCKBYTE_BLOCKED_MESSAGE,
+  SHOCKBYTE_CLIENT_ID,
+  SHOCKBYTE_HEADERS,
+  SHOCKBYTE_OIDC_TOKEN_URL,
+} from "../providers/shockbyte-auth.js";
 import { ProviderError } from "../providers/types.js";
 
 const OrgParams = z.object({ orgId: Id });
@@ -313,25 +323,19 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
     if (!conn) throw notFound("Provider connection");
 
-    const KC_DEVICE_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/auth/device";
-    const KC_CLIENT_ID = "panel-cli";
-
+    const { verifier, challenge } = pkce();
     let deviceRes: Response;
     try {
-      deviceRes = await fetch(KC_DEVICE_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: KC_CLIENT_ID,
-          scope: "openid offline_access",
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
+      deviceRes = await requestDeviceCode(challenge);
     } catch (e) {
       req.log.error({ err: e }, "Keycloak device authorization network error");
       throw new ApiError(502, "device_auth_failed", "Could not reach Shockbyte authentication server.");
     }
 
+    if (isFirewallChallenge(deviceRes)) {
+      req.log.warn({ status: deviceRes.status }, "Shockbyte firewall challenged the device authorization request");
+      throw new ApiError(502, "provider_blocked", SHOCKBYTE_BLOCKED_MESSAGE);
+    }
     if (!deviceRes.ok) {
       const body = await deviceRes.text().catch(() => "");
       req.log.warn({ status: deviceRes.status, body }, "Keycloak device authorization failed");
@@ -349,10 +353,10 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       interval?: number;
     };
 
-    // Store device_code for polling (expires per Keycloak's expires_in)
+    // Store the device code (id) and PKCE verifier for polling (expires per Keycloak's expires_in)
     await sql`
       INSERT INTO provider_oauth_states (id, connection_id, organization_id, code_verifier, created_at)
-      VALUES (${device.device_code}, ${conn.id}, ${req.params.orgId}, ${device.device_code}, now())`;
+      VALUES (${device.device_code}, ${conn.id}, ${req.params.orgId}, ${verifier}, now())`;
 
     return {
       verificationUri: device.verification_uri,
@@ -395,27 +399,20 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       return { status: "expired" as const, error: "Device code expired. Please start again." };
     }
 
-    const KC_TOKEN_URL = "https://auth.shockbyte.com/realms/shockbyte/protocol/openid-connect/token";
-    const KC_CLIENT_ID = "panel-cli";
     const PANEL_BASE = "https://panel.shockbyte.com";
 
     let tokenRes: Response;
     try {
-      tokenRes = await fetch(KC_TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-          client_id: KC_CLIENT_ID,
-          device_code: state.code_verifier,
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
+      tokenRes = await requestDeviceToken(state.id, state.code_verifier);
     } catch (e) {
       req.log.error({ err: e }, "Keycloak token poll network error");
       return { status: "error" as const, error: "Could not reach Shockbyte authentication server." };
     }
 
+    if (isFirewallChallenge(tokenRes)) {
+      req.log.warn({ status: tokenRes.status }, "Shockbyte firewall challenged the device token poll");
+      return { status: "error" as const, error: SHOCKBYTE_BLOCKED_MESSAGE };
+    }
     if (!tokenRes.ok) {
       const err = await tokenRes.json().catch(() => ({})) as { error?: string; error_description?: string };
       if (err.error === "authorization_pending") {
@@ -446,7 +443,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     let accountName: string | null = null;
     try {
       const accountRes = await fetch(`${PANEL_BASE}/api/client/account`, {
-        headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: "application/json" },
+        headers: { ...SHOCKBYTE_HEADERS, Authorization: `Bearer ${tokens.access_token}` },
         signal: AbortSignal.timeout(10_000),
       });
       if (accountRes.ok) {
@@ -466,8 +463,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       expiresAt: tokens.expires_in
         ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
         : null,
-      keycloakTokenUrl: KC_TOKEN_URL,
-      keycloakClientId: KC_CLIENT_ID,
+      keycloakTokenUrl: SHOCKBYTE_OIDC_TOKEN_URL,
+      keycloakClientId: SHOCKBYTE_CLIENT_ID,
     });
     const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
 
