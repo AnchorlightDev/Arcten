@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, GitBranch, Lock, Package, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Database, GitBranch, Lock, Package, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -61,6 +61,11 @@ export default function NewServicePage() {
   const [tunnelChoice, setTunnelChoice] = useState<string | null>(null);
   const viaTunnel = !!tunnel.data?.available && (domainExposure ?? "tunnel") === "tunnel";
   const [env, setEnv] = useState<EnvRow[]>([]);
+  const [addDatabase, setAddDatabase] = useState(false);
+  const [dbEngine, setDbEngine] = useState<"postgres" | "mysql" | "mariadb" | "redis">("postgres");
+  const [dbVersion, setDbVersion] = useState("");
+  const [dbEnvKey, setDbEnvKey] = useState("DATABASE_URL");
+  const [dbImportFrom, setDbImportFrom] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -112,6 +117,14 @@ export default function NewServicePage() {
           domainExposure: viaTunnel ? "tunnel" : "direct",
           ...(viaTunnel && tunnelChoice ? { domainTunnelId: tunnelChoice } : {}),
           env: env.filter((x) => x.key),
+          ...(addDatabase ? {
+            database: {
+              engine: dbEngine,
+              ...(dbVersion.trim() ? { version: dbVersion.trim() } : {}),
+              envKey: dbEnvKey,
+              ...(dbImportFrom.trim() ? { importFrom: dbImportFrom.trim() } : {}),
+            },
+          } : {}),
         } as never,
       }));
       await qc.invalidateQueries({ queryKey: ["services", org.id] });
@@ -311,7 +324,41 @@ export default function NewServicePage() {
           {tunnel.data && !tunnel.data.available && <p className="mt-2 text-xs text-muted">To publish through Cloudflare Tunnel instead, add a tunnel in Settings → Integrations → Cloudflare (pick it, then choose Add tunnel).</p>}
         </Section>}
 
-        <Section n={workloadType === "web_application" ? 5 : 4} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">
+        <Section n={workloadType === "web_application" ? 5 : 4} title="Database" desc="Provision a managed database on the same node and bind it to this service.">
+          <label className="flex items-start gap-2 text-[13px] font-medium">
+            <input type="checkbox" checked={addDatabase} onChange={(e) => setAddDatabase(e.target.checked)} />
+            <span>Add a managed database</span>
+          </label>
+          {addDatabase && <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Engine" htmlFor="s-db-engine" error={fe("database.engine")}>
+                <select id="s-db-engine" className="input" value={dbEngine} onChange={(e) => { setDbEngine(e.target.value as typeof dbEngine); setDbEnvKey(e.target.value === "redis" ? "REDIS_URL" : "DATABASE_URL"); setDbVersion(""); }}>
+                  <option value="postgres">PostgreSQL</option>
+                  <option value="mysql">MySQL</option>
+                  <option value="mariadb">MariaDB</option>
+                  <option value="redis">Redis</option>
+                </select>
+              </Field>
+              <Field label="Version" htmlFor="s-db-version" hint="Optional. Uses the platform default when empty.">
+                <input id="s-db-version" className="input font-mono text-xs" value={dbVersion} onChange={(e) => setDbVersion(e.target.value)} placeholder={({ postgres: "17", mysql: "8.4", mariadb: "11", redis: "7" })[dbEngine]} />
+              </Field>
+            </div>
+            <Field label="Environment variable name" htmlFor="s-db-envkey" error={fe("database.envKey")} hint="The connection string is injected under this key.">
+              <input id="s-db-envkey" className="input font-mono text-xs" value={dbEnvKey} onChange={(e) => setDbEnvKey(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} />
+            </Field>
+            <fieldset className="rounded border border-line p-3">
+              <p className="text-[13px] font-medium">Import from an external database</p>
+              <p className="mt-1 text-xs text-muted">Paste the connection string of an existing database to import its data after provisioning. The password is encrypted and discarded after the import.</p>
+              <div className="mt-3">
+                <Field label="Connection string" htmlFor="s-db-import" error={fe("database.importFrom")} hint={dbEngine === "redis" ? "redis://user:pass@host:6379/0" : `${dbEngine === "postgres" ? "postgresql" : dbEngine}://user:pass@host:5432/dbname`}>
+                  <input id="s-db-import" className="input font-mono text-xs" value={dbImportFrom} onChange={(e) => setDbImportFrom(e.target.value)} placeholder={dbEngine === "redis" ? "redis://user:pass@host:6379/0" : `${dbEngine === "postgres" ? "postgresql" : dbEngine}://user:pass@host:5432/dbname`} />
+                </Field>
+              </div>
+            </fieldset>
+          </>}
+        </Section>
+
+        <Section n={workloadType === "web_application" ? 6 : 5} title="Environment" desc="Values are encrypted at rest. Secrets are write-only in the panel.">
           {env.map((row, i) => (
             <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
               <input className="input font-mono text-xs" placeholder="KEY" aria-label="Variable name" value={row.key} onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") } : r)))} />

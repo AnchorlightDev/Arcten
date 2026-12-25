@@ -7,6 +7,7 @@ import { DisplayName, Email, Id, Invitation, Member, OrgRole as OrgRoleSchema, P
 import { hashPassword, hashToken, newId, newToken } from "../security.js";
 import { sealValue } from "../secrets.js";
 import { startSession } from "../sessions.js";
+import { requireStepUp } from "../step-up.js";
 
 const OrgParams = z.object({ orgId: Id });
 
@@ -184,6 +185,7 @@ export const memberRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await orgSubject(sql, auth, req.params.orgId);
       demand(s, "org.members.manage");
+      await requireStepUp(sql, app.deps.redis, req);
       await sql.begin(async (tx) => {
         const [m] = await tx<{ role: OrgRole }[]>`SELECT role FROM organization_memberships
           WHERE organization_id = ${req.params.orgId} AND user_id = ${req.params.userId} FOR UPDATE`;

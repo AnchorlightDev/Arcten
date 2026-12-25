@@ -57,7 +57,7 @@ test.beforeAll(async ({ browser }) => {
   const page = await ctx.newPage();
   await signIn(page);
   for (const n of (await (await page.request.get("/api/v1/nodes")).json()).items as { id: string; name: string; status: string }[]) {
-    if (n.status !== "online") await page.request.delete(`/api/v1/nodes/${n.id}`, { headers: H, data: { confirmName: n.name } });
+    if (n.status !== "online") expect((await page.request.delete(`/api/v1/nodes/${n.id}`, { headers: H, data: { confirmName: n.name } })).status(), `removing ${n.name}`).toBe(204);
   }
   await ctx.close();
 });

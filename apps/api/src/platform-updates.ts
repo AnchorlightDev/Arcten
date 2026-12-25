@@ -187,7 +187,12 @@ export async function scheduleAutomaticUpdate(sql: Sql, now = new Date()): Promi
       await sql`UPDATE platform_update_runs SET scheduled_for = ${nextWindowStart(now, w)} WHERE id = ${run.id} AND status = 'scheduled'`;
     }
   }
-  if (auto.length || !latest) return;
+  if (!latest) {
+    // No update available: cancel any stale auto-scheduled runs (the commit is now installed).
+    if (auto.length) await sql`UPDATE platform_update_runs SET status = 'cancelled', finished_at = now(), error = 'The scheduled commit is already installed.' WHERE status = 'scheduled' AND requested_by IS NULL`;
+    return;
+  }
+  if (auto.length) return;
   const [attempted] = await sql`SELECT 1 FROM platform_update_runs WHERE commit_sha = ${latest.commit} LIMIT 1`;
   if (attempted) return;
   const id = newId();

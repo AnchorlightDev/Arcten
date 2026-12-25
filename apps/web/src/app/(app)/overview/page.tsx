@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, Boxes, Check, CheckCircle2, Database, FolderKanban, Loader2, Pickaxe, Plus, Rocket, Server, ShieldCheck, Users } from "lucide-react";
+import { Activity, ArrowRight, Boxes, Check, CheckCircle2, Cpu, Database, FolderKanban, Globe, HardDrive, Loader2, MemoryStick, Pickaxe, Plus, Rocket, Server, ShieldCheck, Users } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ActivityList } from "@/components/activity";
@@ -48,13 +48,26 @@ type Health = {
   alerts: { active: number; critical: number };
   attention: { id: string; severity: Severity; kind: string; title: string; reason: string; href: string; since: string | null }[];
   recentDeployments: { id: string; serviceId: string; serviceName: string; number: number; status: string; trigger: string; commitSha: string | null; commitMessage: string | null; error: string | null; createdAt: string; finishedAt: string | null }[];
+  uptime: { monitorsTotal: number; monitorsUp: number; overallStatus: "operational" | "degraded" | "outage" | "none" };
+  resources: { totalCpuPercent: number | null; totalMemoryUsedBytes: number | null; totalStorageBytes: number | null };
+  deploymentStats: { last30d: number; succeeded: number; failed: number; successRate: number | null };
 };
+
+function fmtB(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1073741824) return `${(bytes / 1048576).toFixed(1)} MB`;
+  return `${(bytes / 1073741824).toFixed(1)} GB`;
+}
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path, { credentials: "include", headers: { accept: "application/json" } });
   if (!res.ok) {
-    const body = await res.json().catch(() => null) as { message?: string; error?: string } | null;
-    throw new Error(body?.message ?? body?.error ?? `Request failed (${res.status})`);
+    const body = await res.json().catch(() => null) as { message?: string; error?: { message?: string } | string } | null;
+    const msg = body?.message
+      ?? (typeof body?.error === "string" ? body.error : body?.error?.message)
+      ?? `Request failed (${res.status})`;
+    throw new Error(msg);
   }
   return res.json() as Promise<T>;
 }
@@ -311,6 +324,59 @@ export default function OverviewPage() {
               <div className="px-5 py-8 text-center"><p className="text-sm font-medium">Nothing here yet</p><p className="mt-1 text-xs text-muted">Activity will appear as your team works in Arcten.</p></div>
             ) : <ActivityList items={d.recentActivity} />}
           </section>
+
+          {ha && <Panel id="uptime-overview" title="Uptime" icon={<Globe className="h-4 w-4" />} href="/status" hrefLabel="Status page">
+            <div className="px-4 py-4 sm:px-5">
+              {ha.uptime.overallStatus === "none" ? (
+                <p className="text-sm text-muted">No uptime monitors configured yet.</p>
+              ) : (
+                <div className="flex items-center gap-4">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${ha.uptime.overallStatus === "operational" ? "bg-ok/10 text-ok" : ha.uptime.overallStatus === "degraded" ? "bg-warn/10 text-warn" : "bg-danger/10 text-danger"}`}>
+                    {ha.uptime.overallStatus === "operational" ? "All operational" : ha.uptime.overallStatus === "degraded" ? "Degraded" : "Outage"}
+                  </span>
+                  <span className="text-xs text-subtle">{ha.uptime.monitorsUp} of {ha.uptime.monitorsTotal} monitors up</span>
+                </div>
+              )}
+            </div>
+          </Panel>}
+
+          {ha && <Panel id="resource-summary" title="Resources" icon={<Cpu className="h-4 w-4" />} href="/resources" hrefLabel="Dashboard">
+            <div className="grid grid-cols-3 divide-x divide-line">
+              <div className="px-4 py-3.5 text-center">
+                <Cpu className="mx-auto h-4 w-4 text-subtle" />
+                <div className="mt-1.5 text-lg font-bold tabular-nums">{ha.resources.totalCpuPercent != null ? `${ha.resources.totalCpuPercent.toFixed(1)}%` : "--"}</div>
+                <div className="text-2xs text-subtle">Avg CPU</div>
+              </div>
+              <div className="px-4 py-3.5 text-center">
+                <MemoryStick className="mx-auto h-4 w-4 text-subtle" />
+                <div className="mt-1.5 text-lg font-bold tabular-nums">{ha.resources.totalMemoryUsedBytes != null ? fmtB(ha.resources.totalMemoryUsedBytes) : "--"}</div>
+                <div className="text-2xs text-subtle">Memory</div>
+              </div>
+              <div className="px-4 py-3.5 text-center">
+                <HardDrive className="mx-auto h-4 w-4 text-subtle" />
+                <div className="mt-1.5 text-lg font-bold tabular-nums">{ha.resources.totalStorageBytes != null ? fmtB(ha.resources.totalStorageBytes) : "--"}</div>
+                <div className="text-2xs text-subtle">Storage</div>
+              </div>
+            </div>
+          </Panel>}
+
+          {ha && <Panel id="deploy-stats" title="Deployment success" subtitle="Last 30 days" icon={<Rocket className="h-4 w-4" />} href="/deployments">
+            <div className="px-4 py-4 sm:px-5">
+              {ha.deploymentStats.last30d === 0 ? (
+                <p className="text-sm text-muted">No deployments in the last 30 days.</p>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3">
+                    <span className="text-2xl font-bold tabular-nums">{ha.deploymentStats.successRate}%</span>
+                    <span className="text-xs text-subtle">{ha.deploymentStats.succeeded} succeeded, {ha.deploymentStats.failed} failed of {ha.deploymentStats.last30d}</span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-raised">
+                    <div className="h-full rounded-full bg-ok transition-all" style={{ width: `${ha.deploymentStats.successRate ?? 0}%` }} />
+                  </div>
+                </div>
+              )}
+            </div>
+          </Panel>}
         </div>
       </div>
     </div>

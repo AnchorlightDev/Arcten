@@ -1,0 +1,19 @@
+{
+  "name": "@arcten/provider-runner",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@arcten/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "typescript": "5.8"
+  }
+}

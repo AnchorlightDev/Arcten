@@ -1,6 +1,6 @@
 # Updating a production install
 
-The control plane runs from a Git checkout (default `/opt/arcten`) owned by the `arcten` account. Updates rebuild the API, worker and web images from that checkout; `.env`, keys and data are kept.
+The control plane runs from a Git checkout (default `/opt/arcten`) owned by the `arcten` account. Updates rebuild the API, worker, web and provider-runner images from that checkout; `.env`, keys and data are kept.
 
 ## Manual update (SSH)
 
@@ -12,17 +12,18 @@ The control plane runs from a Git checkout (default `/opt/arcten`) owned by the 
    cd /opt/arcten
    sudo -u arcten git fetch origin
    sudo -u arcten git checkout -B staging origin/staging   # works even after the host updater left a detached checkout
-   sudo bash install.sh             # rebuilds and restarts in the background (3–5 minutes)
+   sudo bash install.sh             # rebuilds and restarts in the background (only changed apps are rebuilt)
    ```
 
    Follow progress with `sudo tail -f /var/log/arcten-install.log`. The log is cleared each time `install.sh` starts.
-3. Confirm the images were rebuilt:
+   The build cache is kept between runs. To rebuild everything from scratch, use `sudo ARCTEN_CLEAN_BUILD=1 bash install.sh`.
+3. Check the images. Only apps changed by the update get a new image, so an older date is normal for the others:
 
    ```bash
    sudo docker images --format '{{.Repository}}\t{{.CreatedSince}}' | grep arcten-
    ```
 
-   If they are still old, the build failed. Rebuild one image directly to see the error, for example the web app:
+   If an app you changed is still old, the build failed. Rebuild one image directly to see the error, for example the web app:
 
    ```bash
    sudo docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env --progress=plain build web 2>&1 | tee ~/web-build.log | tail -60

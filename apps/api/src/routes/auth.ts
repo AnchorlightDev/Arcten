@@ -8,6 +8,7 @@ import { Email, Id, Organization, Password, Session, User, iso, isoReq } from ".
 import { burnVerify, hashPassword, hashToken, newId, newToken, verifyPassword } from "../security.js";
 import { sealValue } from "../secrets.js";
 import { clearSessionCookie, rateLimit, startSession } from "../sessions.js";
+import { verifyStepUp } from "../step-up.js";
 import { hasConfirmedMfa, verifySecondFactor } from "./mfa.js";
 
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -386,6 +387,66 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       if (res.length === 0) throw notFound("Session");
       await audit(sql, req, { action: "auth.session.revoke", targetType: "session", targetId: req.params.sessionId, outcome: "success" });
       if (req.params.sessionId === auth.sessionId) clearSessionCookie(reply, config);
+      return noContent(reply);
+    },
+  );
+
+  app.patch(
+    "/auth/profile",
+    {
+      schema: {
+        tags: ["Authentication"], summary: "Update your display name",
+        body: z.object({ displayName: z.string().trim().min(1).max(100) }),
+        response: { 200: z.object({ displayName: z.string() }), 401: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const { displayName } = req.body;
+      await sql`UPDATE users SET display_name = ${displayName}, updated_at = now() WHERE id = ${auth.userId}`;
+      await audit(sql, req, { action: "auth.profile.update", targetType: "user", targetId: auth.userId, outcome: "success", metadata: { displayName } });
+      return { displayName };
+    },
+  );
+
+  app.post(
+    "/auth/change-password",
+    {
+      schema: {
+        tags: ["Authentication"], summary: "Change your password",
+        body: z.object({ currentPassword: z.string().min(1).max(256), newPassword: Password }),
+        response: { 204: z.null(), 400: ErrorBody, 401: ErrorBody, 429: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      await rateLimit(redis, req, "change-password", Math.min(config.loginRateLimit, 5));
+      const [user] = await sql<{ password_hash: string }[]>`SELECT password_hash FROM users WHERE id = ${auth.userId}`;
+      if (!user || !(await verifyPassword(req.body.currentPassword, user.password_hash))) {
+        throw new ApiError(400, "wrong_password", "Current password is incorrect.");
+      }
+      const hash = await hashPassword(req.body.newPassword);
+      await sql`UPDATE users SET password_hash = ${hash}, updated_at = now() WHERE id = ${auth.userId}`;
+      await audit(sql, req, { action: "auth.password.change", targetType: "user", targetId: auth.userId, outcome: "success" });
+      return noContent(reply);
+    },
+  );
+
+  app.post(
+    "/auth/step-up",
+    {
+      schema: {
+        tags: ["Authentication"],
+        summary: "Verify MFA for a sensitive action (valid for 15 minutes)",
+        body: z.object({ code: z.string().min(6).max(20) }),
+        response: { 204: z.null(), 400: ErrorBody, 401: ErrorBody },
+      },
+    },
+    async (req, reply) => {
+      const auth = requireAuth(req);
+      await rateLimit(redis, req, "step-up", config.loginRateLimit);
+      await verifyStepUp(sql, mk, redis, req, req.body.code);
+      await audit(sql, req, { action: "auth.step_up", targetType: "user", targetId: auth.userId, outcome: "success" });
       return noContent(reply);
     },
   );

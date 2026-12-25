@@ -3,7 +3,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { ApiError, ErrorBody, notFound, requireAuth } from "../http.js";
+import { ApiError, ErrorBody, notFound, orgSubject, requireAuth, demand } from "../http.js";
+import { Id } from "../schemas.js";
 import { openValue, sealValue } from "../secrets.js";
 import { newId } from "../security.js";
 
@@ -91,10 +92,16 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM alert_webhooks w LEFT JOIN LATERAL (
         SELECT status, attempts, last_error, delivered_at, created_at FROM alert_deliveries WHERE webhook_id = w.id ORDER BY created_at DESC LIMIT 1
       ) d ON true ORDER BY w.created_at`;
-    return { items: rows.map((r) => ({
-      id: r.id, name: r.name, channelType: r.channel_type, hostname: r.channel_type === "email" ? openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`) : new URL(openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`)).hostname, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
+    return { items: rows.map((r) => {
+      let hostname: string;
+      try {
+        const decrypted = openValue(mk, r.url_cipher, r.key_version, `alert-webhook:${r.id}`);
+        hostname = r.channel_type === "email" ? decrypted : new URL(decrypted).hostname;
+      } catch { hostname = "unknown"; }
+      return {
+      id: r.id, name: r.name, channelType: r.channel_type, hostname, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
       lastDelivery: r.delivery_status ? { status: r.delivery_status, attempts: r.attempts!, lastError: r.last_error, deliveredAt: r.delivered_at?.toISOString() ?? null, createdAt: r.delivery_created_at!.toISOString() } : null,
-    })) };
+    }; }) };
   });
 
   app.post("/settings/notifications/webhooks", {
@@ -185,6 +192,73 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     const rows = await sql`DELETE FROM alert_webhooks WHERE id = ${req.params.webhookId} RETURNING id`;
     if (!rows.length) throw notFound("Webhook channel");
     await audit(sql, req, { action: "alert.webhook.delete", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success" });
+    return reply.code(204).send(null);
+  });
+
+  const NOTIFICATION_CATEGORIES = [
+    "service_down", "service_unhealthy", "node_offline",
+    "cpu_threshold", "memory_threshold", "error_log_rate",
+    "deployment_failed", "deployment_succeeded",
+    "database_unhealthy", "incident_created", "incident_resolved",
+    "security_alert", "backup_failed",
+  ] as const;
+
+  const Preference = z.object({
+    category: z.enum(NOTIFICATION_CATEGORIES),
+    emailEnabled: z.boolean(),
+    pushEnabled: z.boolean(),
+    inAppEnabled: z.boolean(),
+  });
+
+  app.get("/organizations/:orgId/notification-preferences", {
+    schema: {
+      tags: ["Notifications"], summary: "Get your notification preferences",
+      params: z.object({ orgId: Id }),
+      response: { 200: z.object({ items: z.array(Preference) }), 403: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const s = await orgSubject(sql, auth, req.params.orgId);
+    demand(s, "org.read");
+    type Row = { category: string; email_enabled: boolean; push_enabled: boolean; in_app_enabled: boolean };
+    const rows = await sql<Row[]>`SELECT category, email_enabled, push_enabled, in_app_enabled
+      FROM notification_preferences WHERE user_id = ${auth.userId} AND organization_id = ${req.params.orgId}`;
+    const saved = new Map(rows.map((r) => [r.category, r]));
+    return {
+      items: NOTIFICATION_CATEGORIES.map((cat) => {
+        const r = saved.get(cat);
+        return { category: cat, emailEnabled: r?.email_enabled ?? true, pushEnabled: r?.push_enabled ?? true, inAppEnabled: r?.in_app_enabled ?? true };
+      }),
+    };
+  });
+
+  app.put("/organizations/:orgId/notification-preferences", {
+    schema: {
+      tags: ["Notifications"], summary: "Update your notification preferences",
+      params: z.object({ orgId: Id }),
+      body: z.object({
+        preferences: z.array(z.object({
+          category: z.enum(NOTIFICATION_CATEGORIES),
+          emailEnabled: z.boolean(),
+          pushEnabled: z.boolean(),
+          inAppEnabled: z.boolean(),
+        })),
+      }),
+      response: { 204: z.null(), 403: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const s = await orgSubject(sql, auth, req.params.orgId);
+    demand(s, "org.read");
+    await sql.begin(async (tx) => {
+      for (const p of req.body.preferences) {
+        await tx`INSERT INTO notification_preferences (user_id, organization_id, category, email_enabled, push_enabled, in_app_enabled)
+          VALUES (${auth.userId}, ${req.params.orgId}, ${p.category}, ${p.emailEnabled}, ${p.pushEnabled}, ${p.inAppEnabled})
+          ON CONFLICT (user_id, organization_id, category) DO UPDATE SET
+            email_enabled = EXCLUDED.email_enabled, push_enabled = EXCLUDED.push_enabled,
+            in_app_enabled = EXCLUDED.in_app_enabled, updated_at = now()`;
+      }
+    });
     return reply.code(204).send(null);
   });
 };

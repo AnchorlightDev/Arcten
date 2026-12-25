@@ -1,0 +1,8 @@
+{
+  "name": "arcten-provider-cli",
+  "private": true,
+  "description": "Pins the official Shockbyte CLI that the provider runner downloads from npm on the server. The CLI is proprietary: never copy it into this repository or an image.",
+  "dependencies": {
+    "@shockbyte/panel-cli": "0.14.1"
+  }
+}

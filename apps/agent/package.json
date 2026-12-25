@@ -1,6 +1,6 @@
 {
   "name": "@arcten/agent",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Arcten Agent — runs on each hosting node and dials out to the control plane over mutual TLS.",
@@ -18,18 +18,21 @@
     "@types/node": "22",
     "@types/node-forge": "1",
     "@types/ssh2": "1",
+    "@types/ws": "^8.18.2",
     "esbuild": "0.25",
     "tsx": "4",
     "typescript": "5.8",
     "vitest": "3"
   },
   "dependencies": {
+    "@arcten/core": "workspace:*",
     "@arcten/observability": "workspace:*",
     "@grpc/grpc-js": "1.14",
     "@grpc/proto-loader": "0.8",
-    "adm-zip": "0.5.16",
-    "node-forge": "1.4",
+    "adm-zip": "0.6.1",
+    "node-forge": "^1.4.5",
     "ssh2": "1.16.0",
+    "ws": "^8.23.4",
     "yaml": "2.8.1"
   }
 }

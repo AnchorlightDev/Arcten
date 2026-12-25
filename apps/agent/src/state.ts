@@ -12,6 +12,7 @@ export interface Identity {
   nodeName: string;
   controlPlaneUrl: string;
   gatewayAddress: string;
+  tunnel?: boolean;
 }
 
 export class State {

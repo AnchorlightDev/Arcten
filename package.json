@@ -1,7 +1,7 @@
 {
   "name": "arcten",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Arcten — self-hosted application, game server and infrastructure hosting platform",
   "packageManager": "pnpm@10.18.0",
   "engines": { "node": ">=22" },
@@ -9,7 +9,7 @@
     "dev": "pnpm -r --parallel --filter ./apps/api --filter ./apps/web --filter ./apps/worker dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r --filter ./apps/api test",
+    "test": "pnpm -r --filter ./apps/api --filter ./apps/provider-runner test",
     "test:e2e": "pnpm --filter @arcten/e2e test",
     "migrate": "pnpm --filter @arcten/api migrate",
     "openapi": "pnpm --filter @arcten/api openapi && pnpm --filter @arcten/api-client generate"

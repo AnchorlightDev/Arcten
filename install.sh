@@ -19,7 +19,7 @@ if [ -z "${ARCTEN_DETACHED:-}" ]; then
   : > "$LOG"
   systemd-run --unit=arcten-install --collect \
     --setenv=ARCTEN_DETACHED=1 --setenv=DOMAIN="$DOMAIN" --setenv=GATEWAY_HOST="$GATEWAY_HOST" \
-    --setenv=PROXY="$PROXY" --setenv=DIR="$DIR" \
+    --setenv=PROXY="$PROXY" --setenv=DIR="$DIR" --setenv=ARCTEN_CLEAN_BUILD="${ARCTEN_CLEAN_BUILD:-}" \
     bash -c "bash '$DIR/install.sh' >> '$LOG' 2>&1"
   echo "Installing in the background. Safe to disconnect; watch again with: sudo tail -f $LOG"
   echo "-----"
@@ -30,7 +30,7 @@ step(){ echo; echo "==> $*"; }
 trap 'echo; echo "!!! INSTALL FAILED (line $LINENO). Paste the last 40 lines of this log."' ERR
 cd "$DIR"
 C="docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env"
-# Stamp the build with the checked-out commit (shown in the panel footer).
+# The checked-out commit, passed to the web container and shown in the panel footer.
 ARCTEN_COMMIT="$(git -c safe.directory="$DIR" -C "$DIR" rev-parse --short=12 HEAD 2>/dev/null || true)"
 export ARCTEN_COMMIT
 # Agent version for automatic agent releases (bumps only when agent code changes).
@@ -72,10 +72,13 @@ if [ "$PROXY" = caddy ]; then
   systemctl enable --now caddy && systemctl reload caddy
 fi
 
-step "Clearing stale build state"
-docker builder prune -af >/dev/null 2>&1 || true
+# The build cache is kept so only changed apps are rebuilt. ARCTEN_CLEAN_BUILD=1 forces a full rebuild.
+if [ "${ARCTEN_CLEAN_BUILD:-}" = 1 ]; then
+  step "Clearing the build cache"
+  docker builder prune -af >/dev/null 2>&1 || true
+fi
 
-for s in api worker web; do
+for s in api worker web provider-runner; do
   step "Building $s (several minutes the first time)"
   $C --progress=plain build "$s"
 done

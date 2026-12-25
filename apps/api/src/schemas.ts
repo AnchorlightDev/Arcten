@@ -74,7 +74,7 @@ export const AuditEvent = z.object({
   outcome: z.enum(["success", "failure", "denied"]),
   ipAddress: z.string().nullable(),
   correlationId: z.string().nullable(),
-  metadata: z.record(z.unknown()),
+  metadata: z.record(z.string(), z.unknown()),
 });
 
 export const Session = z.object({
@@ -87,7 +87,7 @@ export const Session = z.object({
   expiresAt: Timestamp,
 });
 
-export const Page = <T extends z.ZodTypeAny>(item: T) =>
+export const Page = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int(), limit: z.number().int(), offset: z.number().int() });
 
 export const PageQuery = z.object({

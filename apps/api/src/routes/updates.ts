@@ -172,7 +172,7 @@ export const updateRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: {
       tags: ["Agent updates"], summary: "Publish a signed release package. With auto-rollout on, nodes start updating immediately.",
       body: z.object({
-        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string()) }),
+        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string(), z.string()) }),
         notes: z.string().max(2000).optional(),
         rollout: z.boolean().optional(),
       }),

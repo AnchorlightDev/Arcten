@@ -41,6 +41,9 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
             id: Id, serviceId: Id, serviceName: z.string(), number: z.number(), status: z.string(), trigger: z.string(),
             commitSha: z.string().nullable(), commitMessage: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
           })),
+          uptime: z.object({ monitorsTotal: z.number(), monitorsUp: z.number(), overallStatus: z.enum(["operational", "degraded", "outage", "none"]) }),
+          resources: z.object({ totalCpuPercent: z.number().nullable(), totalMemoryUsedBytes: z.number().nullable(), totalStorageBytes: z.number().nullable() }),
+          deploymentStats: z.object({ last30d: z.number(), succeeded: z.number(), failed: z.number(), successRate: z.number().nullable() }),
         }),
         404: ErrorBody,
       },
@@ -67,6 +70,18 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     const ids = { service: new Set(serviceIds), minecraft_server: new Set(servers.map((r) => r.id)), database: new Set(databaseIds) };
     const nodeIds = [...new Set([...services, ...servers, ...databases].flatMap((r) => (r.node_id ? [r.node_id] : [])))];
 
+    let monitorsTotal = 0;
+    let monitorsUp = 0;
+    try {
+      const uptimeRows = await sql<{ total: string; up: string }[]>`SELECT count(*) AS total, count(*) FILTER (WHERE last_status = 'up' OR last_status IS NULL) AS up FROM uptime_monitors WHERE organization_id = ${org} AND enabled = true`;
+      monitorsTotal = Number(uptimeRows[0]?.total ?? 0);
+      monitorsUp = Number(uptimeRows[0]?.up ?? 0);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      if (!msg.includes("uptime_monitors") || !msg.includes("does not exist")) throw err;
+    }
+    const overallStatus = monitorsTotal === 0 ? "none" as const : monitorsUp === monitorsTotal ? "operational" as const : monitorsUp === 0 ? "outage" as const : "degraded" as const;
+
     const [nodeRows, deployRows, domainRows, backupRows, alertRows] = await Promise.all([
       nodeIds.length ? sql<{ id: string; name: string; connection_state: string; last_seen_at: Date | null; disk_total: string | null; disk_free: string | null }[]>`
         SELECT n.id, n.name, n.connection_state, n.last_heartbeat_at AS last_seen_at, n.facts->>'diskTotalBytes' AS disk_total, m.disk_free_bytes::text AS disk_free
@@ -87,6 +102,28 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
       sql<{ severity: string; status: string; target_type: string; target_id: string; organization_id: string | null }[]>`
         SELECT severity, status, target_type, target_id, organization_id FROM alerts WHERE (organization_id = ${org} OR organization_id IS NULL) AND status <> 'resolved'`,
     ]);
+
+    const [resourceRows] = await Promise.all([
+      serviceIds.length ? sql<{ avg_cpu: string | null; sum_mem: string | null }[]>`
+        SELECT avg(m.cpu_percent)::numeric(6,2) AS avg_cpu, sum(m.memory_used_bytes) AS sum_mem
+        FROM (SELECT DISTINCT ON (service_id) cpu_percent, memory_used_bytes FROM service_metrics WHERE service_id = ANY(${serviceIds}) AND sampled_at > now() - interval '5 minutes' ORDER BY service_id, sampled_at DESC) m`
+      : [{ avg_cpu: null, sum_mem: null }] as { avg_cpu: string | null; sum_mem: string | null }[],
+    ]);
+    const [storageRows] = await Promise.all([
+      serviceIds.length ? sql<{ total_bytes: string | null }[]>`
+        SELECT sum(disk_bytes) AS total_bytes FROM resource_reservations WHERE owner_type = 'service' AND owner_id = ANY(${serviceIds})`
+      : [{ total_bytes: null }] as { total_bytes: string | null }[],
+    ]);
+    const totalCpuPercent = resourceRows[0]?.avg_cpu ? Number(resourceRows[0].avg_cpu) : null;
+    const totalMemoryUsedBytes = resourceRows[0]?.sum_mem ? Number(resourceRows[0].sum_mem) : null;
+    const totalStorageBytes = storageRows[0]?.total_bytes ? Number(storageRows[0].total_bytes) : null;
+
+    const depStatsRows = await sql<{ total: string; succeeded: string; failed: string }[]>`
+      SELECT count(*) AS total, count(*) FILTER (WHERE status = 'succeeded') AS succeeded, count(*) FILTER (WHERE status = 'failed') AS failed
+      FROM deployments WHERE service_id = ANY(${serviceIds.length ? serviceIds : ["00000000-0000-0000-0000-000000000000"]}) AND created_at > now() - interval '30 days'`;
+    const depTotal = Number(depStatsRows[0]?.total ?? 0);
+    const depSucceeded = Number(depStatsRows[0]?.succeeded ?? 0);
+    const depFailed = Number(depStatsRows[0]?.failed ?? 0);
 
     const attention: z.infer<typeof Attention>[] = [];
     const push = (a: z.infer<typeof Attention>) => attention.push(a);
@@ -150,6 +187,9 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
         id: d.id, serviceId: d.service_id, serviceName: d.service_name, number: d.number, status: d.status, trigger: d.trigger,
         commitSha: d.commit_sha, commitMessage: d.commit_message, error: d.error, createdAt: isoReq(d.created_at), finishedAt: iso(d.finished_at),
       })),
+      uptime: { monitorsTotal, monitorsUp, overallStatus },
+      resources: { totalCpuPercent, totalMemoryUsedBytes, totalStorageBytes },
+      deploymentStats: { last30d: depTotal, succeeded: depSucceeded, failed: depFailed, successRate: depTotal > 0 ? Math.round((depSucceeded / depTotal) * 100) : null },
     };
   });
 

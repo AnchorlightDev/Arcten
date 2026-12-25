@@ -77,7 +77,7 @@ export default function PlatformUpdatesPage() {
                   <Field label="When" htmlFor="pu-when" hint="Leave empty to update now. Uses your local time.">
                     <input id="pu-when" type="datetime-local" className="input text-xs" value={when} onChange={(e) => setWhen(e.target.value)} />
                   </Field>
-                  <Button type="submit" disabled={busy || !d.latest || !d.updater.online}>{when ? "Schedule update" : "Update now"}</Button>
+                  <Button type="submit" disabled={busy || !d.updateAvailable || !d.updater.online}>{when ? "Schedule update" : "Update now"}</Button>
                   <label className="flex items-center gap-2 text-[13px] sm:col-span-2"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} /> Roll the newest agent release out to nodes afterwards</label>
                   {!d.updater.online && <p className="text-xs text-warn sm:col-span-2">The host updater must check in before an update can be scheduled. Set it up or bring it online first.</p>}
                 </form>
@@ -140,6 +140,16 @@ function Tracking({ s, onSaved }: { s: TrackingSettings; onSaved: () => void }) 
   useEffect(() => setF({ ...s, installation: s.githubInstallationId ? String(s.githubInstallationId) : "" }), [s]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const branchesQ = useQuery({
+    queryKey: ["platform-updates-branches"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/platform-updates/branches");
+      if (!res.ok) return { branches: [] as { name: string; isDefault: boolean }[] };
+      return res.json() as Promise<{ branches: { name: string; isDefault: boolean }[] }>;
+    },
+    enabled: !!s.githubInstallationId,
+    staleTime: 60_000,
+  });
   async function save(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(null);
     try {
@@ -151,12 +161,22 @@ function Tracking({ s, onSaved }: { s: TrackingSettings; onSaved: () => void }) 
       onSaved();
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
   }
+  const branches = branchesQ.data?.branches;
   return (
     <form onSubmit={save} className="card p-4 space-y-3 text-sm">
       <h2 className="font-medium">Tracking</h2>
       {error && <ErrorBanner message={error} />}
       <Field label="Repository" htmlFor="pu-repo"><input id="pu-repo" className="input font-mono text-xs" value={f.repoFullName} onChange={(e) => setF({ ...f, repoFullName: e.target.value })} /></Field>
-      <Field label="Branch" htmlFor="pu-branch"><input id="pu-branch" className="input font-mono text-xs" value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} /></Field>
+      <Field label="Branch" htmlFor="pu-branch">
+        {branches ? (
+          <select id="pu-branch" className="input font-mono text-xs" value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })}>
+            {branches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.isDefault ? " (default)" : ""}</option>)}
+            {!branches.some((b) => b.name === f.branch) && <option value={f.branch}>{f.branch}</option>}
+          </select>
+        ) : (
+          <input id="pu-branch" className="input font-mono text-xs" value={f.branch} onChange={(e) => setF({ ...f, branch: e.target.value })} />
+        )}
+      </Field>
       <Field label="GitHub App installation ID" htmlFor="pu-inst" hint="Only for a private repository. Leave empty for public."><input id="pu-inst" className="input font-mono text-xs" value={f.installation} onChange={(e) => setF({ ...f, installation: e.target.value.replace(/\D/g, "") })} /></Field>
       <Field label="Check every" htmlFor="pu-int">
         <select id="pu-int" className="input text-xs" value={String(f.checkIntervalMinutes)} onChange={(e) => setF({ ...f, checkIntervalMinutes: Number(e.target.value) })}>

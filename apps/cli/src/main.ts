@@ -10,7 +10,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { createPackage, generateSigningKey, RELEASE_FILES, type Channel } from "./release-format.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.2.0";
 const argv = process.argv.slice(2);
 const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 const configDir = path.join(homedir(), ".arcten");
@@ -1155,6 +1155,180 @@ async function nodes() {
   return 0;
 }
 
+async function logs() {
+  const subcommand = argv[1] ?? "search";
+  const org = await selectedOrganization();
+  if (subcommand === "search") {
+    const params = new URLSearchParams();
+    if (flag("service")) params.set("serviceId", flag("service")!);
+    if (flag("level")) params.set("level", flag("level")!);
+    if (flag("min-level")) params.set("minLevel", flag("min-level")!);
+    if (flag("stream")) params.set("stream", flag("stream")!);
+    if (flag("search")) params.set("search", flag("search")!);
+    if (flag("since")) params.set("since", flag("since")!);
+    if (flag("until")) params.set("until", flag("until")!);
+    const limit = flag("limit") ?? "50";
+    params.set("limit", limit);
+    if (flag("offset")) params.set("offset", flag("offset")!);
+    const suffix = params.size ? `?${params}` : "";
+    const result = await api<{ items: { id: number; serviceId: string; serviceName: string; occurredAt: string; stream: string; level: string; message: string; nodeName: string | null }[]; total: number }>(`/organizations/${org.id}/logs${suffix}`);
+    console.log(`Logs · ${org.name} · ${result.total} total`);
+    for (const entry of result.items) {
+      const levelTag = entry.level.toUpperCase().padEnd(5);
+      console.log(`${entry.occurredAt}\t${levelTag}\t${entry.stream}\t${entry.serviceName}\t${entry.nodeName ?? ""}\t${entry.message}`);
+    }
+    if (!result.items.length) console.log("No log entries match the query.");
+    return 0;
+  }
+  if (subcommand === "retention") {
+    const days = flag("days");
+    if (days) {
+      if (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > 365) throw new Error("--days must be a whole number from 1 to 365.");
+      const result = await api<{ retentionDays: number }>(`/organizations/${org.id}/log-retention`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ retentionDays: Number(days) }),
+      });
+      console.log(`Log retention set to ${result.retentionDays} days.`);
+    } else {
+      const result = await api<{ retentionDays: number; updatedAt: string | null }>(`/organizations/${org.id}/log-retention`);
+      console.log(`Log retention: ${result.retentionDays} days${result.updatedAt ? ` (updated ${result.updatedAt})` : ""}.`);
+    }
+    return 0;
+  }
+  throw new Error("Usage: arcten logs <search|retention> [--service <id>] [--level debug|info|warn|error|fatal] [--min-level <level>] [--stream stdout|stderr] [--search <text>] [--since <iso>] [--until <iso>] [--limit 1-500] [--offset n]");
+}
+
+async function alertRules() {
+  const subcommand = argv[1] ?? "list";
+  const org = await selectedOrganization();
+  const endpoint = `/organizations/${org.id}/alert-rules`;
+  if (subcommand === "list") {
+    const result = await api<{ items: { id: string; name: string; enabled: boolean; conditionType: string; targetType: string; targetId: string | null; severity: string; cooldownMinutes: number; lastTriggeredAt: string | null }[] }>(endpoint);
+    console.log(`Alert rules · ${org.name}`);
+    for (const rule of result.items) {
+      console.log(`${rule.enabled ? "ON " : "OFF"}\t${rule.severity.toUpperCase()}\t${rule.conditionType}\t${rule.targetType}${rule.targetId ? ` (${rule.targetId})` : ""}\t${rule.cooldownMinutes}m cooldown\t${rule.name}\t${rule.id}`);
+    }
+    if (!result.items.length) console.log("No alert rules.");
+    return 0;
+  }
+  if (subcommand === "create") {
+    const name = flag("name"), condition = flag("condition"), target = flag("target-type");
+    if (!name || !condition || !target) throw new Error("Usage: arcten alert-rules create --name <name> --condition <type> --target-type <type> [--target-id <id>] [--severity info|warning|critical] [--cooldown 1-1440] [--channels <id,id,...>]");
+    const channelsRaw = flag("channels");
+    const channels = channelsRaw ? channelsRaw.split(",").map((c) => c.trim()).filter(Boolean) : [];
+    const result = await api<{ id: string; name: string }>(endpoint, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name,
+        conditionType: condition,
+        targetType: target,
+        targetId: flag("target-id") ?? null,
+        severity: flag("severity") ?? "warning",
+        cooldownMinutes: Number(flag("cooldown") ?? "15"),
+        notifyChannels: channels,
+      }),
+    });
+    console.log(`Alert rule "${result.name}" created (${result.id}).`);
+    return 0;
+  }
+  if (subcommand === "update") {
+    const ruleId = argv[2];
+    if (!ruleId) throw new Error("Usage: arcten alert-rules update <rule-id> [--name <name>] [--enabled|--disabled] [--severity <level>] [--cooldown <minutes>]");
+    const patch: Record<string, unknown> = {};
+    if (flag("name") !== undefined) patch.name = flag("name");
+    if (flag("severity") !== undefined) patch.severity = flag("severity");
+    if (flag("cooldown") !== undefined) patch.cooldownMinutes = Number(flag("cooldown"));
+    if (flag("condition") !== undefined) patch.conditionType = flag("condition");
+    if (flag("target-type") !== undefined) patch.targetType = flag("target-type");
+    if (flag("target-id") !== undefined) patch.targetId = flag("target-id");
+    if (argv.includes("--enabled")) patch.enabled = true;
+    if (argv.includes("--disabled")) patch.enabled = false;
+    if (flag("channels") !== undefined) patch.notifyChannels = flag("channels")!.split(",").map((c) => c.trim()).filter(Boolean);
+    if (!Object.keys(patch).length) throw new Error("Provide at least one field to update.");
+    const result = await api<{ id: string; name: string }>(endpoint + `/${encodeURIComponent(ruleId)}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch),
+    });
+    console.log(`Alert rule "${result.name}" updated.`);
+    return 0;
+  }
+  if (subcommand === "delete") {
+    const ruleId = argv[2];
+    if (!ruleId || !argv.includes("--confirm")) throw new Error("Usage: arcten alert-rules delete <rule-id> --confirm");
+    await api(endpoint + `/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
+    console.log(`Alert rule ${ruleId} deleted.`);
+    return 0;
+  }
+  throw new Error("Usage: arcten alert-rules <list|create|update|delete> ...");
+}
+
+async function audit() {
+  if (argv[1] && argv[1] !== "list") throw new Error("Usage: arcten audit list [--action <prefix>] [--outcome success|failure|denied] [--actor <text>] [--target-type <type>] [--since <iso>] [--until <iso>] [--search <text>] [--limit n] [--offset n]");
+  const org = await selectedOrganization();
+  const params = new URLSearchParams();
+  if (flag("action")) params.set("action", flag("action")!);
+  if (flag("outcome")) params.set("outcome", flag("outcome")!);
+  if (flag("actor")) params.set("actor", flag("actor")!);
+  if (flag("target-type")) params.set("targetType", flag("target-type")!);
+  if (flag("since")) params.set("since", flag("since")!);
+  if (flag("until")) params.set("until", flag("until")!);
+  if (flag("search")) params.set("search", flag("search")!);
+  const limit = flag("limit") ?? "50";
+  params.set("limit", limit);
+  if (flag("offset")) params.set("offset", flag("offset")!);
+  const suffix = params.size ? `?${params}` : "";
+  const result = await api<{ items: { id: string; occurredAt: string; actor: string; action: string; targetType: string; targetId: string | null; outcome: string; ip: string | null; metadata: Record<string, unknown> }[]; total: number }>(`/organizations/${org.id}/audit-events${suffix}`);
+  console.log(`Audit log · ${org.name} · ${result.total} total`);
+  for (const event of result.items) {
+    console.log(`${event.occurredAt}\t${event.outcome.toUpperCase()}\t${event.actor}\t${event.action}\t${event.targetType}${event.targetId ? ` ${event.targetId}` : ""}\t${event.ip ?? ""}`);
+  }
+  if (!result.items.length) console.log("No audit events match the query.");
+  return 0;
+}
+
+async function providers() {
+  const org = await selectedOrganization();
+  const sub = argv[1];
+  if (sub === "list" || !sub) {
+    const conns = await api<any[]>(`/organizations/${org.id}/providers/connections`);
+    if (!conns.length) { console.log("No hosting provider connections."); return 0; }
+    console.log("Provider connections:");
+    for (const c of conns) {
+      console.log(`  ${c.id}  ${c.label}  ${c.providerType}  ${c.status}${c.accountName ? `  (${c.accountName})` : ""}`);
+    }
+    return 0;
+  }
+  if (sub === "servers") {
+    const connId = argv[2];
+    const query = connId ? `?connectionId=${connId}` : "";
+    const servers = await api<any[]>(`/organizations/${org.id}/providers/servers${query}`);
+    if (!servers.length) { console.log("No discovered external servers."); return 0; }
+    console.log("External servers:");
+    for (const s of servers) {
+      console.log(`  ${s.id}  ${s.name}  ${s.status}  ${s.edition}  ${s.software ?? ""}  ${s.address ? `${s.address}:${s.port}` : ""}`);
+    }
+    return 0;
+  }
+  if (sub === "validate") {
+    const connId = argv[2];
+    if (!connId) { console.error("Usage: arcten providers validate <connection-id>"); return 1; }
+    const result = await api<{ valid: boolean; accountId: string | null; accountName: string | null; error: string | null }>(`/organizations/${org.id}/providers/connections/${connId}/validate`, { method: "POST" });
+    console.log(result.valid ? `Valid: ${result.accountName ?? result.accountId}` : `Invalid: ${result.error}`);
+    return result.valid ? 0 : 1;
+  }
+  if (sub === "discover") {
+    const connId = argv[2];
+    if (!connId) { console.error("Usage: arcten providers discover <connection-id>"); return 1; }
+    const servers = await api<any[]>(`/organizations/${org.id}/providers/connections/${connId}/discover`, { method: "POST" });
+    console.log(`Discovered ${servers.length} servers.`);
+    for (const s of servers) {
+      console.log(`  ${s.externalId}  ${s.name}  ${s.status}`);
+    }
+    return 0;
+  }
+  console.error("Usage: arcten providers <list|servers|validate|discover> [args]");
+  return 1;
+}
+
 const commands: Record<string, () => Promise<number>> = {
   login,
   logout,
@@ -1167,6 +1341,10 @@ const commands: Record<string, () => Promise<number>> = {
   alerts,
   monitoring,
   nodes,
+  logs,
+  "alert-rules": alertRules,
+  audit,
+  providers,
   async release() {
     const sub = argv[1];
     if (sub === "keygen") {
@@ -1225,13 +1403,17 @@ if (!commands[cmd]) {
   services failover status <id>  Show cold-failover eligibility and attempts
   services failover on <id> --delay-minutes 1-60  Enable stateless web failover
   services failover off <id>  Disable service failover
-  services failover retry <id>  Retry after fixing a blocked failover\n  services volume backups <id>  List persistent volume backups and recoveries\n  services volume backup <id>  Create an off-node backup (service must be stopped)\n  services volume backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic copies\n  services volume protect-backup|release-backup <id> <backup-id>  Preserve or release a recovery point\n  services volume delete-backup <id> <backup-id> --confirm  Delete a recovery copy\n  services volume recover-from-backup <target-id> <backup-id> --confirm --target-stopped-and-empty  Recover onto another node\n  services schedule list <id>  List schedules and recent run output\n  services schedule usage <service-id> <schedule-id>  Sample persistent data usage (requires files.view)\n  services schedule create <id>  Create a scheduled command (--max-concurrent 1-10)\n  services schedule update <id> <schedule-id>  Update a schedule\n  services schedule run <id> <schedule-id>  Run a scheduled command now\n  services schedule delete <id> <schedule-id> --confirm  Delete schedule and run history\n  services schedule backup-schedule <id> <schedule-id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure data backups\n  services schedule backup <id> <schedule-id>  Create a manual off-node data backup\n  services schedule restore <id> <schedule-id> <backup-id> --confirm  Restore schedule data\n  services schedule delete-backup <id> <schedule-id> <backup-id> --confirm  Delete an off-node copy\n  services schedule recover-from-backup <target-id> <schedule-id> <backup-id> --confirm --source-quiesced  Recover onto another node\n  services database-bindings list <id>  List managed database bindings\n  services database-bindings set <id> <env-key> <database-id>  Bind a database endpoint\n  services database-bindings remove <id> <env-key>  Disable a database binding\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  databases replication <id>  Show PostgreSQL standby status and lag\n  databases replicate <id> <node-id>  Create a PostgreSQL standby on another node\n  databases promote-replica <id> --confirm-source-fenced --accept-possible-data-loss  Promote a standby\n  databases discard-replica <id> --confirm  Remove a failed standby\n  databases backups <id>  List backups and restore history\n  databases backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic backups\n  databases backup <id>  Create a manual off-node backup\n  databases restore-backup <id> <backup-id> --confirm --target-consumers-stopped  Restore over a database\n  databases recover-from-backup <target-id> <backup-id> --confirm --target-consumers-stopped --source-fenced  Recover onto another node\n  databases delete-backup <id> <backup-id> --confirm  Delete a backup copy\n  minecraft list           List Minecraft servers\n  minecraft metrics <id>   Show TPS and Spark MSPT distribution (--minutes 5-1440)\n  minecraft backups <id>  List archives and schedule\n  minecraft backup <id>  Queue a consistent backup (--note <text>)\n  minecraft backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100\n  minecraft restore-backup <id> <backup-id> --confirm --target-consumers-stopped\n  minecraft recover-from-backup <target-id> <source-backup-id> --confirm --source-fenced\n  minecraft delete-backup <id> <backup-id> --confirm\n  minecraft player-action <id> <action> <username>  Run an audited Java player action\n  networks list            List Minecraft networks\n  networks diagnose <id>   Verify proxy and backend connectivity and security (requires network.manage)\n  backups list             List off-node backups\n  alerts list              List current alerts (--status active|resolved|all)\n  alerts acknowledge <id>  Acknowledge an alert\n  alerts resolve <id>      Resolve an alert\n  nodes list               List nodes\n  nodes wireguard reconcile  Allocate addresses and queue opted-in mesh peers\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nLogin defaults to read-only scopes. Set --scopes org.read,project.read,service.view,service.deploy to choose a permission set. Use --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
+  services failover retry <id>  Retry after fixing a blocked failover\n  services volume backups <id>  List persistent volume backups and recoveries\n  services volume backup <id>  Create an off-node backup (service must be stopped)\n  services volume backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic copies\n  services volume protect-backup|release-backup <id> <backup-id>  Preserve or release a recovery point\n  services volume delete-backup <id> <backup-id> --confirm  Delete a recovery copy\n  services volume recover-from-backup <target-id> <backup-id> --confirm --target-stopped-and-empty  Recover onto another node\n  services schedule list <id>  List schedules and recent run output\n  services schedule usage <service-id> <schedule-id>  Sample persistent data usage (requires files.view)\n  services schedule create <id>  Create a scheduled command (--max-concurrent 1-10)\n  services schedule update <id> <schedule-id>  Update a schedule\n  services schedule run <id> <schedule-id>  Run a scheduled command now\n  services schedule delete <id> <schedule-id> --confirm  Delete schedule and run history\n  services schedule backup-schedule <id> <schedule-id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure data backups\n  services schedule backup <id> <schedule-id>  Create a manual off-node data backup\n  services schedule restore <id> <schedule-id> <backup-id> --confirm  Restore schedule data\n  services schedule delete-backup <id> <schedule-id> <backup-id> --confirm  Delete an off-node copy\n  services schedule recover-from-backup <target-id> <schedule-id> <backup-id> --confirm --source-quiesced  Recover onto another node\n  services database-bindings list <id>  List managed database bindings\n  services database-bindings set <id> <env-key> <database-id>  Bind a database endpoint\n  services database-bindings remove <id> <env-key>  Disable a database binding\n  databases list           List managed databases\n  databases start <id>     Start a dedicated database\n  databases stop <id>      Stop a dedicated database\n  databases restart <id>   Restart a dedicated database\n  databases replication <id>  Show PostgreSQL standby status and lag\n  databases replicate <id> <node-id>  Create a PostgreSQL standby on another node\n  databases promote-replica <id> --confirm-source-fenced --accept-possible-data-loss  Promote a standby\n  databases discard-replica <id> --confirm  Remove a failed standby\n  databases backups <id>  List backups and restore history\n  databases backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100  Configure automatic backups\n  databases backup <id>  Create a manual off-node backup\n  databases restore-backup <id> <backup-id> --confirm --target-consumers-stopped  Restore over a database\n  databases recover-from-backup <target-id> <backup-id> --confirm --target-consumers-stopped --source-fenced  Recover onto another node\n  databases delete-backup <id> <backup-id> --confirm  Delete a backup copy\n  minecraft list           List Minecraft servers\n  minecraft metrics <id>   Show TPS and Spark MSPT distribution (--minutes 5-1440)\n  minecraft backups <id>  List archives and schedule\n  minecraft backup <id>  Queue a consistent backup (--note <text>)\n  minecraft backup-schedule <id> --enabled|--disabled --interval daily|weekly --retention 1-100\n  minecraft restore-backup <id> <backup-id> --confirm --target-consumers-stopped\n  minecraft recover-from-backup <target-id> <source-backup-id> --confirm --source-fenced\n  minecraft delete-backup <id> <backup-id> --confirm\n  minecraft player-action <id> <action> <username>  Run an audited Java player action\n  networks list            List Minecraft networks\n  networks diagnose <id>   Verify proxy and backend connectivity and security (requires network.manage)\n  backups list             List off-node backups\n  alerts list              List current alerts (--status active|resolved|all)\n  alerts acknowledge <id>  Acknowledge an alert\n  alerts resolve <id>      Resolve an alert\n  nodes list               List nodes\n  nodes wireguard reconcile  Allocate addresses and queue opted-in mesh peers\n  nodes maintenance <id> <on|off>  Enter or leave maintenance\n  nodes drain <id>         Stop new placements on a node\n  nodes undrain <id>       Resume node placements\n  nodes hold <id> <on|off> Hold or resume automatic agent updates\n  nodes channel <id> <stable|beta>  Select agent update channel\n  logs search              Search centralized logs (--service, --level, --search, --since, --until)\n  logs retention           View or set log retention policy (--days 1-365)\n  alert-rules list         List alert rules\n  alert-rules create       Create an alert rule (--name, --condition, --target-type)\n  alert-rules update <id>  Update a rule (--enabled/--disabled, --severity, --cooldown)\n  alert-rules delete <id>  Delete a rule (--confirm)\n  audit list               Search audit events (--action, --outcome, --actor, --search)\n  providers list           List provider connections\n  providers servers [id]   List discovered external servers\n  providers validate <id>  Validate a provider connection\n  providers discover <id>  Discover servers from a connection\n  version                  Print CLI version\n  release keygen           Create a release signing key\n  release pack             Sign an agent build for auto-update\n\nLogin defaults to read-only scopes. Set --scopes org.read,project.read,service.view,service.deploy to choose a permission set. Use --org <slug|id> when your account has multiple organisations.\nSet ARCTEN_URL to point at your panel (default ${baseUrl()}). Set ARCTEN_TOKEN to use a token without saving it locally.`);
   console.log("\nRecovery point protection: services schedule protect-backup|release-backup <service-id> <schedule-id> <backup-id>; databases protect-backup|release-backup <database-id> <backup-id>; minecraft protect-backup|release-backup <server-id> <backup-id>.");
   console.log("Service ports: arcten services ports list <id> | add <id> --container-port <port> [--host-port <port>] [--protocol tcp|udp] [--exposure private|public] | release <id> <port-id>");
   console.log("Service domains: arcten services domains list <id> | add <id> --hostname <domain> [--http-only] [--redirect-to <domain>] | verify <id> <domain-id> | remove <id> <domain-id>");
   console.log("Service SFTP: arcten services sftp targets <service-id> | list|create|revoke <service-id> <schedule-id> [...] | volume-list|volume-create <service-id> [...] | volume-revoke <service-id> <credential-id> --confirm");
   console.log("Database failover: arcten databases auto-failover <database-id> <on|off>; enabling requires --accept-possible-data-loss.");
   console.log("Monitoring: arcten monitoring metrics [--org <slug|id>] prints the Prometheus scrape; monitoring databases shows dedicated database traffic rates.");
+  console.log("Logs: arcten logs search [--service <id>] [--level <level>] [--min-level <level>] [--stream stdout|stderr] [--search <text>] [--since <iso>] [--until <iso>] [--limit 1-500]");
+  console.log("Log retention: arcten logs retention [--days 1-365] [--org <slug|id>]");
+  console.log("Alert rules: arcten alert-rules <list|create|update|delete> [--name <name>] [--condition <type>] [--target-type <type>] [--severity info|warning|critical] [--cooldown 1-1440]");
+  console.log("Audit log: arcten audit [list] [--action <prefix>] [--outcome success|failure|denied] [--actor <text>] [--target-type <type>] [--since <iso>] [--until <iso>] [--search <text>]");
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
 try { process.exit(await commands[cmd]!()); }

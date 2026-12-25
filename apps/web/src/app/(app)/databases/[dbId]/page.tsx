@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Check, ChevronRight, Copy, Eye, Play, RotateCw, Square, Trash2, UploadCloud, RotateCcw } from "lucide-react";
+import { Bookmark, Check, ChevronRight, Copy, Download, Eye, Play, RotateCw, Square, Trash2, UploadCloud, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -48,6 +48,10 @@ export default function DatabasePage() {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discardConfirmed, setDiscardConfirmed] = useState(false);
   const [confirmPromotion, setConfirmPromotion] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [importConn, setImportConn] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [sourceFenced, setSourceFenced] = useState(false);
   const [dataLossAccepted, setDataLossAccepted] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: ["database", org.id, dbId] });
@@ -68,6 +72,7 @@ export default function DatabasePage() {
   const canDeploy = access.has("service.deploy");
   const canManageBackups = access.has("backups.manage");
   const canRestoreBackups = access.has("backups.restore");
+  const imports = useQuery({ queryKey: ["database-imports", org.id, dbId], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases/{dbId}/imports", { params: { path } })), enabled: !!d && canDeploy, refetchInterval: 5000 });
 
   async function action(a: "start" | "stop" | "restart") {
     setBusy(a); setErr(null);
@@ -172,6 +177,16 @@ export default function DatabasePage() {
     } catch (e) { setReplicaError(errorMessage(e)); } finally { setReplicaBusy(false); }
   }
 
+  async function startImport() {
+    if (!importConn.trim()) return;
+    setImportBusy(true); setImportError(null);
+    try {
+      await unwrap(api.POST("/api/v1/organizations/{orgId}/databases/{dbId}/import", { params: { path }, body: { connectionString: importConn.trim(), confirm: true } as never }));
+      setShowImport(false); setImportConn("");
+      await qc.invalidateQueries({ queryKey: ["database-imports", org.id, dbId] });
+    } catch (e) { setImportError(errorMessage(e)); } finally { setImportBusy(false); }
+  }
+
   const running = d && ["running", "starting", "provisioning"].includes(d.status);
 
   return (
@@ -257,6 +272,38 @@ export default function DatabasePage() {
       )}
       {d?.storageQuotaError && <div className="mt-2 rounded border border-danger/30 bg-danger/[.07] px-3 py-2 text-xs text-danger" role="status">Storage quota: {d.storageQuotaError}</div>}
       {d?.storageQuotaState === "unavailable" && <p className="mt-2 text-2xs text-subtle">Hard database-volume quotas require Docker storage on XFS with project quotas enabled and the updated node installer.</p>}
+
+      {d && canDeploy && <section className="card mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+          <div><h2 className="text-[13px] font-semibold">Data imports</h2><p className="mt-0.5 text-xs text-muted">Import data from an external database. The source password is encrypted and discarded after the import completes.</p></div>
+          <Button size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" />} disabled={d.status !== "running"} onClick={() => { setImportError(null); setShowImport(true); }}>Import data</Button>
+        </div>
+        <div className="space-y-3 p-4">
+          {imports.data?.items.length ? imports.data.items.map((imp: { id: string; engine: string; sourceHost: string; status: string; error?: string | null; createdAt: string; finishedAt?: string | null }) => (
+            <div key={imp.id} className="flex flex-wrap items-center gap-3 rounded border border-line px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="font-mono text-xs">{imp.sourceHost}</div>
+                <div className="mt-0.5 text-2xs text-muted">
+                  <Badge tone={imp.status === "succeeded" ? "ok" : imp.status === "failed" ? "danger" : "accent"}>{imp.status}</Badge>
+                  {" "}{imp.engine} · {new Date(imp.createdAt).toLocaleString()}
+                  {imp.finishedAt && ` · finished ${new Date(imp.finishedAt).toLocaleString()}`}
+                  {imp.error && <span className="text-danger"> · {imp.error}</span>}
+                </div>
+              </div>
+            </div>
+          )) : !imports.isLoading && <p className="text-[13px] text-muted">No imports yet.</p>}
+        </div>
+      </section>}
+
+      {canDeploy && <Modal open={showImport} onOpenChange={(open) => { setShowImport(open); if (!open) { setImportConn(""); setImportError(null); } }} title="Import from external database"
+        description={`Paste the connection string for the external ${d?.engineName ?? "database"} to import its data into this database.`}
+        footer={<><Button variant="ghost" onClick={() => setShowImport(false)}>Cancel</Button><Button variant="primary" loading={importBusy} disabled={!importConn.trim()} onClick={() => void startImport()}>Start import</Button></>}>
+        {importError && <div className="mb-3"><ErrorBanner message={importError} /></div>}
+        <Field label="Connection string" htmlFor="imp-conn" hint={d?.engine === "redis" ? "redis://user:pass@host:6379/0" : `${d?.engine === "postgres" ? "postgresql" : d?.engine}://user:pass@host:port/dbname`}>
+          <input id="imp-conn" className="input font-mono text-xs" value={importConn} onChange={(e) => setImportConn(e.target.value)} placeholder={d?.engine === "redis" ? "redis://user:pass@host:6379/0" : `${d?.engine === "postgres" ? "postgresql" : d?.engine}://user:pass@host:port/dbname`} autoFocus />
+        </Field>
+        <p className="mt-3 text-xs text-muted">The import runs in the background. Existing data in this database is not removed; use this for initial population or to merge data from another source.</p>
+      </Modal>}
 
       {d && (canManageBackups || canRestoreBackups) && <section className="card mt-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">

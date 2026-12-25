@@ -4,8 +4,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Activity, Archive, Boxes, Check, ChevronsUpDown, FolderKanban, Gauge, LayoutDashboard, LogOut, Menu as MenuIcon,
-  Monitor, Moon, Rocket, Server, Settings, Sun, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp, Plus } from "lucide-react";
+  Activity, Archive, Bell, Boxes, Check, ChevronsUpDown, Cpu, FolderKanban, Gauge, Globe, LayoutDashboard, LogOut, Menu as MenuIcon,
+  Monitor, Moon, Rocket, ScrollText, Server, Settings, Sun, Terminal, X, Pickaxe, Database, PanelLeftClose, PanelLeftOpen, ShieldAlert, CircleArrowUp, Plus, Cloud, ArrowRightLeft } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -36,14 +36,21 @@ const NAV: { group?: string; items: NavItem[] }[] = [
       { href: "/databases", label: "Databases", icon: Database },
       { href: "/nodes", label: "Nodes", icon: Server },
       { href: "/deployments", label: "Deployments", icon: Rocket },
+      { href: "/providers", label: "Providers", icon: Cloud },
+      { href: "/migrations", label: "Migrations", icon: ArrowRightLeft },
     ],
   },
   {
     group: "Operations",
     items: [
       { href: "/backups", label: "Backups", icon: Archive, milestone: 5 },
+      { href: "/status", label: "Status", icon: Globe },
+      { href: "/resources", label: "Resources", icon: Cpu },
       { href: "/monitoring", label: "Monitoring", icon: Gauge },
+      { href: "/alerts", label: "Alerts", icon: Bell },
+      { href: "/logs", label: "Logs", icon: ScrollText },
       { href: "/activity", label: "Activity", icon: Activity },
+      { href: "/console", label: "Console", icon: Terminal },
       { href: "/platform-updates", label: "Platform updates", icon: CircleArrowUp },
       { href: "/settings", label: "Settings", icon: Settings },
     ],
@@ -237,8 +244,8 @@ function UserMenu() {
             {user.platformRole !== "none" && <div className="mt-1.5 text-2xs text-accent-text">{ROLE_LABEL[user.platformRole]}</div>}
           </div>
           <Menu.Separator className="my-1 h-px bg-line" />
-          <Menu.Item onSelect={() => router.push("/settings/security")} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
-            <Settings className="h-3.5 w-3.5 text-subtle" /> Sessions &amp; security
+          <Menu.Item onSelect={() => router.push("/account")} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
+            <Settings className="h-3.5 w-3.5 text-subtle" /> Account
           </Menu.Item>
           <Menu.Item onSelect={signOut} className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-hover">
             <LogOut className="h-3.5 w-3.5 text-subtle" /> Sign out
@@ -249,17 +256,21 @@ function UserMenu() {
   );
 }
 
-const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "1.0.0";
-const ARCTEN_COMMIT = process.env.NEXT_PUBLIC_ARCTEN_COMMIT || "";
+const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "1.2.0";
 const COPYRIGHT_YEAR = new Date().getFullYear();
 
-/** Version, short commit and copyright, stamped in at build time. */
+/**
+ * Version, short commit and copyright. The version is stamped in at build time. The commit comes from
+ * the running container (see the root layout), so a new commit alone doesn't rebuild the web image.
+ */
 function BuildInfo() {
+  const [commit, setCommit] = useState("");
+  useEffect(() => setCommit(document.documentElement.dataset.commit ?? ""), []);
   return (
-    <div className="min-w-0 leading-tight" title={ARCTEN_COMMIT ? `Arcten ${ARCTEN_VERSION} (commit ${ARCTEN_COMMIT})` : `Arcten ${ARCTEN_VERSION}`}>
+    <div className="min-w-0 leading-tight" title={commit ? `Arcten ${ARCTEN_VERSION} (commit ${commit})` : `Arcten ${ARCTEN_VERSION}`}>
       <div className="truncate">
         Arcten v{ARCTEN_VERSION}
-        {ARCTEN_COMMIT && <> · <a href={`https://github.com/AnchorlightDev/Arcten/commit/${ARCTEN_COMMIT}`} target="_blank" rel="noreferrer" className="font-mono hover:text-fg hover:underline">{ARCTEN_COMMIT.slice(0, 7)}</a></>}
+        {commit && <> · <a href={`https://github.com/AnchorlightDev/Arcten/commit/${commit}`} target="_blank" rel="noreferrer" className="font-mono hover:text-fg hover:underline">{commit.slice(0, 7)}</a></>}
       </div>
       <div className="truncate">© {COPYRIGHT_YEAR} Anchorlight</div>
     </div>

@@ -1,10 +1,13 @@
 /**
- * The agent's connection loop: dial the gateway over mutual TLS, say hello,
- * heartbeat, run operations, rotate the certificate, and reconnect with
- * backoff. Running workloads never depend on this connection.
+ * The agent's connection loop: dial the gateway over mutual TLS (or WebSocket
+ * tunnel for nodes behind restrictive firewalls), say hello, heartbeat, run
+ * operations, rotate the certificate, and reconnect with backoff. Running
+ * workloads never depend on this connection.
  */
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import { createSign } from "node:crypto";
+import WebSocket from "ws";
 import { persistentVolumeQuotaFacts } from "./volume-quota.js";
 import { dockerRuntime, type Runtime } from "./docker.js";
 import { buildxFacts, Workloads, writableLayerQuotaSupport } from "./workloads.js";
@@ -17,8 +20,9 @@ import { generateHostKey, SftpGateway } from "./sftp.js";
 import { Databases } from "./database.js";
 import { WireGuard } from "./wireguard.js";
 import { HostFirewall } from "./host-firewall.js";
+import forge from "node-forge";
 
-export const AGENT_VERSION = "1.0.0";
+export const AGENT_VERSION = "1.2.0";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -36,6 +40,78 @@ export interface AgentOptions {
 
 export class ReenrollRequired extends Error {}
 
+interface StreamLike {
+  write(msg: unknown): void;
+  on(event: string, handler: (...args: any[]) => void): void;
+  cancel(): void;
+  end(): void;
+}
+
+class TunnelStream implements StreamLike {
+  private handlers = new Map<string, ((...args: any[]) => void)[]>();
+  reenroll = false;
+  closeCode = 0;
+  closeReason = "";
+  constructor(private ws: WebSocket) {
+    ws.on("message", (raw) => {
+      try {
+        const msg = JSON.parse(typeof raw === "string" ? raw : (raw as Buffer).toString());
+        for (const h of this.handlers.get("data") ?? []) h(msg);
+      } catch { /* malformed */ }
+    });
+    ws.on("close", (code, reason) => {
+      if (code === 4005) this.reenroll = true;
+      this.closeCode = code;
+      this.closeReason = reason?.toString() || "";
+      for (const h of this.handlers.get("end") ?? []) h();
+    });
+    ws.on("error", (err) => {
+      for (const h of this.handlers.get("error") ?? []) h(err);
+    });
+  }
+  write(msg: unknown) {
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+  on(event: string, handler: (...args: any[]) => void) {
+    const list = this.handlers.get(event) ?? [];
+    list.push(handler);
+    this.handlers.set(event, list);
+  }
+  cancel() { try { this.ws.close(); } catch { /* already closed */ } }
+  end() { try { this.ws.close(); } catch { /* already closed */ } }
+}
+
+function connectTunnel(controlPlaneUrl: string, creds: { key: string; cert: string; ca: string }): Promise<TunnelStream> {
+  return new Promise((resolve, reject) => {
+    const base = controlPlaneUrl.replace(/\/$/, "");
+    const wsUrl = base.replace(/^http/, "ws") + "/api/v1/agent/tunnel";
+    const ws = new WebSocket(wsUrl);
+
+    const timeout = setTimeout(() => {
+      ws.close();
+      reject(new Error("Tunnel connection timeout"));
+    }, 15_000);
+
+    ws.on("open", () => {
+      clearTimeout(timeout);
+      // Build the auth handshake: sign a challenge with the agent's private key.
+      const cert = forge.pki.certificateFromPem(creds.cert);
+      const serial = cert.serialNumber.toLowerCase().replace(/^0+/, "");
+      const timestamp = Math.floor(Date.now() / 1000);
+      const payload = `arcten-tunnel:${serial}:${timestamp}`;
+      const signer = createSign("RSA-SHA256");
+      signer.update(payload);
+      const signature = signer.sign(creds.key, "base64");
+      ws.send(JSON.stringify({ type: "auth", certPem: creds.cert, timestamp, signature }));
+      resolve(new TunnelStream(ws));
+    });
+    ws.on("error", (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+  });
+}
+
 export async function runAgent(o: AgentOptions): Promise<void> {
   const log: Log = o.log ?? ((msg, extra) => console.log(JSON.stringify({ time: new Date().toISOString(), msg, ...extra })));
   const runtime = o.runtime ?? dockerRuntime();
@@ -46,7 +122,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
   const pkg = grpc.loadPackageDefinition(def) as unknown as { arcten: { agent: { v1: { AgentGateway: grpc.ServiceClientConstructor } } } };
 
   let pendingRenew: { keyPem: string; resolve: (serial: string) => void; reject: (e: Error) => void } | null = null;
-  let stream: grpc.ClientDuplexStream<unknown, Record<string, any>> | null = null;
+  let stream: StreamLike | null = null;
   let reportedFacts: Record<string, unknown> | null = null;
   let forceReconnect = false;
 
@@ -130,6 +206,22 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     log("WireGuard overlay restore failed", { error: (error as Error).message });
   }
   const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard, hostFirewall);
+  // Periodic Docker cleanup: prune build cache and leftover untagged images older than 7 days.
+  const PRUNE_INTERVAL_MS = 6 * 60 * 60_000; // every 6 hours
+  let lastPruneAt = 0;
+  const maybeDockerPrune = async () => {
+    if (Date.now() - lastPruneAt < PRUNE_INTERVAL_MS) return;
+    lastPruneAt = Date.now();
+    try {
+      const cacheBytes = await runtime.pruneBuilderCache?.({ until: "168h" }) ?? 0;
+      const imageBytes = await runtime.pruneLeftoverImages?.(7 * 24 * 60 * 60_000) ?? 0;
+      const totalMB = Math.round((cacheBytes + imageBytes) / 1024 / 1024);
+      if (totalMB > 0) log("docker cleanup", { reclaimedMB: totalMB, buildCacheMB: Math.round(cacheBytes / 1024 / 1024), imagesMB: Math.round(imageBytes / 1024 / 1024) });
+    } catch (e) {
+      log("docker cleanup failed", { error: (e as Error).message });
+    }
+  };
+
   const sample = metricsSampler(o.diskPath);
   let serviceMetricCursor = 0;
   const serviceNetworkCounters = new Map<string, { rx: number; tx: number; at: number }>();
@@ -139,22 +231,43 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
   while (!o.signal?.aborted) {
     const creds = o.state.credentials()!;
-    const client = new pkg.arcten.agent.v1.AgentGateway(
-      identity.gatewayAddress,
-      grpc.credentials.createSsl(Buffer.from(creds.ca), Buffer.from(creds.key), Buffer.from(creds.cert)),
-      { "grpc.keepalive_time_ms": 20_000, "grpc.keepalive_timeout_ms": 10_000, "grpc.max_receive_message_length": 80 * 1024 * 1024, "grpc.max_send_message_length": 80 * 1024 * 1024 },
-    );
+    const useTunnel = identity.tunnel === true;
+
+    let client: { close(): void } | null = null;
+    let s: StreamLike;
+    try {
+      if (useTunnel) {
+        s = await connectTunnel(identity.controlPlaneUrl, creds);
+      } else {
+        const grpcClient = new pkg.arcten.agent.v1.AgentGateway(
+          identity.gatewayAddress,
+          grpc.credentials.createSsl(Buffer.from(creds.ca), Buffer.from(creds.key), Buffer.from(creds.cert)),
+          { "grpc.keepalive_time_ms": 20_000, "grpc.keepalive_timeout_ms": 10_000, "grpc.max_receive_message_length": 80 * 1024 * 1024, "grpc.max_send_message_length": 80 * 1024 * 1024 },
+        );
+        client = grpcClient;
+        s = (grpcClient as any).connect() as grpc.ClientDuplexStream<unknown, Record<string, any>>;
+      }
+    } catch (err) {
+      log("connection failed", { error: (err as Error).message, tunnel: useTunnel });
+      const wait = Math.min(60_000, backoff) * (0.5 + Math.random() / 2);
+      backoff = Math.min(60_000, backoff * 2);
+      log("reconnecting", { inSeconds: Math.round(wait / 1000) });
+      await new Promise((r) => {
+        const t = setTimeout(r, wait);
+        o.signal?.addEventListener("abort", () => { clearTimeout(t); r(undefined); }, { once: true });
+      });
+      continue;
+    }
 
     const outcome = await new Promise<"retry" | "reenroll" | "stopped">((resolve) => {
       let heartbeat: NodeJS.Timeout | undefined;
       let welcomed = false;
-      const s = (client as any).connect() as grpc.ClientDuplexStream<unknown, Record<string, any>>;
       stream = s;
       const finish = (r: "retry" | "reenroll" | "stopped") => {
         clearInterval(heartbeat);
         stream = null;
         try { s.cancel(); } catch { /* already closed */ }
-        client.close();
+        client?.close();
         resolve(r);
       };
       o.signal?.addEventListener("abort", () => finish("stopped"), { once: true });
@@ -249,6 +362,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
         const mc = runtimeAvailable ? await minecraft.statuses() : [];
         const wgTelemetry = await wireguard.handshakeTelemetry();
         s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), databaseMetrics: databaseMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
+        void maybeDockerPrune().catch(() => {});
         // Rotate in the background when 2/3 of the certificate's lifetime has passed.
         if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
           rotate().then((serial) => log("certificate rotated", { serial }), (e) => log("certificate rotation failed", { error: e.message }));
@@ -259,7 +373,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
         if (m.welcome) {
           welcomed = true;
           backoff = 1000;
-          log("connected", { nodeId: m.welcome.nodeId, gateway: identity.gatewayAddress });
+          log("connected", { nodeId: m.welcome.nodeId, gateway: useTunnel ? identity.controlPlaneUrl : identity.gatewayAddress, tunnel: useTunnel });
           if (updater.pinIfNone(m.welcome.releasePublicKeys ?? [])) log("pinned release signing keys", { count: m.welcome.releasePublicKeys.length });
           if (pending) {
             clearTimeout(confirmTimer);
@@ -333,15 +447,21 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           finish(m.disconnect.reenrollRequired ? "reenroll" : "retry");
         }
       });
-      s.on("error", (e: grpc.ServiceError) => {
-        if (e.code === grpc.status.PERMISSION_DENIED || e.code === grpc.status.UNAUTHENTICATED) {
+      s.on("error", (e: any) => {
+        if (!useTunnel && (e.code === grpc.status.PERMISSION_DENIED || e.code === grpc.status.UNAUTHENTICATED)) {
           log("credentials rejected", { error: e.details });
           return finish("reenroll");
         }
         if (!o.signal?.aborted) log("connection error", { error: e.details || e.message, welcomed });
         finish("retry");
       });
-      s.on("end", () => finish("retry"));
+      s.on("end", () => {
+        if (useTunnel) {
+          const ts = s as TunnelStream;
+          if (ts.closeCode) log("tunnel closed", { code: ts.closeCode, reason: ts.closeReason });
+        }
+        finish(useTunnel && (s as TunnelStream).reenroll ? "reenroll" : "retry");
+      });
     });
 
     if (outcome === "stopped") return;

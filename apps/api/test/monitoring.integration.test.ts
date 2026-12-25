@@ -21,8 +21,8 @@ beforeAll(async () => {
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
               VALUES (${nodeId}, 'node-1', ${["web"]}, 'disconnected', ${t.sql.json({ cpuCores: 4, memoryTotalBytes: 8 * GiB } as never)}, ${t.sql.json({} as never)}, '203.0.113.9')`;
   serviceId = crypto.randomUUID();
-  await t.sql`INSERT INTO services (id, project_id, organization_id, kind, name, slug, source_type, observed_state)
-              VALUES (${serviceId}, ${projectId}, ${orgId}, 'web_application', 'API', 'api', 'git', 'failed')`;
+  await t.sql`INSERT INTO services (id, project_id, organization_id, node_id, kind, name, slug, source_type, observed_state)
+              VALUES (${serviceId}, ${projectId}, ${orgId}, ${nodeId}, 'web_application', 'API', 'api', 'git', 'failed')`;
 });
 afterAll(() => t.close());
 

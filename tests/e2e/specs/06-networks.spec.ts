@@ -10,14 +10,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mc from "minecraft-protocol";
-import { expectAccessible, signIn } from "./helpers";
+import { agentStateDir, expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
@@ -30,7 +29,7 @@ const NODE = `e2e-net-${RUN}`;
 const NAME = `Net ${RUN}`;
 const H = { "x-arcten-csrf": "1" };
 
-const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-net-agent-"));
+const stateDir = agentStateDir("arcten-e2e-net-agent-");
 let agent: ChildProcess | null = null;
 let jarServer: http.Server;
 let jarUrl = "", jarSha = "";
@@ -43,7 +42,11 @@ async function ping() {
   } catch { return null; }
 }
 const network = async (page: Page) => (await (await page.request.get(`/api/v1/organizations/${orgId}/minecraft/networks/${netUrl.split("/networks/")[1]}`)).json());
-const hostPorts = (name: string) => execFileSync("docker", ["inspect", "-f", "{{json .HostConfig.PortBindings}}", name]).toString().trim();
+/** The container's published ports, or "" while there's no container (it's removed, then created again, to change them). */
+const hostPorts = (name: string) => {
+  try { return execFileSync("docker", ["inspect", "-f", "{{json .HostConfig.PortBindings}}", name], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); }
+  catch { return ""; }
+};
 const containerOf = (serverId: string) => execFileSync("docker", ["ps", "-a", "--filter", `label=arcten.minecraft=${serverId}`, "--format", "{{.Names}}"]).toString().trim();
 
 test.beforeAll(async ({ browser }) => {
@@ -83,11 +86,13 @@ test.afterAll(async ({ browser }) => {
 test("the wizard creates a proxy and two private backends; players reach the proxy", async ({ page }) => {
   await signIn(page);
   await page.goto("/networks");
-  await expect(page.getByRole("heading", { name: "Minecraft Networks" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Networks", selected: true })).toBeVisible();
+  // PaperMC's version list is down, whether or not this machine can really reach it.
+  await page.route(/\/minecraft\/versions\?/, (r) => r.fulfill({ status: 502, json: { error: { code: "upstream_unreachable", message: "PaperMC is down (simulated by the test)." } } }));
   await page.goto("/networks/new");
   await page.getByLabel("Network name").fill(NAME);
   await page.getByRole("button", { name: "Next" }).click();
-  // PaperMC is unreachable here, so the wizard says so and offers other sources.
+  // The wizard says so and offers other sources.
   await expect(page.getByText(/Couldn't reach PaperMC/)).toBeVisible({ timeout: 15_000 });
   await page.getByRole("radio", { name: "Jar URL" }).click();
   await page.getByLabel("Proxy jar URL").fill(jarUrl);
@@ -171,7 +176,8 @@ test("checks catch a misconfigured backend and Apply fixes it", async ({ page })
   await page.getByRole("button", { name: "server.properties", exact: true }).click();
   const editor = page.getByLabel("Contents of server.properties");
   await editor.fill((await editor.inputValue()).replace("online-mode=false", "online-mode=true"));
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Review changes" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save file" }).click();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
 
   await page.goto(netUrl);
@@ -210,6 +216,7 @@ test("an existing server joins as a backend, then leaves again", async ({ page }
 
   await page.getByRole("button", { name: "Detach creative" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Detach" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 20_000 }); // it closes once the server has left, and hides the page until then
   await expect(page.getByRole("group", { name: "Network topology" }).getByText("creative")).toHaveCount(0, { timeout: 20_000 });
   const after = await (await page.request.get(`/api/v1/organizations/${orgId}/minecraft/servers/${s.id}`)).json();
   expect(after).toMatchObject({ network: null, properties: { "online-mode": "true" } });

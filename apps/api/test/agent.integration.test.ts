@@ -9,8 +9,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runAgent, ReenrollRequired } from "../../agent/src/agent.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { AGENT_VERSION, runAgent, ReenrollRequired } from "../../agent/src/agent.js";
 import type { Runtime } from "../../agent/src/docker.js";
 import { newKeyAndCsr, State } from "../../agent/src/state.js";
 import { AgentGateway } from "../src/gateway.js";
@@ -24,10 +24,16 @@ let gw: AgentGateway;
 let owner: ReturnType<typeof client>;
 const silent = () => {};
 
+const agentLog: string[] = [];
+
+// The agent runs real checks (docker buildx, for one) before its first report, which can take seconds
+// on a machine that has just started.
+vi.setConfig({ testTimeout: 40_000 });
+
 const runtimeLog: string[] = [];
 const runtime: Runtime = {
   version: async () => "27.0-test",
-  info: async () => ({ ServerVersion: "27.0-test", Containers: 1 }),
+  info: async () => ({ ServerVersion: "27.0-test", Containers: 1, Driver: "btrfs" }), // a driver with disk limits
   list: async () => [{ id: MANAGED, name: "web-demo", image: "probe", state: "running", status: "Up", managed: true, createdUnix: 1 }],
   isManaged: async (id) => id === MANAGED || MANAGED.startsWith(id),
   start: async (id) => void runtimeLog.push(`start ${id.slice(0, 6)}`),
@@ -35,12 +41,12 @@ const runtime: Runtime = {
   restart: async (id) => void runtimeLog.push(`restart ${id.slice(0, 6)}`),
 };
 
-async function until<T>(fn: () => Promise<T | undefined | null | false>, ms = 10_000): Promise<T> {
+async function until<T>(fn: () => Promise<T | undefined | null | false>, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() > end) throw new Error("timed out waiting for condition");
+    if (Date.now() > end) throw new Error(`timed out waiting for condition; agent log:\n${agentLog.slice(-15).join("\n")}`);
     await new Promise((r) => setTimeout(r, 100));
   }
 }
@@ -62,7 +68,7 @@ async function enroll(name: string, extra: Record<string, unknown> = {}) {
 
 function start(state: State) {
   const ac = new AbortController();
-  const done = runAgent({ state, protoPath: PROTO, diskPath: "/", runtime, log: silent, signal: ac.signal });
+  const done = runAgent({ state, protoPath: PROTO, diskPath: "/", runtime, log: (message, fields) => void agentLog.push(`${new Date().toISOString()} ${message} ${JSON.stringify(fields ?? {})}`), signal: ac.signal });
   done.catch(() => {}); // observed by the tests that expect a rejection
   return { ac, done };
 }
@@ -129,7 +135,7 @@ describe("agent session", () => {
     });
     expect(n.facts.dockerVersion).toBe("27.0-test");
     expect(n.facts.cpuCores).toBeGreaterThan(0);
-    expect(n.agentVersion).toBe("1.0.0");
+    expect(n.agentVersion).toBe(AGENT_VERSION);
     expect(n.allocatable.memoryBytes).toBeGreaterThan(0);
     expect(n.containerList[0]).toMatchObject({ name: "web-demo", managed: true });
     expect(n.certificates[0]).toMatchObject({ issuedReason: "enrollment", revokedAt: null });

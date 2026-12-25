@@ -25,7 +25,7 @@ exec {upgrade_lock_fd}>"$BACKUP_DIR/.control-plane-upgrade.lock"
 flock -n "$upgrade_lock_fd" || { echo "Another control-plane upgrade is already running (lock: $BACKUP_DIR/.control-plane-upgrade.lock)." >&2; exit 1; }
 
 compose=(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE")
-# Stamp the build with the checked-out commit (shown in the panel footer).
+# The checked-out commit, passed to the web container and shown in the panel footer.
 ARCTEN_COMMIT="$(git -c safe.directory="$SCRIPT_DIR/../.." -C "$SCRIPT_DIR/../.." rev-parse --short=12 HEAD 2>/dev/null || true)"
 export ARCTEN_COMMIT
 # Agent version for automatic agent releases (bumps only when agent code changes).
@@ -35,10 +35,16 @@ export ARCTEN_AGENT_VERSION
 
 if [[ "$UPDATE_SOURCE" == "published" ]]; then
   echo "Pulling published Arcten ${ARCTEN_VERSION} images before changing the running stack..."
-  "${compose[@]}" pull api worker web
+  "${compose[@]}" pull api worker web provider-runner
 else
-  echo "Building API, worker, and web images before changing the running stack..."
-  "${compose[@]}" build api worker web
+  # Always ask for all of them: BuildKit compares the actual files and reuses every stage that didn't
+  # change, so only the affected apps are rebuilt (see the per-app stages in the Dockerfile).
+  echo "Building changed images before changing the running stack (unchanged apps come from the build cache)..."
+  # Build attestations contain timestamps, so they'd give an unchanged image a new ID and restart it.
+  export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+  build_started=$SECONDS
+  "${compose[@]}" build api worker web provider-runner
+  echo "Images ready after $((SECONDS - build_started))s."
 fi
 
 # The backup is encrypted with age. With no recipient configured, age asks for a passphrase, which
@@ -63,15 +69,25 @@ fi
 echo "Creating a control-plane backup before starting the upgrade..."
 ARCTEN_ENV_FILE="$ENV_FILE" bash "$SCRIPT_DIR/backup-control-plane.sh" "$BACKUP_DIR"
 
+# Start a service from the image prepared above. Compose leaves the container alone when neither its
+# image nor its settings changed.
+start_service() {
+  local service="$1" before="" after=""
+  before="$("${compose[@]}" ps -q "$service" 2>/dev/null || true)"
+  "${compose[@]}" up -d --no-deps --no-build "$service"
+  after="$("${compose[@]}" ps -q "$service")"
+  if [[ -n "$before" && "$before" == "$after" ]]; then
+    echo "$service is unchanged; left running."
+  else
+    echo "$service was started on the new version."
+  fi
+}
+
 echo "Ensuring stateful dependencies are running..."
 "${compose[@]}" up -d postgres redis
 
 echo "Starting the API first; database migrations run during API startup..."
-if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build api
-else
-  "${compose[@]}" up -d --no-deps --build api
-fi
+start_service api
 
 deadline=$((SECONDS + 10#$HEALTH_TIMEOUT_SECONDS))
 api_id=""
@@ -97,11 +113,7 @@ if [[ "$health" != "healthy" ]]; then
 fi
 
 echo "API is healthy. Updating worker..."
-if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build worker
-else
-  "${compose[@]}" up -d --no-deps --build worker
-fi
+start_service worker
 
 wait_ready() {
   local service="$1"
@@ -142,12 +154,12 @@ wait_ready() {
 
 wait_ready worker
 echo "Worker remained ready. Updating web..."
-if [[ "$UPDATE_SOURCE" == "published" ]]; then
-  "${compose[@]}" up -d --no-deps --no-build web
-else
-  "${compose[@]}" up -d --no-deps --build web
-fi
+start_service web
 wait_ready web
+
+# Only external hosting providers depend on this one, so a problem here doesn't fail the upgrade.
+echo "Web is ready. Updating provider-runner..."
+{ start_service provider-runner && wait_ready provider-runner; } || echo "provider-runner isn't ready: external hosting providers are unavailable until it is. Everything else is updated." >&2
 
 echo "Upgrade applied. Current service state:"
 "${compose[@]}" ps

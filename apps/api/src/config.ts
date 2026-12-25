@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fileURLToPath } from "node:url";
+import { PROVIDER_RUNNER_SOCKET } from "@arcten/core/provider-runner";
 
 // Cross-platform: URL.pathname yields "/C:/…" on Windows, which fs then
 // resolves to a bogus "C:\C:\…". fileURLToPath produces a native path.
@@ -22,6 +23,9 @@ const schema = z.object({
   ARCTEN_BOOTSTRAP_TTL_MS: durationMs(24 * 60 * 60 * 1000),
   ARCTEN_INVITE_TTL_MS: durationMs(7 * 24 * 60 * 60 * 1000),
   ARCTEN_LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),
+  ARCTEN_API_RATE_LIMIT_READ: z.coerce.number().int().positive().default(300),
+  ARCTEN_API_RATE_LIMIT_WRITE: z.coerce.number().int().positive().default(60),
+  ARCTEN_API_RATE_LIMIT_WINDOW_S: z.coerce.number().int().min(10).max(600).default(60),
   ARCTEN_LOCKOUT_ATTEMPTS: z.coerce.number().int().positive().default(8),
   ARCTEN_LOCKOUT_MS: durationMs(15 * 60 * 1000),
   /** base64 32 bytes. Required in production; dev generates one under ARCTEN_DATA_DIR. */
@@ -33,8 +37,8 @@ const schema = z.object({
   ARCTEN_AGENT_GATEWAY_ADDRESS: z.string().default("localhost:8443"),
   /** Extra DNS names / IPs for the gateway certificate, comma-separated. */
   ARCTEN_AGENT_GATEWAY_NAMES: z.string().default(""),
-  ARCTEN_SHARED_INGRESS_IP: z.union([z.string().ip({ version: "v4" }), z.literal("")]).default(""),
-  ARCTEN_INGRESS_SOURCE_IP: z.union([z.string().ip({ version: "v4" }), z.literal("")]).default(""),
+  ARCTEN_SHARED_INGRESS_IP: z.union([z.ipv4(), z.literal("")]).default(""),
+  ARCTEN_INGRESS_SOURCE_IP: z.union([z.ipv4(), z.literal("")]).default(""),
   ARCTEN_NODE_CERT_TTL_MS: durationMs(30 * 24 * 60 * 60 * 1000),
   ARCTEN_ENROLL_TTL_MS: durationMs(60 * 60 * 1000),
   ARCTEN_HEARTBEAT_INTERVAL_S: z.coerce.number().int().min(2).max(120).default(10),
@@ -42,6 +46,8 @@ const schema = z.object({
   ARCTEN_SENTRY_DSN: z.union([z.literal(""), z.string().url().refine((value) => value.startsWith("https://"), "Must be an HTTPS Sentry DSN")]).default(""),
   /** VAPID public key used by browser push subscriptions. Private key stays in the worker environment. */
   ARCTEN_VAPID_PUBLIC_KEY: z.union([z.literal(""), z.string().regex(/^[A-Za-z0-9_-]{87}=?$/, "Must be a base64url P-256 public key")]).default(""),
+  /** Unix socket of the provider runner, which runs hosting providers' official CLIs. */
+  ARCTEN_PROVIDER_RUNNER_SOCKET: z.string().default(PROVIDER_RUNNER_SOCKET),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -81,6 +87,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     bootstrapTtlMs: e.ARCTEN_BOOTSTRAP_TTL_MS,
     inviteTtlMs: e.ARCTEN_INVITE_TTL_MS,
     loginRateLimit: e.ARCTEN_LOGIN_RATE_LIMIT,
+    apiRateLimitRead: e.ARCTEN_API_RATE_LIMIT_READ,
+    apiRateLimitWrite: e.ARCTEN_API_RATE_LIMIT_WRITE,
+    apiRateLimitWindowS: e.ARCTEN_API_RATE_LIMIT_WINDOW_S,
     lockoutAttempts: e.ARCTEN_LOCKOUT_ATTEMPTS,
     lockoutMs: e.ARCTEN_LOCKOUT_MS,
     logLevel: e.ARCTEN_LOG_LEVEL,
@@ -101,5 +110,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     nodeCertTtlMs: e.ARCTEN_NODE_CERT_TTL_MS,
     enrollTtlMs: e.ARCTEN_ENROLL_TTL_MS,
     heartbeatIntervalS: e.ARCTEN_HEARTBEAT_INTERVAL_S,
+    providerRunnerSocket: e.ARCTEN_PROVIDER_RUNNER_SOCKET,
   };
 }

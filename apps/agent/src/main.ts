@@ -60,8 +60,11 @@ async function enroll() {
   state.write("cert.pem", body.certificatePem);
   state.write("ca.pem", body.caCertificatePem, 0o644);
   if (Array.isArray(body.releasePublicKeys) && body.releasePublicKeys.length) state.write("release-keys.json", JSON.stringify(body.releasePublicKeys, null, 2));
-  state.write("node.json", JSON.stringify({ nodeId: body.nodeId, nodeName: body.nodeName, controlPlaneUrl: url, gatewayAddress: flag("gateway") ?? body.gatewayAddress }, null, 2));
-  console.log(`Enrolled as ${body.nodeName} (${body.nodeId}). Gateway: ${body.gatewayAddress}`);
+  const useTunnel = args.includes("--tunnel");
+  const nodeJson: Record<string, unknown> = { nodeId: body.nodeId, nodeName: body.nodeName, controlPlaneUrl: url, gatewayAddress: flag("gateway") ?? body.gatewayAddress };
+  if (useTunnel) nodeJson.tunnel = true;
+  state.write("node.json", JSON.stringify(nodeJson, null, 2));
+  console.log(`Enrolled as ${body.nodeName} (${body.nodeId}).${useTunnel ? " Tunnel mode: connecting via WebSocket through the control plane." : ` Gateway: ${body.gatewayAddress}`}`);
   if (runtimeError) console.warn(`Warning: Docker is not reachable (${runtimeError}). The node will report as runtime-unavailable.`);
 }
 
@@ -76,7 +79,7 @@ function status() {
   }
   const v = certValidity(creds.cert);
   console.log(`Node        ${id.nodeName} (${id.nodeId})`);
-  console.log(`Gateway     ${id.gatewayAddress}`);
+  console.log(`Gateway     ${id.tunnel ? `${id.controlPlaneUrl} (WebSocket tunnel)` : id.gatewayAddress}`);
   console.log(`Panel       ${id.controlPlaneUrl}`);
   console.log(`Certificate serial ${v.serial}, valid until ${v.notAfter.toISOString()}`);
 }

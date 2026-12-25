@@ -7,6 +7,7 @@
  * and the test server jar (tests/e2e/fixtures/mc-test-server/build.sh). The jar is a stand-in
  * for Paper where Paper can't be downloaded; it speaks the status protocol and Paper's console
  * lines but isn't a playable server.
+ * Needs a node that can enforce disk limits (tests/ci/prepare-node.sh); ARCTEN_TEST_STATE_DIR is its state folder.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -50,7 +51,7 @@ const status = async () => (await mc.statuses()).find((s) => s.serverId === ID);
 const sawLine = (re: RegExp) => until(() => consoleLines.some((l) => re.test(l.text)), Boolean, 20_000);
 
 const params = (over: Record<string, unknown> = {}) => ({
-  serverId: ID, slug: "survival", jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 1000,
+  serverId: ID, slug: "survival", jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 1000, diskBytes: 1024 ** 3,
   hostPort: PORT, jvmPreset: "aikar" as const, jvmExtraArgs: "", properties: { motd: "Arcten test", "max-players": "12" },
   eulaAcceptedAt: new Date().toISOString(), start: true, ...over,
 });
@@ -63,7 +64,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     jarServer = http.createServer((_req, res) => res.end(bytes));
     await new Promise<void>((r) => jarServer.listen(0, "127.0.0.1", () => r()));
     jarUrl = `http://127.0.0.1:${(jarServer.address() as AddressInfo).port}/server.jar`;
-    stateDir = mkdtempSync(path.join(tmpdir(), "arcten-mc-test-"));
+    stateDir = process.env.ARCTEN_TEST_STATE_DIR ?? mkdtempSync(path.join(tmpdir(), "arcten-mc-test-"));
     mc = new Minecraft(rt, stateDir, { allowHttpDownloads: true, onConsole: (_id, l) => consoleLines.push(...l) });
   }, 30_000);
 
@@ -132,7 +133,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
 
   it("backs up a live server with autosave paused and resumed", async () => {
     const level = mc.readFile(ID, "world/level.dat", true).base64;
-    const r = await mc.backup(ID, BACKUP, log);
+    const r = await mc.backup(ID, BACKUP, undefined, log);
     expect(r.live).toBe(true);
     expect(r.sizeBytes).toBeGreaterThan(1000);
     await sawLine(/Automatic saving is now disabled/);
@@ -141,12 +142,12 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     // Damage the world, then restore.
     mc.deletePath(ID, "world/level.dat");
     mc.writeFile(ID, "griefed.txt", { text: "oops" });
-    await mc.restore(ID, BACKUP, r.sha256, log);
+    await mc.restore(ID, BACKUP, r.sha256, undefined, log);
     expect(mc.readFile(ID, "world/level.dat", true).base64).toBe(level);
     expect(() => mc.readFile(ID, "griefed.txt", false)).toThrow(/Not found/);
     // It came back up after the restore.
     await until(status, (x) => !!x?.ready, 90_000);
-    await expect(mc.restore(ID, BACKUP, "f".repeat(64), log)).rejects.toThrow(/checksum/);
+    await expect(mc.restore(ID, BACKUP, "f".repeat(64), undefined, log)).rejects.toThrow(/checksum/);
   }, 240_000);
 
   it("stops gracefully: the server saves and exits cleanly, and stays stopped", async () => {

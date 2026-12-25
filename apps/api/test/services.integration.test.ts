@@ -20,13 +20,14 @@ async function addNode(name: string, opts: { connected?: boolean; memGiB?: numbe
   const id = crypto.randomUUID();
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
               VALUES (${id}, ${name}, ${["web"]}, ${opts.connected === false ? "disconnected" : "connected"},
-                      ${t.sql.json({ cpuCores: 4, memoryTotalBytes: (opts.memGiB ?? 8) * GiB } as never)},
+                      ${t.sql.json({ cpuCores: 4, memoryTotalBytes: (opts.memGiB ?? 8) * GiB, storageQuotaSupported: true, buildxAvailable: true } as never)},
                       ${t.sql.json({ diskFreeBytes: 100 * GiB } as never)}, '203.0.113.7')`;
   return id;
 }
 
 const serviceBody = (over: Record<string, unknown> = {}) => ({
   name: "Hello Web",
+  kind: "web_application",
   source: { type: "git", repoUrl: "https://example.com/hello.git", branch: "main" },
   port: 3000,
   healthPath: "/healthz",
@@ -53,8 +54,8 @@ describe("placement", () => {
   it("refuses to create a service when no node can host it, and explains why", async () => {
     const r = await owner.post(`${base()}/projects/${projectId}/services`, serviceBody());
     expect(r.status).toBe(409);
-    expect(r.body.error.code).toBe("no_capacity");
-    expect(r.body.error.message).toMatch(/No nodes are registered/);
+    expect(r.body.error.code).toBe("no_nodes");
+    expect(r.body.error.message).toMatch(/Add a node before deploying/);
   });
 
   it("never overcommits a node", async () => {
@@ -131,12 +132,19 @@ describe("environment variables", () => {
     const dev = client(t.app);
     await dev.post("/api/v1/invitations/accept", { token: inv.body.inviteUrl.split("/invite/")[1], displayName: "Dev", password: "developer password 1" });
     expect((await dev.post(`${base()}/services/${serviceId}/env/API_KEY/reveal`)).status).toBe(403);
-    // Developers can deploy, but can't change env or delete services.
+    // Without access to the project, a developer can't change anything in it.
     expect((await dev.put(`${base()}/services/${serviceId}/env`, { set: [{ key: "X", value: "1" }] })).status).toBe(403);
-    expect((await dev.post(`${base()}/services/${serviceId}/deployments`, {})).status).toBe(202);
+    expect((await dev.post(`${base()}/services/${serviceId}/deployments`, { confirmed: true })).status).toBe(403);
+    // With Developer access to the project they can deploy, but still not reveal secrets.
+    const members = (await owner.get(`${base()}/members`)).body.members as { email: string; userId: string }[];
+    const devId = members.find((m) => m.email === "dev@anchorlight.dev")!.userId;
+    await owner.post(`${base()}/access/grants`, { subject: { kind: "user", id: devId }, roleKey: "developer", scopeType: "project", scopeId: projectId });
+    expect((await dev.post(`${base()}/services/${serviceId}/deployments`, {})).status).toBe(409); // production needs confirming
+    expect((await dev.post(`${base()}/services/${serviceId}/deployments`, { confirmed: true })).status).toBe(202);
+    expect((await dev.post(`${base()}/services/${serviceId}/env/API_KEY/reveal`)).status).toBe(403);
 
     const audit = await t.sql`SELECT outcome FROM audit_events WHERE action = 'secret.reveal' ORDER BY occurred_at`;
-    expect(audit.map((a) => a.outcome)).toEqual(["success", "denied"]);
+    expect(audit.map((a) => a.outcome)).toEqual(["success", "denied", "denied"]);
     const meta = await t.sql`SELECT metadata::text AS m FROM audit_events WHERE action LIKE 'secret.%' OR action LIKE 'service.%'`;
     for (const m of meta) expect(m.m).not.toContain("sk_live");
   });
@@ -181,7 +189,7 @@ describe("deployments", () => {
   it("orchestrator: build → revision → deploy → live, from recorded agent results", async () => {
     await t.sql`DELETE FROM deployments WHERE service_id = ${serviceId}`;
     await t.sql`DELETE FROM service_revisions WHERE service_id = ${serviceId}`;
-    const d = await owner.post(`${base()}/services/${serviceId}/deployments`, {});
+    const d = await owner.post(`${base()}/services/${serviceId}/deployments`, { confirmed: true });
     const published: string[] = [];
     const tick = deploymentOrchestrator(t.sql, async (n) => void published.push(n), () => {});
     await tick();
@@ -197,8 +205,8 @@ describe("deployments", () => {
     await tick();
     const [dep] = await t.sql`SELECT d.status, d.commit_sha, o.kind, o.params FROM deployments d JOIN operations o ON o.id = d.deploy_operation_id WHERE d.id = ${d.body.id}`;
     expect(dep).toMatchObject({ status: "deploying", kind: "service.deploy", commit_sha: "c".repeat(40) });
-    expect(dep!.params.image).toBe("sha256:" + "b".repeat(64));
-    expect(dep!.params.domains).toEqual([{ hostname: "hello.example.com", https: true, redirectTo: null }]);
+    expect(dep!.params.image).toBe("arcten/hello:x");
+    expect(dep!.params.domains).toMatchObject([{ hostname: "hello.example.com", https: true, redirectTo: null }]);
     expect(dep!.params.env).toBeUndefined(); // placeholder only
 
     await t.sql`UPDATE operations SET status = 'succeeded', result = '{}' WHERE kind = 'service.deploy' AND params->>'deploymentId' = ${d.body.id}`;
@@ -211,7 +219,7 @@ describe("deployments", () => {
 
   it("orchestrator: a failed deploy leaves the current revision in place and says so", async () => {
     const before = (await owner.get(`${base()}/services/${serviceId}`)).body.currentRevision.id;
-    const d = await owner.post(`${base()}/services/${serviceId}/deployments`, { revisionId: before });
+    const d = await owner.post(`${base()}/services/${serviceId}/deployments`, { revisionId: before, confirmed: true });
     expect(d.body.trigger).toBe("redeploy");
     const tick = deploymentOrchestrator(t.sql, async () => {}, () => {});
     await tick();
@@ -226,20 +234,23 @@ describe("deployments", () => {
   });
 
   it("rollback reuses the old revision exactly (no build)", async () => {
-    const revs = (await owner.get(`${base()}/services/${serviceId}/revisions`)).body.items;
-    const r1 = revs.find((r: { number: number }) => r.number === 1);
-    const d = await owner.post(`${base()}/services/${serviceId}/deployments`, { revisionId: r1.id });
-    expect(d.body.trigger).toBe("redeploy"); // r1 is current, so this is a redeploy
-    const older = revs.find((r: { number: number; current: boolean }) => !r.current);
-    if (older) {
-      await t.sql`UPDATE deployments SET status = 'cancelled' WHERE id = ${d.body.id}`;
-      const rb = await owner.post(`${base()}/services/${serviceId}/deployments`, { revisionId: older.id });
-      expect(rb.body.trigger).toBe("rollback");
-      await deploymentOrchestrator(t.sql, async () => {}, () => {})();
-      const [row] = await t.sql`SELECT build_operation_id, revision_id FROM deployments WHERE id = ${rb.body.id}`;
-      expect(row!.build_operation_id).toBeNull();
-      expect(row!.revision_id).toBe(older.id);
-    }
+    const revs = (await owner.get(`${base()}/services/${serviceId}/revisions`)).body.items as { id: string; number: number; current: boolean }[];
+    const r1 = revs.find((r) => r.number === 1)!;
+    const tick = deploymentOrchestrator(t.sql, async () => {}, () => {});
+    // Redeploy the live revision successfully, so there's a newer one to roll back from.
+    const d = await owner.post(`${base()}/services/${serviceId}/deployments`, { revisionId: r1.id, confirmed: true });
+    expect(d.body.trigger).toBe("redeploy");
+    await tick();
+    await t.sql`UPDATE operations SET status = 'succeeded', result = '{}' WHERE kind = 'service.deploy' AND params->>'deploymentId' = ${d.body.id}`;
+    await tick();
+    expect((await owner.get(`${base()}/services/${serviceId}`)).body.currentRevision.id).not.toBe(r1.id);
+
+    const rb = await owner.post(`${base()}/services/${serviceId}/deployments`, { revisionId: r1.id, confirmed: true });
+    expect(rb.body.trigger).toBe("rollback");
+    await tick();
+    const [row] = await t.sql`SELECT build_operation_id, revision_id FROM deployments WHERE id = ${rb.body.id}`;
+    expect(row!.build_operation_id).toBeNull();
+    expect(row!.revision_id).toBe(r1.id);
   });
 
   it("other tenants can't see or touch the service", async () => {
@@ -298,6 +309,7 @@ describe("GitHub", () => {
     beforeAll(async () => {
       await saveAppConfig(t.sql, t.mk, { appId: "1", slug: "arcten-test", privateKeyPem: privateKey, webhookSecret: WEBHOOK_SECRET });
       await t.sql`INSERT INTO github_installations (id, organization_id, account_login, account_type) VALUES (777, ${orgId}, 'anchorlight', 'Organization')`;
+      await t.sql`INSERT INTO github_installation_orgs (installation_id, organization_id) VALUES (777, ${orgId}) ON CONFLICT DO NOTHING`;
       const r = await owner.post(`${base()}/projects/${projectId}/services`, serviceBody({
         name: "Site", domains: [], env: [], deploy: false, source: { type: "github", installationId: 777, repoFullName: "anchorlight/site", branch: "main" },
       }));

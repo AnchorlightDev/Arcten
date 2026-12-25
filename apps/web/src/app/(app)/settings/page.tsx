@@ -178,7 +178,7 @@ export default function OrgSettings() {
         <h2 className="border-b border-line px-4 py-3 text-[13px] font-semibold">Your permissions here</h2>
         <ul className="flex flex-wrap gap-1.5 p-4">
           {Object.entries(PERM_LABEL).map(([p, label]) => (
-            <li key={p}><Badge tone={org.permissions.includes(p) ? "ok" : "neutral"} className={org.permissions.includes(p) ? "" : "opacity-50 line-through"}>{label}</Badge></li>
+            <li key={p}><Badge tone={org.permissions.includes(p) ? "ok" : "neutral"} className={org.permissions.includes(p) ? "" : "line-through"}>{label}</Badge></li>
           ))}
         </ul>
         <p className="px-4 pb-4 text-xs text-subtle">Enforced by the API on every request. The panel only uses this to show or hide controls.</p>

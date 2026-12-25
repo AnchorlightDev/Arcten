@@ -1,0 +1,18 @@
+# Force LF line endings in the repo and on checkout.
+# This prevents CRLF diffs when deploying from Windows to Linux.
+* text=auto eol=lf
+
+# Explicitly binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.pdf binary
+*.zip binary
+*.tar.gz binary
+*.jar binary

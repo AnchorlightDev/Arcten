@@ -17,6 +17,8 @@ import type { WireGuard } from "./wireguard.js";
 import type { HostFirewall } from "./host-firewall.js";
 import { listeningPorts } from "./listening-ports.js";
 import { probePorts } from "./port-reach.js";
+import { isOperationKind, type OperationKind } from "@arcten/core/operations";
+import { collectSecrets, redactSecrets } from "./redact.js";
 
 export interface OpRequest {
   id: string;
@@ -97,6 +99,7 @@ export class Executor {
   }
 
   private async executeNow(op: OpRequest, log: Log): Promise<OpResult> {
+    let secrets: string[] = [];
     try {
       if (Date.now() > op.deadlineUnixMs) return this.record(fail(op.id, "Deadline passed before the agent received this operation."));
       let params: Record<string, unknown>;
@@ -105,15 +108,18 @@ export class Executor {
       } catch {
         return this.record(fail(op.id, "Malformed operation parameters."));
       }
-      const result = await this.run(op.kind, params, log);
+      secrets = collectSecrets(params);
+      const safeLog: Log = secrets.length ? (msg, stream) => log(redactSecrets(msg, secrets), stream) : log;
+      const result = await this.run(op.kind, params, safeLog);
       const recorded = this.record({ operationId: op.id, success: true, message: result.message, resultJson: JSON.stringify(result.data ?? null) });
       if (op.kind === "service.run-job") await this.cleanupScheduledJob(recorded.resultJson);
       return recorded;
     } catch (err) {
       const e = err as Error & { previousKept?: boolean; scheduledJobContainerId?: string };
-      log(e.message, "stderr");
+      const safeMessage = secrets.length ? redactSecrets(e.message, secrets) : e.message;
+      log(safeMessage, "stderr");
       const resultJson = e.scheduledJobContainerId ? JSON.stringify({ containerId: e.scheduledJobContainerId }) : e.previousKept !== undefined ? JSON.stringify({ previousKept: e.previousKept }) : "";
-      const recorded = this.record({ ...fail(op.id, e.message), resultJson });
+      const recorded = this.record({ ...fail(op.id, safeMessage), resultJson });
       if (op.kind === "service.run-job") await this.cleanupScheduledJob(recorded.resultJson);
       return recorded;
     } finally {

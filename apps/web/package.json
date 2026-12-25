@@ -1,6 +1,6 @@
 {
   "name": "@arcten/web",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000",
@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@arcten/api-client": "workspace:^",
+    "@arcten/core": "workspace:*",
     "@radix-ui/react-dialog": "1",
     "@radix-ui/react-dropdown-menu": "2",
     "@radix-ui/react-tooltip": "1",

@@ -46,19 +46,31 @@ import { notificationRoutes } from "./routes/notifications.js";
 import { backupStorageRoutes } from "./routes/backup-storage.js";
 import { searchRoutes } from "./routes/search.js";
 import { streamRoutes } from "./routes/streams.js";
+import { logRoutes } from "./routes/logs.js";
+import { eventRoutes } from "./routes/events.js";
+import { uptimeRoutes } from "./routes/uptime.js";
+import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
+import { providerRoutes } from "./routes/providers.js";
+import { migrationRoutes } from "./routes/migrations.js";
 import type { Bus } from "./bus.js";
+import type { EventBus } from "./event-bus.js";
+import { rateLimitHook } from "./rate-limit.js";
 import type { CA } from "./pki.js";
+import type { AgentGateway } from "./gateway.js";
+import { PROVIDER_ERROR_STATUS, ProviderError } from "./providers/types.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
-export const VERSION = "1.0.0";
+export const VERSION = "1.2.0";
 
 export interface Deps {
   config: Config;
   sql: Sql;
   redis: Redis | null;
   agent: { ca: CA; bus: Bus };
+  eventBus: EventBus;
   mk: import("./secrets.js").MasterKey;
+  gateway?: AgentGateway;
 }
 
 declare module "fastify" {
@@ -190,6 +202,12 @@ export async function buildApp(deps: Deps) {
     if (s.stale) await sql`UPDATE sessions SET last_seen_at = now() WHERE id = ${s.session_id}`;
   });
 
+  app.addHook("onRequest", rateLimitHook(deps.redis, {
+    readLimit: config.apiRateLimitRead,
+    writeLimit: config.apiRateLimitWrite,
+    windowSeconds: config.apiRateLimitWindowS,
+  }));
+
   app.setErrorHandler((err, req, reply) => {
     const correlationId = String(req.id);
     if (hasZodFastifySchemaValidationErrors(err)) {
@@ -207,6 +225,9 @@ export async function buildApp(deps: Deps) {
     }
     if (err instanceof ApiError) {
       return reply.code(err.status).send({ error: { code: err.code, message: err.message, correlationId, details: err.details } });
+    }
+    if (err instanceof ProviderError) {
+      return reply.code(PROVIDER_ERROR_STATUS[err.code] ?? 502).send({ error: { code: err.code.toLowerCase(), message: err.message, correlationId } });
     }
     const e = err as { statusCode?: number; message?: string };
     if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) {
@@ -280,6 +301,12 @@ export async function buildApp(deps: Deps) {
       await v1.register(searchRoutes);
       await v1.register(dnsRoutes);
       await v1.register(streamRoutes);
+      await v1.register(logRoutes);
+      await v1.register(eventRoutes);
+      await v1.register(uptimeRoutes);
+      await v1.register(agentTunnelRoutes);
+      await v1.register(providerRoutes);
+      await v1.register(migrationRoutes);
     },
     { prefix: "/api/v1" },
   );

@@ -10,6 +10,7 @@ import { firstFreePort, livePortsInUse, portConflict, probeReachable, probeUrl, 
 import { javaFor, listVersions, resolve, SOFTWARE, SOFTWARE_INFO, type Software } from "../minecraft-software.js";
 import { diagnoseMinecraftFailure } from "../minecraft-diagnostics.js";
 import { cloudflareSourceRanges } from "../cloudflare.js";
+import { requireStepUp } from "../step-up.js";
 import { toCapacity } from "./nodes.js";
 import { mcHelpers, ServerOut, toOut } from "./minecraft-common.js";
 
@@ -189,7 +190,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         jvmPreset: z.enum(["aikar", "none"]).default("aikar"),
         jvmExtraArgs: JvmArgs.default(""),
         properties: Properties.default({}),
-        acceptEula: z.literal(true, { errorMap: () => ({ message: "You must accept the Minecraft EULA to run a server." }) }),
+        acceptEula: z.literal(true, { error: "You must accept the Minecraft EULA to run a server." }),
       }),
       response: { 201: ServerOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
@@ -496,6 +497,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const r = await load(req.params.orgId, req.params.serverId);
     await requireServerAccess(auth, req.params.orgId, r.id, "service.delete");
+    await requireStepUp(sql, app.deps.redis, req);
     if (req.body.confirmSlug !== r.slug) throw new ApiError(400, "confirmation_mismatch", `Type ${r.slug} to confirm.`);
     if (r.kind === "proxy" && r.network_id) throw new ApiError(409, "network_proxy", `This is the proxy for ${r.network_name}. Delete the network instead, or keep it.`);
     const [spectrumPolicy] = await sql<{ enabled: boolean; node_id: string; port: number; protocol: "tcp" | "udp" }[]>`SELECT enabled, node_id, port, protocol FROM minecraft_spectrum_firewalls WHERE server_id = ${r.id}`;
@@ -996,7 +998,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Platform settings ───────────────────────────────────────────────────────
 
   const McSettings = z.object({
-    javaImages: z.record(z.enum(["8", "11", "17", "21", "25"]), z.string().regex(/^[\w.\-/:@]+$/, "An image reference such as eclipse-temurin:21-jre")),
+    // Partial: a Java version without an image is simply not offered.
+    javaImages: z.partialRecord(z.enum(["8", "11", "17", "21", "25"]), z.string().regex(/^[\w.\-/:@]+$/, "An image reference such as eclipse-temurin:21-jre")),
     portRangeStart: z.number().int().min(1024).max(65535), portRangeEnd: z.number().int().min(1024).max(65535),
   }).refine((s) => s.portRangeEnd >= s.portRangeStart, "The range end must be after the start.");
 

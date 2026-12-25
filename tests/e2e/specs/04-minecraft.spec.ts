@@ -14,14 +14,13 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mc from "minecraft-protocol";
-import { expectAccessible, signIn } from "./helpers";
+import { agentStateDir, expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
@@ -34,7 +33,7 @@ const NODE = `e2e-mc-${RUN}`;
 const NAME = `Survival ${RUN}`;
 const PORT_START = 25700;
 
-const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-mc-agent-"));
+const stateDir = agentStateDir("arcten-e2e-mc-agent-");
 let agent: ChildProcess | null = null;
 let jarServer: http.Server;
 let jarUrl = "";
@@ -174,7 +173,8 @@ test("files: browse, create a folder, upload, edit and save", async ({ page }) =
   const editor = page.getByLabel("Contents of plugins/notes.txt");
   await expect(editor).toHaveValue("first line\n");
   await editor.fill("first line\nsecond line\n");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Review changes" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save file" }).click();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
   await page.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "notes.txt", exact: true }).click();
@@ -199,6 +199,7 @@ test("back up live, break the world, restore it", async ({ page }) => {
 
   await page.goto(serverUrl.replace(/\/console$/, "/backups"));
   await page.getByRole("button", { name: "Restore" }).first().click();
+  await page.getByRole("dialog").getByRole("checkbox", { name: /I have stopped applications and players/ }).check();
   await page.getByRole("dialog").getByRole("button", { name: "Restore" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Restored (just now|.* ago)/ })).toBeVisible({ timeout: 120_000 });
   await expect.poll(async () => (await ping())?.motd, { timeout: 120_000, intervals: [1000] }).toBe("Updated by Arcten");

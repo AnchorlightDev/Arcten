@@ -1,8 +1,13 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { randomBytes } from "node:crypto";
 import { promises as dns } from "node:dns";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { hasAccess } from "../access.js";
+import { computeServiceStatus, SERVICE_STATUSES, type ServiceStatus as CoreServiceStatus } from "@arcten/core/service-status";
+import { isDeploymentStatus, pipelineView, type DeploymentStage, type DeploymentStatus, type PipelineStepState } from "@arcten/core/deployment";
+import { emitServiceUpdate, emitDeploymentUpdate } from "../event-bus.js";
+import { requireStepUp } from "../step-up.js";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext, requireProductionConfirmation } from "../http.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
 import { diskSafetyReserveBytes, place } from "../scheduler.js";
@@ -12,7 +17,7 @@ import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { toCapacity } from "./nodes.js";
-import { getTunnelSettings, publishThroughTunnel, unpublishFromTunnel } from "../cloudflare-tunnel.js";
+import { getTunnelSettings, publishThroughTunnel, repairTunnelRule, unpublishFromTunnel } from "../cloudflare-tunnel.js";
 import { allCloudflareAddresses, Cloudflare, getCloudflareConfig, proxiedRecordTargets } from "../cloudflare.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
@@ -45,20 +50,26 @@ const Source = z.discriminatedUnion("type", [
   z.object({ type: z.literal("image"), imageRef: z.string().max(512).regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?\/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$/, "Use a fully qualified image pinned by sha256 digest") }),
 ]);
 
-const ServiceStatus = z.enum(["deploying", "running", "stopped", "failed", "unknown", "never_deployed", "node_offline"]);
+const ServiceStatus = z.enum(SERVICE_STATUSES);
+
+const PipelineStepOut = z.object({
+  stage: z.string(),
+  label: z.string(),
+  state: z.enum(["pending", "running", "done", "failed", "skipped"]),
+});
 
 const ServiceOut = z.object({
   id: Id, projectId: Id, projectName: z.string(), organizationId: Id, kind: z.string(), name: z.string(), slug: z.string(),
   status: ServiceStatus, desiredState: z.enum(["running", "stopped"]), observedState: z.string(),
   node: z.object({ id: Id, name: z.string(), connected: z.boolean() }).nullable(),
-  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
+  source: z.object({ type: z.enum(["github", "git", "image"]), repoUrl: z.string().nullable(), repoFullName: z.string().nullable(), githubInstallationId: z.number().nullable(), imageRef: z.string().nullable(), branch: z.string().nullable(), dockerfilePath: z.string(), buildContext: z.string(), autoDeploy: z.boolean(), autoUpdateIntervalMinutes: z.number().int().nullable(), autoUpdateCheckedAt: z.string().nullable(), autoUpdateLastError: z.string().nullable(), builder: z.enum(["auto", "dockerfile", "node", "static", "python", "php", "go", "java", "ruby", "dotnet", "rust"]), buildCommand: z.string().nullable(), outputDir: z.string().nullable(), runtimeVersion: z.string().nullable() }),
   port: z.number().nullable(), portAuto: z.boolean(), startCommand: z.string().nullable(), cpuMillis: z.number(), memoryBytes: z.number(), diskBytes: z.number(),
   persistentMountPath: z.string().nullable(), persistentDataLimitBytes: z.number().nullable(), persistentDataLimitInodes: z.number().int().nullable(),
   healthPath: z.string(), healthTimeoutSeconds: z.number(),
   deployStrategy: z.enum(["blue_green", "recreate"]), stabilisationSeconds: z.number().int(), imageScanPolicy: z.enum(["block", "warn"]),
   currentRevision: z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string() }).nullable(),
   lastDeployment: z.object({ id: Id, number: z.number(), status: z.string(), trigger: z.string(), createdAt: z.string(), finishedAt: z.string().nullable(),
-    stage: z.string().nullable(), error: z.string().nullable(), previousKept: z.boolean().nullable() }).nullable(),
+    stage: z.string().nullable(), error: z.string().nullable(), previousKept: z.boolean().nullable(), pipeline: z.array(PipelineStepOut) }).nullable(),
   domains: z.array(z.string()),
   envPendingRedeploy: z.boolean(),
   /** Why a redeploy is pending: environment variables edited, or a bound database's endpoint changed. */
@@ -74,7 +85,24 @@ const DeploymentOut = z.object({
   error: z.string().nullable(), previousKept: z.boolean().nullable(), requestedBy: z.string().nullable(),
   createdAt: z.string(), startedAt: z.string().nullable(), finishedAt: z.string().nullable(), durationSeconds: z.number().nullable(),
   scanOverride: z.boolean(),
+  pipeline: z.array(PipelineStepOut),
 });
+
+const STAGE_MAP: Record<string, DeploymentStage> = {
+  queued: "source",
+  "fetching source": "source", "cloning": "source", "pulling source": "source",
+  "building image": "build", building: "build", "build": "build",
+  "security scan": "scan", scanning: "scan", "scan": "scan",
+  "pushing image": "push", pushing: "push", "push": "push",
+  "deploying container": "deploy", deploying: "deploy", "starting container": "deploy", "deploy": "deploy",
+  "health check": "health", "waiting for health": "health", "health": "health",
+  live: "live", running: "live", succeeded: "live",
+};
+
+function parseStage(stage: string | null): DeploymentStage | null {
+  if (!stage) return null;
+  return STAGE_MAP[stage.toLowerCase()] ?? null;
+}
 
 const Revision = z.object({ id: Id, number: z.number(), imageDigest: z.string(), commitSha: z.string().nullable(), commitMessage: z.string().nullable(), createdAt: z.string(), current: z.boolean() });
 
@@ -105,14 +133,13 @@ type SvcRow = {
   domains: string[] | null; env_changed: Date | null; database_binding_pending: boolean | null;
 };
 
-function status(r: SvcRow): z.infer<typeof ServiceStatus> {
-  if (r.dep_status && ["queued", "building", "deploying"].includes(r.dep_status)) return "deploying";
-  if (!r.current_revision_id) return r.dep_status === "failed" ? "failed" : "never_deployed";
-  if (r.node_connected === false) return "node_offline";
-  if (r.observed_state === "running") return "running";
-  if (r.observed_state === "stopped") return "stopped";
-  if (r.observed_state === "failed" || r.observed_state === "unhealthy") return "failed";
-  return "unknown";
+function status(r: SvcRow): CoreServiceStatus {
+  return computeServiceStatus({
+    observedState: r.observed_state as any,
+    lastDeploymentStatus: r.dep_status as any,
+    hasCurrentRevision: !!r.current_revision_id,
+    nodeConnected: r.node_connected,
+  });
 }
 
 function toService(r: SvcRow): z.infer<typeof ServiceOut> {
@@ -120,7 +147,7 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
     id: r.id, projectId: r.project_id, projectName: r.project_name, organizationId: r.organization_id, kind: r.kind, name: r.name, slug: r.slug,
     status: status(r), desiredState: r.desired_state, observedState: r.observed_state,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected } : null,
-    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, autoUpdateIntervalMinutes: r.auto_update_interval_minutes, autoUpdateCheckedAt: r.auto_update_checked_at ? r.auto_update_checked_at.toISOString() : null, autoUpdateLastError: r.auto_update_last_error, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
+    source: { type: r.source_type, repoUrl: r.repo_url, repoFullName: r.repo_full_name, githubInstallationId: r.github_installation_id ? Number(r.github_installation_id) : null, imageRef: r.image_ref, branch: r.branch, dockerfilePath: r.dockerfile_path, buildContext: r.build_context, autoDeploy: r.auto_deploy, autoUpdateIntervalMinutes: r.auto_update_interval_minutes, autoUpdateCheckedAt: r.auto_update_checked_at ? r.auto_update_checked_at.toISOString() : null, autoUpdateLastError: r.auto_update_last_error, builder: r.builder, buildCommand: r.build_command, outputDir: r.output_dir, runtimeVersion: r.runtime_version },
     port: r.port, portAuto: r.port_auto, startCommand: r.start_command, cpuMillis: r.cpu_millis, memoryBytes: Number(r.memory_bytes), diskBytes: Number(r.writable_layer_bytes),
     persistentMountPath: r.persistent_mount_path, persistentDataLimitBytes: r.persistent_data_limit_bytes == null ? null : Number(r.persistent_data_limit_bytes),
     persistentDataLimitInodes: r.persistent_data_limit_inodes, healthPath: r.health_path, healthTimeoutSeconds: r.health_timeout_s,
@@ -129,7 +156,8 @@ function toService(r: SvcRow): z.infer<typeof ServiceOut> {
       ? { id: r.current_revision_id, number: r.rev_number, imageDigest: r.rev_digest!, commitSha: r.rev_commit, commitMessage: r.rev_message, createdAt: isoReq(r.rev_created!) }
       : null,
     lastDeployment: r.dep_id ? { id: r.dep_id, number: r.dep_number!, status: r.dep_status!, trigger: r.dep_trigger!, createdAt: isoReq(r.dep_created!), finishedAt: iso(r.dep_finished),
-      stage: r.dep_stage, error: r.dep_error, previousKept: r.dep_previous_kept } : null,
+      stage: r.dep_stage, error: r.dep_error, previousKept: r.dep_previous_kept,
+      pipeline: pipelineView(isDeploymentStatus(r.dep_status!) ? r.dep_status! : "queued", parseStage(r.dep_stage)).steps } : null,
     domains: r.domains ?? [],
     envPendingRedeploy: !!r.database_binding_pending || !!(r.env_changed && r.rev_created && r.env_changed > r.rev_created),
     envPendingReasons: [
@@ -178,7 +206,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
       d.stage AS dep_stage, d.error AS dep_error, d.previous_kept AS dep_previous_kept,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
-      (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed,
+      greatest(s.env_changed_at, (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id)) AS env_changed,
       (SELECT bool_or(needs_redeploy) FROM service_database_bindings WHERE service_id = s.id) AS database_binding_pending
     FROM services s
     JOIN projects p ON p.id = s.project_id
@@ -199,6 +227,26 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT value FROM platform_settings WHERE key = 'edge'`;
     return { ...row!.value, rateLimitAverage: row!.value.rateLimitAverage ?? 1000, rateLimitBurst: row!.value.rateLimitBurst ?? 2000,
       acmeEmail: config.sharedIngressIp ? null : row!.value.acmeEmail, trustedIngressIp: config.ingressSourceIp };
+  }
+
+  function parseImportUri(uri: string, engine: string): { host: string; port: number; dbName: string; username: string; password: string; ssl: boolean } {
+    const defaultPorts: Record<string, number> = { postgres: 5432, mysql: 3306, mariadb: 3306, redis: 6379 };
+    if (engine === "redis") {
+      const m = /^rediss?:\/\/(?:([^:@]*):)?([^@]*)@([^:/]+):?(\d+)?\/?(\d+)?$/i.exec(uri);
+      if (!m) throw new ApiError(400, "invalid_connection_string", "Provide a Redis URI: redis://[:password]@host[:port][/db]");
+      return { host: m[3]!, port: Number(m[4] ?? 6379), dbName: m[5] ?? "0", username: m[1] || "default", password: m[2] ?? "", ssl: uri.startsWith("rediss://") };
+    }
+    let url: URL;
+    try { url = new URL(uri); } catch { throw new ApiError(400, "invalid_connection_string", "Provide a valid database connection URI."); }
+    if (!url.hostname) throw new ApiError(400, "invalid_connection_string", "The connection string must include a hostname.");
+    return {
+      host: url.hostname,
+      port: url.port ? Number(url.port) : (defaultPorts[engine] ?? 5432),
+      dbName: url.pathname.replace(/^\//, "") || "app",
+      username: decodeURIComponent(url.username || (engine === "postgres" ? "postgres" : "root")),
+      password: decodeURIComponent(url.password || ""),
+      ssl: url.searchParams.get("sslmode") !== "disable" && url.searchParams.get("ssl") !== "false",
+    };
   }
 
   /** Queues an agent operation and signals the gateway. Never put secret values in params. */
@@ -265,6 +313,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       throw error;
     }
     await app.deps.redis?.publish("arcten:deployments", id).catch(() => {});
+    const [svcOrg] = await sql<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${serviceId}`;
+    if (svcOrg) emitDeploymentUpdate(app.deps.eventBus, svcOrg.organization_id, id, { serviceId, number: d!.number, status: "queued" });
     return { id, number: d!.number };
   }
 
@@ -589,6 +639,12 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           domainTunnelId: z.string().uuid().optional(),
           env: z.array(z.object({ key: EnvKey, value: z.string().max(32_768), isSecret: z.boolean().default(true), buildTime: z.boolean().default(false) })).max(200).default([]),
           deploy: z.boolean().default(true),
+          database: z.object({
+            engine: z.enum(["postgres", "mysql", "mariadb", "redis"]),
+            version: z.string().trim().min(1).max(32).optional(),
+            envKey: z.string().regex(/^[A-Z][A-Z0-9_]{0,99}$/).default("DATABASE_URL"),
+            importFrom: z.string().min(10).max(2048).optional().describe("External connection string to import data from after provisioning"),
+          }).optional(),
         }),
         response: { 201: ServiceOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
@@ -689,6 +745,67 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         organizationId: req.params.orgId, action: "service.create", targetType: "service", targetId: id, outcome: "success",
         metadata: { name: b.name, kind: b.kind ?? (b.builder === "static" ? "static_site" : "web_application"), node: placement.chosen.nodeName, source: b.source.type, repo: b.source.type === "github" ? b.source.repoFullName : b.source.type === "git" ? b.source.repoUrl : b.source.imageRef, envKeys: b.env.map((e) => e.key) },
       });
+      if (b.database) {
+        const nodeId = placement.chosen!.nodeId;
+        const dbId = newId();
+        const dbEngines: Record<string, { repo: string; versions: string[]; port: number }> = {
+          postgres: { repo: "postgres", versions: ["17", "16", "15"], port: 5432 },
+          mysql: { repo: "mysql", versions: ["8.4", "8.0"], port: 3306 },
+          mariadb: { repo: "mariadb", versions: ["11", "10.11"], port: 3306 },
+          redis: { repo: "redis", versions: ["7", "7.2"], port: 6379 },
+        };
+        const dbInfo = dbEngines[b.database.engine]!;
+        const dbVersion = b.database.version ?? dbInfo.versions[0]!;
+        const dbImage = `${dbInfo.repo}:${dbVersion}`;
+        const dbPassword = randomBytes(18).toString("base64url");
+        const dbSuffix = dbId.replace(/-/g, "").slice(0, 8);
+        const dbName = `app_${dbSuffix}`;
+        const dbUsername = `app_${dbSuffix}`;
+        const dbSealed = sealValue(mk, dbPassword, `db-password:${dbId}`);
+        const dbSlug = slugify(`${b.name}-db`).slice(0, 40).replace(/-$/, "");
+
+        const pools = await sql<{ id: string; node_id: string; version: string; image: string; port: number; cpu_millis: number; memory_bytes: string; admin_username: string; bind_ip: string | null }[]>`
+          SELECT s.id, s.node_id, s.version, s.image, s.port, s.cpu_millis, s.memory_bytes, s.admin_username, host(s.bind_ip) AS bind_ip
+          FROM database_servers s JOIN nodes n ON n.id = s.node_id
+          WHERE s.engine = ${b.database.engine} AND s.mode = 'shared' AND s.replication_role = 'primary' AND s.deleted_at IS NULL AND s.version = ${dbVersion}
+            AND n.removed_at IS NULL AND n.connection_state = 'connected'
+            AND coalesce((n.facts->>'databaseVolumeQuotaSupported')::boolean, false)
+            AND s.node_id = ${nodeId}
+          ORDER BY s.created_at LIMIT 1`;
+
+        if (pools.length) {
+          const pool = pools[0]!;
+          await sql.begin(async (tx) => {
+            await tx`INSERT INTO managed_databases (id, organization_id, project_id, name, slug, engine, version, image, db_name, username, password_cipher, password_key_version, cpu_millis, memory_bytes, disk_bytes, node_id, server_id, desired_state, observed_state)
+              VALUES (${dbId}, ${req.params.orgId}, ${req.params.projectId}, ${`${b.name} Database`}, ${dbSlug}, ${b.database!.engine}, ${dbVersion}, ${dbImage}, ${dbName}, ${dbUsername}, ${dbSealed.cipher}, ${dbSealed.version}, 500, ${512 * 1024 * 1024}, ${5 * 1024 * 1024 * 1024}, ${nodeId}, ${pool.id}, 'running', 'provisioning')`;
+            await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${newId()}, ${nodeId}, 'database', ${dbId}, 0, 0, ${5 * 1024 * 1024 * 1024})`;
+            const opId = newId();
+            await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+              VALUES (${opId}, ${nodeId}, 'db.shared.provision', ${tx.json({ serverId: pool.id, databaseId: dbId, engine: b.database!.engine, dbName, username: dbUsername, $inject: { dbSecret: { databaseId: dbId } } } as never)}, ${auth.userId}, now() + interval '900 seconds')`;
+            await tx`INSERT INTO service_database_bindings (id, service_id, env_key, database_id, enabled, needs_redeploy, redeploy_failed, created_by) VALUES (${newId()}, ${id}, ${b.database!.envKey}, ${dbId}, true, true, false, ${auth.userId})`;
+
+            if (b.database!.importFrom) {
+              const parsed = parseImportUri(b.database!.importFrom, b.database!.engine);
+              const importId = newId();
+              const importOpId = newId();
+              const importSealed = sealValue(mk, parsed.password, `db-import-source:${importId}`);
+              await tx`INSERT INTO database_imports (id, database_id, operation_id, engine, source_host, source_password_cipher, source_password_key_version, requested_by, status)
+                VALUES (${importId}, ${dbId}, ${importOpId}, ${b.database!.engine}, ${parsed.host}, ${importSealed.cipher}, ${importSealed.version}, ${auth.userId}, 'running')`;
+              await tx`INSERT INTO operations (id, node_id, kind, params, requested_by, deadline_at)
+                VALUES (${importOpId}, ${nodeId}, 'db.import', ${tx.json({
+                  databaseId: dbId,
+                  serverId: pool.id,
+                  engine: b.database!.engine,
+                  targetDbName: dbName,
+                  targetUsername: dbUsername,
+                  sourceHost: parsed.host, sourcePort: parsed.port, sourceDbName: parsed.dbName, sourceUsername: parsed.username, sourceSsl: parsed.ssl,
+                  $inject: { dbSecret: { databaseId: dbId }, dbImportSource: { importId } },
+                } as never)}, ${auth.userId}, now() + interval '8 hours')`;
+            }
+          });
+          await app.agent.bus.publish(nodeId, { type: "dispatch" });
+        }
+      }
       if (b.deploy) await createDeployment(id, "manual", auth.userId);
       return reply.code(201).send(toService(await load(req.params.orgId, id)));
     },
@@ -704,6 +821,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         params: SvcParams,
         body: z.object({
           resourceVersion: z.number().int().positive(),
+          projectId: Id.optional(),
           name: z.string().trim().min(2).max(60).optional(),
           branch: z.string().min(1).max(200).optional(),
           dockerfilePath: RelPath.optional(),
@@ -734,6 +852,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.settings.edit");
       await assertServiceNotRecovering(s.id);
       const b = req.body;
+      if (b.projectId && b.projectId !== s.project_id) {
+        const [targetProject] = await sql<{ id: string }[]>`SELECT id FROM projects WHERE id = ${b.projectId} AND organization_id = ${req.params.orgId} AND archived_at IS NULL`;
+        if (!targetProject) throw new ApiError(404, "not_found", "Target project not found.");
+        await requireProjectAccess(auth, req.params.orgId, b.projectId, "service.settings.edit");
+        const [clash] = await sql`SELECT 1 FROM services WHERE project_id = ${b.projectId} AND slug = ${s.slug} AND deleted_at IS NULL AND id <> ${s.id}`;
+        if (clash) throw new ApiError(409, "slug_taken", "The target project already has a service with that slug.");
+      }
       const persistentMountPath = b.persistentMountPath !== undefined ? b.persistentMountPath : s.persistent_mount_path;
       if (s.persistent_mount_path && !persistentMountPath) throw new ApiError(409, "persistent_data_attached", "A configured persistent volume cannot yet be detached through service settings. Off-node backups preserve recovery options but do not remove the source volume.");
       if (persistentMountPath && s.failover_enabled) throw new ApiError(409, "persistent_volume_failover_conflict", "Disable cold failover before adding persistent data; automatic failover does not yet restore service volumes.");
@@ -772,6 +897,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       const upd = await sql`
         UPDATE services SET
+          project_id = coalesce(${b.projectId ?? null}, project_id),
           name = coalesce(${b.name ?? null}, name), branch = coalesce(${b.branch ?? null}, branch),
           dockerfile_path = coalesce(${b.dockerfilePath ?? null}, dockerfile_path), build_context = coalesce(${b.buildContext ?? null}, build_context),
           auto_deploy = coalesce(${b.autoDeploy ?? null}, auto_deploy),
@@ -810,6 +936,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       const s = await load(req.params.orgId, req.params.serviceId);
       await requireServiceAccess(auth, req.params.orgId, s.id, "service.delete");
+      await requireStepUp(sql, app.deps.redis, req);
       if (s.persistent_mount_path) throw new ApiError(409, "persistent_data_attached", "This service still has attached persistent data. Service deletion and explicit volume erasure are not yet supported, so no files were removed.");
       if (req.body.confirmSlug !== s.slug) throw new ApiError(400, "confirmation_mismatch", `Type "${s.slug}" to confirm.`);
       requireProductionConfirmation((s as { project_environment?: string }).project_environment, req.query.confirmed === "true", `Delete ${s.name}? It runs in a production environment and its containers and routes will be removed.`);
@@ -1038,15 +1165,21 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     SELECT d.*, r.number AS rev_number, r.image_digest AS rev_digest, f.number AS from_number, u.display_name AS requester
     FROM deployments d LEFT JOIN service_revisions r ON r.id = d.revision_id LEFT JOIN service_revisions f ON f.id = d.from_revision_id
     LEFT JOIN users u ON u.id = d.requested_by`;
-  const toDep = (d: DepRow): z.infer<typeof DeploymentOut> => ({
-    id: d.id, serviceId: d.service_id, number: d.number, trigger: d.trigger, status: d.status, stage: d.stage,
-    commitSha: d.commit_sha, commitMessage: d.commit_message, commitAuthor: d.commit_author,
-    revision: d.revision_id && d.rev_number != null ? { id: d.revision_id, number: d.rev_number, imageDigest: d.rev_digest! } : null,
-    fromRevisionNumber: d.from_number, error: d.error, previousKept: d.previous_kept, requestedBy: d.requester,
-    createdAt: isoReq(d.created_at), startedAt: iso(d.started_at), finishedAt: iso(d.finished_at),
-    durationSeconds: d.started_at && d.finished_at ? Math.round((d.finished_at.getTime() - d.started_at.getTime()) / 1000) : null,
-    scanOverride: d.scan_override,
-  });
+  const toDep = (d: DepRow): z.infer<typeof DeploymentOut> => {
+    const status = isDeploymentStatus(d.status) ? d.status : "queued" as DeploymentStatus;
+    const currentStage = parseStage(d.stage);
+    const view = pipelineView(status, currentStage);
+    return {
+      id: d.id, serviceId: d.service_id, number: d.number, trigger: d.trigger, status: d.status, stage: d.stage,
+      commitSha: d.commit_sha, commitMessage: d.commit_message, commitAuthor: d.commit_author,
+      revision: d.revision_id && d.rev_number != null ? { id: d.revision_id, number: d.rev_number, imageDigest: d.rev_digest! } : null,
+      fromRevisionNumber: d.from_number, error: d.error, previousKept: d.previous_kept, requestedBy: d.requester,
+      createdAt: isoReq(d.created_at), startedAt: iso(d.started_at), finishedAt: iso(d.finished_at),
+      durationSeconds: d.started_at && d.finished_at ? Math.round((d.finished_at.getTime() - d.started_at.getTime()) / 1000) : null,
+      scanOverride: d.scan_override,
+      pipeline: view.steps,
+    };
+  };
 
   app.get(
     "/organizations/:orgId/services/:serviceId/deployments",
@@ -1180,7 +1313,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!r.length) throw new ApiError(409, "not_cancellable", "Only queued or building deployments can be cancelled.");
       await audit(sql, req, { organizationId: req.params.orgId, action: "deployment.cancel", targetType: "deployment", targetId: req.params.deploymentId, outcome: "success" });
       const [row] = await sql<DepRow[]>`${selectDeps} WHERE d.id = ${req.params.deploymentId}`;
-      return reply.code(202).send(toDep(row!));
+      const dep = toDep(row!);
+      emitDeploymentUpdate(app.deps.eventBus, req.params.orgId, req.params.deploymentId, { serviceId: req.params.serviceId, number: dep.number, status: dep.status });
+      return reply.code(202).send(dep);
     },
   );
 
@@ -1321,6 +1456,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
                   updated_at = now() WHERE id = ${s.id}`;
       });
       const operationId = await queueOp(s.node_id, `service.${action}`, { serviceId: s.id }, auth.userId);
+      emitServiceUpdate(app.deps.eventBus, req.params.orgId, s.id, { action, desiredState: action === "stop" ? "stopped" : "running" });
       await audit(sql, req, { organizationId: req.params.orgId, action: `service.${action}`, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name } });
       return reply.code(202).send({ operationId });
     },
@@ -1523,13 +1659,16 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Environment"],
-        summary: "Add, update or remove variables. Omit `value` to keep an existing secret. Changes apply on the next deployment.",
+        summary: "Add, update or remove variables. Omit `value` to keep an existing secret. A running service is redeployed to apply changes (in production, only with `confirmed`).",
         params: SvcParams,
         body: z.object({
           set: z.array(z.object({ key: EnvKey, value: z.string().max(32_768).optional(), isSecret: z.boolean().default(true), buildTime: z.boolean().default(false) })).max(200).default([]),
           remove: z.array(EnvKey).max(200).default([]),
+          redeploy: z.boolean().default(true),
+          confirmed: z.boolean().optional(),
         }),
-        response: { 200: z.object({ items: z.array(EnvVar) }), 400: ErrorBody, 403: ErrorBody },
+        // `redeploying`: the change will be applied by an automatic redeploy.
+        response: { 200: z.object({ items: z.array(EnvVar), redeploying: z.boolean() }), 400: ErrorBody, 403: ErrorBody },
       },
     },
     async (req, reply) => {
@@ -1542,31 +1681,57 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Arcten.`);
         if (e.isSecret && e.buildTime) throw new ApiError(400, "secret_build_arg", `${e.key}: build-time variables are visible in image history, so they can't be secrets.`);
       }
-      await sql.begin(async (tx) => {
+      const production = (s as { project_environment?: string }).project_environment === "production";
+      const mayRedeploy = req.body.redeploy && (!production || req.body.confirmed === true)
+        && await serviceAccessAllowed(auth, req.params.orgId, s.id, "service.deploy");
+      const redeploying = await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-database-bindings:${s.id}`}))`;
         const bindingConflicts = await tx<{ env_key: string }[]>`SELECT env_key FROM service_database_bindings
           WHERE service_id = ${s.id} AND (env_key = ANY(${set.map((item) => item.key)}::text[]) OR env_key || '_KEY_PREFIX' = ANY(${set.map((item) => item.key)}::text[]))`;
         if (bindingConflicts.length) throw new ApiError(409, "database_binding_env_conflict", `Environment key ${bindingConflicts[0]!.env_key} is managed by a database binding.`);
+        const before = new Map((await tx<{ key: string; value_cipher: Buffer; key_version: number; is_secret: boolean; build_time: boolean }[]>`
+          SELECT key, value_cipher, key_version, is_secret, build_time FROM service_env_vars WHERE service_id = ${s.id}`).map((r) => [r.key, r]));
+        let changed = false; // something the running service would notice
+        let rebuild = false; // ... that is baked into its image
+        const note = (...buildTime: boolean[]) => { changed = true; rebuild ||= buildTime.includes(true); };
         for (const e of set) {
-          if (e.value === undefined) {
-            const r = await tx`UPDATE service_env_vars SET is_secret = ${e.isSecret}, build_time = ${e.buildTime}, updated_by = ${auth.userId}, updated_at = now()
-                               WHERE service_id = ${s.id} AND key = ${e.key} RETURNING key`;
-            if (!r.length) throw new ApiError(400, "value_required", `${e.key} is new, so it needs a value.`);
+          const old = before.get(e.key);
+          if (!old && e.value === undefined) throw new ApiError(400, "value_required", `${e.key} is new, so it needs a value.`);
+          if (old && (e.value === undefined || openValue(mk, old.value_cipher, old.key_version, `env:${s.id}:${e.key}`) === e.value)) {
+            // Same value. updated_at marks changes that need a deployment, so hiding or showing it doesn't count.
+            const moved = old.build_time !== e.buildTime;
+            if (moved) note(true);
+            if (moved || old.is_secret !== e.isSecret) {
+              await tx`UPDATE service_env_vars SET is_secret = ${e.isSecret}, build_time = ${e.buildTime}, updated_by = ${auth.userId},
+                         updated_at = CASE WHEN ${moved} THEN now() ELSE updated_at END
+                       WHERE service_id = ${s.id} AND key = ${e.key}`;
+            }
             continue;
           }
-          const sealed = sealValue(mk, e.value, `env:${s.id}:${e.key}`);
+          note(e.buildTime, !!old?.build_time);
+          const sealed = sealValue(mk, e.value!, `env:${s.id}:${e.key}`);
           await tx`INSERT INTO service_env_vars (service_id, key, value_cipher, key_version, is_secret, build_time, updated_by)
                    VALUES (${s.id}, ${e.key}, ${sealed.cipher}, ${sealed.version}, ${e.isSecret}, ${e.buildTime}, ${auth.userId})
                    ON CONFLICT (service_id, key) DO UPDATE SET value_cipher = EXCLUDED.value_cipher, key_version = EXCLUDED.key_version,
                      is_secret = EXCLUDED.is_secret, build_time = EXCLUDED.build_time, updated_by = EXCLUDED.updated_by, updated_at = now()`;
         }
+        for (const key of remove) {
+          const old = before.get(key);
+          if (old) note(old.build_time);
+        }
         if (remove.length) await tx`DELETE FROM service_env_vars WHERE service_id = ${s.id} AND key = ANY(${remove})`;
-        // Touch something so "pending redeploy" shows even when only removing.
-        if (remove.length && !set.length) await tx`UPDATE services SET updated_at = now() WHERE id = ${s.id}`;
+        if (!changed) return false;
+        const redeploy = mayRedeploy && !!s.current_revision_id;
+        // The worker queues it. A rebuild that's already due isn't downgraded by a later runtime-only change.
+        await tx`UPDATE services SET env_changed_at = now(), updated_at = now(),
+            env_redeploy = CASE WHEN ${redeploy} THEN CASE WHEN ${rebuild} OR env_redeploy = 'build' THEN 'build' ELSE 'runtime' END ELSE env_redeploy END,
+            env_redeploy_by = CASE WHEN ${redeploy} THEN ${auth.userId}::uuid ELSE env_redeploy_by END
+          WHERE id = ${s.id}`;
+        return redeploy;
       });
       await audit(sql, req, {
         organizationId: req.params.orgId, action: "service.env.update", targetType: "service", targetId: s.id, outcome: "success",
-        metadata: { name: s.name, set: set.map((e) => e.key), removed: remove },
+        metadata: { name: s.name, set: set.map((e) => e.key), removed: remove, redeploying },
       });
       reply.code(200);
       const rows = await sql<{ key: string; is_secret: boolean; build_time: boolean; value_cipher: Buffer; key_version: number; updated_at: Date; updater: string | null }[]>`
@@ -1577,6 +1742,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           value: r.is_secret ? null : openValue(mk, r.value_cipher, r.key_version, `env:${s.id}:${r.key}`),
           updatedAt: isoReq(r.updated_at), updatedBy: r.updater,
         })),
+        redeploying,
       };
     },
   );
@@ -2357,6 +2523,31 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       await pushRoutes(s, auth.userId);
       await audit(sql, req, { organizationId: req.params.orgId, action: "domain.remove", targetType: "service", targetId: s.id, outcome: "success", metadata: { hostname: r[0]!.hostname } });
       return noContent(reply);
+    },
+  );
+
+  app.post(
+    "/organizations/:orgId/services/:serviceId/domains/:domainId/repair-tunnel",
+    {
+      schema: {
+        tags: ["Domains"], summary: "Re-add a missing Cloudflare Tunnel ingress rule for this domain",
+        params: SvcParams.extend({ domainId: Id }),
+        response: { 200: z.object({ repaired: z.boolean() }), 404: ErrorBody, 409: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const s = await load(req.params.orgId, req.params.serviceId);
+      await requireServiceAccess(auth, req.params.orgId, s.id, "domains.manage");
+      const [d] = await sql<{ hostname: string; exposure: string; tunnel_id: string | null }[]>`
+        SELECT hostname, exposure, tunnel_id FROM domains WHERE id = ${req.params.domainId} AND service_id = ${s.id}`;
+      if (!d) throw notFound("Domain");
+      if (d.exposure !== "tunnel") throw new ApiError(409, "not_tunnel", "This domain isn't published through a tunnel.");
+      const repaired = await repairTunnelRule(sql, mk, d.hostname, d.tunnel_id);
+      if (repaired) {
+        await audit(sql, req, { organizationId: req.params.orgId, action: "domain.repair_tunnel", targetType: "service", targetId: s.id, outcome: "success", metadata: { hostname: d.hostname } });
+      }
+      return { repaired };
     },
   );
 

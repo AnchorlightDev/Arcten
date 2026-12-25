@@ -182,7 +182,7 @@ function CopyBlock({ label, value }: { label: string; value: string }) {
     <div>
       <div className="label">{label}</div>
       <div className="relative">
-        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded border border-line-strong bg-bg p-3 pr-20 font-mono text-[11px] leading-relaxed text-fg">{value}</pre>
+        <pre tabIndex={0} className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded border border-line-strong bg-bg p-3 pr-20 font-mono text-[11px] leading-relaxed text-fg">{value}</pre>
         <Button size="sm" className="absolute right-2 top-2" icon={copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
           onClick={() => navigator.clipboard?.writeText(value).then(() => setCopied(true), () => {})}>
           {copied ? "Copied" : "Copy"}

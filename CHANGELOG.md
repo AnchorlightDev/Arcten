@@ -3,6 +3,127 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## 1.2.0 (2026-12-25)
+
+### Added
+- **External hosting providers, starting with Shockbyte**: connect a Shockbyte
+  account from the new Providers page and its servers appear in the Minecraft
+  list next to your own. You can see whether each one is online, how many players
+  are on, and start, stop or restart it. Shockbyte proxies are listed under
+  Networks.
+- **Link and code sign-in for providers**: approve the sign-in on Shockbyte's own
+  page, on any device. Arcten never sees the password, and each connection keeps
+  its own private login.
+- **Provider runner**: a separate, locked-down service runs Shockbyte's official
+  CLI for a fixed list of actions. The CLI is downloaded on first start and isn't
+  bundled with Arcten.
+- **Migration plans**: plan a move from a provider to one of your nodes and check
+  that it's ready. Arcten can't copy the files or backups yet, so a started
+  migration stops with an explanation and leaves the original server alone.
+- **Platform console**: a Console page where platform admins can read the logs of
+  Arcten's own containers. It needs access to Docker, which the API doesn't have
+  in the standard Docker install, so the list is empty there for now.
+- **Provider commands in the CLI**: list and check providers, and list or discover
+  their servers.
+
+### Changed
+- **Environment variable changes redeploy the service**: a running service picks
+  up new values without a manual redeploy. Build-time changes rebuild the running
+  commit, and production asks for confirmation first.
+- **Faster upgrades**: only the apps a commit changed are rebuilt, and services
+  that didn't change keep running.
+- **Automatic Docker clean-up on nodes**: every 6 hours the agent removes build
+  cache and leftover untagged images older than 7 days, so they don't fill the
+  disk.
+- **Security updates**: every dependency with a known high or critical
+  vulnerability is updated. This includes a new major version of `zod`, so the
+  wording of some validation messages has changed. The images are updated
+  too, and GitHub now checks all four of them for known vulnerabilities.
+
+### Fixed
+- New and revoked SFTP credentials now reach the node straight away. Before, they
+  only took effect when the node next reconnected.
+- A network's proxy shows its address again.
+- The panel no longer reloads itself the first time you open it in a browser, which
+  could wipe what you had started typing on the setup or sign-in page.
+- The Activity page's filters have names that screen readers can announce.
+- Log and console boxes can be scrolled with the keyboard.
+- An agent update never labels an offline node as its canary. The first node updated
+  was always an online one, but the page could point at the wrong node.
+- The API description and the typed API client cover every current route.
+- Files keep Linux line endings when deploying from Windows, so the updater no
+  longer refuses an update because of them.
+- GitHub checks run again. A pnpm version conflict stopped every run during setup.
+
+## 1.1.0 (2026-12-20)
+
+### Added
+- **WebSocket tunnel for agent gateway**: nodes behind firewalls or NAT can now
+  connect to the control plane over `wss://` through the existing HTTPS endpoint,
+  bypassing the need for direct port 8443 access. Set `"tunnel": true` in the
+  node's config to enable it. Auth replicates the mTLS trust model at the
+  application layer (cert PEM + RSA-SHA256 signature).
+- **Centralized log aggregation and search**: new Logs page with full-text search
+  across service console output, filterable by service, severity, and time range.
+  Logs are persisted to the database from SSE streams.
+- **Uptime monitoring and incident management**: create HTTP/HTTPS monitors with
+  configurable intervals and thresholds. Automatic incident creation on failure,
+  with a public-facing Status page showing current and historical uptime.
+- **Resource usage dashboard**: new Resources page showing CPU, memory, and disk
+  utilization across nodes and services, with historical snapshots.
+- **Alert rules and notification channels**: configurable alert rules that trigger
+  notifications via email, webhook, or Slack when thresholds are crossed.
+- **MCP server for Claude integration**: new `@arcten/mcp` package exposes
+  services, nodes, deployments, logs, and monitoring data to Claude via the Model
+  Context Protocol.
+- **CLI commands**: `logs`, `alert-rules`, and `audit` commands added to the CLI.
+- **Real-time SSE event bus**: Redis pub/sub-backed event bus for pushing
+  platform events to connected browser clients.
+- **API rate limiting**: per-token and per-IP rate limiting for all API endpoints.
+- **Step-up MFA verification**: destructive operations (deleting services,
+  databases, and projects) now require a fresh TOTP confirmation.
+- **Account page**: users can view and update their profile, manage notification
+  preferences, and review active sessions.
+- **Overview page enrichment**: the dashboard now shows recent activity, resource
+  summaries, and uptime status at a glance.
+- **Branch dropdown in settings**: service settings and platform update tracking
+  now show a dropdown of available branches from the connected GitHub repository.
+- **Shared core domain model**: new `@arcten/core` package centralizes
+  permissions, deployment states, operation kinds, role definitions, event types,
+  and service status across API, agent, and web.
+- **Database transfer on service creation**: services can be created with a
+  database transferred from another project.
+- **Deployment pipeline stage tracking**: API responses now include per-stage
+  progress for active deployments.
+- **Cloudflare Tunnel repair endpoint**: API endpoint and UI button to
+  re-register the Cloudflare Tunnel routing rule for a node.
+
+### Changed
+- Agent secret scrubbing now redacts credentials from container output before
+  forwarding to the control plane.
+- Agent detects container init processes and reports them as metadata.
+- The Docker build includes a CLI image target for tooling.
+- The host updater script writes bash to a temp file for PowerShell 5.1
+  compatibility and passes `safe.directory` to git calls.
+- Deploy archive now includes `.git` so the platform updater can identify the
+  installed commit.
+
+### Fixed
+- Resource usage query used a non-existent `status` column instead of
+  `observed_state` on the services table.
+- Database resource usage query referenced a wrong column name.
+- Migration 0095 (service_logs) now enables `pg_trgm` before creating the
+  trigram index, and fixes a foreign key reference.
+- Overview page handles missing uptime tables gracefully and formats error
+  messages consistently.
+- Platform updater no longer schedules an update for a commit that is already
+  installed.
+- Compiled `@arcten/core` to JS so Docker node_modules imports work without
+  TypeScript.
+- SQL `NULL` fragment uses uppercase for consistency.
+- Incidents clear `resolved_at` on re-open; status page display fixes.
+- Seven additional bugs from full-repo audit (commit d4c6b6c).
+
 ## 1.0.0 — First stable release (2026-11-14)
 
 First stable release of Arcten. This version marks the development milestones

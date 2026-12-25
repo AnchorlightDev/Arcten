@@ -12,6 +12,7 @@ import {
   checkForPlatformUpdate, importNewAgentReleases, patchPlatformUpdateSettings, platformUpdateSettings, rollOutNewestAgent,
   saveUpdaterState, scheduleAutomaticUpdate, updaterState, updaterTokenHash, verifyUpdaterToken,
 } from "../platform-updates.js";
+import { getAppConfig, listRepoBranches } from "../github.js";
 
 function requirePlatform(a: AuthContext) {
   if (a.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can manage platform updates.");
@@ -107,6 +108,21 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     return overview();
   });
 
+  app.get("/platform-updates/branches", {
+    schema: {
+      tags: ["Platform updates"], summary: "List branches of the tracked repository",
+      response: { 200: z.object({ branches: z.array(z.object({ name: z.string(), isDefault: z.boolean() })) }) },
+    },
+  }, async (req) => {
+    requirePlatform(requireAuth(req));
+    const s = await platformUpdateSettings(sql);
+    if (!s.githubInstallationId) throw new ApiError(400, "no_installation", "A GitHub App installation is required to list branches.");
+    const cfg = await getAppConfig(sql, mk);
+    if (!cfg) throw new ApiError(400, "no_github_app", "No GitHub App is configured.");
+    const branches = await listRepoBranches(cfg, s.githubInstallationId, s.repoFullName);
+    return { branches };
+  });
+
   app.post("/platform-updates/runs", {
     schema: {
       tags: ["Platform updates"], summary: "Schedule a control-plane update (defaults: newest commit, now)",
@@ -118,6 +134,7 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     const s = await platformUpdateSettings(sql);
     const commit = req.body.commitSha ?? s.latest?.commit;
     if (!commit) throw new ApiError(409, "no_commit", "No commit is known for the tracked branch yet. Check for updates first.");
+    if (commit === s.installedCommit) throw new ApiError(409, "already_installed", "That commit is already installed.");
     const at = req.body.scheduledFor ? new Date(req.body.scheduledFor) : new Date();
     if (at.getTime() > Date.now() + 90 * 86_400_000) throw new ApiError(409, "too_far", "Schedule updates within the next 90 days.");
     const id = newId();
@@ -222,7 +239,7 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: {
       tags: ["Platform updates"], summary: "Host updater: publish a host-signed agent release", security: [], hide: true,
       body: z.object({
-        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string()) }),
+        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string(), z.string()) }),
         notes: z.string().max(2000).optional(),
         rollout: z.boolean().default(false),
       }),

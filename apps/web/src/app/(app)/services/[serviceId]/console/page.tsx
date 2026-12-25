@@ -161,7 +161,7 @@ export default function ServiceConsole() {
           </button>
         </span>
       </div>
-      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label="Service console">
+      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" tabIndex={0} aria-live="off" aria-label="Service console">
         {lines.length === 0
           ? <div className="text-term-muted">Run a command such as <span className="text-term-fg">node -v</span>, <span className="text-term-fg">npm run migrate</span> or <span className="text-term-fg">ls -la</span>. Output appears here.</div>
           : lines.map((l) => <div key={l.key} className={cx("whitespace-pre-wrap break-all", tone(l))}>{l.text || " "}</div>)}

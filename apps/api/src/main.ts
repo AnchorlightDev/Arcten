@@ -5,6 +5,7 @@ import { startAutoUpdatePoller } from "./auto-update.js";
 import { startPlatformUpdateWatcher } from "./platform-updates.js";
 import { issueBootstrapToken, printBootstrapBanner } from "./bootstrap.js";
 import { localBus, redisBus } from "./bus.js";
+import { localEventBus, redisEventBus } from "./event-bus.js";
 import { loadConfig } from "./config.js";
 import { connect, migrate } from "./db.js";
 import { AgentGateway } from "./gateway.js";
@@ -30,13 +31,17 @@ async function main() {
     return false;
   });
   const bus = redisUp ? redisBus(redis) : localBus();
+  const eventBus = redisUp ? redisEventBus(redis) : localEventBus();
 
-  const app = await buildApp({ config, sql, redis, agent: { ca, bus }, mk });
+  const app = await buildApp({ config, sql, redis, agent: { ca, bus }, eventBus, mk });
+
+  const gateway = new AgentGateway({ sql, config, bus, ca, log: app.log, mk, eventBus });
+  app.deps.gateway = gateway;
+
   await app.listen({ host: config.host, port: config.port });
   const stopAutoUpdate = startAutoUpdatePoller({ sql, mk, redis: redisUp ? redis : null, log: app.log });
   const stopPlatformWatch = startPlatformUpdateWatcher({ sql, mk, log: app.log });
 
-  const gateway = new AgentGateway({ sql, config, bus, ca, log: app.log, mk });
   const gwPort = await gateway.start();
   app.log.info({ port: gwPort, advertised: config.gatewayAddress }, "agent gateway listening (gRPC, mutual TLS)");
 
@@ -50,6 +55,7 @@ async function main() {
     stopPlatformWatch();
     await app.close();
     await bus.close();
+    await eventBus.close();
     redis.disconnect();
     await sql.end({ timeout: 5 });
     process.exit(0);

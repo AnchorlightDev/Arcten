@@ -1,0 +1,23 @@
+{
+  "name": "@arcten/mcp-server",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "arcten-mcp": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "tsx": "4",
+    "typescript": "5.8"
+  }
+}

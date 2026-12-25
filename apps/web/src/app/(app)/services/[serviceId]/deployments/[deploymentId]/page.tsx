@@ -201,7 +201,7 @@ export default function DeploymentPage() {
             <Button size="sm" variant="ghost" icon={<Download className="h-3.5 w-3.5" />} onClick={downloadLog} disabled={!lines.length} aria-label="Download log"><span className="hidden sm:inline">Download</span></Button>
           </div>
         </div>
-        <div ref={box} className="h-[60vh] overflow-auto theme-term bg-term-bg p-2 font-mono sm:h-[460px] sm:p-3 text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label={`${tab} log`}>
+        <div ref={box} className="h-[60vh] overflow-auto theme-term bg-term-bg p-2 font-mono sm:h-[460px] sm:p-3 text-[11.5px] leading-[1.55] text-term-fg" role="log" tabIndex={0} aria-live="off" aria-label={`${tab} log`}>
           {lines.length === 0 ? (
             <div className="text-term-muted">{tab === "build" && !rebuild ? "This deployment reuses an existing image, so there's no build." : "Waiting for output…"}</div>
           ) : tab === "build" && grouped && sections.length > 1 ? sections.map((sec, i) => (

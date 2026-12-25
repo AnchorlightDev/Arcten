@@ -193,6 +193,17 @@ describe("staged rollout", () => {
     expect(ro!.status).toBe("cancelled");
   });
 
+  it("never makes an offline node the canary, even if it has the least running", async () => {
+    await addNode("asleep", { connected: false, containers: 0 });
+    await addNode("awake", { containers: 1 });
+    const r = await owner.post("/api/v1/agent-releases", { package: pkg("0.6.1") });
+    const listed = (await owner.get(`/api/v1/agent-rollouts/${r.body.rolloutId}`)).body.nodes.map((n: { nodeName: string }) => n.nodeName);
+    expect(listed[0]).not.toBe("asleep"); // the panel labels the first node as the canary
+    expect(listed.at(-1)).toBe("asleep");
+    await tick();
+    expect((await states(r.body.rolloutId))[listed[0]]).toBe("updating");
+  });
+
   it("is limited to platform administrators and audited", async () => {
     const actions = (await t.sql<{ action: string }[]>`SELECT DISTINCT action FROM audit_events WHERE action LIKE 'updates.%'`).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["updates.key.add", "updates.release.publish", "updates.rollout.start", "updates.rollout.pause", "updates.rollout.resume", "updates.release.withdraw"]));

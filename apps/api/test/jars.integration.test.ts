@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { expand } from "../src/inject.js";
 import { signedJarPath } from "../src/jars.js";
-import { client, OWNER, setupTestApp } from "./helpers.js";
+import { answerPortChecks, client, NODE_SUPPORT, OWNER, setupTestApp } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 let owner: ReturnType<typeof client>;
@@ -26,7 +26,8 @@ beforeAll(async () => {
   projectId = (await owner.post(`${base()}/projects`, { name: "CFC" })).body.id;
   nodeId = crypto.randomUUID();
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
-              VALUES (${nodeId}, 'mc-01', ${["minecraft"]}, 'connected', ${t.sql.json({ cpuCores: 8, memoryTotalBytes: 16 * GiB } as never)}, ${t.sql.json({ diskFreeBytes: 100 * GiB } as never)}, '203.0.113.40')`;
+              VALUES (${nodeId}, 'mc-01', ${["minecraft"]}, 'connected', ${t.sql.json({ cpuCores: 8, memoryTotalBytes: 16 * GiB, ...NODE_SUPPORT } as never)}, ${t.sql.json({ diskFreeBytes: 100 * GiB } as never)}, '203.0.113.40')`;
+  answerPortChecks(t, nodeId);
 });
 afterAll(() => t.close());
 

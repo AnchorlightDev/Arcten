@@ -1,13 +1,15 @@
 /**
- * Agent gateway: gRPC over mutual TLS. Agents dial in; each node holds one
- * bidirectional stream. Identity comes from the client certificate, which must
- * be issued by our CA, unexpired, unrevoked, and belong to a live node.
+ * Agent gateway: gRPC over mutual TLS, with an optional WebSocket tunnel for
+ * nodes behind restrictive firewalls. Agents dial in; each node holds one
+ * bidirectional stream. Identity comes from the client certificate (mTLS) or
+ * a signed auth handshake (WebSocket tunnel).
  */
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { fileURLToPath } from "node:url";
+import type WebSocket from "ws";
 import type { Bus } from "./bus.js";
 import type { Config } from "./config.js";
 import type { Sql } from "./db.js";
@@ -16,6 +18,7 @@ import { issueServerCert, signNodeCsr, type CA } from "./pki.js";
 import { newId } from "./security.js";
 import { expand } from "./inject.js";
 import type { MasterKey } from "./secrets.js";
+import { emitDeploymentUpdate, type EventBus } from "./event-bus.js";
 import { loadPackage, trustedReleaseKeys } from "./updates.js";
 
 export const PROTO_PATH =
@@ -29,7 +32,7 @@ function isDatabaseBindAddress(address: string): boolean {
 }
 
 // Shapes produced by proto-loader (keepCase: false → camelCase).
-type AgentMessage = {
+export type AgentMessage = {
   hello?: { agentVersion: string; facts: Record<string, unknown>; completedOperationIds: string[] };
   heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[]; databaseMetrics?: DatabaseMetric[]; wireguard?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixtime: number } };
   consoleOutput?: { serverId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
@@ -59,10 +62,30 @@ type ControlMessage =
 
 type Stream = grpc.ServerDuplexStream<AgentMessage, ControlMessage>;
 
+/** Transport-agnostic write/close interface shared by gRPC streams and WebSocket tunnels. */
+interface Transport {
+  write(msg: ControlMessage): void;
+  end(): void;
+}
+
+class GrpcTransport implements Transport {
+  constructor(private stream: Stream) {}
+  write(msg: ControlMessage) { this.stream.write(msg); }
+  end() { this.stream.end(); }
+}
+
+class WsTransport implements Transport {
+  constructor(private ws: WebSocket) {}
+  write(msg: ControlMessage) {
+    if (this.ws.readyState === 1 /* OPEN */) this.ws.send(JSON.stringify(msg));
+  }
+  end() { this.ws.close(); }
+}
+
 interface Session {
   nodeId: string;
   serial: string;
-  stream: Stream;
+  transport: Transport;
   unsubscribe: () => void;
   closed: boolean;
   /** Set once desired-running workloads have been restored after this connection's first heartbeat. */
@@ -93,7 +116,7 @@ export class AgentGateway {
   public port = 0;
 
   constructor(
-    private deps: { sql: Sql; config: Config; bus: Bus; ca: CA; log: FastifyBaseLogger; mk: MasterKey },
+    private deps: { sql: Sql; config: Config; bus: Bus; ca: CA; log: FastifyBaseLogger; mk: MasterKey; eventBus: EventBus },
   ) {}
 
   connectedNodeIds(): string[] {
@@ -128,6 +151,47 @@ export class AgentGateway {
     this.server.forceShutdown();
   }
 
+  /** Accept a pre-authenticated WebSocket as a tunnel session (identity already verified by the HTTP route). */
+  async addTunnelSession(nodeId: string, serial: string, peerIp: string | null, ws: WebSocket): Promise<void> {
+    const { sql, log } = this.deps;
+
+    const prior = this.sessions.get(nodeId);
+    if (prior) this.close(prior, "superseded by a newer connection", false);
+
+    const session: Session = {
+      nodeId,
+      serial,
+      transport: new WsTransport(ws),
+      closed: false,
+      unsubscribe: () => {},
+    };
+    this.sessions.set(nodeId, session);
+    session.unsubscribe = this.deps.bus.subscribe(nodeId, (msg) => {
+      if (msg.type === "dispatch") void this.flush(session);
+      else this.close(session, msg.reason, msg.reenroll);
+    });
+
+    await sql`UPDATE nodes SET connection_state = 'connected', connected_at = now(), updated_at = now(),
+              public_ip = coalesce(public_ip, ${peerIp}) WHERE id = ${nodeId}`;
+    log.info({ nodeId, tunnel: true }, "agent connected");
+    session.transport.write({ welcome: { nodeId, heartbeatIntervalSeconds: this.deps.config.heartbeatIntervalS, releasePublicKeys: await trustedReleaseKeys(sql).catch(() => []) } });
+
+    ws.on("message", (raw) => {
+      let m: AgentMessage;
+      try { m = JSON.parse(typeof raw === "string" ? raw : (raw as Buffer).toString()); } catch { return; }
+      const opId = m.operationLog?.operationId ?? m.operationResult?.operationId;
+      const handle = () => this.onMessage(session, m).catch((err) => log.error({ err, nodeId }, "agent message failed"));
+      if (!opId) { void handle(); return; }
+      const chains = (session.opChains ??= new Map());
+      const next = (chains.get(opId) ?? Promise.resolve()).then(handle);
+      chains.set(opId, next);
+      void next.then(() => { if (chains.get(opId) === next) chains.delete(opId); });
+    });
+    const end = () => void this.onEnd(session);
+    ws.on("close", end);
+    ws.on("error", end);
+  }
+
   private async onConnect(call: Stream) {
     const { sql, log } = this.deps;
     const peer = call.getAuthContext()?.sslPeerCertificate;
@@ -157,7 +221,7 @@ export class AgentGateway {
     const session: Session = {
       nodeId,
       serial,
-      stream: call,
+      transport: new GrpcTransport(call),
       closed: false,
       unsubscribe: () => {},
     };
@@ -567,10 +631,10 @@ export class AgentGateway {
         const issued = signNodeCsr(ca, m.renewRequest.csrPem, s.nodeId, config.nodeCertTtlMs);
         await sql`INSERT INTO node_certificates (id, node_id, serial, fingerprint_sha256, not_before, not_after, issued_reason)
                   VALUES (${newId()}, ${s.nodeId}, ${issued.serial}, ${issued.fingerprint}, ${issued.notBefore}, ${issued.notAfter}, 'rotation')`;
-        s.stream.write({ renewResponse: { certificatePem: issued.certPem, error: "" } });
+        s.transport.write({ renewResponse: { certificatePem: issued.certPem, error: "" } });
         this.deps.log.info({ nodeId: s.nodeId, serial: issued.serial }, "node certificate rotated");
       } catch (err) {
-        s.stream.write({ renewResponse: { certificatePem: "", error: (err as Error).message } });
+        s.transport.write({ renewResponse: { certificatePem: "", error: (err as Error).message } });
       }
     }
   }
@@ -758,7 +822,7 @@ export class AgentGateway {
         await sql`UPDATE operations SET status = 'failed', finished_at = now(), error = ${(err as Error).message} WHERE id = ${op.id}`;
         continue;
       }
-      s.stream.write({
+      s.transport.write({
         operation: { id: op.id, kind: op.kind, paramsJson: JSON.stringify(params), deadlineUnixMs: op.deadline_at.getTime() },
       });
     }
@@ -767,8 +831,8 @@ export class AgentGateway {
   private close(s: Session, reason: string, reenroll: boolean) {
     if (s.closed) return;
     try {
-      s.stream.write({ disconnect: { reason, reenrollRequired: reenroll } });
-      s.stream.end();
+      s.transport.write({ disconnect: { reason, reenrollRequired: reenroll } });
+      s.transport.end();
     } catch {
       /* stream already gone */
     }

@@ -93,7 +93,7 @@ describe("RBAC", () => {
     expect(can(dev, "database.delete")).toBe(false);
   });
   it("keeps viewers read-only", () => {
-    expect(permissionsOf(viewer)).toEqual(["org.read", "project.read"]);
+    expect(permissionsOf(viewer)).toEqual(["org.read", "project.read", "providers.view", "migrations.view"]);
   });
   it("gives outsiders nothing", () => {
     expect(permissionsOf(outsider)).toEqual([]);

@@ -7,6 +7,20 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { StringDecoder } from "node:string_decoder";
 
+const OWN_INITS = new Set(["init", "s6-svscan", "systemd", "tini", "tini-static", "dumb-init"]);
+
+/**
+ * Whether the image runs its own init system (s6-overlay, tini, dumb-init),
+ * so Docker's init must NOT be inserted in front of it. s6-overlay's `/init`
+ * refuses to start under another init, and tini/dumb-init already reap
+ * zombies and forward signals.
+ */
+function imageRunsOwnInit(entrypoint: string[], cmd: string[]): boolean {
+  const isInit = (arg: string | undefined) =>
+    !!arg && OWN_INITS.has(arg.split("/").pop() ?? "");
+  return isInit(entrypoint[0]) || isInit(cmd[0]);
+}
+
 export interface ContainerSummary {
   id: string;
   name: string;
@@ -84,6 +98,8 @@ export interface Runtime {
   imageExists(ref: string): Promise<boolean>;
   /** The image's configured user (`Config.User`), e.g. "10001:10001" or "" when it runs as root. */
   imageUser(ref: string): Promise<string>;
+  /** The image's entrypoint and cmd, for init-detection. */
+  imageEntrypoint(ref: string): Promise<{ entrypoint: string[]; cmd: string[] }>;
   removeImage(ref: string): Promise<void>;
   /** Writes to the container's stdin (requires openStdin). */
   writeStdin(id: string, data: string): Promise<void>;
@@ -105,6 +121,13 @@ export interface Runtime {
    * output. Resolves with the exit code, or timedOut when the deadline passed and it was killed.
    */
   exec?(id: string, cmd: string[], opts: ExecOptions): Promise<ExecResult>;
+  /** Prune build cache older than the given age (e.g. "168h"). Returns bytes reclaimed. */
+  pruneBuilderCache?(filters?: { until?: string }): Promise<number>;
+  /**
+   * Remove leftover images: older than the given age, with neither a tag nor a registry digest, and not
+   * used by any container. Returns their approximate size in bytes.
+   */
+  pruneLeftoverImages?(olderThanMs: number): Promise<number>;
 }
 
 export interface ExecOptions {
@@ -356,6 +379,17 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         exposed[`${p.container}/${p.protocol}`] = {};
         bindings[`${p.container}/${p.protocol}`] = [{ HostPort: String(p.host), ...((p.hostIp ?? bindIp) ? { HostIp: p.hostIp ?? bindIp } : {}) }];
       }
+      // Docker's init (tini) reaps zombies and forwards signals. Skip it only
+      // when the image ships its own init system (s6-overlay, tini, dumb-init)
+      // that refuses to run unless it is PID 1.
+      let useInit = true;
+      try {
+        const img = await call<{ Config?: { Entrypoint?: string[] | null; Cmd?: string[] | null } }>(
+          "GET", `/images/${encodeURIComponent(spec.image)}/json`, 5000);
+        const ep = img?.Config?.Entrypoint ?? [];
+        const cmd = spec.cmd ?? spec.entrypoint ?? img?.Config?.Cmd ?? [];
+        useInit = !imageRunsOwnInit(ep, cmd);
+      } catch { /* image inspect failed: default to init */ }
       const res = await send<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(spec.name)}`, {
         Image: spec.image,
         ...(spec.entrypoint ? { Entrypoint: spec.entrypoint } : {}),
@@ -374,6 +408,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           MemorySwap: spec.memoryBytes, // no swap beyond the limit
           NanoCpus: spec.cpuMillis * 1_000_000,
           ...(spec.storageBytes ? { StorageOpt: { size: `${spec.storageBytes}b` } } : {}),
+          Init: useInit,
           PidsLimit: 1024,
           CapDrop: ["ALL"],
           CapAdd: spec.capAdd ?? [],
@@ -450,6 +485,10 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     async imageUser(ref) {
       const image = await call<{ Config?: { User?: string } }>("GET", `/images/${encodeURIComponent(ref)}/json`, 5000);
       return image?.Config?.User ?? "";
+    },
+    async imageEntrypoint(ref) {
+      const image = await call<{ Config?: { Entrypoint?: string[] | null; Cmd?: string[] | null } }>("GET", `/images/${encodeURIComponent(ref)}/json`, 5000);
+      return { entrypoint: image?.Config?.Entrypoint ?? [], cmd: image?.Config?.Cmd ?? [] };
     },
     async removeImage(ref) {
       try {
@@ -571,6 +610,35 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         await new Promise((r) => setTimeout(r, 300));
       }
       return false;
+    },
+    async pruneBuilderCache(filters) {
+      try {
+        const params = new URLSearchParams();
+        if (filters?.until) params.set("filters", JSON.stringify({ until: { [filters.until]: true } }));
+        const r = await call<{ SpaceReclaimed?: number }>("POST", `/build/prune${params.toString() ? `?${params}` : ""}`, 300_000);
+        return r?.SpaceReclaimed ?? 0;
+      } catch {
+        return 0;
+      }
+    },
+    async pruneLeftoverImages(olderThanMs) {
+      // Docker's own "prune unused" would also delete images that are still needed but have no container
+      // right now: a scheduled job's image between runs, and the previous versions rollbacks start from.
+      // Those always have a tag (built here) or a registry digest (pulled), so only remove images with neither.
+      const images = await call<{ Id: string; RepoTags: string[] | null; RepoDigests: string[] | null; Created: number; Size: number }[]>("GET", "/images/json");
+      const referenced = (names: string[] | null) => (names ?? []).some((name) => !name.startsWith("<none>"));
+      const cutoff = (Date.now() - olderThanMs) / 1000;
+      let bytes = 0;
+      for (const image of images) {
+        if (image.Created > cutoff || referenced(image.RepoTags) || referenced(image.RepoDigests)) continue;
+        try {
+          await call("DELETE", `/images/${encodeURIComponent(image.Id)}`); // refused while a container uses it
+          bytes += image.Size;
+        } catch (e) {
+          if (!(e instanceof DockerError)) throw e;
+        }
+      }
+      return bytes;
     },
     async isManaged(id) {
       const c = await call<{ Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);

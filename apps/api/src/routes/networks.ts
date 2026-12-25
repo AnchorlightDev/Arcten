@@ -232,7 +232,7 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
         proxy: Proxy,
         backends: z.array(NewBackend).min(1).max(12),
         tryOrder: z.array(BackendName).max(12).optional(),
-        acceptEula: z.literal(true, { errorMap: () => ({ message: "You must accept the Minecraft EULA for the backend servers." }) }),
+        acceptEula: z.literal(true, { error: "You must accept the Minecraft EULA for the backend servers." }),
       }),
       response: { 201: NetworkOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
