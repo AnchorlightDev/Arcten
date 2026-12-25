@@ -7,6 +7,7 @@
  * and the test server jar (tests/e2e/fixtures/mc-test-server/build.sh). The jar is a stand-in
  * for Paper where Paper can't be downloaded; it speaks the status protocol and Paper's console
  * lines but isn't a playable server.
+ * Needs a node that can enforce disk limits (tests/ci/prepare-node.sh); ARCTEN_TEST_STATE_DIR is its state folder.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -50,7 +51,7 @@ const status = async () => (await mc.statuses()).find((s) => s.serverId === ID);
 const sawLine = (re: RegExp) => until(() => consoleLines.some((l) => re.test(l.text)), Boolean, 20_000);
 
 const params = (over: Record<string, unknown> = {}) => ({
-  serverId: ID, slug: "survival", jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 1000,
+  serverId: ID, slug: "survival", jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 1000, diskBytes: 1024 ** 3,
   hostPort: PORT, jvmPreset: "aikar" as const, jvmExtraArgs: "", properties: { motd: "Arcten test", "max-players": "12" },
   eulaAcceptedAt: new Date().toISOString(), start: true, ...over,
 });
@@ -63,7 +64,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     jarServer = http.createServer((_req, res) => res.end(bytes));
     await new Promise<void>((r) => jarServer.listen(0, "127.0.0.1", () => r()));
     jarUrl = `http://127.0.0.1:${(jarServer.address() as AddressInfo).port}/server.jar`;
-    stateDir = mkdtempSync(path.join(tmpdir(), "arcten-mc-test-"));
+    stateDir = process.env.ARCTEN_TEST_STATE_DIR ?? mkdtempSync(path.join(tmpdir(), "arcten-mc-test-"));
     mc = new Minecraft(rt, stateDir, { allowHttpDownloads: true, onConsole: (_id, l) => consoleLines.push(...l) });
   }, 30_000);
 

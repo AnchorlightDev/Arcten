@@ -46,15 +46,34 @@ jobs:
         run: pnpm --filter @arcten/api test
       - name: Provider runner tests
         run: pnpm --filter @arcten/provider-runner test
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "21" }
-      - name: Build the Minecraft test server jar
-        run: bash tests/e2e/fixtures/mc-test-server/build.sh
-      - name: Agent unit tests + real-Docker tests (web deploys, edge, Minecraft lifecycle/console/backups)
-        run: docker pull node:22-alpine && docker pull traefik:v3.3 && docker pull eclipse-temurin:21-jre && ARCTEN_DOCKER_TESTS=1 pnpm --filter @arcten/agent test
+      - name: Agent unit tests
+        run: pnpm --filter @arcten/agent test
       - name: Installer syntax
         run: bash -n deploy/linux/install-agent.sh
       - run: pnpm build
+
+  agent-docker:
+    # Separate from "check" because it moves Docker's data folder, which would stop that job's services.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # uses the packageManager version in package.json
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - run: pnpm install --frozen-lockfile
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - run: pnpm --filter @arcten/core build
+      - name: Give this machine the storage a real node has
+        run: sudo CI=true PATH="$PATH" bash tests/ci/prepare-node.sh "$USER"
+      - name: Build the Minecraft test server jar
+        run: bash tests/e2e/fixtures/mc-test-server/build.sh
+      - run: docker pull node:22-alpine && docker pull traefik:v3.3 && docker pull eclipse-temurin:21-jre
+      - name: Agent tests on real Docker (web deploys, edge, Minecraft lifecycle/console/backups)
+        run: pnpm --filter @arcten/agent exec vitest run docker.test
+        env: { ARCTEN_DOCKER_TESTS: "1", ARCTEN_TEST_STATE_DIR: /srv/arcten-ci/state }
 
   e2e:
     runs-on: ubuntu-latest
@@ -188,7 +207,7 @@ jobs:
 
   release-agent:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-agent-release.outputs.changed == 'true'
-    needs: [check, e2e, docker, detect-agent-release]
+    needs: [check, agent-docker, e2e, docker, detect-agent-release]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: agent-release
@@ -249,7 +268,7 @@ jobs:
 
   release-control-plane:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [check, e2e, docker]
+    needs: [check, agent-docker, e2e, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:

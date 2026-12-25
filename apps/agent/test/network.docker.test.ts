@@ -2,6 +2,7 @@
  * Real Docker: a proxy and two backends on a private network. Uses the Arcten test server jar in
  * both roles (in proxy mode it reads velocity.toml and probes every backend over the network).
  * Runs only with ARCTEN_DOCKER_TESTS=1 (TEST_JAVA_IMAGE, and the jar built).
+ * Needs a node that can enforce disk limits (tests/ci/prepare-node.sh); ARCTEN_TEST_STATE_DIR is its state folder.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -33,7 +34,7 @@ const log = () => {};
 const host = (slug: string, id: string) => `${containerName(slug, id)}:25565`;
 const proxyCfg = (backends: [string, string, string][], tryOrder: string[]) => ({ motd: "CFC Network", maxPlayers: 300, backends: backends.map(([name, slug, id]) => ({ name, address: host(slug, id) })), try: tryOrder });
 const base = (id: string, slug: string, over: Partial<ProvisionParams>): ProvisionParams => ({
-  serverId: id, slug, jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 500,
+  serverId: id, slug, jarUrl, jarChecksum: `sha256:${jarSha}`, javaImage: JAVA, memoryBytes: 768 * 1024 * 1024, cpuMillis: 500, diskBytes: 1024 ** 3,
   hostPort: 0, jvmPreset: "none", jvmExtraArgs: "", properties: {}, eulaAcceptedAt: new Date().toISOString(), start: true, ...over,
 });
 async function until<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean, ms = 60_000) {
@@ -52,7 +53,7 @@ describe.skipIf(!enabled)("Velocity network on real Docker", () => {
     srv = http.createServer((_q, r) => r.end(bytes));
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
     jarUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/server.jar`;
-    mc = new Minecraft(rt, mkdtempSync(path.join(tmpdir(), "arcten-net-")), { allowHttpDownloads: true, onConsole: (id, l) => (lines[id] ??= []).push(...l) });
+    mc = new Minecraft(rt, process.env.ARCTEN_TEST_STATE_DIR ?? mkdtempSync(path.join(tmpdir(), "arcten-net-")), { allowHttpDownloads: true, onConsole: (id, l) => (lines[id] ??= []).push(...l) });
   });
   afterAll(async () => {
     for (const id of [PROXY, LOBBY, SURV]) await mc?.remove(id, true, log).catch(() => {});

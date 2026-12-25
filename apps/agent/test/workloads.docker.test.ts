@@ -3,6 +3,7 @@
  * and fail a deploy without disturbing the running revision.
  * Runs only with ARCTEN_DOCKER_TESTS=1 (needs Docker, git, and the images
  * named by TEST_BASE_IMAGE / TEST_EDGE_IMAGE).
+ * Needs a node that can enforce disk limits (tests/ci/prepare-node.sh); ARCTEN_TEST_STATE_DIR is its state folder.
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -47,7 +48,9 @@ async function buildAndDeploy(ref: string, env: Record<string, string> = {}, hea
   rev++;
   const dep = `d${rev}`.padEnd(8, "0") + "-0000-4000-8000-000000000000";
   const b = await w.build({ serviceId: SERVICE, deploymentId: dep, slug: "hello", repoUrl: `file://${repo}`, ref, dockerfilePath: "Dockerfile", buildContext: ".", buildArgs: { BASE_IMAGE: BASE, APP_VERSION: `v${rev}` }, timeoutSeconds: 300 }, log);
-  return { build: b, deploy: await w.deploy({ serviceId: SERVICE, slug: "hello", deploymentId: dep, revision: rev, image: b.imageDigest, port: 3000, cpuMillis: 250, memoryBytes: 128 * 1024 * 1024, env, healthPath: "/healthz", healthTimeoutSeconds: healthTimeout, domains: [{ hostname: HOST, https: false }], edge }, log) };
+  return { build: b, deploy: await w.deploy({ serviceId: SERVICE, slug: "hello", deploymentId: dep, revision: rev, image: b.imageDigest, port: 3000, cpuMillis: 250, memoryBytes: 128 * 1024 * 1024, diskBytes: 1024 ** 3, stabilisationSeconds: 2,
+    scanPolicy: "warn", // a new CVE in the base image isn't what this tests
+    env, healthPath: "/healthz", healthTimeoutSeconds: healthTimeout, domains: [{ hostname: HOST, https: false }], edge }, log) };
 }
 
 describe.skipIf(!enabled)("workloads on real Docker", () => {
@@ -74,7 +77,7 @@ describe.skipIf(!enabled)("workloads on real Docker", () => {
     const r = await get();
     expect(r.status).toBe(200);
     expect(r.body).toContain("G'day from hello-web v1");
-  }, 180_000);
+  }, 300_000); // the first image scan downloads the vulnerability database
 
   it("rolls out a new revision with no failed requests and retires the old one", async () => {
     writeFileSync(path.join(repo, "VERSION"), "2");
