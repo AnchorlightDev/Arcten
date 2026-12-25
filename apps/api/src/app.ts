@@ -51,6 +51,7 @@ import { logRoutes } from "./routes/logs.js";
 import { eventRoutes } from "./routes/events.js";
 import { uptimeRoutes } from "./routes/uptime.js";
 import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
+import { providerCompanionRoutes } from "./routes/provider-companions.js";
 import { providerPluginRoutes } from "./routes/provider-plugins.js";
 import { providerRoutes } from "./routes/providers.js";
 import { migrationRoutes } from "./routes/migrations.js";
@@ -310,6 +311,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(agentTunnelRoutes);
       await v1.register(providerRoutes);
       await v1.register(providerPluginRoutes);
+      await v1.register(providerCompanionRoutes);
       await v1.register(migrationRoutes);
     },
     { prefix: "/api/v1" },

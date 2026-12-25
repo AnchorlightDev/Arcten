@@ -29,6 +29,7 @@ import { databaseBindingRedeployer } from "./database-bindings.js";
 import { envRedeployer } from "./env-redeploy.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
+import { providerCompanionWorker } from "./provider-companions.js";
 import { providerRestartWorker } from "./provider-restarts.js";
 import { providerPluginChecker, providerPluginInstaller } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
@@ -237,6 +238,12 @@ const JOBS: Job[] = [
     everyMs: 5_000,
     timeoutMs: 600_000,
     run: providerPluginInstaller(sql),
+  },
+  {
+    name: "read-provider-companions",
+    everyMs: 20_000,
+    timeoutMs: 120_000,
+    run: providerCompanionWorker(sql),
   },
   {
     name: "process-migrations",

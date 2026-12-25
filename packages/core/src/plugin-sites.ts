@@ -263,12 +263,21 @@ export const isPluginUpdate = (installed: string | null, newest: string | null) 
 /** Fetch a plugin and check it is the file the site describes, and the plugin that was asked for. Throws PluginSiteError. */
 export async function fetchPlugin(site: PluginSite, download: NonNullable<NewestPlugin["download"]>, platform: PluginPlatform, pluginName: string): Promise<{ jar: Buffer; info: JarInfo }> {
   const from = PLUGIN_SITE_NAMES[site];
+  // Only SpigotMC's mirror sends downloads on to another address.
+  const jar = await downloadJar(from, download.url, download.checksum, site === "spigot");
+  const info = readPluginJar(jar, platform);
+  if (!info) throw new PluginSiteError(`${from} sent something that isn't a plugin for this server, so it wasn't installed.`);
+  if (info.name.toLowerCase() !== pluginName.toLowerCase()) throw new PluginSiteError(`The file from ${from} is a different plugin (${info.name}), so it wasn't installed. Check which page this plugin is linked to.`);
+  return { jar, info };
+}
+
+/** Fetch a jar and check it against its checksum, when there is one. `from` names the site in messages. */
+export async function downloadJar(from: string, url: string, sum: { algorithm: string; value: string } | null | undefined, redirects = false): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   try {
-    // Only SpigotMC's mirror sends downloads on to another address.
-    const res = await fetch(download.url, { headers: HEADERS, redirect: site === "spigot" ? "follow" : "error", signal: AbortSignal.timeout(120_000) });
+    const res = await fetch(url, { headers: HEADERS, redirect: redirects ? "follow" : "error", signal: AbortSignal.timeout(120_000) });
     if (!res.ok || !res.body) throw new PluginSiteError(`${from} didn't provide the file (HTTP ${res.status}).`);
-    if (!res.url.startsWith("https:") && !download.url.startsWith("http:")) throw new PluginSiteError(`${from} sent the download on to an address that isn't secure, so it wasn't fetched.`);
+    if (!res.url.startsWith("https:") && !url.startsWith("http:")) throw new PluginSiteError(`${from} sent the download on to an address that isn't secure, so it wasn't fetched.`);
     let size = 0;
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
       size += chunk.byteLength;
@@ -279,12 +288,8 @@ export async function fetchPlugin(site: PluginSite, download: NonNullable<Newest
     throw err instanceof PluginSiteError ? err : new PluginSiteError(`The download from ${from} failed.`);
   }
   const jar = Buffer.concat(chunks);
-  const sum = download.checksum;
   if (sum && createHash(sum.algorithm).update(jar).digest("hex") !== sum.value.toLowerCase()) throw new PluginSiteError(`The file from ${from} doesn't match its checksum, so it wasn't installed.`);
-  const info = readPluginJar(jar, platform);
-  if (!info) throw new PluginSiteError(`${from} sent something that isn't a plugin for this server, so it wasn't installed.`);
-  if (info.name.toLowerCase() !== pluginName.toLowerCase()) throw new PluginSiteError(`The file from ${from} is a different plugin (${info.name}), so it wasn't installed. Check which page this plugin is linked to.`);
-  return { jar, info };
+  return jar;
 }
 
 /**

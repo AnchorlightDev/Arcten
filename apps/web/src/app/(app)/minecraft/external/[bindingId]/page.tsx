@@ -7,6 +7,7 @@ import { useCallback } from "react";
 import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalStatusBadge, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { ExternalPlayerActivity } from "@/components/external-player-activity";
 import { ExternalRestarts } from "@/components/external-restarts";
+import { ExternalCompanion } from "@/components/external-companion";
 import { ExternalPlugins } from "@/components/external-plugins";
 import { SoftwareLogo } from "@/components/software-logo";
 import { ExternalSoftware } from "@/components/external-software";
@@ -75,6 +76,7 @@ export default function ExternalServerPage() {
         emptyText={`No console output. ${provider} only keeps output while the server is running.`}
         note={<>Read from {provider} every few seconds, so new lines take a moment to show. Commands are recorded in the audit log.</>} />
       <ExternalSoftware bindingId={s.id} provider={provider} running={s.status !== "offline" && s.status !== "crashed"} canManage={can("providers.manage")} />
+      <ExternalCompanion bindingId={s.id} canManage={can("providers.manage")} />
       <ExternalPlugins bindingId={s.id} canManage={can("providers.manage")} />
       <ExternalRestarts bindingId={s.id} serverName={s.name} running={s.status !== "offline" && s.status !== "crashed"} canManage={can("providers.manage")} />
       <ExternalPlayerActivity bindingId={s.id} />

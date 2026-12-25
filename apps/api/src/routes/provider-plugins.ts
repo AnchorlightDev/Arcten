@@ -9,6 +9,7 @@ import { z } from "zod";
 import { newestPlugin, PLUGIN_SITES, pluginPlatform, pluginRefFromUrl, PluginSiteError } from "@arcten/core/plugin-sites";
 import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour } from "@arcten/core/provider-restarts";
 import { audit } from "../audit.js";
+import type { Sql } from "../db.js";
 import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id } from "../schemas.js";
 
@@ -36,7 +37,7 @@ const PluginOut = z.object({
   error: z.string().nullable(),
 });
 
-const RESTART = ["none", "now", "quiet"] as const;
+export const RESTART = ["none", "now", "quiet"] as const;
 const UpdateOut = z.object({
   /** "waiting": the plugins are in place and the restart is still to come. */
   status: z.enum(["queued", "installing", "waiting", "done", "failed", "cancelled"]),
@@ -52,7 +53,7 @@ const UpdateOut = z.object({
 });
 
 /** The server's next quiet hour, from the player counts Arcten keeps. */
-const QuietOut = z.object({ at: z.string(), averagePlayers: z.number() }).nullable();
+export const QuietOut = z.object({ at: z.string(), averagePlayers: z.number() }).nullable();
 
 const ServerPluginsOut = z.object({
   /** False when this server's software doesn't load plugins from these sites. */
@@ -80,6 +81,16 @@ const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({
   latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, installable: p.installable, note: p.note, error: p.error,
 });
 
+export async function quietTime(sql: Sql, bindingId: string): Promise<z.infer<typeof QuietOut>> {
+  const hours = await sql<{ hour: number; average: number; first: Date }[]>`
+    SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
+    FROM external_server_player_samples WHERE binding_id = ${bindingId} AND sampled_at > now() - interval '14 days' GROUP BY 1`;
+  const hour = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
+  if (hour === null) return null;
+  const at = nextDailyRestart(new Date(), { useQuietest: true, quietestHourUtc: hour, time: "00:00", timeZone: "UTC" });
+  return { at: at.toISOString(), averagePlayers: Math.round(hours.find((h) => h.hour === hour)!.average * 10) / 10 };
+}
+
 export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
 
@@ -92,16 +103,6 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     return b;
   }
 
-  async function quietTime(bindingId: string): Promise<z.infer<typeof QuietOut>> {
-    const hours = await sql<{ hour: number; average: number; first: Date }[]>`
-      SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
-      FROM external_server_player_samples WHERE binding_id = ${bindingId} AND sampled_at > now() - interval '14 days' GROUP BY 1`;
-    const hour = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
-    if (hour === null) return null;
-    const at = nextDailyRestart(new Date(), { useQuietest: true, quietestHourUtc: hour, time: "00:00", timeZone: "UTC" });
-    return { at: at.toISOString(), averagePlayers: Math.round(hours.find((h) => h.hour === hour)!.average * 10) / 10 };
-  }
-
   async function state(b: Binding): Promise<z.infer<typeof ServerPluginsOut>> {
     if (!pluginPlatform(b.external_software)) return { supported: false, plugins: [], checkedAt: null, checking: false, error: null, update: null, quietTime: null };
     const [plugins, [check], [u], quiet] = await Promise.all([
@@ -110,7 +111,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       sql<any[]>`
         SELECT u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name FROM external_plugin_updates u
         LEFT JOIN users who ON who.id = u.requested_by WHERE u.binding_id = ${b.id} ORDER BY u.created_at DESC LIMIT 1`,
-      quietTime(b.id),
+      quietTime(sql, b.id),
     ]);
     return {
       supported: true, plugins: plugins.map(toPlugin), checkedAt: check?.checked_at?.toISOString() ?? null, checking: !check || check.due, error: check?.error ?? null, quietTime: quiet,
@@ -234,7 +235,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       s.plugins.push(toPlugin(r));
       servers.set(r.binding_id, s);
     }
-    return Promise.all([...servers.values()].map(async (s) => ({ ...s, quietTime: await quietTime(s.bindingId) })));
+    return Promise.all([...servers.values()].map(async (s) => ({ ...s, quietTime: await quietTime(sql, s.bindingId) })));
   });
 
   app.post("/organizations/:orgId/providers/plugins/update", {
@@ -268,7 +269,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
           if (!p.installable) throw new ApiError(409, "not_installable", `${p.plugin_name}: ${p.note ?? "Arcten can't download it."}`);
           return { file: p.file_name, name: p.plugin_name, from: p.version, to: p.latest_version, versionId: w.versionId, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null };
         });
-        const quiet = req.body.restart === "quiet" ? await quietTime(b.id) : null;
+        const quiet = req.body.restart === "quiet" ? await quietTime(sql, b.id) : null;
         if (req.body.restart === "quiet" && !quiet) throw new ApiError(409, "quiet_time_unknown", "Arcten needs three days of player counts to know when this server is quiet. Choose another time to restart.");
         const added = await sql`
           INSERT INTO external_plugin_updates (binding_id, organization_id, requested_by, items, restart, countdown_seconds, restart_at)

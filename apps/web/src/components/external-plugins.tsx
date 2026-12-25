@@ -32,7 +32,7 @@ const KNOWN_PAGES: Record<string, string> = {
 type ServerPlugins = NonNullable<Awaited<ReturnType<typeof getPlugins>>>;
 type Plugin = ServerPlugins["plugins"][number];
 type Quiet = ServerPlugins["quietTime"];
-type Restart = "none" | "now" | "quiet";
+export type Restart = "none" | "now" | "quiet";
 
 const getPlugins = (orgId: string, bindingId: string) =>
   unwrap(api.GET("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins", { params: { path: { orgId, bindingId } } }));
@@ -42,7 +42,7 @@ function useRefresh() {
   const { org } = useOrg();
   const qc = useQueryClient();
   return () => {
-    for (const key of ["provider-server-plugins", "provider-plugin-updates", "provider-server-restart"]) void qc.invalidateQueries({ queryKey: [key, org.id] });
+    for (const key of ["provider-server-plugins", "provider-plugin-updates", "provider-server-restart", "provider-companions"]) void qc.invalidateQueries({ queryKey: [key, org.id] });
   };
 }
 
@@ -50,7 +50,7 @@ const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday
 const quietLabel = (q: NonNullable<Quiet>) => `${clock(q.at)}, when about ${q.averagePlayers} player${q.averagePlayers === 1 ? " is" : "s are"} on`;
 
 /** When the server restarts to load the new versions, and how long players are warned for. */
-function RestartChoice({ id, value, onChange, delay, onDelay, quiet, disabled }: {
+export function RestartChoice({ id, value, onChange, delay, onDelay, quiet, disabled }: {
   id: string; value: Restart; onChange: (v: Restart) => void; delay: number; onDelay: (m: number) => void;
   /** What the quiet time option says, or null when Arcten doesn't know it yet. */
   quiet: string | null; disabled: boolean;
@@ -186,7 +186,8 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
                 <span className="flex items-center gap-3 text-xs text-muted">
                   <Source plugin={p} />
                   {canManage && p.name && p.source?.matchedBy === "link" && <button type="button" className="hover:text-fg hover:underline" disabled={unlink.isPending} onClick={() => unlink.mutate(p.file)}>Unlink</button>}
-                  {canManage && p.name && !p.source && linking !== p.file && (
+                  {/^Arcten-\d/.test(p.file) && <span>Kept up to date by Arcten</span>}
+                  {canManage && p.name && !p.source && !/^Arcten-\d/.test(p.file) && linking !== p.file && (
                     <button type="button" className="inline-flex items-center gap-1 hover:text-fg hover:underline" onClick={() => setLinking(p.file)}><Link2 className="h-3 w-3" aria-hidden /> Link to its page</button>
                   )}
                 </span>
@@ -223,7 +224,13 @@ function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: No
   const open = ["queued", "installing", "waiting"].includes(u.status);
   // A finished update is news for a day. After that the audit log has it.
   if (!open && Date.now() - new Date(u.requestedAt).getTime() > 24 * 3600_000) return null;
-  const title = {
+  // Nothing was there before: the Arcten plugin or spark, put on for the first time.
+  const title = u.items.every((i) => !i.from) ? {
+    queued: "The install is about to start.", installing: "Installing now.",
+    waiting: `Installed. The server restarts ${u.restartAt ? clock(u.restartAt) : "at its quiet time"} to load it.`,
+    done: u.restart === "none" ? "Installed. It loads when the server next restarts." : "Installed.",
+    failed: "The install failed.", cancelled: "The install was cancelled.",
+  }[u.status] : {
     queued: "The updates are about to start.", installing: "Installing the updates now.",
     waiting: `The new versions are in place. The server restarts ${u.restartAt ? clock(u.restartAt) : "at its quiet time"} to load them.`,
     done: u.restart === "none" ? "The new versions are in place and load when the server next restarts." : "The updates were installed.",
@@ -240,7 +247,7 @@ function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: No
         {u.items.map((i) => (
           <li key={i.file} className="flex items-start gap-1.5">
             {i.status === "done" ? <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-ok" aria-hidden /> : i.status === "failed" ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-danger" aria-hidden /> : <span className="w-3.5 shrink-0" />}
-            <span>{i.name} {i.from} to {i.to}{i.status === "failed" && <span className="text-danger">: {i.error}</span>}{i.status === "waiting" && u.status === "installing" && <span className="text-muted">: waiting</span>}</span>
+            <span>{i.name} {i.from ? `${i.from} to ${i.to}` : i.to}{i.status === "failed" && <span className="text-danger">: {i.error}</span>}{i.status === "waiting" && u.status === "installing" && <span className="text-muted">: waiting</span>}</span>
           </li>
         ))}
       </ul>

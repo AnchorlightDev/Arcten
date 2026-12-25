@@ -23,6 +23,10 @@ interface OpenRestart {
   source: "manual" | "daily"; action: "restart" | "update_build" | "update_version"; reason: string; countdown_seconds: number; status: "pending" | "cancelling";
   warned_at_seconds: number | null; remaining: number;
   external_status: string | null; external_edition: string | null; external_software: string | null; game_type: string | null;
+  /** The Arcten plugin is running on the server. */
+  companion: boolean;
+  /** How players were first told of this restart. */
+  warning_kind: RestartWarningKind | null;
 }
 
 /** How late the first warning may be and still name the full countdown. The job runs every five seconds. */
@@ -43,7 +47,7 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
   }
 
   const kindOf = (r: OpenRestart): RestartWarningKind =>
-    restartWarningKind({ gameType: r.game_type ?? "minecraft", edition: r.external_edition ?? "unknown", software: r.external_software });
+    r.warning_kind ?? restartWarningKind({ gameType: r.game_type ?? "minecraft", edition: r.external_edition ?? "unknown", software: r.external_software, companion: r.companion });
 
   async function audit(r: OpenRestart, outcome: "success" | "failure", error: string | null) {
     await sql`
@@ -130,6 +134,8 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       } else {
         await runner.power(r.connection_id, r.external_server_id, "restart");
       }
+      // The Arcten plugin may be loaded for the first time now.
+      await sql`UPDATE external_server_companions SET running = false, poll_after = now() + interval '2 minutes' WHERE binding_id = ${r.binding_id}`;
       // Shown straight away. The next sync, within a minute, records what really happened.
       if (r.external_status !== "offline") await sql`UPDATE external_server_bindings SET external_status = 'restarting', updated_at = now() WHERE id = ${r.binding_id}`;
       await finish(r, "done", null);
@@ -143,13 +149,14 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
   }
 
   async function warn(r: OpenRestart, seconds: number) {
-    const first = r.warned_at_seconds === null;
+    const first = r.warned_at_seconds === null, kind = kindOf(r);
     // Recorded first: a warning that is slow to send must not be sent again by the next run.
     const [mine] = await sql`
-      UPDATE external_server_restarts SET warned_at_seconds = ${seconds}
+      UPDATE external_server_restarts SET warned_at_seconds = ${seconds}, warning_kind = ${kind}
       WHERE id = ${r.id} AND status = 'pending' AND (warned_at_seconds IS NULL OR warned_at_seconds > ${seconds}) RETURNING id`;
     if (!mine || r.external_status === "offline") return;
-    const problem = await send(r, restartWarningCommands(kindOf(r), { remaining: seconds, total: r.countdown_seconds, reason: r.reason, first }));
+    // The plugin counts every second, so it gets the exact time.
+    const problem = await send(r, restartWarningCommands(kind, { remaining: kind === "plugin" ? r.remaining : seconds, total: r.countdown_seconds, reason: r.reason, first }));
     await sql`UPDATE external_server_restarts SET error = ${problem} WHERE id = ${r.id} AND status = 'pending'`;
   }
 
@@ -161,11 +168,13 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       WHERE status = 'restarting' AND restart_at < now() - ${STUCK_AFTER}::interval`;
 
     const open = await sql<OpenRestart[]>`
-      SELECT r.id, r.binding_id, r.organization_id, r.source, r.action, r.reason, r.countdown_seconds, r.status, r.warned_at_seconds,
+      SELECT r.id, r.binding_id, r.organization_id, r.source, r.action, r.reason, r.countdown_seconds, r.status, r.warned_at_seconds, r.warning_kind,
              extract(epoch FROM r.restart_at - now())::float8 AS remaining,
              b.connection_id, b.external_server_id, b.external_name, b.external_status, b.external_edition, b.external_software,
-             b.external_metadata->>'gameType' AS game_type
+             b.external_metadata->>'gameType' AS game_type,
+             coalesce(k.running AND k.polled_at > now() - interval '15 minutes', false) AS companion
       FROM external_server_restarts r JOIN external_server_bindings b ON b.id = r.binding_id
+      LEFT JOIN external_server_companions k ON k.binding_id = b.id
       WHERE r.status IN ('pending', 'cancelling')
       ORDER BY r.restart_at LIMIT 50`;
 

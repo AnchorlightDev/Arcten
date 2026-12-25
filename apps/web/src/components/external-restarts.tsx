@@ -11,10 +11,11 @@ const DELAYS = [1, 2, 5, 10, 15, 30];
 
 /** What players see during a countdown, for each kind of server. */
 const WARNING_NOTES = {
+  plugin: "The Arcten plugin shows players a boss bar that counts every second, and chat messages.",
   bossbar: "Players see a boss bar and chat messages counting down.",
   chat: "Players see chat messages counting down. Bedrock Edition has no boss bar command.",
   alert: "Players on every server behind this proxy see alert messages counting down.",
-  none: "This kind of server has no console command that reaches players, so they get no warning in game.",
+  none: "This kind of server has no console command that reaches players, so they get no warning in game. On Velocity, the Arcten plugin adds one.",
 } as const;
 
 /** An hour of the day in UTC as a range in this browser's time zone, for example "04:00 to 05:00". */

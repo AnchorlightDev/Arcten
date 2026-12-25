@@ -30563,7 +30563,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
                             open: {
                                 /** Format: uuid */
                                 id: string;
@@ -30663,7 +30663,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
                             open: {
                                 /** Format: uuid */
                                 id: string;
@@ -30770,7 +30770,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
                             open: {
                                 /** Format: uuid */
                                 id: string;
@@ -30884,7 +30884,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
                             open: {
                                 /** Format: uuid */
                                 id: string;
@@ -33251,6 +33251,239 @@ export interface paths {
                 };
                 /** @description Default Response */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/companions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Arcten plugin and spark on each external server: where they are kept installed, whether the plugin is running, and what it reports */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bindingId: string;
+                            name: string;
+                            software: string | null;
+                            unsupported: string | null;
+                            enabled: boolean;
+                            installedVersion: string | null;
+                            latestVersion: string;
+                            running: boolean;
+                            runningVersion: string | null;
+                            /** @enum {string} */
+                            spark: "included" | "installed" | "missing";
+                            tps: number | null;
+                            mspt: number | null;
+                            checkedAt: string | null;
+                            error: string | null;
+                            busy: boolean;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Install the Arcten plugin on one or several external servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        bindingIds: string[];
+                        /** @enum {string} */
+                        restart: "none" | "now" | "quiet";
+                        /** @default 5 */
+                        delayMinutes?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string | null;
+                                started: boolean;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/companion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take the Arcten plugin off an external server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };

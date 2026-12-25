@@ -4,9 +4,9 @@
  * The worker decides when things happen. This file holds the rules it shares with the API:
  * when to warn, what to tell players, and when the daily restart falls.
  *
- * Players are warned through the server's console (chat messages and a boss bar), which needs
- * nothing installed on the server. The commands are built in one place, restartWarningCommands(),
- * so another way of warning players can replace them later.
+ * Players are warned through the server's console. With the Arcten plugin on the server, one command
+ * starts a countdown that the plugin runs by itself. Without it, Arcten sends each chat message and boss
+ * bar change as Minecraft's own commands, which needs nothing installed.
  */
 
 /** The boss bar Arcten shows during a countdown. It is removed before the restart. */
@@ -24,14 +24,16 @@ export const MIN_ACTIVITY_HISTORY_MS = 3 * 24 * 60 * 60 * 1000;
 
 /**
  * How players can be warned on a server:
+ * - "plugin": the Arcten plugin is running there and does all of it, on Velocity too
  * - "bossbar": chat messages and a boss bar (Minecraft: Java Edition servers)
  * - "chat": chat messages only (Bedrock Edition has no boss bar command)
  * - "alert": BungeeCord's alert command, which reaches every server behind the proxy
  * - "none": the server has no console command that reaches players (Velocity, and other games)
  */
-export type RestartWarningKind = "bossbar" | "chat" | "alert" | "none";
+export type RestartWarningKind = "plugin" | "bossbar" | "chat" | "alert" | "none";
 
-export function restartWarningKind(server: { gameType: string; edition: string; software: string | null }): RestartWarningKind {
+export function restartWarningKind(server: { gameType: string; edition: string; software: string | null; companion?: boolean }): RestartWarningKind {
+  if (server.companion) return "plugin";
   if (!server.gameType.toLowerCase().includes("minecraft")) return "none";
   const software = (server.software ?? "").toLowerCase();
   if (software.includes("velocity")) return "none";
@@ -79,6 +81,8 @@ export function restartWarningCommands(kind: RestartWarningKind, w: { remaining:
   if (kind === "none") return [];
   const left = countdownText(w.remaining);
   const reason = cleanRestartReason(w.reason);
+  // Repeated at each step: it starts a countdown that never arrived, and otherwise only corrects the time.
+  if (kind === "plugin") return [`arcten restart ${Math.max(1, Math.round(w.remaining))} ${Math.max(1, Math.round(w.total))} ${reason}`.trim()];
   const message = `Server restarting in ${left}.${reason && w.first ? ` Reason: ${reason}` : ""}`;
   if (kind === "alert") return [`alert ${message}`];
   if (kind === "chat") return [`say ${message}`];
@@ -111,6 +115,7 @@ export function restartWarningCommands(kind: RestartWarningKind, w: { remaining:
 /** Sent just before the restart. The boss bar is removed because Minecraft would keep it in the world's save. */
 export function restartNowCommands(kind: RestartWarningKind): string[] {
   if (kind === "none") return [];
+  if (kind === "plugin") return ["arcten now"];
   if (kind === "alert") return ["alert Server restarting now."];
   if (kind === "chat") return ["say Server restarting now."];
   return ["say Server restarting now.", `bossbar remove ${RESTART_BOSSBAR_ID}`];
@@ -119,6 +124,7 @@ export function restartNowCommands(kind: RestartWarningKind): string[] {
 /** Sent when a countdown is cancelled. */
 export function restartCancelCommands(kind: RestartWarningKind): string[] {
   if (kind === "none") return [];
+  if (kind === "plugin") return ["arcten cancel"];
   if (kind === "alert") return ["alert The restart was cancelled."];
   if (kind === "chat") return ["say The restart was cancelled."];
   return [`bossbar remove ${RESTART_BOSSBAR_ID}`, "say The restart was cancelled."];

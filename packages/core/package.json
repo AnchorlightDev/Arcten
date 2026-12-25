@@ -50,6 +50,10 @@
       "types": "./dist/plugin-jars.d.ts",
       "default": "./dist/plugin-jars.js"
     },
+    "./companion": {
+      "types": "./dist/companion.d.ts",
+      "default": "./dist/companion.js"
+    },
     "./plugin-sites": {
       "types": "./dist/plugin-sites.d.ts",
       "default": "./dist/plugin-sites.js"

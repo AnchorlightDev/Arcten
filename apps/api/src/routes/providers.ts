@@ -714,7 +714,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const RestartOut = z.object({
     /** How players are warned on this server. "none" means it has no console command that reaches players. */
-    warnings: z.enum(["bossbar", "chat", "alert", "none"]),
+    warnings: z.enum(["plugin", "bossbar", "chat", "alert", "none"]),
     /** The countdown that is running, or null. */
     open: z.object({
       id: Id, source: z.enum(["manual", "daily"]), reason: z.string(), restartAt: z.string(), countdownSeconds: z.number(),
@@ -740,13 +740,15 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
   interface RestartBinding {
     id: string; organization_id: string; connection_id: string; external_server_id: string; external_name: string; status: string;
-    external_edition: string | null; external_software: string | null; game_type: string | null;
+    external_edition: string | null; external_software: string | null; game_type: string | null; companion: boolean;
   }
   /** An external server of this organisation, with a status that is "unknown" once updates stop arriving. */
   async function restartBinding(orgId: string, bindingId: string): Promise<RestartBinding> {
     const [b] = await sql<RestartBinding[]>`
       SELECT id, organization_id, connection_id, external_server_id, external_name, external_edition, external_software, external_metadata->>'gameType' AS game_type,
-             CASE WHEN last_seen_at > now() - interval '10 minutes' THEN coalesce(external_status, 'unknown') ELSE 'unknown' END AS status
+             CASE WHEN last_seen_at > now() - interval '10 minutes' THEN coalesce(external_status, 'unknown') ELSE 'unknown' END AS status,
+             -- The Arcten plugin was running when Arcten last looked.
+             EXISTS (SELECT 1 FROM external_server_companions k WHERE k.binding_id = external_server_bindings.id AND k.running AND k.polled_at > now() - interval '15 minutes') AS companion
       FROM external_server_bindings WHERE id = ${bindingId} AND organization_id = ${orgId}`;
     if (!b) throw notFound("External server");
     return b;
@@ -768,7 +770,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const quiet = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
     const schedule = { enabled: s?.enabled ?? false, useQuietest: s?.use_quietest ?? true, time: s?.restart_time ?? "04:00", timeZone: s?.time_zone ?? "UTC" };
     return {
-      warnings: restartWarningKind({ gameType: b.game_type ?? "minecraft", edition: b.external_edition ?? "unknown", software: b.external_software }),
+      warnings: restartWarningKind({ gameType: b.game_type ?? "minecraft", edition: b.external_edition ?? "unknown", software: b.external_software, companion: b.companion }),
       open: open ? {
         id: open.id, source: open.source, reason: open.reason, restartAt: open.restart_at.toISOString(), countdownSeconds: open.countdown_seconds,
         status: open.status, requestedBy: open.display_name ?? null, update: open.action !== "restart", warningError: open.error ?? null,

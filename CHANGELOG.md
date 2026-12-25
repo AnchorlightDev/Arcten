@@ -79,6 +79,14 @@
   new version up and then removes the old one. A plugin loads when the server
   starts, so choose when it restarts: at its quietest hour, once there are three
   days of player counts, now after a warning, or whenever it next does.
+- **The Arcten plugin and spark on Shockbyte servers**: choose the servers on the
+  Minecraft page, and Arcten installs its own plugin on them, plus spark where the
+  server doesn't include it (Paper and Purpur have it since Minecraft 1.21).
+  Nothing is installed until you ask. After that Arcten keeps both there and its
+  own plugin up to date, without restarting a server by itself. With the plugin
+  running, restart countdowns tick every second and work on Velocity proxies too,
+  and the server's page shows ticks per second. It needs Paper, Purpur (Minecraft
+  1.18 or newer) or Velocity, opens no port and sends nothing over the network.
 - **Logos**: servers show the logo of the software they run (Paper, Purpur, Folia,
   Velocity, Waterfall, Fabric, Forge or NeoForge), and plugins show their logo
   from Modrinth, Hangar or SpigotMC.
