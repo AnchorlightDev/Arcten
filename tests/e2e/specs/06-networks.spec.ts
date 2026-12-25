@@ -212,6 +212,7 @@ test("an existing server joins as a backend, then leaves again", async ({ page }
 
   await page.getByRole("button", { name: "Detach creative" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Detach" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 20_000 }); // it closes once the server has left, and hides the page until then
   await expect(page.getByRole("group", { name: "Network topology" }).getByText("creative")).toHaveCount(0, { timeout: 20_000 });
   const after = await (await page.request.get(`/api/v1/organizations/${orgId}/minecraft/servers/${s.id}`)).json();
   expect(after).toMatchObject({ network: null, properties: { "online-mode": "true" } });

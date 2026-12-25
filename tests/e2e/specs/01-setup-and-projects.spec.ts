@@ -134,6 +134,7 @@ test("overview and settings pass accessibility checks in dark and light", async 
   await setTheme(page, "Light");
   await expectAccessible(page);
   await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Your permissions here" })).toBeVisible();
   await expectAccessible(page);
   await setTheme(page, "Dark");
   await expectAccessible(page);
