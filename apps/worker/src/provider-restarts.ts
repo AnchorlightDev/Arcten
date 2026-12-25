@@ -1,0 +1,171 @@
+/**
+ * Restarts servers at a hosting provider after warning the players.
+ *
+ * Each run does three things:
+ *   1. starts a countdown for every daily restart that is now due,
+ *   2. tells players about countdowns that were cancelled,
+ *   3. moves each running countdown along: the next warning, or the restart itself.
+ *
+ * Warnings are console commands (see @arcten/core/provider-restarts). A warning that can't be sent
+ * never stops the restart: the countdown is a courtesy, the restart is what was asked for.
+ */
+import { randomUUID } from "node:crypto";
+import type postgres from "postgres";
+import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
+import {
+  dueRestartWarning, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour, restartCancelCommands, restartNowCommands,
+  restartWarningCommands, restartWarningKind, type RestartWarningKind,
+} from "@arcten/core/provider-restarts";
+
+interface OpenRestart {
+  id: string; binding_id: string; organization_id: string; connection_id: string; external_server_id: string; external_name: string;
+  source: "manual" | "daily"; reason: string; countdown_seconds: number; status: "pending" | "cancelling";
+  warned_at_seconds: number | null; remaining: number;
+  external_status: string | null; external_edition: string | null; external_software: string | null; game_type: string | null;
+}
+
+/** How late the first warning may be and still name the full countdown. The job runs every five seconds. */
+const FIRST_WARNING_SLACK_S = 20;
+
+/** A restart the worker took on but never finished (it was stopped part way) is given up on after this long. */
+const STUCK_AFTER = "5 minutes";
+
+export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
+  /** Send console commands one after another. Stops at the first that fails and returns its message. */
+  async function send(r: OpenRestart, commands: string[]): Promise<string | null> {
+    try {
+      for (const command of commands) await runner.consoleSend(r.connection_id, r.external_server_id, command);
+      return null;
+    } catch (err) {
+      return err instanceof RunnerError ? err.message.slice(0, 300) : "The warning could not be sent.";
+    }
+  }
+
+  const kindOf = (r: OpenRestart): RestartWarningKind =>
+    restartWarningKind({ gameType: r.game_type ?? "minecraft", edition: r.external_edition ?? "unknown", software: r.external_software });
+
+  async function audit(r: OpenRestart, outcome: "success" | "failure", error: string | null) {
+    await sql`
+      INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
+      VALUES (${randomUUID()}, ${r.organization_id}, 'Arcten worker', 'provider.server.restart', 'external_server_binding', ${r.binding_id}, ${outcome},
+              ${sql.json({ externalServerId: r.external_server_id, name: r.external_name, source: r.source, reason: r.reason, error })})`;
+  }
+
+  /** Start a countdown for each daily restart whose time is closer than its warning period. */
+  async function scheduleDaily(): Promise<number> {
+    const due = await sql<{ binding_id: string; organization_id: string; use_quietest: boolean; restart_time: string; time_zone: string; countdown_seconds: number }[]>`
+      SELECT s.binding_id, b.organization_id, s.use_quietest, s.restart_time, s.time_zone, s.countdown_seconds
+      FROM external_server_restart_schedules s
+      JOIN external_server_bindings b ON b.id = s.binding_id
+      JOIN hosting_provider_connections c ON c.id = b.connection_id
+      WHERE s.enabled AND c.status = 'connected'
+        -- A stopped server is left stopped, and one Arcten has lost sight of is left alone.
+        AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes'
+        AND (s.last_scheduled_at IS NULL OR s.last_scheduled_at < now() - interval '12 hours')
+        AND NOT EXISTS (SELECT 1 FROM external_server_restarts r WHERE r.binding_id = s.binding_id AND r.status IN ('pending', 'restarting', 'cancelling'))`;
+    let started = 0;
+    for (const s of due) {
+      let quiet: number | null = null;
+      if (s.use_quietest) {
+        const hours = await sql<{ hour: number; average: number; first: Date }[]>`
+          SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
+          FROM external_server_player_samples
+          WHERE binding_id = ${s.binding_id} AND sampled_at > now() - interval '14 days'
+          GROUP BY 1`;
+        quiet = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
+      }
+      const now = new Date();
+      const at = nextDailyRestart(now, { useQuietest: s.use_quietest, quietestHourUtc: quiet, time: s.restart_time, timeZone: s.time_zone });
+      const wait = (at.getTime() - now.getTime()) / 1000;
+      if (wait > s.countdown_seconds) continue;
+      // The worker was down when the countdown should have begun: players still get a minute's notice.
+      const seconds = Math.max(MIN_RESTART_COUNTDOWN_S, Math.round(wait));
+      const added = await sql`
+        INSERT INTO external_server_restarts (binding_id, organization_id, source, reason, countdown_seconds, restart_at)
+        VALUES (${s.binding_id}, ${s.organization_id}, 'daily', 'daily restart', ${seconds}, now() + make_interval(secs => ${seconds}))
+        ON CONFLICT DO NOTHING`;
+      if (added.count) {
+        await sql`UPDATE external_server_restart_schedules SET last_scheduled_at = now() WHERE binding_id = ${s.binding_id}`;
+        started++;
+      }
+    }
+    return started;
+  }
+
+  async function finish(r: OpenRestart, status: "done" | "failed" | "cancelled", error: string | null) {
+    await sql`UPDATE external_server_restarts SET status = ${status}, error = ${error}, finished_at = now() WHERE id = ${r.id}`;
+  }
+
+  async function cancel(r: OpenRestart) {
+    // Marked first, so players are told once even if this run is cut short.
+    const [mine] = await sql`UPDATE external_server_restarts SET status = 'cancelled', finished_at = now() WHERE id = ${r.id} AND status = 'cancelling' RETURNING id`;
+    if (!mine) return;
+    // Players only saw a warning if one was sent.
+    if (r.warned_at_seconds !== null) {
+      const problem = await send(r, restartCancelCommands(kindOf(r)));
+      if (problem) await sql`UPDATE external_server_restarts SET error = ${problem} WHERE id = ${r.id}`;
+    }
+  }
+
+  async function restart(r: OpenRestart) {
+    const [mine] = await sql`UPDATE external_server_restarts SET status = 'restarting' WHERE id = ${r.id} AND status = 'pending' RETURNING id`;
+    if (!mine) return;
+    if (r.external_status === "offline") {
+      await finish(r, "failed", "The server was stopped, so it wasn't restarted.");
+      return;
+    }
+    if (r.warned_at_seconds !== null) await send(r, restartNowCommands(kindOf(r)));
+    try {
+      await runner.power(r.connection_id, r.external_server_id, "restart");
+      // Shown straight away. The next sync, within a minute, records what really happened.
+      await sql`UPDATE external_server_bindings SET external_status = 'restarting', updated_at = now() WHERE id = ${r.binding_id}`;
+      await finish(r, "done", null);
+      await audit(r, "success", null);
+    } catch (err) {
+      const message = err instanceof RunnerError ? err.message.slice(0, 300) : "The restart failed.";
+      await finish(r, "failed", message);
+      await audit(r, "failure", message);
+    }
+  }
+
+  async function warn(r: OpenRestart, seconds: number) {
+    const first = r.warned_at_seconds === null;
+    // Recorded first: a warning that is slow to send must not be sent again by the next run.
+    const [mine] = await sql`
+      UPDATE external_server_restarts SET warned_at_seconds = ${seconds}
+      WHERE id = ${r.id} AND status = 'pending' AND (warned_at_seconds IS NULL OR warned_at_seconds > ${seconds}) RETURNING id`;
+    if (!mine || r.external_status === "offline") return;
+    const problem = await send(r, restartWarningCommands(kindOf(r), { remaining: seconds, total: r.countdown_seconds, reason: r.reason, first }));
+    await sql`UPDATE external_server_restarts SET error = ${problem} WHERE id = ${r.id} AND status = 'pending'`;
+  }
+
+  return async function restartProviderServers(): Promise<Record<string, number>> {
+    const scheduled = await scheduleDaily();
+
+    const stuck = await sql`
+      UPDATE external_server_restarts SET status = 'failed', error = 'Arcten stopped part way through this restart. Check the server.', finished_at = now()
+      WHERE status = 'restarting' AND restart_at < now() - ${STUCK_AFTER}::interval`;
+
+    const open = await sql<OpenRestart[]>`
+      SELECT r.id, r.binding_id, r.organization_id, r.source, r.reason, r.countdown_seconds, r.status, r.warned_at_seconds,
+             extract(epoch FROM r.restart_at - now())::float8 AS remaining,
+             b.connection_id, b.external_server_id, b.external_name, b.external_status, b.external_edition, b.external_software,
+             b.external_metadata->>'gameType' AS game_type
+      FROM external_server_restarts r JOIN external_server_bindings b ON b.id = r.binding_id
+      WHERE r.status IN ('pending', 'cancelling')
+      ORDER BY r.restart_at LIMIT 50`;
+
+    let warned = 0, restarted = 0, cancelled = 0;
+    // Each server's commands go in order, but servers don't wait for each other.
+    await Promise.all(open.map(async (r) => {
+      if (r.status === "cancelling") { await cancel(r); cancelled++; return; }
+      if (r.remaining <= 0) { await restart(r); restarted++; return; }
+      // The first warning goes out a few seconds after the countdown began. It names the time that was
+      // asked for ("5 minutes"), not what is left by then ("4 minutes 56 seconds" would read as a mistake).
+      const justBegun = r.warned_at_seconds === null && r.countdown_seconds - r.remaining < FIRST_WARNING_SLACK_S;
+      const due = justBegun ? r.countdown_seconds : dueRestartWarning(r.remaining, r.warned_at_seconds);
+      if (due !== null) { await warn(r, due); warned++; }
+    }));
+    return { scheduled, warned, restarted, cancelled, stuck: stuck.count };
+  };
+}

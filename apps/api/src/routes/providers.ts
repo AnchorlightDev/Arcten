@@ -8,7 +8,11 @@ import {
   defaultCapabilities,
   type ProviderType,
 } from "@arcten/core";
-import { ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { MAX_CONSOLE_COMMAND, ProviderRunnerClient } from "@arcten/core/provider-runner";
+import {
+  cleanRestartReason, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
+  nextDailyRestart, quietestHour, restartWarningKind,
+} from "@arcten/core/provider-restarts";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id, Timestamp } from "../schemas.js";
@@ -550,9 +554,13 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post("/organizations/:orgId/providers/servers/:bindingId/console/send", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Send a console command to an external server",
+      summary: "Send a console command to an external server (audited). Read the console history to see what it printed.",
       params: BindingParams,
-      body: z.object({ command: z.string().min(1).max(1000) }),
+      body: z.object({
+        command: z.string().trim().min(1).max(MAX_CONSOLE_COMMAND)
+          .refine((c) => !/[\u0000-\u001f\u007f-\u009f]/.test(c), "A console command can't contain line breaks or control characters.")
+          .refine((c) => !c.startsWith("-"), "A console command can't start with a dash."),
+      }),
       response: {
         200: z.object({ success: z.boolean(), output: z.string().nullable(), error: z.string().nullable() }),
         403: ErrorBody,
@@ -577,16 +585,32 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = adapters[conn.provider_type];
 
-    return await call(conn.id, () => adapter.sendConsoleCommand(conn.id, binding.external_server_id, req.body.command));
+    const { command } = req.body;
+    const record = (outcome: "success" | "failure", error: string | null) => audit(sql, req, {
+      organizationId: req.params.orgId, action: "provider.console.command", targetType: "external_server_binding", targetId: binding.id,
+      outcome, metadata: { externalServerId: binding.external_server_id, command, error },
+    });
+    try {
+      const result = await call(conn.id, () => adapter.sendConsoleCommand(conn.id, binding.external_server_id, command));
+      await record(result.success ? "success" : "failure", result.error);
+      return result;
+    } catch (e) {
+      await record("failure", (e as Error).message);
+      throw e;
+    }
   });
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/console/history", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Get console history for an external server",
+      summary: "Recent console output of an external server, oldest first. Pass the returned nextSeq as `after` to get only newer lines.",
       params: BindingParams,
+      querystring: z.object({ after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }),
       response: {
-        200: z.object({ lines: z.array(z.string()), timestamp: z.string().nullable() }),
+        200: z.object({
+          lines: z.array(z.object({ seq: z.number(), at: z.string().nullable(), stream: z.enum(["stdout", "stderr"]), text: z.string() })),
+          nextSeq: z.number(),
+        }),
         403: ErrorBody,
         404: ErrorBody,
       },
@@ -609,7 +633,228 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const adapter = adapters[conn.provider_type];
 
-    return await call(conn.id, () => adapter.getConsoleHistory(conn.id, binding.external_server_id));
+    return await call(conn.id, () => adapter.getConsoleHistory(conn.id, binding.external_server_id, req.query.after));
+  });
+
+  // --- Player activity ---
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/activity", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes",
+      params: BindingParams,
+      querystring: z.object({ days: z.coerce.number().int().min(1).max(30).default(14) }),
+      response: {
+        200: z.object({
+          days: z.number(),
+          /** The oldest count used, or null when there are none yet. */
+          since: z.string().nullable(),
+          samples: z.number(),
+          /** Whether there is enough history (three days) to trust the quietest hour. */
+          enough: z.boolean(),
+          hours: z.array(z.object({ hour: z.number(), average: z.number(), peak: z.number(), samples: z.number() })),
+          /** The hour of the day (UTC) with the fewest players on average, or null without enough history. */
+          quietestHour: z.number().nullable(),
+        }),
+        403: ErrorBody,
+        404: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.view");
+    const [binding] = await sql<{ id: string }[]>`
+      SELECT id FROM external_server_bindings WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
+    if (!binding) throw notFound("External server");
+
+    const hours = await sql<{ hour: number; average: number; peak: number; samples: number; first: Date }[]>`
+      SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average,
+             max(players_online)::int AS peak, count(*)::int AS samples, min(sampled_at) AS first
+      FROM external_server_player_samples
+      WHERE binding_id = ${binding.id} AND sampled_at > now() - make_interval(days => ${req.query.days})
+      GROUP BY 1 ORDER BY 1`;
+    const since = hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null;
+    const quietest = quietestHour(hours, since);
+    return {
+      days: req.query.days,
+      since: since?.toISOString() ?? null,
+      samples: hours.reduce((n, h) => n + h.samples, 0),
+      enough: quietest !== null,
+      hours: hours.map((h) => ({ hour: h.hour, average: Math.round(h.average * 100) / 100, peak: h.peak, samples: h.samples })),
+      quietestHour: quietest,
+    };
+  });
+
+  // --- Restarts with a warning ---
+
+  const RestartOut = z.object({
+    /** How players are warned on this server. "none" means it has no console command that reaches players. */
+    warnings: z.enum(["bossbar", "chat", "alert", "none"]),
+    /** The countdown that is running, or null. */
+    open: z.object({
+      id: Id, source: z.enum(["manual", "daily"]), reason: z.string(), restartAt: z.string(), countdownSeconds: z.number(),
+      status: z.enum(["pending", "restarting", "cancelling"]), requestedBy: z.string().nullable(),
+      /** Why the last warning couldn't be sent, if it couldn't. The restart still goes ahead. */
+      warningError: z.string().nullable(),
+    }).nullable(),
+    /** The restart that finished most recently, or null. */
+    last: z.object({ source: z.enum(["manual", "daily"]), status: z.enum(["cancelled", "done", "failed"]), finishedAt: z.string().nullable(), error: z.string().nullable() }).nullable(),
+    schedule: z.object({
+      enabled: z.boolean(), useQuietest: z.boolean(), time: z.string(), timeZone: z.string(), countdownMinutes: z.number(),
+      /** The quietest hour of the day in UTC, or null until there are three days of player counts. */
+      quietestHour: z.number().nullable(),
+      /** When the daily restart next falls, or null while it is off. */
+      next: z.string().nullable(),
+    }),
+  });
+
+  interface RestartBinding {
+    id: string; connection_id: string; external_server_id: string; external_name: string; status: string;
+    external_edition: string | null; external_software: string | null; game_type: string | null;
+  }
+  /** An external server of this organisation, with a status that is "unknown" once updates stop arriving. */
+  async function restartBinding(orgId: string, bindingId: string): Promise<RestartBinding> {
+    const [b] = await sql<RestartBinding[]>`
+      SELECT id, connection_id, external_server_id, external_name, external_edition, external_software, external_metadata->>'gameType' AS game_type,
+             CASE WHEN last_seen_at > now() - interval '10 minutes' THEN coalesce(external_status, 'unknown') ELSE 'unknown' END AS status
+      FROM external_server_bindings WHERE id = ${bindingId} AND organization_id = ${orgId}`;
+    if (!b) throw notFound("External server");
+    return b;
+  }
+
+  async function restartState(b: RestartBinding): Promise<z.infer<typeof RestartOut>> {
+    const [open] = await sql<any[]>`
+      SELECT r.id, r.source, r.reason, r.restart_at, r.countdown_seconds, r.status, r.error, u.display_name
+      FROM external_server_restarts r LEFT JOIN users u ON u.id = r.requested_by
+      WHERE r.binding_id = ${b.id} AND r.status IN ('pending', 'restarting', 'cancelling')`;
+    const [last] = await sql<any[]>`
+      SELECT source, status, finished_at, error FROM external_server_restarts
+      WHERE binding_id = ${b.id} AND status IN ('cancelled', 'done', 'failed') ORDER BY finished_at DESC NULLS LAST LIMIT 1`;
+    const [s] = await sql<{ enabled: boolean; use_quietest: boolean; restart_time: string; time_zone: string; countdown_seconds: number }[]>`
+      SELECT enabled, use_quietest, restart_time, time_zone, countdown_seconds FROM external_server_restart_schedules WHERE binding_id = ${b.id}`;
+    const hours = await sql<{ hour: number; average: number; first: Date }[]>`
+      SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
+      FROM external_server_player_samples WHERE binding_id = ${b.id} AND sampled_at > now() - interval '14 days' GROUP BY 1`;
+    const quiet = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
+    const schedule = { enabled: s?.enabled ?? false, useQuietest: s?.use_quietest ?? true, time: s?.restart_time ?? "04:00", timeZone: s?.time_zone ?? "UTC" };
+    return {
+      warnings: restartWarningKind({ gameType: b.game_type ?? "minecraft", edition: b.external_edition ?? "unknown", software: b.external_software }),
+      open: open ? {
+        id: open.id, source: open.source, reason: open.reason, restartAt: open.restart_at.toISOString(), countdownSeconds: open.countdown_seconds,
+        status: open.status, requestedBy: open.display_name ?? null, warningError: open.error ?? null,
+      } : null,
+      last: last ? { source: last.source, status: last.status, finishedAt: isoOrNull(last.finished_at), error: last.error ?? null } : null,
+      schedule: {
+        ...schedule,
+        countdownMinutes: Math.round((s?.countdown_seconds ?? 300) / 60),
+        quietestHour: quiet,
+        next: schedule.enabled ? nextDailyRestart(new Date(), { ...schedule, quietestHourUtc: quiet }).toISOString() : null,
+      },
+    };
+  }
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/restart", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "The restart countdown running on an external server, if any, and its daily restart settings",
+      params: BindingParams,
+      response: { 200: RestartOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.view");
+    return restartState(await restartBinding(req.params.orgId, req.params.bindingId));
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/restart", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar)",
+      params: BindingParams,
+      body: z.object({
+        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60),
+        reason: z.string().max(MAX_RESTART_REASON).default(""),
+      }),
+      response: { 201: RestartOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    if (b.status === "offline") throw new ApiError(409, "server_not_running", "This server is stopped. Start it instead.");
+
+    const seconds = req.body.delayMinutes * 60;
+    const reason = cleanRestartReason(req.body.reason);
+    const added = await sql`
+      INSERT INTO external_server_restarts (binding_id, organization_id, source, requested_by, reason, countdown_seconds, restart_at)
+      VALUES (${b.id}, ${req.params.orgId}, 'manual', ${auth.userId}, ${reason}, ${seconds}, now() + make_interval(secs => ${seconds}))
+      ON CONFLICT DO NOTHING`;
+    if (!added.count) throw new ApiError(409, "restart_in_progress", "A restart countdown is already running on this server. Cancel it first.");
+    await audit(sql, req, {
+      organizationId: req.params.orgId, action: "provider.server.restart.schedule", targetType: "external_server_binding", targetId: b.id,
+      outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, delayMinutes: req.body.delayMinutes, reason },
+    });
+    return reply.code(201).send(await restartState(b));
+  });
+
+  app.delete("/organizations/:orgId/providers/servers/:bindingId/restart", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Cancel the restart countdown on an external server. Players are told it was cancelled.",
+      params: BindingParams,
+      response: { 200: RestartOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    // Only one that hasn't reached the restart itself: that can't be taken back.
+    const [cancelled] = await sql<{ source: string }[]>`
+      UPDATE external_server_restarts SET status = 'cancelling' WHERE binding_id = ${b.id} AND status = 'pending' RETURNING source`;
+    if (!cancelled) throw notFound("Restart countdown");
+    await audit(sql, req, {
+      organizationId: req.params.orgId, action: "provider.server.restart.cancel", targetType: "external_server_binding", targetId: b.id,
+      outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, source: cancelled.source },
+    });
+    return restartState(b);
+  });
+
+  app.put("/organizations/:orgId/providers/servers/:bindingId/restart/schedule", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Set the daily restart of an external server: at its quietest hour, or at a fixed time",
+      params: BindingParams,
+      body: z.object({
+        enabled: z.boolean(),
+        /** Restart at the quietest hour once Arcten knows it. Until then, and when this is off, `time` is used. */
+        useQuietest: z.boolean(),
+        time: z.string().refine(isRestartTime, "Use a 24-hour time such as 04:00."),
+        timeZone: z.string().max(64).refine(isTimeZone, "Unknown time zone."),
+        countdownMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(30),
+      }),
+      response: { 200: RestartOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    const s = req.body;
+    await sql`
+      INSERT INTO external_server_restart_schedules (binding_id, enabled, use_quietest, restart_time, time_zone, countdown_seconds)
+      VALUES (${b.id}, ${s.enabled}, ${s.useQuietest}, ${s.time}, ${s.timeZone}, ${s.countdownMinutes * 60})
+      ON CONFLICT (binding_id) DO UPDATE
+      SET enabled = excluded.enabled, use_quietest = excluded.use_quietest, restart_time = excluded.restart_time,
+          time_zone = excluded.time_zone, countdown_seconds = excluded.countdown_seconds, updated_at = now()`;
+    await audit(sql, req, {
+      organizationId: req.params.orgId, action: "provider.server.restart.schedule.update", targetType: "external_server_binding", targetId: b.id,
+      outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, ...s },
+    });
+    return restartState(b);
   });
 
   // --- Files ---

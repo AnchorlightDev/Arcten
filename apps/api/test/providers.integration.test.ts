@@ -2,13 +2,15 @@ import { createServer, type Server } from "node:http";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { migrationWorker } from "../../worker/src/migration-worker.js";
+import { providerRestartWorker } from "../../worker/src/provider-restarts.js";
 import { providerSyncWorker } from "../../worker/src/provider-sync.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 
-const SOCKET = path.join(tmpdir(), `runner-${process.pid}.sock`);
+// Windows has no Unix sockets in the file system: Node uses a named pipe there.
+const SOCKET = process.platform === "win32" ? `\\\\.\\pipe\\arcten-runner-${process.pid}` : path.join(tmpdir(), `runner-${process.pid}.sock`);
 const SERVER = "11111111-2222-4333-8444-555555555555";
 const server = {
   id: SERVER, name: "Lobby", game: "Minecraft", software: "Paper", version: "1.21", edition: "java", status: "online",
@@ -25,13 +27,18 @@ let runner: Server;
 /** What the pretend runner answers, by "METHOD path" with IDs shortened, and what it was asked. */
 let answers: Record<string, [number, unknown]>;
 let asked: string[] = [];
+/** When set, the pretend runner accepts every console command, not only those in `answers`. */
+let anyConsoleCommand = false;
 const error = (code: string, message = code): [number, unknown] => [code === "not_signed_in" ? 401 : 502, { error: { code, message } }];
 
 beforeAll(async () => {
   runner = createServer((req, res) => {
     const key = `${req.method} ${req.url!.replace(connectionId ?? "-", ":c").replace(SERVER, ":s")}`;
     asked.push(key);
-    const [status, body] = answers[key] ?? [400, { error: { code: "bad_request", message: `no answer for ${key}` } }];
+    const fallback: [number, unknown] = anyConsoleCommand && key.startsWith("POST /shockbyte/:c/servers/:s/console?command=")
+      ? [200, { ok: true }]
+      : [400, { error: { code: "bad_request", message: `no answer for ${key}` } }];
+    const [status, body] = answers[key] ?? fallback;
     res.writeHead(status).end(JSON.stringify(body));
   });
   await rm(SOCKET, { force: true });
@@ -170,11 +177,19 @@ describe("Shockbyte connections", () => {
     };
     answers["GET /shockbyte"] = [200, { connections: [] }];
     answers["GET /shockbyte/:c/servers"] = [200, { servers: [{ ...server, playersOnline: 4 }] }];
+    await t.sql`DELETE FROM external_server_player_samples`; // earlier tests updated the servers too
     expect(await sync()).toMatchObject({ synced: 1, errors: 0 });
     await sync();
     expect(await shown()).toEqual(["online", 4, 500, "Melbourne"]);
     const [history] = await t.sql`SELECT count(*)::int AS n FROM provider_sync_history WHERE connection_id = ${connectionId}`;
     expect(history!.n).toBe(1);
+    // Two updates a moment apart keep one player count, not two.
+    expect(await t.sql`SELECT players_online FROM external_server_player_samples WHERE binding_id = ${bindingId}`).toEqual([{ players_online: 4 }]);
+    // A stopped server has no players to count.
+    answers["GET /shockbyte/:c/servers"] = [200, { servers: [{ ...server, status: "offline", playersOnline: null }] }];
+    await t.sql`UPDATE external_server_player_samples SET sampled_at = now() - interval '10 minutes'`;
+    await sync();
+    expect((await t.sql`SELECT 1 FROM external_server_player_samples`).length).toBe(1);
     await t.sql`UPDATE external_server_bindings SET last_seen_at = now() - interval '11 minutes' WHERE id = ${bindingId}`;
     expect(await shown()).toEqual(["unknown", null, 500, "Melbourne"]);
     answers["GET /shockbyte/:c/servers"] = [200, { servers: [server] }];
@@ -191,12 +206,12 @@ describe("Shockbyte connections", () => {
   });
 
   const changes = (server: string) => [
-    ["post", `${server}/console/send`, { command: "list" }], ["put", `${server}/files/write`, { path: "/a", content: "b" }],
+    ["put", `${server}/files/write`, { path: "/a", content: "b" }],
     ["del", `${server}/files?path=/a`], ["post", `${server}/files/mkdir`, { path: "/a" }],
     ["post", `${server}/files/rename`, { oldPath: "/a", newPath: "/b" }], ["post", `${server}/backups`, { name: "a" }],
     ["post", `${server}/backups/1/restore`],
   ] as const;
-  const reads = (server: string) => ["console/history", "files", "files/read?path=/a", "backups", "backups/1/download"].map((p) => `${server}/${p}`);
+  const reads = (server: string) => ["files", "files/read?path=/a", "backups", "backups/1/download"].map((p) => `${server}/${p}`);
 
   it("says plainly which features aren't available yet", async () => {
     const url = `${base}/providers/servers/${bindingId}`;
@@ -208,6 +223,187 @@ describe("Shockbyte connections", () => {
       expect(r.status, u).toBe(501);
       expect(r.body.error.message, u).toMatch(/isn't available in Arcten yet/);
     }
+  });
+
+  it("reads the console and sends commands, and records each command", async () => {
+    const url = `${base}/providers/servers/${bindingId}/console`;
+    const line = (id: number, text: string) => ({ id, at: "2026-12-25T12:00:00.000Z", stream: "stdout", text });
+    answers["GET /shockbyte/:c/servers/:s/console"] = [200, { lines: [line(7, "Done (3.2s)!"), line(8, "Steve joined the game")] }];
+    answers["GET /shockbyte/:c/servers/:s/console?after=8"] = [200, { lines: [] }];
+    const first = await owner.get(`${url}/history`);
+    expect(first.body).toEqual({
+      lines: [{ seq: 7, at: "2026-12-25T12:00:00.000Z", stream: "stdout", text: "Done (3.2s)!" }, { seq: 8, at: "2026-12-25T12:00:00.000Z", stream: "stdout", text: "Steve joined the game" }],
+      nextSeq: 8,
+    });
+    // Nothing new: the place to continue from stays where it was.
+    expect((await owner.get(`${url}/history?after=8`)).body).toEqual({ lines: [], nextSeq: 8 });
+    expect((await owner.get(`${url}/history?after=-1`)).status).toBe(400);
+
+    answers["POST /shockbyte/:c/servers/:s/console?command=say%20hello%20%26%20bye"] = [200, { ok: true }];
+    expect((await owner.post(`${url}/send`, { command: " say hello & bye " })).body).toEqual({ success: true, output: null, error: null });
+    answers["POST /shockbyte/:c/servers/:s/console?command=list"] = error("provider_error", "The server is offline");
+    expect((await owner.post(`${url}/send`, { command: "list" })).body).toEqual({ success: false, output: null, error: "The server is offline" });
+    asked = [];
+    for (const command of ["", "--help", "say hi\nstop", "x".repeat(501)]) expect((await owner.post(`${url}/send`, { command })).status, command).toBe(400);
+    expect(asked).toEqual([]);
+
+    const events = await t.sql<{ outcome: string; metadata: { command: string; error: string | null } }[]>`
+      SELECT outcome, metadata FROM audit_events WHERE action = 'provider.console.command' ORDER BY occurred_at`;
+    expect(events.map((e) => [e.outcome, e.metadata.command, e.metadata.error])).toEqual([
+      ["success", "say hello & bye", null], ["failure", "list", "The server is offline"],
+    ]);
+  });
+
+  it("works out the quietest hour once there are three days of player counts", async () => {
+    const url = `${base}/providers/servers/${bindingId}/activity`;
+    await t.sql`DELETE FROM external_server_player_samples`;
+    expect((await owner.get(url)).body).toEqual({ days: 14, since: null, samples: 0, enough: false, hours: [], quietestHour: null });
+
+    // One day of counts: 20 players at every hour except 03:00 UTC, which has 2.
+    const fill = (daysAgo: number) => t.sql`
+      INSERT INTO external_server_player_samples (binding_id, sampled_at, players_online)
+      SELECT ${bindingId}, date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - make_interval(days => ${daysAgo}) + make_interval(hours => h),
+             CASE WHEN h = 3 THEN 2 ELSE 20 END
+      FROM generate_series(0, 23) h`;
+    await fill(1);
+    expect((await owner.get(url)).body).toMatchObject({ samples: 24, enough: false, quietestHour: null });
+    for (const day of [2, 3, 4]) await fill(day);
+    const full = (await owner.get(url)).body;
+    expect(full).toMatchObject({ samples: 96, enough: true, quietestHour: 3 });
+    expect(full.hours[3]).toEqual({ hour: 3, average: 2, peak: 2, samples: 4 });
+    // Asking for fewer days leaves out the older counts.
+    expect((await owner.get(`${url}?days=2`)).body).toMatchObject({ enough: false, quietestHour: null });
+    expect((await owner.get(`${url}?days=31`)).status).toBe(400);
+    expect((await owner.get(`${base}/providers/servers/${crypto.randomUUID()}/activity`)).status).toBe(404);
+  });
+
+  describe("restarts with a warning", () => {
+    const BAR = "bossbar set arcten:restart";
+    let url: string;
+    let tick: ReturnType<typeof providerRestartWorker>;
+    /** Console commands the runner was asked to send since `asked` was last emptied. */
+    const sent = () => asked.filter((k) => k.includes("/console?command=")).map((k) => decodeURIComponent(k.split("command=")[1]!));
+    const leave = (interval: string) => t.sql`UPDATE external_server_restarts SET restart_at = now() + ${interval}::interval WHERE status = 'pending'`;
+    const run = async () => { asked = []; return tick(); };
+
+    beforeAll(() => {
+      url = `${base}/providers/servers/${bindingId}/restart`;
+      tick = providerRestartWorker(t.sql, new ProviderRunnerClient(SOCKET));
+      anyConsoleCommand = true;
+    });
+    afterAll(() => { anyConsoleCommand = false; });
+    beforeEach(() => t.sql`UPDATE external_server_bindings SET external_status = 'online', last_seen_at = now() WHERE id = ${bindingId}`);
+
+    it("counts down with chat messages and a boss bar, then restarts", async () => {
+      expect((await owner.get(url)).body).toMatchObject({ warnings: "bossbar", open: null, last: null, schedule: { enabled: false, next: null } });
+      const made = await owner.post(url, { delayMinutes: 5, reason: 'Plugin "updates" @a' });
+      expect(made.status).toBe(201);
+      expect(made.body.open).toMatchObject({ source: "manual", reason: "Plugin updates a", countdownSeconds: 300, status: "pending", requestedBy: OWNER.displayName });
+      expect((await owner.post(url, { delayMinutes: 5 })).status).toBe(409);
+      expect((await owner.post(url, { delayMinutes: 0 })).status).toBe(400);
+
+      expect(await run()).toMatchObject({ warned: 1, restarted: 0 });
+      expect(sent()).toEqual([
+        "say Server restarting in 5 minutes. Reason: Plugin updates a", 'bossbar add arcten:restart "Restart in 5 minutes"',
+        `${BAR} max 300`, `${BAR} value 300`, `${BAR} color yellow`, `${BAR} players @a`,
+      ]);
+      // Nothing more until the next step is reached.
+      expect(await run()).toMatchObject({ warned: 0 });
+      expect(sent()).toEqual([]);
+
+      await leave("55 seconds");
+      await run();
+      expect(sent()).toEqual(["say Server restarting in 1 minute.", `${BAR} name "Restart in 1 minute"`, `${BAR} value 60`, `${BAR} color red`, `${BAR} players @a`]);
+
+      await leave("-1 second");
+      expect(await run()).toMatchObject({ restarted: 1 });
+      expect(asked.map((k) => decodeURIComponent(k))).toEqual([
+        "POST /shockbyte/:c/servers/:s/console?command=say Server restarting now.",
+        "POST /shockbyte/:c/servers/:s/console?command=bossbar remove arcten:restart",
+        "POST /shockbyte/:c/servers/:s/restart",
+      ]);
+      const after = (await owner.get(url)).body;
+      expect(after.open).toBe(null);
+      expect(after.last).toMatchObject({ source: "manual", status: "done", error: null });
+      expect((await owner.get(`${base}/providers/servers`)).body[0].status).toBe("restarting");
+      const events = await t.sql<{ action: string; outcome: string }[]>`
+        SELECT action, outcome FROM audit_events WHERE action LIKE 'provider.server.restart%' ORDER BY occurred_at`;
+      // An earlier test restarted the server with the plain power button, which is recorded too.
+      expect(events.slice(-2).map((e) => [e.action, e.outcome])).toEqual([["provider.server.restart.schedule", "success"], ["provider.server.restart", "success"]]);
+    });
+
+    it("still restarts when a warning can't be sent, and reports a restart Shockbyte refuses", async () => {
+      await owner.post(url, { delayMinutes: 1 });
+      answers["POST /shockbyte/:c/servers/:s/console?command=say%20Server%20restarting%20in%201%20minute."] = error("provider_error", "Console is busy");
+      await run();
+      expect(sent()).toHaveLength(1);
+      expect((await owner.get(url)).body.open.warningError).toBe("Console is busy");
+      await leave("-1 second");
+      answers["POST /shockbyte/:c/servers/:s/restart"] = error("provider_error", "Server is locked");
+      await run();
+      expect((await owner.get(url)).body).toMatchObject({ open: null, last: { status: "failed", error: "Server is locked" } });
+      answers["POST /shockbyte/:c/servers/:s/restart"] = [200, { ok: true }];
+    });
+
+    it("cancels a countdown and tells players, but only if they were warned", async () => {
+      expect((await owner.del(url)).status).toBe(404);
+      await owner.post(url, { delayMinutes: 10 });
+      expect((await owner.del(url)).body.open.status).toBe("cancelling");
+      expect(await run()).toMatchObject({ cancelled: 1 });
+      expect(sent()).toEqual([]);
+
+      await owner.post(url, { delayMinutes: 10 });
+      await run();
+      await owner.del(url);
+      await run();
+      expect(sent()).toEqual(["bossbar remove arcten:restart", "say The restart was cancelled."]);
+      expect((await owner.get(url)).body).toMatchObject({ open: null, last: { status: "cancelled" } });
+    });
+
+    it("won't count down on a stopped server, and gives up if it stops on the way", async () => {
+      await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${bindingId}`;
+      expect((await owner.post(url, { delayMinutes: 5 })).body.error.code).toBe("server_not_running");
+      await t.sql`UPDATE external_server_bindings SET external_status = 'online' WHERE id = ${bindingId}`;
+      await owner.post(url, { delayMinutes: 5 });
+      await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${bindingId}`;
+      await leave("-1 second");
+      await run();
+      expect(asked).toEqual([]);
+      expect((await owner.get(url)).body.last).toMatchObject({ status: "failed", error: "The server was stopped, so it wasn't restarted." });
+    });
+
+    it("starts the daily restart's countdown in time, once a day", async () => {
+      const schedule = (body: Record<string, unknown>) => owner.put(`${url}/schedule`, { enabled: true, useQuietest: false, time: "04:00", timeZone: "UTC", countdownMinutes: 5, ...body });
+      expect((await schedule({ time: "4am" })).status).toBe(400);
+      expect((await schedule({ timeZone: "Mars/Olympus" })).status).toBe(400);
+      expect((await schedule({ countdownMinutes: 31 })).status).toBe(400);
+
+      // Twelve hours away: nothing to do yet.
+      const clock = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString().slice(11, 16);
+      const far = (await schedule({ time: clock(12 * 3_600_000) })).body.schedule;
+      expect(far).toMatchObject({ enabled: true, useQuietest: false, countdownMinutes: 5 });
+      expect(new Date(far.next).getTime() - Date.now()).toBeGreaterThan(11 * 3_600_000);
+      expect(await run()).toMatchObject({ scheduled: 0 });
+
+      // About three minutes away, which is inside the five-minute warning.
+      await schedule({ time: clock(3 * 60_000) });
+      expect(await run()).toMatchObject({ scheduled: 1, warned: 1 });
+      const open = (await owner.get(url)).body.open;
+      expect(open).toMatchObject({ source: "daily", reason: "daily restart", requestedBy: null });
+      expect(open.countdownSeconds).toBeGreaterThanOrEqual(120);
+      expect(open.countdownSeconds).toBeLessThanOrEqual(180);
+      expect(sent()[0]).toMatch(/^say Server restarting in [23] minutes\. Reason: daily restart$/);
+
+      // Cancelled, it doesn't start again the same day. Nor does a stopped server get one.
+      await owner.del(url);
+      await run();
+      expect(await run()).toMatchObject({ scheduled: 0 });
+      await t.sql`UPDATE external_server_restart_schedules SET last_scheduled_at = NULL`;
+      await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${bindingId}`;
+      expect(await run()).toMatchObject({ scheduled: 0 });
+      await schedule({ enabled: false });
+      expect((await owner.get(url)).body.schedule).toMatchObject({ enabled: false, next: null });
+    });
   });
 
   it("shows provider types, one connection and one server's details", async () => {
@@ -231,6 +427,8 @@ describe("Shockbyte connections", () => {
       ["post", `${base}/providers/connections`, { providerType: "shockbyte", label: "Mine" }], ["del", conn],
       ["post", `${conn}/auth/device/start`], ["post", `${conn}/auth/device/poll`], ["post", `${conn}/validate`], ["post", `${conn}/discover`],
       ["post", `${server}/power`, { action: "stop" }], ["post", `${server}/import`, { projectId }], ...changes(server),
+      ["post", `${server}/console/send`, { command: "list" }], ["post", `${server}/restart`, { delayMinutes: 5 }], ["del", `${server}/restart`],
+      ["put", `${server}/restart/schedule`, { enabled: true, useQuietest: true, time: "04:00", timeZone: "UTC", countdownMinutes: 5 }],
     ] as const) {
       expect((await viewer[method](u, body)).status, u).toBe(403);
     }

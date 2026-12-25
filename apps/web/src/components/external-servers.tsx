@@ -52,6 +52,9 @@ export function ExternalStatusBadge({ status }: { status: string }) {
   return <Badge tone={STATUS_TONE[status] ?? "neutral"}>{status}</Badge>;
 }
 
+/** The server's own page in Arcten, with its console. */
+export const externalHref = (s: ExternalServer) => `/providers/servers/${s.id}`;
+
 /** Whether this is a proxy that players join to reach other servers. */
 export const isExternalProxy = (s: ExternalServer) => /velocity|bungee|waterfall/i.test(s.software ?? "");
 
@@ -111,7 +114,7 @@ export function ExternalPowerButtons({ server: s, power, fill }: { server: Exter
   );
 }
 
-const powerProblem = (m: Power["mutation"]) =>
+export const powerProblem = (m: Power["mutation"]) =>
   // A refusal carries the provider's own explanation; errorMessage() only knows Arcten's errors.
   m.error instanceof PowerRefused ? m.error.message : errorMessage(m.error);
 
@@ -120,14 +123,15 @@ export function ExternalServerCard({ server: s, power, canPower }: { server: Ext
   const m = power.mutation;
   const mine = m.variables?.server.id === s.id;
   return (
-    <ServerCard name={s.name} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
+    <ServerCard name={s.name} href={externalHref(s)} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
       facts={[
         ["Players", externalPlayers(s)],
         ["Software", s.software && `${s.software} ${s.version ?? ""}`],
         ["Address", externalAddress(s) && <span className="font-mono">{externalAddress(s)}</span>],
         ["Memory", s.allocatedMemoryMb && fmtBytes(s.allocatedMemoryMb * 1024 * 1024)],
       ]}>
-      {canPower && <div className="mt-3"><ExternalPowerButtons server={s} power={power} fill /></div>}
+      {/* Above the card's link, which covers the whole card. */}
+      {canPower && <div className="relative mt-3"><ExternalPowerButtons server={s} power={power} fill /></div>}
       {mine && m.isError && <div className="mt-2"><ErrorBanner message={powerProblem(m)} /></div>}
       {mine && m.isSuccess && <p role="status" className="mt-2 text-xs text-muted">{providerName(s.providerType)} accepted the {m.variables.action} request.</p>}
     </ServerCard>

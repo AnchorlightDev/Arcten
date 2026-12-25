@@ -37,6 +37,10 @@
     "./provider-runner": {
       "types": "./dist/provider-runner.d.ts",
       "default": "./dist/provider-runner.js"
+    },
+    "./provider-restarts": {
+      "types": "./dist/provider-restarts.d.ts",
+      "default": "./dist/provider-restarts.js"
     }
   },
   "scripts": {

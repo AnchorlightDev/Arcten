@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, Key, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -268,7 +268,7 @@ export default function ProvidersPage() {
                   <tr key={s.id} className="hover:bg-raised/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium">{s.name}</span>
+                        <Link href={externalHref(s)} className="font-medium hover:text-accent-text">{s.name}</Link>
                         {s.arctenServerId && <Badge tone="ok">Imported</Badge>}
                       </div>
                       <div className="whitespace-nowrap text-2xs text-subtle">{externalDetail(s)}</div>

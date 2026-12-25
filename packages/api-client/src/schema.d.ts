@@ -30288,7 +30288,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send a console command to an external server */
+        /** Send a console command to an external server (audited). Read the console history to see what it printed. */
         post: {
             parameters: {
                 query?: never;
@@ -30367,10 +30367,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get console history for an external server */
+        /** Recent console output of an external server, oldest first. Pass the returned nextSeq as `after` to get only newer lines. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    after?: number;
+                };
                 header?: never;
                 path: {
                     orgId: string;
@@ -30387,8 +30389,14 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            lines: string[];
-                            timestamp: string | null;
+                            lines: {
+                                seq: number;
+                                at: string | null;
+                                /** @enum {string} */
+                                stream: "stdout" | "stderr";
+                                text: string;
+                            }[];
+                            nextSeq: number;
                         };
                     };
                 };
@@ -30427,6 +30435,509 @@ export interface paths {
             };
         };
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes */
+        get: {
+            parameters: {
+                query?: {
+                    days?: number;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            days: number;
+                            since: string | null;
+                            samples: number;
+                            enough: boolean;
+                            hours: {
+                                hour: number;
+                                average: number;
+                                peak: number;
+                                samples: number;
+                            }[];
+                            quietestHour: number | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The restart countdown running on an external server, if any, and its daily restart settings */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        delayMinutes: number;
+                        /** @default  */
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Cancel the restart countdown on an external server. Players are told it was cancelled. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the daily restart of an external server: at its quietest hour, or at a fixed time */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        useQuietest: boolean;
+                        time: string;
+                        timeZone: string;
+                        countdownMinutes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;

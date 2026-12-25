@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pickaxe, Plus, Users } from "lucide-react";
 import Link from "next/link";
-import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
 import { MinecraftTabs } from "@/components/minecraft-tabs";
@@ -97,10 +97,12 @@ export default function MinecraftServersPage() {
                 </tr>
               ))}
               {external.map((s) => (
-                <tr key={s.id} className="hover:bg-raised/40">
+                <tr key={s.id} className="group hover:bg-raised/40">
                   <td className="whitespace-nowrap px-4 py-3">
-                    <div className="font-medium">{s.name}</div>
-                    <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                    <Link href={externalHref(s)} className="block">
+                      <div className="font-medium group-hover:text-accent-text">{s.name}</div>
+                      <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                    </Link>
                   </td>
                   <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
                   <td className="px-4 py-3 text-xs">

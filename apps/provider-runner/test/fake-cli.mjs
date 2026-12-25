@@ -42,6 +42,17 @@ if (command === "server show") {
   if (control("show-fails")) fail("Failed to get server: {\"access_token\":\"eyJabc.def.ghi\"}", 1);
   done({ ...server, game: "Minecraft", region: { name: "Melbourne" }, activeInstance: { type: "Paper", version: "1.21" } });
 }
+if (command === "console history") {
+  if (control("console-broken")) done({ items: "nope" });
+  done({ items: [
+    { id: 3, pid: 1, output: "[12:00:03 INFO]: \u001b[32mSteve joined the game\u001b[0m\n", outputType: "stdout", timestamp: "2026-12-25T12:00:03.000Z" },
+    { id: 1, pid: 1, output: "[12:00:01 INFO]: Done (3.2s)! For help, type \"help\"", outputType: "stdout", timestamp: "2026-12-25T12:00:01.000Z" },
+    { id: 2, pid: 1, output: "[12:00:02 WARN]: Can't keep up!\u0007", outputType: "stderr", timestamp: "not a time" },
+    { id: "4", output: "no number" }, { id: 5 }, null,
+  ] });
+}
+// The real CLI joins every word after "console send" into the command.
+if (command.startsWith("console send ")) done({ ok: true, command: command.slice("console send ".length) });
 if (command === "server start" && args.includes("--yes")) fail("Nonexistent flag: --yes", 2);
 if (["server stop", "server restart"].includes(command) && !args.includes("--yes")) fail("Aborted", 2);
 if (/^server (start|stop|restart)$/.test(command)) done({ ok: true });

@@ -113,8 +113,25 @@ export class ShockbyteAdapter implements ProviderAdapter {
     }
   }
 
-  async sendConsoleCommand(): Promise<{ success: boolean; output: string | null; error: string | null }> { return notYet("The console"); }
-  async getConsoleHistory(): Promise<ConsoleOutput> { return notYet("The console"); }
+  /** Shockbyte doesn't say what a command printed, so `output` is always null: the console history shows it. */
+  async sendConsoleCommand(connectionId: string, externalServerId: string, command: string) {
+    try {
+      await onRunner(this.runner.consoleSend(connectionId, externalServerId, command));
+      return { success: true, output: null, error: null };
+    } catch (e) {
+      // A refusal from Shockbyte (the server is off, say) is an answer to show, not a failed request.
+      if (e instanceof ProviderError && e.code === "PROVIDER_ERROR") return { success: false, output: null, error: e.message };
+      throw e;
+    }
+  }
+
+  async getConsoleHistory(connectionId: string, externalServerId: string, after?: number): Promise<ConsoleOutput> {
+    const lines = await onRunner(this.runner.consoleHistory(connectionId, externalServerId, after));
+    return {
+      lines: lines.map((l) => ({ seq: l.id, at: l.at, stream: l.stream, text: l.text })),
+      nextSeq: lines.at(-1)?.id ?? after ?? 0,
+    };
+  }
   async listFiles(): Promise<FileEntry[]> { return notYet("File management"); }
   async readFile(): Promise<string> { return notYet("File management"); }
   async writeFile(): Promise<void> { return notYet("File management"); }

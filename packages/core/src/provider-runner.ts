@@ -37,6 +37,19 @@ export interface RunnerServer {
   maxPlayers: number | null;
 }
 
+/** One line of a server's console, as the provider keeps it. */
+export interface RunnerConsoleLine {
+  /** The provider's own number for the line. Later lines have higher numbers. */
+  id: number;
+  /** When the line was written, as an ISO time, or null when the provider didn't say. */
+  at: string | null;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+/** The longest console command Arcten passes on to a provider. */
+export const MAX_CONSOLE_COMMAND = 500;
+
 export interface RunnerLoginPrompt {
   verificationUri: string;
   userCode: string;
@@ -79,6 +92,15 @@ export class ProviderRunnerClient {
   }
   power(connectionId: string, serverId: string, action: RunnerPowerAction) {
     return this.call<{ ok: true }>("POST", `/shockbyte/${connectionId}/servers/${serverId}/${action}`);
+  }
+  /** Recent console output, oldest first. With `after`, only lines with a higher number. */
+  consoleHistory(connectionId: string, serverId: string, after?: number) {
+    return this.call<{ lines: RunnerConsoleLine[] }>("GET", `/shockbyte/${connectionId}/servers/${serverId}/console${after === undefined ? "" : `?after=${after}`}`, 45_000)
+      .then((r) => r.lines);
+  }
+  /** Type a command into the server's console. The provider doesn't report what the command printed: read the history for that. */
+  consoleSend(connectionId: string, serverId: string, command: string) {
+    return this.call<{ ok: true }>("POST", `/shockbyte/${connectionId}/servers/${serverId}/console?command=${encodeURIComponent(command)}`, 45_000);
   }
   /** Connections that have a saved login on the runner. */
   listConnections() {

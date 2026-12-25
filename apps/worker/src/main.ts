@@ -29,6 +29,7 @@ import { databaseBindingRedeployer } from "./database-bindings.js";
 import { envRedeployer } from "./env-redeploy.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
+import { providerRestartWorker } from "./provider-restarts.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
 import { captureException } from "@arcten/observability/sentry";
@@ -186,6 +187,9 @@ const JOBS: Job[] = [
       const t = await sql`DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
       // Connected apps (OAuth): codes nobody used, and connections that ended more than a week ago.
       await sql`DELETE FROM oauth_authorization_codes WHERE expires_at < now()`;
+      // Player history of servers at hosting providers: quiet times are worked out from the last few weeks only.
+      await sql`DELETE FROM external_server_player_samples WHERE sampled_at < now() - interval '35 days'`;
+      await sql`DELETE FROM external_server_restarts WHERE finished_at < now() - interval '30 days'`;
       const g = await sql`DELETE FROM oauth_grants WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
       return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count, oauthGrants: g.count };
     },
@@ -204,6 +208,13 @@ const JOBS: Job[] = [
     everyMs: 60_000,
     timeoutMs: 60_000,
     run: providerSyncWorker(sql),
+  },
+  {
+    // Countdowns warn players at set moments, the last one ten seconds before the restart.
+    name: "restart-provider-servers",
+    everyMs: 5_000,
+    timeoutMs: 120_000,
+    run: providerRestartWorker(sql),
   },
   {
     name: "process-migrations",

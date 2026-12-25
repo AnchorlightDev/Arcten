@@ -15,6 +15,24 @@
   confirm your password. It can never do more than your own role allows.
 - **Connected apps**: Settings > Security lists the apps you have connected. You
   can disconnect one at any time, and it loses access straight away.
+- **Shockbyte console**: a server at Shockbyte now has its own page in Arcten.
+  Choose its name in the Minecraft list or under Providers to see its recent
+  console output and send commands. Output is refreshed every few seconds.
+  Sending a command needs permission to manage providers, and each command is
+  recorded in the audit log.
+- **Player activity for Shockbyte servers**: Arcten now records how many players
+  are on each Shockbyte server about every five minutes and keeps it for 35 days.
+  The server's page shows the average for each hour of the day and, after three
+  days, names the quietest hour.
+- **Restarts with a warning for Shockbyte servers**: start a countdown from the
+  server's page and Arcten warns players before it restarts the server, with chat
+  messages and, on Java Edition, a boss bar. You can give a reason and cancel at
+  any time. The countdown runs on Arcten's worker, so it carries on when you
+  close the page. Velocity has no console command that reaches players, so a
+  Velocity proxy restarts without an in-game warning.
+- **Daily restarts for Shockbyte servers**: have a server restart every day at its
+  quietest hour, worked out from its player counts, or at a time you choose. A
+  stopped server is left stopped.
 - **More MCP tools**: Claude can now work with Minecraft servers (status, console,
   commands, metrics, backups, networks), servers at external hosting providers,
   deployments and their logs, and off-node backups.

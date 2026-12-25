@@ -2,6 +2,9 @@
 import type postgres from "postgres";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
 
+/** Servers are checked every minute, but a player count is only kept this often. */
+const PLAYER_SAMPLE_GAP = "4 minutes 30 seconds";
+
 export function providerSyncWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
   return async function syncProviders(): Promise<Record<string, number>> {
     // Covers connections removed while the runner was down, and organisations that were deleted.
@@ -38,6 +41,15 @@ export function providerSyncWorker(sql: postgres.Sql, runner = new ProviderRunne
                 external_metadata = external_metadata || ${sql.json({ playersOnline: s.playersOnline, maxPlayers: s.maxPlayers })},
                 last_seen_at = now(), updated_at = now()
             WHERE connection_id = ${conn.id} AND external_server_id = ${s.id}`;
+          // Player history, for finding quiet times. A stopped server has no players to count, so it adds nothing.
+          if (s.status === "online" && s.playersOnline != null) {
+            await sql`
+              INSERT INTO external_server_player_samples (binding_id, players_online)
+              SELECT b.id, ${s.playersOnline} FROM external_server_bindings b
+              WHERE b.connection_id = ${conn.id} AND b.external_server_id = ${s.id}
+                AND NOT EXISTS (SELECT 1 FROM external_server_player_samples p
+                                WHERE p.binding_id = b.id AND p.sampled_at > now() - ${PLAYER_SAMPLE_GAP}::interval)`;
+          }
         }
         await sql`UPDATE hosting_provider_connections SET status = 'connected', last_sync_at = now(), last_sync_error = NULL, updated_at = now() WHERE id = ${conn.id}`;
         // This runs every minute, so an hourly entry is enough.

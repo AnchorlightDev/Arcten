@@ -120,6 +120,33 @@ test("power actions use only the fixed command lines", async () => {
   for (const c of await calls()) assert.deepEqual(c.env.filter((k) => !["HOME", "PATH", "NODE_NO_WARNINGS", "NO_COLOR"].includes(k)), []);
 });
 
+test("reads the console: in order, cleaned up, and only the lines asked for", async () => {
+  await signIn(A, "ann");
+  const lines = await client.consoleHistory(A, SERVER);
+  assert.deepEqual(lines, [
+    { id: 1, at: "2026-12-25T12:00:01.000Z", stream: "stdout", text: '[12:00:01 INFO]: Done (3.2s)! For help, type "help"' },
+    { id: 2, at: null, stream: "stderr", text: "[12:00:02 WARN]: Can't keep up!" },
+    { id: 3, at: "2026-12-25T12:00:03.000Z", stream: "stdout", text: "[12:00:03 INFO]: Steve joined the game" },
+  ]);
+  assert.deepEqual((await calls()).at(-1).args, ["console", "history", "--server", SERVER, "--env", "shockbyte", "--json"]);
+  assert.deepEqual((await client.consoleHistory(A, SERVER, 2)).map((l) => l.id), [3]);
+  assert.deepEqual(await client.consoleHistory(A, SERVER, 3), []);
+  await flag("console-broken");
+  await assert.rejects(client.consoleHistory(A, SERVER), code("provider_error"));
+});
+
+test("sends a console command as one argument, and refuses ones the CLI would misread", async () => {
+  await signIn(A, "ann");
+  await client.consoleSend(A, SERVER, "  say hello --server other & rm -rf / ");
+  assert.deepEqual((await calls()).at(-1).args, ["console", "send", "say hello --server other & rm -rf /", "--server", SERVER, "--env", "shockbyte", "--json"]);
+  const before = (await calls()).length;
+  for (const bad of ["", "   ", "--help", "-s other", "say hi\nstop", "x".repeat(501)]) {
+    await assert.rejects(client.consoleSend(A, SERVER, bad), code("bad_request"), JSON.stringify(bad));
+  }
+  assert.equal((await calls()).length, before);
+  await assert.rejects(client.consoleSend(B, SERVER, "list"), code("not_signed_in"));
+});
+
 test("rejects anything that is not on the list, without running the CLI", async () => {
   await signIn(A, "ann");
   const before = (await calls()).length;
@@ -130,7 +157,8 @@ test("rejects anything that is not on the list, without running the CLI", async 
     ["POST", `/shockbyte/${A}/servers/${SERVER}/delete`], ["POST", `/shockbyte/${A}/servers/--help/start`],
     ["GET", `/shockbyte/${A}/servers/${SERVER};id`], ["GET", "/shockbyte/..%2f..%2fetc/account"], ["GET", `/shockbyte/${A}/file`],
     ["DELETE", `/shockbyte/${A}/servers/${SERVER}`], ["GET", "/other"], ["POST", `/shockbyte/${A}/servers/${SERVER}/start/x`],
-    ["DELETE", "/shockbyte"], ["GET", "//"],
+    ["DELETE", "/shockbyte"], ["GET", "//"], ["GET", `/shockbyte/${A}/servers/${SERVER}/console?after=1;x`],
+    ["DELETE", `/shockbyte/${A}/servers/${SERVER}/console`], ["POST", `/shockbyte/${A}/servers/${SERVER}/console/x`],
   ]) assert.equal(await raw(m, p), 400, `${m} ${p}`);
   assert.equal((await calls()).length, before);
 });

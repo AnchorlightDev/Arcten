@@ -7,8 +7,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import type { RunnerLoginPrompt, RunnerLoginState, RunnerPowerAction, RunnerServer } from "@arcten/core/provider-runner";
-import { RunnerFailure, safeText } from "./errors.js";
+import { MAX_CONSOLE_COMMAND, type RunnerConsoleLine, type RunnerLoginPrompt, type RunnerLoginState, type RunnerPowerAction, type RunnerServer } from "@arcten/core/provider-runner";
+import { consoleText, RunnerFailure, safeText } from "./errors.js";
 import { normalizeServer } from "./normalize.js";
 import { isPublicIp, pingJava } from "./ping.js";
 
@@ -18,6 +18,8 @@ const MAX_COMMANDS = 4;
 const MAX_WAITING = 50;
 const MAX_LOGINS = 5;
 const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
+/** The most console lines handed back at once. Older ones are dropped. */
+const MAX_CONSOLE_LINES = 500;
 const LOGIN_SECONDS = 10 * 60;
 const PENDING = ".pending";
 
@@ -88,6 +90,41 @@ export class Shockbyte {
 
   async power(connectionId: string, serverId: string, action: RunnerPowerAction): Promise<void> {
     await this.run(connectionId, [...POWER_ARGS[action], "--server", serverId], 60_000);
+  }
+
+  /**
+   * Recent console output, oldest first. The CLI always returns everything Shockbyte keeps, so `after`
+   * is applied here: only lines with a higher number are passed on, and never more than MAX_CONSOLE_LINES.
+   */
+  async consoleHistory(connectionId: string, serverId: string, after: number | null): Promise<RunnerConsoleLine[]> {
+    const out = (await this.run(connectionId, ["console", "history", "--server", serverId], 30_000)) as { items?: unknown };
+    if (!Array.isArray(out.items)) throw new RunnerFailure("provider_error", "Shockbyte returned console output Arcten can't read.");
+    const lines: RunnerConsoleLine[] = [];
+    for (const item of out.items as { id?: unknown; output?: unknown; outputType?: unknown; timestamp?: unknown }[]) {
+      if (!item || typeof item.id !== "number" || !Number.isSafeInteger(item.id) || typeof item.output !== "string") continue;
+      if (after !== null && item.id <= after) continue;
+      const time = typeof item.timestamp === "string" || typeof item.timestamp === "number" ? new Date(item.timestamp) : null;
+      lines.push({
+        id: item.id,
+        at: time && !Number.isNaN(time.getTime()) ? time.toISOString() : null,
+        stream: typeof item.outputType === "string" && /err/i.test(item.outputType) ? "stderr" : "stdout",
+        text: consoleText(item.output),
+      });
+    }
+    return lines.sort((a, b) => a.id - b.id).slice(-MAX_CONSOLE_LINES);
+  }
+
+  /**
+   * Type a command into the server's console. The command is handed to the CLI as one argument, so
+   * spaces in it can't start a new argument. One that begins with a dash is refused, because the CLI
+   * would read it as one of its own options and not as a console command.
+   */
+  async consoleSend(connectionId: string, serverId: string, raw: string): Promise<void> {
+    const command = raw.trim();
+    if (!command || command.length > MAX_CONSOLE_COMMAND) throw new RunnerFailure("bad_request", `A console command must be 1 to ${MAX_CONSOLE_COMMAND} characters.`);
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(command)) throw new RunnerFailure("bad_request", "A console command can't contain line breaks or control characters.");
+    if (command.startsWith("-")) throw new RunnerFailure("bad_request", "A console command can't start with a dash.");
+    await this.run(connectionId, ["console", "send", command, "--server", serverId], 30_000);
   }
 
   loginState(connectionId: string): RunnerLoginState {

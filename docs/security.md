@@ -48,7 +48,9 @@ Email security issues to the Arcten maintainers privately. Don't open public iss
 
 The `provider-runner` container runs a provider's official CLI for connections such as Shockbyte.
 
-- **Fixed actions only.** The API and worker can ask it to sign in, list or show servers, and start, stop or restart one. It builds every command itself, without a shell. Requests can't supply a command, a flag or a program path.
+- **Fixed actions only.** The API and worker can ask it to sign in, list or show servers, start, stop or restart one, read a server's console and send a console command. It builds every command line itself, without a shell. Requests can't supply a flag or a program path.
+- **Console commands are passed as text.** The text of a console command is the one thing a request supplies. It reaches the CLI as a single argument, is limited to 500 characters, and is refused if it has line breaks or control characters or starts with a dash, so it can't be read as an option. Sending one needs the `providers.manage` permission and is recorded in the audit log.
+- **Console output is untrusted.** It comes from the game server, where players can write almost anything. The runner removes colour codes and control characters, and the panel shows it as plain text.
 - **Isolated.** It's reachable only through a Unix socket shared with the API and worker. It has no port, no network path to PostgreSQL or Redis, a read-only root filesystem and no Linux capabilities.
 - **Separate logins.** Each connection has its own private folder in the `providerdata` volume. The CLI stores its login there **unencrypted**, so protect that volume like a password store. Logins are never returned by the API or logged. Removing a connection signs it out and deletes the folder.
 - **Not in backups.** Control-plane backups don't include `providerdata`. Sign in again after restoring to a new host.

@@ -1,4 +1,7 @@
-/** HTTP over a Unix socket. Requests carry no body: the path is the whole request, matched against a fixed list. */
+/**
+ * HTTP over a Unix socket. Requests carry no body: the path is the whole request, matched against a fixed
+ * list. The two that need a value (which console lines, and the console command) take it from the query.
+ */
 import { createServer, type Server } from "node:http";
 import type { RunnerErrorCode, RunnerPowerAction } from "@arcten/core/provider-runner";
 import { RunnerFailure } from "./errors.js";
@@ -45,6 +48,14 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
       case "POST servers/id/restart":
         await shockbyte.power(connectionId, serverId!, verb as RunnerPowerAction);
         return { action: `power.${verb}`, body: { ok: true } };
+      case "GET servers/id/console": {
+        const after = url.searchParams.get("after");
+        if (after !== null && !/^\d{1,15}$/.test(after)) throw new RunnerFailure("bad_request", "Invalid line number.");
+        return { action: "console.history", body: { lines: await shockbyte.consoleHistory(connectionId, serverId!, after === null ? null : Number(after)) } };
+      }
+      case "POST servers/id/console":
+        await shockbyte.consoleSend(connectionId, serverId!, url.searchParams.get("command") ?? "");
+        return { action: "console.send", body: { ok: true } };
       default:
         throw notFound;
     }

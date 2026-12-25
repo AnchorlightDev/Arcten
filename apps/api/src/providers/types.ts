@@ -55,9 +55,20 @@ export interface ServerDetails extends DiscoveredServer {
   diskUsedBytes: number | null;
 }
 
+/** One console line, in the same shape as the console of a server on an Arcten node. */
+export interface ConsoleLine {
+  /** The provider's number for the line. Later lines have higher numbers. */
+  seq: number;
+  /** When it was written, or null when the provider didn't say. */
+  at: string | null;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
 export interface ConsoleOutput {
-  lines: string[];
-  timestamp: string | null;
+  lines: ConsoleLine[];
+  /** Pass this as `after` next time to get only newer lines. */
+  nextSeq: number;
 }
 
 export interface FileEntry {
@@ -96,7 +107,8 @@ export interface ProviderAdapter {
   restartServer(connectionId: string, externalServerId: string): Promise<{ success: boolean; error: string | null }>;
 
   sendConsoleCommand(connectionId: string, externalServerId: string, command: string): Promise<{ success: boolean; output: string | null; error: string | null }>;
-  getConsoleHistory(connectionId: string, externalServerId: string): Promise<ConsoleOutput>;
+  /** Recent console output, oldest first. With `after`, only lines with a higher number. */
+  getConsoleHistory(connectionId: string, externalServerId: string, after?: number): Promise<ConsoleOutput>;
 
   listFiles(connectionId: string, externalServerId: string, dirPath: string): Promise<FileEntry[]>;
   readFile(connectionId: string, externalServerId: string, filePath: string): Promise<string>;
