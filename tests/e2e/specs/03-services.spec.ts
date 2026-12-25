@@ -15,7 +15,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expectAccessible, signIn } from "./helpers";
+import { agentStateDir, expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
@@ -30,7 +30,7 @@ const NODE = `e2e-web-${RUN}`;
 const HOST = `e2e-${RUN}.arcten.test`;
 const SERVICE = `E2E Web ${RUN}`;
 
-const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-web-agent-"));
+const stateDir = agentStateDir("arcten-e2e-web-agent-");
 const repo = mkdtempSync(path.join(tmpdir(), "arcten-e2e-repo-"));
 let agent: ChildProcess | null = null;
 let serviceUrl = "";

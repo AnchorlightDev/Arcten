@@ -2,3 +2,5 @@ image:
   image-config-scanners:
     - misconfig
     - secret
+secret:
+  config: trivy-secret.yaml

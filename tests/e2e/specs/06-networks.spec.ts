@@ -10,14 +10,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mc from "minecraft-protocol";
-import { expectAccessible, signIn } from "./helpers";
+import { agentStateDir, expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
@@ -30,7 +29,7 @@ const NODE = `e2e-net-${RUN}`;
 const NAME = `Net ${RUN}`;
 const H = { "x-arcten-csrf": "1" };
 
-const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-net-agent-"));
+const stateDir = agentStateDir("arcten-e2e-net-agent-");
 let agent: ChildProcess | null = null;
 let jarServer: http.Server;
 let jarUrl = "", jarSha = "";

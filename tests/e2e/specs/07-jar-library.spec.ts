@@ -5,12 +5,11 @@
  */
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mc from "minecraft-protocol";
-import { expectAccessible, signIn } from "./helpers";
+import { agentStateDir, expectAccessible, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial", timeout: 300_000 });
 
@@ -29,7 +28,7 @@ const JAVA_IMAGE = process.env.E2E_JAVA_IMAGE ?? "eclipse-temurin:21-jre";
 const RUN = Date.now().toString(36);
 const NODE = `e2e-jar-${RUN}`;
 const H = { "x-arcten-csrf": "1" };
-const stateDir = mkdtempSync(path.join(tmpdir(), "arcten-e2e-jar-agent-"));
+const stateDir = agentStateDir("arcten-e2e-jar-agent-");
 let agent: ChildProcess | null = null;
 let orgId = "";
 let serverUrl = "";

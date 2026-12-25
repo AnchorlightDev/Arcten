@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
@@ -19,6 +21,19 @@ export async function signIn(page: Page, who = OWNER) {
   await page.getByLabel("Password").fill(who.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL("**/overview");
+}
+
+/**
+ * An empty state folder for one spec's agent. A node's quota helper only serves one state folder, so on a
+ * machine set up by tests/ci/prepare-node.sh (E2E_AGENT_STATE_DIR) the specs take turns using that one.
+ */
+export function agentStateDir(prefix: string): string {
+  const shared = process.env.E2E_AGENT_STATE_DIR;
+  if (!shared) return mkdtempSync(path.join(tmpdir(), prefix));
+  mkdirSync(shared, { recursive: true });
+  // Playwright also loads every spec once just to list the tests; only empty it when really running.
+  if (process.env.TEST_WORKER_INDEX !== undefined) for (const f of readdirSync(shared)) rmSync(path.join(shared, f), { recursive: true, force: true });
+  return shared;
 }
 
 /** Fails on serious/critical WCAG 2.1 AA violations. */

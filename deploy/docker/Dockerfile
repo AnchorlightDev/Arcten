@@ -82,8 +82,14 @@ RUN if [ -n "$ARCTEN_AGENT_VERSION" ]; then node -e ' \
       if ((src.match(re) || []).length !== 1) { console.warn("Agent bundle has no single AGENT_VERSION; not stamping " + v); process.exit(0); } \
       fs.writeFileSync(f, src.replace(re, "AGENT_VERSION = \"" + v + "\"")); console.log("Stamped agent version " + v);'; fi
 
-FROM node:22-alpine AS api
-RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+# What the finished images start from. They only run node, so the package managers that come with the
+# Node image are removed, along with their vulnerabilities. (The provider runner needs npm and doesn't use this.)
+FROM node:22-alpine AS runtime
+RUN apk upgrade --no-cache && apk add --no-cache tini \
+    && rm -rf /usr/local/lib/node_modules /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    && addgroup -S arcten && adduser -S -G arcten arcten
+
+FROM runtime AS api
 # Shared with the provider runner through a volume, so it needs the same owner in every image.
 RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers
 WORKDIR /app
@@ -104,8 +110,7 @@ HEALTHCHECK --interval=15s --timeout=3s --retries=5 CMD wget -qO- http://127.0.0
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/main.js"]
 
-FROM node:22-alpine AS worker
-RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+FROM runtime AS worker
 # Shared with the provider runner through a volume, so it needs the same owner in every image.
 RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers
 RUN mkdir -p /var/lib/arcten/ingress && chown -R arcten:arcten /var/lib/arcten
@@ -117,8 +122,7 @@ USER arcten
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/main.js"]
 
-FROM node:22-alpine AS web
-RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+FROM runtime AS web
 WORKDIR /app
 COPY --from=web-build --chown=arcten:arcten /repo/apps/web/.next/standalone ./
 COPY --from=web-build --chown=arcten:arcten /repo/apps/web/.next/static ./apps/web/.next/static
@@ -129,8 +133,7 @@ EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "apps/web/server.js"]
 
-FROM node:22-alpine AS cli
-RUN addgroup -S arcten && adduser -S -G arcten arcten
+FROM runtime AS cli
 WORKDIR /app
 COPY --from=cli-build --chown=arcten:arcten /repo/apps/cli/dist ./dist
 COPY --from=cli-build --chown=arcten:arcten /repo/apps/cli/package.json ./
@@ -141,7 +144,7 @@ ENTRYPOINT ["node", "dist/main.js"]
 # Runs hosting providers' official CLIs. They are downloaded from npm on the server at first start and are
 # never part of this image: the Shockbyte CLI's licence doesn't allow handing out copies.
 FROM node:22-alpine AS provider-runner
-RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+RUN apk upgrade --no-cache && apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
 RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers /data
 WORKDIR /app
 COPY --from=provider-runner-build --chown=arcten:arcten /out/provider-runner ./
