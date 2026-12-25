@@ -83,7 +83,8 @@ test.beforeAll(async ({ browser }) => {
   const page = await ctx.newPage();
   await signIn(page);
   const headers = { "x-arcten-csrf": "1" };
-  const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: 443, acmeEmail: null, acmeStaging: false, rateLimitAverage: 1000, rateLimitBurst: 2000 } });
+  // No rate limit: the update test sends requests flat out, and a 429 would look like a dropped request.
+  const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: 443, acmeEmail: null, acmeStaging: false, rateLimitAverage: 0, rateLimitBurst: 2000 } });
   expect(edge.status()).toBe(200);
   const tok = await (await page.request.post("/api/v1/nodes/enrollment-tokens", { headers, data: { name: NODE, roles: ["web"], publicIp: "127.0.0.1" } })).json();
   execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", stateDir]);
@@ -172,12 +173,12 @@ test("an update rolls out without dropping requests", async ({ page }) => {
   await signIn(page);
   writeFileSync(path.join(repo, "server.js"), (await import("node:fs")).readFileSync(path.join(repo, "server.js"), "utf8").replace("from hello-web", "from hello-web (update 2)"));
   git("commit", "-qam", "Update 2");
-  let failures = 0, ok = 0, stop = false;
+  const answers: Record<string, number> = {}; // by status code; 0 is no answer at all
+  let stop = false;
   const load = (async () => {
     while (!stop) {
       const r = await viaEdge();
-      if (r.status === 200) ok++;
-      else failures++;
+      answers[r.status] = (answers[r.status] ?? 0) + 1;
     }
   })();
   await page.goto(serviceUrl.replace(/\/deployments$/, ""));
@@ -186,8 +187,9 @@ test("an update rolls out without dropping requests", async ({ page }) => {
   await expect.poll(async () => (await viaEdge()).body, { timeout: 20_000 }).toContain("update 2");
   stop = true;
   await load;
-  expect(ok).toBeGreaterThan(20);
-  expect(failures).toBe(0);
+  console.log(`answers during the update: ${JSON.stringify(answers)}`);
+  expect(answers).toEqual({ 200: expect.any(Number) });
+  expect(answers[200]).toBeGreaterThan(20);
 });
 
 test("a failing update keeps the previous revision serving; rollback works", async ({ page }) => {
