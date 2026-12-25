@@ -206,7 +206,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     log("WireGuard overlay restore failed", { error: (error as Error).message });
   }
   const executor = new Executor(runtime, o.state, { rotateCertificate: rotate, stageUpdate: (pkg) => updater.stage(pkg) }, workloads, minecraft, sftp, databases, wireguard, hostFirewall);
-  // Periodic Docker cleanup: prune build cache and unused images older than 7 days.
+  // Periodic Docker cleanup: prune build cache and leftover untagged images older than 7 days.
   const PRUNE_INTERVAL_MS = 6 * 60 * 60_000; // every 6 hours
   let lastPruneAt = 0;
   const maybeDockerPrune = async () => {
@@ -214,7 +214,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     lastPruneAt = Date.now();
     try {
       const cacheBytes = await runtime.pruneBuilderCache?.({ until: "168h" }) ?? 0;
-      const imageBytes = await runtime.pruneImages?.({ dangling: false, until: "168h" }) ?? 0;
+      const imageBytes = await runtime.pruneLeftoverImages?.(7 * 24 * 60 * 60_000) ?? 0;
       const totalMB = Math.round((cacheBytes + imageBytes) / 1024 / 1024);
       if (totalMB > 0) log("docker cleanup", { reclaimedMB: totalMB, buildCacheMB: Math.round(cacheBytes / 1024 / 1024), imagesMB: Math.round(imageBytes / 1024 / 1024) });
     } catch (e) {

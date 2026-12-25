@@ -123,8 +123,11 @@ export interface Runtime {
   exec?(id: string, cmd: string[], opts: ExecOptions): Promise<ExecResult>;
   /** Prune build cache older than the given age (e.g. "168h"). Returns bytes reclaimed. */
   pruneBuilderCache?(filters?: { until?: string }): Promise<number>;
-  /** Prune unused images older than the given age. Returns bytes reclaimed. */
-  pruneImages?(filters?: { dangling?: boolean; until?: string }): Promise<number>;
+  /**
+   * Remove leftover images: older than the given age, with neither a tag nor a registry digest, and not
+   * used by any container. Returns their approximate size in bytes.
+   */
+  pruneLeftoverImages?(olderThanMs: number): Promise<number>;
 }
 
 export interface ExecOptions {
@@ -618,17 +621,24 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
         return 0;
       }
     },
-    async pruneImages(filters) {
-      try {
-        const f: Record<string, Record<string, boolean>> = {};
-        if (filters?.dangling != null) f.dangling = { [String(filters.dangling)]: true };
-        if (filters?.until) f.until = { [filters.until]: true };
-        const params = Object.keys(f).length ? `?filters=${encodeURIComponent(JSON.stringify(f))}` : "";
-        const r = await call<{ SpaceReclaimed?: number }>("POST", `/images/prune${params}`, 120_000);
-        return r?.SpaceReclaimed ?? 0;
-      } catch {
-        return 0;
+    async pruneLeftoverImages(olderThanMs) {
+      // Docker's own "prune unused" would also delete images that are still needed but have no container
+      // right now: a scheduled job's image between runs, and the previous versions rollbacks start from.
+      // Those always have a tag (built here) or a registry digest (pulled), so only remove images with neither.
+      const images = await call<{ Id: string; RepoTags: string[] | null; RepoDigests: string[] | null; Created: number; Size: number }[]>("GET", "/images/json");
+      const referenced = (names: string[] | null) => (names ?? []).some((name) => !name.startsWith("<none>"));
+      const cutoff = (Date.now() - olderThanMs) / 1000;
+      let bytes = 0;
+      for (const image of images) {
+        if (image.Created > cutoff || referenced(image.RepoTags) || referenced(image.RepoDigests)) continue;
+        try {
+          await call("DELETE", `/images/${encodeURIComponent(image.Id)}`); // refused while a container uses it
+          bytes += image.Size;
+        } catch (e) {
+          if (!(e instanceof DockerError)) throw e;
+        }
       }
+      return bytes;
     },
     async isManaged(id) {
       const c = await call<{ Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
