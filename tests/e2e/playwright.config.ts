@@ -18,7 +18,9 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testIgnore: /mobile\.spec/ },
+    // Creates the owner account. Everything else signs in with it, so nothing else runs if this fails.
+    { name: "first-run", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testMatch: /00-first-run\.spec/ },
+    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, dependencies: ["first-run"], testIgnore: /(mobile|00-first-run)\.spec/ },
     { name: "mobile", use: { ...devices["Pixel 7"] }, dependencies: ["desktop"], testMatch: /mobile\.spec/ },
   ],
 });

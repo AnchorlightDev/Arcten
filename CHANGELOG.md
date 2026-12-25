@@ -43,6 +43,9 @@
 - New and revoked SFTP credentials now reach the node straight away. Before, they
   only took effect when the node next reconnected.
 - A network's proxy shows its address again.
+- The panel no longer reloads itself the first time you open it in a browser, which
+  could wipe what you had started typing on the setup or sign-in page.
+- The Activity page's filters have names that screen readers can announce.
 - The API description and the typed API client cover every current route.
 - Files keep Linux line endings when deploying from Windows, so the updater no
   longer refuses an update because of them.

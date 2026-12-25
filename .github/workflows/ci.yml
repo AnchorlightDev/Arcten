@@ -81,6 +81,7 @@ jobs:
     env:
       ARCTEN_DATABASE_URL: postgres://arcten:arcten_dev@localhost:5432/arcten
       ARCTEN_API_ORIGIN: http://localhost:8080
+      ARCTEN_LOGIN_RATE_LIMIT: "100" # every test signs in, all from one address
       E2E_API_LOG: /tmp/api.log
       ARCTEN_ALLOW_LOCAL_GIT: "1"   # the M2 spec deploys a fixture repo from disk
       E2E_BASE_IMAGE: node:22-alpine

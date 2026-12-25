@@ -46,7 +46,11 @@ export function PwaRegistration() {
     const isSecure = window.location.protocol === "https:" || window.location.hostname === "localhost";
     if (!isSecure) return;
     let reloading = false;
+    // On a first visit the new worker takes over a page that had none. That isn't an update, and
+    // reloading would wipe whatever the visitor has started typing.
+    let controlled = !!navigator.serviceWorker.controller;
     const onControllerChange = () => {
+      if (!controlled) { controlled = true; return; }
       if (reloading) return;
       reloading = true;
       window.location.reload();
