@@ -20,6 +20,8 @@ export type RunnerErrorCode =
   | "provider_error"
   /** A file is bigger than Arcten moves in one go. */
   | "too_large"
+  /** The file or folder isn't on the server. */
+  | "not_found"
   /** The runner itself could not be reached. */
   | "runner_unavailable";
 
@@ -144,6 +146,10 @@ export class ProviderRunnerClient {
    */
   updateSoftware(connectionId: string, serverId: string, to: RunnerSoftwareTarget) {
     return this.call<{ ok: true }>("POST", `/shockbyte/${connectionId}/servers/${serverId}/software?to=${encodeURIComponent(to)}`, 90_000);
+  }
+  /** The newest build the provider offers for the version a server is set to, or null when it doesn't say. */
+  newestOfferedBuild(connectionId: string, serverId: string) {
+    return this.call<{ build: number | null }>("GET", `/shockbyte/${connectionId}/servers/${serverId}/software`, 45_000).then((r) => r.build);
   }
   /** What is in a folder on the server: folders first, then files, each by name. */
   listFiles(connectionId: string, serverId: string, dir: string) {

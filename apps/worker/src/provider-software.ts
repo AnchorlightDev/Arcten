@@ -3,7 +3,8 @@
  *
  * A few servers are checked on each run: the ones never checked, the ones someone asked to check now,
  * and the ones last checked more than six hours ago. A check reads the server's own files to see which
- * build it runs, then asks the project's website (PaperMC or Purpur) for the newest build.
+ * build it runs, then asks the project's website (PaperMC or Purpur) for the newest build. When that is
+ * newer, the provider is asked what it offers: it can be some days behind, and an update installs its newest.
  */
 import type postgres from "postgres";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
@@ -29,10 +30,19 @@ export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderR
     if (!project) return "failed";
     let running: RunningSoftware | null = null;
     let latest: LatestSoftware | null = null;
+    let projectBuild: number | null = null;
     let error: string | null = null;
     try {
       running = await detectRunningSoftware(runner, b.connection_id, b.external_server_id, project);
-      latest = await latestSoftware(project, running.version);
+      const released = await latestSoftware(project, running.version);
+      projectBuild = released.latestBuild;
+      let latestBuild = released.latestBuild;
+      if (latestBuild !== null && latestBuild > running.build) {
+        const offered = await runner.newestOfferedBuild(b.connection_id, b.external_server_id);
+        if (offered === null) throw new SoftwareUnknown("A newer build is out, but the provider didn't say whether it offers it.");
+        latestBuild = Math.min(latestBuild, offered);
+      }
+      latest = { ...released, latestBuild };
     } catch (err) {
       if (err instanceof SoftwareUnknown || err instanceof UpstreamUnavailable) error = err.message;
       else if (err instanceof RunnerError) error = err.message.slice(0, 300);
@@ -42,8 +52,8 @@ export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderR
     const stillOld = b.updating === true && running !== null && running.build === b.update_from_build && running.version === b.update_from_version;
     const wait = stillOld ? AFTER_UPDATE : error ? RETRY : NEXT_CHECK;
     await sql`
-      INSERT INTO external_server_software (binding_id, project, version, build, latest_build, latest_version, checked_at, check_after, error)
-      VALUES (${b.id}, ${project}, ${running?.version ?? null}, ${running?.build ?? null}, ${latest?.latestBuild ?? null}, ${latest?.latestVersion ?? null},
+      INSERT INTO external_server_software (binding_id, project, version, build, latest_build, project_build, latest_version, checked_at, check_after, error)
+      VALUES (${b.id}, ${project}, ${running?.version ?? null}, ${running?.build ?? null}, ${latest?.latestBuild ?? null}, ${projectBuild}, ${latest?.latestVersion ?? null},
               now(), now() + ${wait}::interval, ${error})
       ON CONFLICT (binding_id) DO UPDATE
       SET project = excluded.project, checked_at = now(), check_after = excluded.check_after, error = excluded.error,
@@ -51,6 +61,7 @@ export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderR
           version = coalesce(excluded.version, CASE WHEN external_server_software.project = excluded.project THEN external_server_software.version END),
           build = coalesce(excluded.build, CASE WHEN external_server_software.project = excluded.project THEN external_server_software.build END),
           latest_build = CASE WHEN ${latest !== null} THEN excluded.latest_build WHEN external_server_software.project = excluded.project THEN external_server_software.latest_build END,
+          project_build = CASE WHEN ${latest !== null} THEN excluded.project_build WHEN external_server_software.project = excluded.project THEN external_server_software.project_build END,
           latest_version = CASE WHEN ${latest !== null} THEN excluded.latest_version WHEN external_server_software.project = excluded.project THEN external_server_software.latest_version END`;
     return error ? "failed" : "checked";
   }

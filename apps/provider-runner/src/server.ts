@@ -14,6 +14,7 @@ import { UUID, type Shockbyte } from "./shockbyte.js";
 const HTTP_STATUS: Record<RunnerErrorCode, number> = {
   bad_request: 400,
   not_signed_in: 401,
+  not_found: 404,
   busy: 429,
   provider_error: 502,
   cli_unavailable: 503,
@@ -67,6 +68,8 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
       case "POST servers/id/console":
         await shockbyte.consoleSend(connectionId, serverId!, url.searchParams.get("command") ?? "");
         return { action: "console.send", body: { ok: true } };
+      case "GET servers/id/software":
+        return { action: "software.offered", body: { build: await shockbyte.newestOfferedBuild(connectionId, serverId!) } };
       case "POST servers/id/software":
         await shockbyte.updateSoftware(connectionId, serverId!, url.searchParams.get("to"));
         return { action: "software.update", body: { ok: true } };

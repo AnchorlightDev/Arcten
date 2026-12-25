@@ -60,7 +60,7 @@ const flag = (name) => {
 if (positional[0] === "file") {
   const remote = (p) => path.join(root, "remote", ...p.split("/").filter(Boolean));
   const [, verb, a, b] = positional;
-  const missing = () => fail(`Failed to ${verb}: 404 {"token":"eyJabc.def.ghi"}`, 1);
+  const missing = () => fail(`server interface ${verb} failed (404): path_not_found`, 1);
   if (verb === "ls") {
     if (!existsSync(remote(a))) missing();
     const items = readdirSync(remote(a), { withFileTypes: true }).map((e) => (e.isDirectory()
@@ -103,6 +103,7 @@ if (positional[0] === "file") {
 if (command.startsWith("console send ")) done({ ok: true, command: command.slice("console send ".length) });
 if (command === "server start" && args.includes("--yes")) fail("Nonexistent flag: --yes", 2);
 if (positional.slice(0, 3).join(" ") === "server config set") {
+  if (flag("build") === "arcten-no-such-build") fail(`Unknown build "arcten-no-such-build". Choose from: ${control("odd-builds") ? "1, 2, 3" : control("one-build") ? "45" : "273, 272, 271, 270, 266, 265, 264, 263, 262, 261, 260, and 152 more"}.`, 1);
   if (!args.includes("--yes")) fail("Aborted", 2);
   if (control("config-fails")) fail('Unknown build "latest". Choose from: 1, 2.', 1);
   done({ ok: true, instanceId: "i-1", configuration: { buildId: "Latest" }, resync: "skipped" });

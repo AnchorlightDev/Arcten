@@ -42,7 +42,9 @@
   Each action is passed on to Shockbyte, so it takes a moment.
 - **Paper, Purpur and Velocity updates for Shockbyte servers**: Arcten now works
   out which build each Shockbyte server runs, by reading the server's own files,
-  and checks PaperMC and Purpur for a newer one every six hours. A server with a
+  and checks PaperMC and Purpur for a newer one every six hours. Shockbyte can be
+  some days behind, so only builds it offers count as an update; the Software card
+  mentions a newer one it doesn't have yet. A server with a
   newer build gets an "Update available" badge in the server lists, and its page
   has a Software card with the builds and an update button. Shockbyte restarts
   the server to apply an update, so players are warned first with the same

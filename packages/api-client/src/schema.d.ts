@@ -30993,6 +30993,7 @@ export interface paths {
                             version: string | null;
                             build: number | null;
                             latestBuild: number | null;
+                            unofferedBuild: number | null;
                             latestVersion: string | null;
                             updateAvailable: boolean;
                             buildsBehind: number;
@@ -31095,6 +31096,7 @@ export interface paths {
                             version: string | null;
                             build: number | null;
                             latestBuild: number | null;
+                            unofferedBuild: number | null;
                             latestVersion: string | null;
                             updateAvailable: boolean;
                             buildsBehind: number;
@@ -31206,6 +31208,7 @@ export interface paths {
                             version: string | null;
                             build: number | null;
                             latestBuild: number | null;
+                            unofferedBuild: number | null;
                             latestVersion: string | null;
                             updateAvailable: boolean;
                             buildsBehind: number;

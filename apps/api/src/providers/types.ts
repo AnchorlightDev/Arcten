@@ -23,6 +23,7 @@ export class ProviderError extends Error {
 /** HTTP status for each provider error; any other is a 502. */
 export const PROVIDER_ERROR_STATUS: Record<string, number> = {
   PROVIDER_INVALID_REQUEST: 400,
+  PROVIDER_NOT_FOUND: 404,
   PROVIDER_AUTH_REQUIRED: 409,
   PROVIDER_TOO_LARGE: 413,
   PROVIDER_NOT_TEXT: 415,

@@ -29,6 +29,7 @@ const ERROR_CODES: Record<RunnerError["code"], string> = {
   timeout: "PROVIDER_TIMEOUT",
   provider_error: "PROVIDER_ERROR",
   too_large: "PROVIDER_TOO_LARGE",
+  not_found: "PROVIDER_NOT_FOUND",
   cli_unavailable: "PROVIDER_UNAVAILABLE",
   runner_unavailable: "PROVIDER_UNAVAILABLE",
 };

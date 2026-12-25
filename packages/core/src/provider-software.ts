@@ -4,8 +4,10 @@
  *
  * The running build is read from the server's own files, because the provider only knows what was
  * asked for ("latest"), not which build that turned out to be:
- *   - Paper and Purpur record it in version_history.json each time they start,
- *   - Velocity names it in the first lines of logs/latest.log.
+ *   - Paper and Purpur record it in version_history.json each time they start. Newer versions keep that
+ *     file in the .paper folder, older ones in the server's main folder,
+ *   - Velocity names it in the first lines of logs/latest.log,
+ *   - a log starts afresh every day, so on a server that has been up for longer the jar's name says it.
  * The newest build comes from the project's own website (PaperMC or Purpur).
  */
 import { text as streamText } from "node:stream/consumers";
@@ -63,8 +65,20 @@ export function parseServerLog(project: SoftwareProject, log: string): RunningSo
   return running ? parseBuildName(running[1]!) : null;
 }
 
+/**
+ * The build named by the server's jar, such as "velocity-4.3.1-45.jar". Old jars can be left behind, so
+ * with more than one there is no telling which of them is running, and the answer is null.
+ */
+export function parseJarNames(project: SoftwareProject, fileNames: string[]): RunningSoftware | null {
+  const jars = fileNames.flatMap((name) => {
+    const jar = /^([a-z]+)-(\d+(?:\.\d+){1,2}(?:-SNAPSHOT)?)-(\d{1,6})\.jar$/i.exec(name);
+    return jar && jar[1]!.toLowerCase() === project ? [{ version: jar[2]!, build: Number(jar[3]) }] : [];
+  });
+  return jars.length === 1 ? jars[0]! : null;
+}
+
 /** Where a server records its build: the file to read, the most of it to fetch, and how much of its start to look at. */
-const VERSION_HISTORY = { path: "/version_history.json", maxBytes: 256 * 1024, head: 64 * 1024 };
+const VERSION_HISTORIES = ["/.paper/version_history.json", "/version_history.json"].map((path) => ({ path, maxBytes: 256 * 1024, head: 64 * 1024 }));
 const SERVER_LOG = { path: "/logs/latest.log", maxBytes: 64 * 1024 * 1024, head: 256 * 1024 };
 
 /** Why the running build couldn't be worked out, in words for the panel. */
@@ -75,24 +89,30 @@ export class SoftwareUnknown extends Error {}
  * Throws SoftwareUnknown when the files don't say, and RunnerError when they can't be read at all.
  */
 export async function detectRunningSoftware(runner: ProviderRunnerClient, connectionId: string, serverId: string, project: SoftwareProject): Promise<RunningSoftware> {
+  // A missing file is an answer ("not recorded there"). Not being signed in, or the runner being down, is not.
+  const orMissing = (err: unknown): null => {
+    if (err instanceof RunnerError && ["not_found", "provider_error", "too_large"].includes(err.code)) return null;
+    throw err;
+  };
   const read = async (file: typeof SERVER_LOG): Promise<string | null> => {
     try {
       const { stream } = await runner.downloadFile(connectionId, serverId, file.path, file.maxBytes, file.head);
       return await streamText(stream);
     } catch (err) {
-      // A missing file is an answer ("not recorded there"). Not being signed in, or the runner being down, is not.
-      if (err instanceof RunnerError && (err.code === "provider_error" || err.code === "too_large")) return null;
-      throw err;
+      return orMissing(err);
     }
   };
-  if (project !== "velocity") {
-    const history = await read(VERSION_HISTORY);
+  for (const file of project === "velocity" ? [] : VERSION_HISTORIES) {
+    const history = await read(file);
     const found = history === null ? null : parseVersionHistory(history);
     if (found) return found;
   }
   const log = await read(SERVER_LOG);
-  const found = log === null ? null : parseServerLog(project, log);
-  if (found) return found;
+  const logged = log === null ? null : parseServerLog(project, log);
+  if (logged) return logged;
+  const entries = await runner.listFiles(connectionId, serverId, "/").catch(orMissing);
+  const named = parseJarNames(project, (entries ?? []).filter((e) => !e.isDirectory).map((e) => e.name));
+  if (named) return named;
   throw new SoftwareUnknown(log === null
     ? "Arcten couldn't find this server's record of its own version. Start the server once, then check again."
     : `This server's files don't say which ${SOFTWARE_PROJECT_NAMES[project]} build it runs.`);
@@ -140,10 +160,10 @@ export function compareVersions(a: string, b: string): number {
 }
 
 const VERSION = /^[0-9][0-9A-Za-z.\-_]{0,30}$/;
-const newest = (versions: string[], project: SoftwareProject) =>
+/** The newest finished version. Snapshots and pre-releases only count when asked for. */
+const newest = (versions: string[], snapshots = false) =>
   versions
-    // Velocity only publishes -SNAPSHOT versions. For game servers, snapshots and pre-releases don't count.
-    .filter((v) => typeof v === "string" && VERSION.test(v) && (project === "velocity" || !/pre|rc|snapshot/i.test(v)))
+    .filter((v) => typeof v === "string" && VERSION.test(v) && (snapshots || !/pre|rc|snapshot/i.test(v)))
     .sort((a, b) => compareVersions(b, a))[0] ?? null;
 
 /** The newest build of `version`, and the newest version of the project. Throws UpstreamUnavailable. */
@@ -156,7 +176,7 @@ export async function latestSoftware(project: SoftwareProject, version: string):
       getJson<{ builds?: { latest?: string } }>(`${b.purpur}/v2/purpur/${encodeURIComponent(version)}`),
     ]);
     const latest = one?.builds?.latest;
-    return { latestBuild: latest && /^\d{1,6}$/.test(latest) ? Number(latest) : null, latestVersion: newest(all?.versions ?? [], project) };
+    return { latestBuild: latest && /^\d{1,6}$/.test(latest) ? Number(latest) : null, latestVersion: newest(all?.versions ?? []) };
   }
   const [all, builds] = await Promise.all([
     getJson<{ versions?: Record<string, string[]> }>(`${b.paper}/v3/projects/${project}`),
@@ -166,7 +186,9 @@ export async function latestSoftware(project: SoftwareProject, version: string):
   // A stable build is preferred. A version that has none yet (a new release) offers its newest build.
   const stable = ids.filter((x) => x.channel === "STABLE");
   const pick = (stable.length ? stable : ids).reduce<number | null>((max, x) => (max === null || x.id > max ? x.id : max), null);
-  return { latestBuild: pick, latestVersion: newest(Object.values(all?.versions ?? {}).flat(), project) };
+  const versions = Object.values(all?.versions ?? {}).flat();
+  // For a long time Velocity only published snapshots, so they are used when there is nothing else.
+  return { latestBuild: pick, latestVersion: newest(versions) ?? (project === "velocity" ? newest(versions, true) : null) };
 }
 
 /** What to tell someone about a server's software, from what it runs and what is newest. */

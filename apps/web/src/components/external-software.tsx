@@ -120,10 +120,14 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
           )}
         </div>
       ) : known && s.latestBuild !== null ? (
-        <p className="mt-3 flex items-center gap-2 text-sm text-muted"><CheckCircle2 className="h-4 w-4 text-ok" aria-hidden /> This is the newest build of {s.name} {s.version}.</p>
+        <p className="mt-3 flex items-center gap-2 text-sm text-muted"><CheckCircle2 className="h-4 w-4 text-ok" aria-hidden /> This is the newest build of {s.name} {s.version}{s.unofferedBuild !== null && ` that ${provider} offers`}.</p>
       ) : known && !s.error && !s.checking ? (
         <p className="mt-3 text-sm text-muted">{s.name} no longer lists builds for {s.version}, so there is nothing newer to move to on this version.</p>
       ) : null}
+
+      {s.unofferedBuild !== null && !s.pending && !waiting && (
+        <p className="mt-2 text-xs text-muted">{s.name} has released build {s.unofferedBuild}, but {provider} doesn&apos;t offer it yet. Arcten keeps looking and offers it here once it does.</p>
+      )}
 
       {s.newerVersion && !s.pending && !waiting && (s.canUpdateVersion ? (
         <div className="mt-3 rounded-lg border border-line px-3 py-2.5">

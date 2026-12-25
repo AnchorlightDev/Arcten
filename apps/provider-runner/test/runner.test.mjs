@@ -139,6 +139,18 @@ test("updates a server's software with one of two fixed command lines", async ()
   await assert.rejects(client.updateSoftware(B, SERVER, "build"), code("not_signed_in"));
 });
 
+test("says which build Shockbyte would install, without changing anything", async () => {
+  await signIn(A, "ann");
+  assert.equal(await client.newestOfferedBuild(A, SERVER), 273);
+  assert.ok(!(await calls()).at(-1).args.includes("--yes"));
+  await flag("one-build");
+  assert.equal(await client.newestOfferedBuild(A, SERVER), 45);
+  // Not newest first: the list may be cut short, so the newest isn't certain.
+  await flag("odd-builds");
+  assert.equal(await client.newestOfferedBuild(A, SERVER), null);
+  await assert.rejects(client.newestOfferedBuild(B, SERVER), code("not_signed_in"));
+});
+
 test("reads the console: in order, cleaned up, and only the lines asked for", async () => {
   await signIn(A, "ann");
   const lines = await client.consoleHistory(A, SERVER);
@@ -191,7 +203,7 @@ test("lists a folder: folders first, by name, leaving out names it couldn't use"
   // A trailing slash is tidied away. Names with a slash, "..", or a control character are left out.
   assert.deepEqual((await client.listFiles(A, SERVER, "/plugins/")).map((e) => e.name), ["alpha.jar", "Zeta.jar"]);
   assert.deepEqual((await calls()).at(-1).args, ["file", "ls", "/plugins", ...tail()]);
-  await assert.rejects(client.listFiles(A, SERVER, "/nowhere"), (e) => e.code === "provider_error" && !e.message.includes("eyJ"));
+  await assert.rejects(client.listFiles(A, SERVER, "/nowhere"), (e) => e.code === "not_found" && !e.message.includes("path_not_found"));
   await assert.rejects(client.listFiles(B, SERVER, "/"), code("not_signed_in"));
 });
 
@@ -226,7 +238,7 @@ test("uploads and downloads a file byte for byte, and cleans up its own copies",
   assert.equal((await client.downloadFile(A, SERVER, "/empty.log", 1024, 40).then((r) => buffer(r.stream))).length, 0);
   await assert.rejects(client.downloadFile(A, SERVER, "/logs/latest.log", 1000, 40), code("too_large"));
 
-  await assert.rejects(client.downloadFile(A, SERVER, "/missing.txt"), code("provider_error"));
+  await assert.rejects(client.downloadFile(A, SERVER, "/missing.txt"), code("not_found"));
   await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(await transfers(), []);
 });

@@ -312,6 +312,9 @@ describe("Shockbyte connections", () => {
     expect((await owner.get(`${url}/read?path=/server.properties`)).body).toEqual({ content: "motd=Hi\n" });
     expect((await owner.get(`${url}/read?path=/world/level.dat`)).status).toBe(415);
     expect((await owner.get(`${url}/read?path=/logs/latest.log`)).status).toBe(413);
+    answers[content("/gone.txt")] = [404, { error: { code: "not_found", message: "That file or folder isn't on the server." } }];
+    const gone = await owner.get(`${url}/read?path=/gone.txt`);
+    expect([gone.status, gone.body.error.code]).toEqual([404, "provider_not_found"]);
 
     const put = (path: string) => `PUT ${files}/content?${new URLSearchParams({ path })}`;
     answers[put("/server.properties")] = [200, { ok: true, bytes: 8 }];
@@ -382,8 +385,12 @@ describe("Shockbyte connections", () => {
     const software = () => owner.get(`${base}/providers/servers/${bindingId}/software`);
     const file = (path: string, max: number, head: number) => `GET ${files}/content?${new URLSearchParams({ path, max: String(max), head: String(head) })}`;
     const HISTORY = file("/version_history.json", 256 * 1024, 64 * 1024);
+    const NEW_HISTORY = file("/.paper/version_history.json", 256 * 1024, 64 * 1024);
+    const OFFERED = "GET /shockbyte/:c/servers/:s/software";
+    const ROOT = `GET ${files}?${new URLSearchParams({ path: "/" })}`;
+    const folder = (...names: string[]) => [200, { entries: names.map((name) => ({ name, isDirectory: false, size: 1, modifiedAt: null })) }] as [number, unknown];
     const LOG = file("/logs/latest.log", 64 * 1024 * 1024, 256 * 1024);
-    const missing = () => error("provider_error", "Failed to read: 404");
+    const missing = () => error("not_found", "That file or folder isn't on the server.");
     const history = (build: string) => [200, Buffer.from(JSON.stringify({ oldVersion: "x", currentVersion: build }))] as [number, unknown];
     /** What the pretend PaperMC website says, by path. A missing path is a 404. */
     let site: Record<string, unknown> = {};
@@ -412,6 +419,9 @@ describe("Shockbyte connections", () => {
         "/paper/v3/projects/velocity/versions/3.4.0-SNAPSHOT/builds": [{ id: 558, channel: "STABLE" }, { id: 527, channel: "STABLE" }],
       };
       check = providerSoftwareWorker(t.sql, new ProviderRunnerClient(SOCKET));
+      answers[NEW_HISTORY] = missing();
+      answers[ROOT] = folder("server.properties");
+      answers[OFFERED] = [200, { build: 999 }];
       tick = providerRestartWorker(t.sql, new ProviderRunnerClient(SOCKET));
       anyConsoleCommand = true;
       answers["POST /shockbyte/:c/servers/:s/software?to=build"] = [200, { ok: true }];
@@ -552,7 +562,7 @@ describe("Shockbyte connections", () => {
       asked = [];
       // Checked without being asked, because the software changed. A proxy has no version_history.json to read.
       expect(await check()).toEqual({ checked: 1, failed: 0 });
-      expect(asked).toEqual([LOG]);
+      expect(asked).toEqual([LOG, OFFERED]);
       expect((await software()).body).toMatchObject({
         version: "3.4.0-SNAPSHOT", build: 527, latestBuild: 558, buildsBehind: 31, updateAvailable: true, newerVersion: "3.5.0-SNAPSHOT", canUpdateVersion: true,
       });
@@ -560,6 +570,40 @@ describe("Shockbyte connections", () => {
       asked = [];
       expect(await tick()).toMatchObject({ restarted: 1 });
       expect(asked).toEqual(["POST /shockbyte/:c/servers/:s/software?to=version"]);
+    });
+
+    it("still knows the build of a server that has been up for days, whose log no longer says", async () => {
+      // A proxy: only its jar's name says.
+      answers[LOG] = [200, Buffer.from("[00:00:02] [Server thread/INFO]: ann joined the game\n")];
+      answers[ROOT] = folder("velocity.toml", "velocity-3.4.0-SNAPSHOT-558.jar");
+      // Once there are finished versions, a newer snapshot isn't suggested.
+      site["/paper/v3/projects/velocity"] = { versions: { "4.0.0": ["4.4.2-SNAPSHOT", "4.4.1"], "3.0.0": ["3.4.0-SNAPSHOT"] } };
+      expect(await checkNow()).toEqual({ checked: 1, failed: 0 });
+      expect((await software()).body).toMatchObject({ version: "3.4.0-SNAPSHOT", build: 558, updateAvailable: false, newerVersion: "4.4.1" });
+      // A newer Paper: its record is in the .paper folder.
+      await t.sql`UPDATE external_server_bindings SET external_software = 'Paper' WHERE id = ${bindingId}`;
+      answers[NEW_HISTORY] = history("1.21.4-180-abc1234 (MC: 1.21.4)");
+      expect(await checkNow()).toEqual({ checked: 1, failed: 0 });
+      expect((await software()).body).toMatchObject({ version: "1.21.4", build: 180, updateAvailable: true });
+    });
+
+    it("only offers a build the provider has, and mentions one it doesn't have yet", async () => {
+      answers[OFFERED] = [200, { build: 180 }];
+      expect(await checkNow()).toEqual({ checked: 1, failed: 0 });
+      expect((await software()).body).toMatchObject({ build: 180, latestBuild: 180, unofferedBuild: 232, updateAvailable: false, buildsBehind: 0 });
+      expect((await owner.get(`${base}/providers/servers`)).body.find((s: any) => s.id === bindingId).updateAvailable).toBe(false);
+      expect((await owner.post(`${base}/providers/servers/${bindingId}/software/update`, { delayMinutes: 0 })).body.error.code).toBe("up_to_date");
+      // Part of the way there: the update goes to the provider's newest.
+      answers[OFFERED] = [200, { build: 200 }];
+      await checkNow();
+      expect((await software()).body).toMatchObject({ latestBuild: 200, unofferedBuild: 232, updateAvailable: true, buildsBehind: 20 });
+      // The provider doesn't say: nothing new is claimed, and the reason is shown.
+      answers[OFFERED] = [200, { build: null }];
+      expect(await checkNow()).toEqual({ checked: 0, failed: 1 });
+      expect((await software()).body).toMatchObject({ latestBuild: 200, error: expect.stringContaining("didn't say") });
+      answers[OFFERED] = [200, { build: 999 }];
+      await checkNow();
+      expect((await software()).body).toMatchObject({ latestBuild: 232, unofferedBuild: null, updateAvailable: true });
     });
 
     it("has nothing to say about software it can't check", async () => {

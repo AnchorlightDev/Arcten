@@ -72155,6 +72155,12 @@
                         "null"
                       ]
                     },
+                    "unofferedBuild": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "latestVersion": {
                       "type": [
                         "string",
@@ -72277,6 +72283,7 @@
                     "version",
                     "build",
                     "latestBuild",
+                    "unofferedBuild",
                     "latestVersion",
                     "updateAvailable",
                     "buildsBehind",
@@ -72448,6 +72455,12 @@
                         "null"
                       ]
                     },
+                    "unofferedBuild": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "latestVersion": {
                       "type": [
                         "string",
@@ -72570,6 +72583,7 @@
                     "version",
                     "build",
                     "latestBuild",
+                    "unofferedBuild",
                     "latestVersion",
                     "updateAvailable",
                     "buildsBehind",
@@ -72769,6 +72783,12 @@
                         "null"
                       ]
                     },
+                    "unofferedBuild": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "latestVersion": {
                       "type": [
                         "string",
@@ -72891,6 +72911,7 @@
                     "version",
                     "build",
                     "latestBuild",
+                    "unofferedBuild",
                     "latestVersion",
                     "updateAvailable",
                     "buildsBehind",

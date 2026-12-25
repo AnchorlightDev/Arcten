@@ -902,8 +902,10 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     /** What the server runs, or null until a check has worked it out. */
     version: z.string().nullable(),
     build: z.number().nullable(),
-    /** The newest build of the running version, and the newest version of the project. */
+    /** The newest build of the running version that the provider offers, and the newest version of the project. */
     latestBuild: z.number().nullable(),
+    /** The newest build the project has released, when the provider doesn't offer it yet. Otherwise null. */
+    unofferedBuild: z.number().nullable(),
     latestVersion: z.string().nullable(),
     updateAvailable: z.boolean(),
     buildsBehind: z.number(),
@@ -926,7 +928,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   interface SoftwareRow {
-    project: SoftwareProject | null; version: string | null; build: number | null; latest_build: number | null; latest_version: string | null;
+    project: SoftwareProject | null; version: string | null; build: number | null; latest_build: number | null; project_build: number | null; latest_version: string | null;
     checked_at: Date | null; error: string | null; due: boolean;
     update_requested_at: Date | null; update_from_version: string | null; update_from_build: number | null; update_recent: boolean | null;
   }
@@ -934,12 +936,12 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   async function softwareState(b: RestartBinding): Promise<z.infer<typeof SoftwareOut>> {
     const project = softwareProject(b.external_software);
     const none = {
-      supported: false, project: null, name: null, version: null, build: null, latestBuild: null, latestVersion: null, updateAvailable: false, buildsBehind: 0,
+      supported: false, project: null, name: null, version: null, build: null, latestBuild: null, unofferedBuild: null, latestVersion: null, updateAvailable: false, buildsBehind: 0,
       newerVersion: null, canUpdateVersion: false, checkedAt: null, checking: false, error: null, pending: null, lastUpdate: null,
     };
     if (!project) return none;
     const [row] = await sql<SoftwareRow[]>`
-      SELECT project, version, build, latest_build, latest_version, checked_at, error, check_after <= now() AS due,
+      SELECT project, version, build, latest_build, project_build, latest_version, checked_at, error, check_after <= now() AS due,
              update_requested_at, update_from_version, update_from_build, update_requested_at > now() - interval '15 minutes' AS update_recent
       FROM external_server_software WHERE binding_id = ${b.id}`;
     const [open] = await sql<{ action: "update_build" | "update_version"; restart_at: Date; status: "pending" | "restarting" | "cancelling" }[]>`
@@ -955,6 +957,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       supported: true, project, name: SOFTWARE_PROJECT_NAMES[project],
       version: running?.version ?? null, build: running?.build ?? null,
       latestBuild: s?.latest_build ?? null, latestVersion: s?.latest_version ?? null,
+      unofferedBuild: s && s.project_build !== null && s.project_build > Math.max(s.latest_build ?? 0, s.build ?? 0) ? s.project_build : null,
       ...update,
       canUpdateVersion: project === "velocity" && update.newerVersion !== null,
       checkedAt: isoOrNull(s?.checked_at), checking: !row || row.due || (row.project !== null && row.project !== project), error: s?.error ?? null,

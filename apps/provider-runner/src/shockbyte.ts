@@ -53,6 +53,9 @@ export interface ShockbyteOptions {
   ping?: typeof pingJava;
 }
 
+/** A build name that can't exist, used to have the CLI list the ones that do. */
+const NO_SUCH_BUILD = "arcten-no-such-build";
+
 export class Shockbyte {
   private logins = new Map<string, Login>();
   private running = 0;
@@ -270,6 +273,24 @@ export class Shockbyte {
     await this.run(connectionId, ["server", "config", "set", to === "build" ? "--build" : "--version", "latest", "--yes", "--server", serverId], 75_000);
   }
 
+  /**
+   * The newest build Shockbyte offers for the version a server is set to, or null when it doesn't say.
+   * The CLI has no command to list builds, but it names them when asked for one that doesn't exist, and
+   * stops there. "--yes" is left out as well, so nothing could be saved even if it didn't stop.
+   */
+  async newestOfferedBuild(connectionId: string, serverId: string): Promise<number | null> {
+    try {
+      await this.run(connectionId, ["server", "config", "set", "--build", NO_SUCH_BUILD, "--server", serverId], 30_000);
+    } catch (err) {
+      const list = err instanceof RunnerFailure && new RegExp(`^Unknown build "${NO_SUCH_BUILD}"\\. Choose from: (.*)$`).exec(err.message)?.[1];
+      if (!list) throw err;
+      // Only the first 30 are named and a long message is cut short, so the newest is only certain when they come newest first.
+      const builds = list.split(", ").slice(0, 10).map((b) => Number(/^\d{1,6}(?=\.?$)/.exec(b)?.[0] ?? NaN));
+      return builds.every((b, i) => Number.isInteger(b) && (i === 0 || b < builds[i - 1]!)) ? builds[0]! : null;
+    }
+    throw new RunnerFailure("provider_error", "Shockbyte didn't say which builds it offers.");
+  }
+
   // --- Files ---
   // Paths are checked by filePath() before they reach the CLI. They always start with "/", so the CLI
   // can't read one as an option.
@@ -385,6 +406,9 @@ export class Shockbyte {
       const message = typeof raw === "string" ? safeText(raw) : "";
       if (exit === 2 && /log(ged)? in|login|session/i.test(message)) {
         throw new RunnerFailure("not_signed_in", "The Shockbyte sign-in has expired. Sign in again.");
+      }
+      if (/\bpath_not_found\b/.test(message)) {
+        throw new RunnerFailure("not_found", "That file or folder isn't on the server. It may have been moved or deleted.");
       }
       throw new RunnerFailure("provider_error", message || "The Shockbyte CLI failed without saying why.");
     } finally {
