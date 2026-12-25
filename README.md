@@ -108,6 +108,7 @@ Arcten is at its **first stable release (1.0.0)**. The core platform is in daily
 | [Storage quotas](docs/storage-quotas.md) | XFS setup for disk limits |
 | [Configuration reference](docs/configuration.md) | Every environment variable |
 | [Build providers](docs/build-providers.md) | How apps are detected and built |
+| [Connecting Claude with MCP](docs/mcp.md) | Remote and local MCP server, tokens and tools |
 | [Disaster recovery](docs/disaster-recovery.md) | Backups and restoring the control plane |
 | [Security](docs/security.md) | Threat model and hardening |
 | [Feature status](docs/features.md) | What's done, what's partial, what's next |

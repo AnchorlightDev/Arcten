@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Laptop, ShieldCheck } from "lucide-react";
+import { KeyRound, Laptop, Plug, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
@@ -32,6 +32,7 @@ export default function SecurityPage() {
     <div className="space-y-6">
       <MfaCard />
       <ApiTokensCard />
+      <ConnectedAppsCard />
     <div className="grid gap-6 lg:grid-cols-3">
       <section className="lg:col-span-2">
         <h2 className="mb-2 text-[13px] font-semibold">Active sessions</h2>
@@ -64,6 +65,42 @@ export default function SecurityPage() {
     </div>
     </div>
   );
+}
+
+/** Apps, such as Claude, that were given access by signing in with Arcten (OAuth). */
+function ConnectedAppsCard() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["oauth-grants"], queryFn: () => unwrap(api.GET("/api/v1/auth/oauth-grants")) });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function disconnect(id: string, name: string) {
+    if (!window.confirm(`Disconnect ${name}? It loses access to Arcten straight away.`)) return;
+    setBusy(id); setError(null);
+    try {
+      await unwrap(api.DELETE("/api/v1/auth/oauth-grants/{grantId}", { params: { path: { grantId: id } } }));
+      await qc.invalidateQueries({ queryKey: ["oauth-grants"] });
+    } catch (err) { setError(errorMessage(err)); }
+    finally { setBusy(null); }
+  }
+
+  return <section className="card p-4">
+    <div className="flex items-center gap-2 text-[13px] font-semibold"><Plug className="h-4 w-4 text-muted" /> Connected apps</div>
+    <p className="mt-1 text-xs text-muted">Apps you allowed to use Arcten as you, such as Claude. To connect one, add your panel&apos;s address followed by <span className="font-mono">/mcp</span> in the app.</p>
+    {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
+    <div className="mt-3 divide-y divide-line rounded border border-line">
+      {!q.data ? q.isError ? <div className="p-3"><ErrorBanner message={errorMessage(q.error)} /></div> : <div className="p-3"><Skeleton className="h-8" /></div>
+        : q.data.items.length === 0 ? <p className="p-3 text-xs text-muted">No connected apps.</p>
+          : q.data.items.map((grant) => <div key={grant.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-medium">{grant.clientName}</div>
+              <div className="text-xs text-subtle">{grant.organizationName} · {grant.access === "manage" ? "Read and manage" : "Read only"}</div>
+              <div className="text-2xs text-subtle">Connected {timeAgo(grant.createdAt)} · {grant.lastUsedAt ? `used ${timeAgo(grant.lastUsedAt)}` : "not used since"} · ends {new Date(grant.expiresAt).toLocaleDateString("en-AU", { dateStyle: "medium" })} if unused</div>
+            </div>
+            <Button size="sm" variant="danger" loading={busy === grant.id} disabled={busy !== null} onClick={() => void disconnect(grant.id, grant.clientName)}>Disconnect</Button>
+          </div>)}
+    </div>
+  </section>;
 }
 
 function ApiTokensCard() {

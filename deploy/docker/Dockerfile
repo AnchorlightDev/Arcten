@@ -4,6 +4,7 @@
 #   docker build -f deploy/docker/Dockerfile --target web    -t arcten/web .
 #   docker build -f deploy/docker/Dockerfile --target cli    -t arcten/cli .
 #   docker build -f deploy/docker/Dockerfile --target provider-runner -t arcten/provider-runner .
+#   docker build -f deploy/docker/Dockerfile --target mcp    -t arcten/mcp .
 
 FROM node:22-alpine AS base
 RUN npm install -g pnpm@10.18.0 && apk add --no-cache tini
@@ -17,6 +18,7 @@ COPY apps/web/package.json apps/web/
 COPY apps/cli/package.json apps/cli/
 COPY apps/agent/package.json apps/agent/
 COPY apps/provider-runner/package.json apps/provider-runner/
+COPY apps/mcp/package.json apps/mcp/
 COPY packages/core/package.json packages/core/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/contracts/package.json packages/contracts/
@@ -49,10 +51,12 @@ FROM core-build AS web-build
 COPY packages/api-client packages/api-client
 COPY apps/web apps/web
 ARG ARCTEN_API_ORIGIN=http://api:8080
+# The panel passes /mcp on to the MCP server, so Claude can connect at the panel's own address.
+ARG ARCTEN_MCP_ORIGIN=http://mcp:8090
 ARG NEXT_PUBLIC_ARCTEN_SENTRY_DSN=
 # Shown in the panel footer. The commit beside it is read at runtime from ARCTEN_COMMIT.
 ARG NEXT_PUBLIC_ARCTEN_VERSION=0.1.0
-ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUBLIC_ARCTEN_SENTRY_DSN NEXT_TELEMETRY_DISABLED=1 \
+ENV ARCTEN_API_ORIGIN=$ARCTEN_API_ORIGIN ARCTEN_MCP_ORIGIN=$ARCTEN_MCP_ORIGIN NEXT_PUBLIC_ARCTEN_SENTRY_DSN=$NEXT_PUBLIC_ARCTEN_SENTRY_DSN NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_ARCTEN_VERSION=$NEXT_PUBLIC_ARCTEN_VERSION
 RUN pnpm --filter @arcten/web build
 
@@ -60,6 +64,11 @@ FROM deps AS cli-build
 COPY apps/cli/tsconfig.json apps/cli/
 COPY apps/cli/src apps/cli/src
 RUN pnpm --filter @arcten/cli build
+
+FROM deps AS mcp-build
+COPY apps/mcp/tsconfig.json apps/mcp/
+COPY apps/mcp/src apps/mcp/src
+RUN pnpm --filter @arcten/mcp-server build && pnpm --filter @arcten/mcp-server deploy --prod --legacy /out/mcp
 
 FROM core-build AS provider-runner-build
 COPY apps/provider-runner apps/provider-runner
@@ -153,3 +162,16 @@ USER arcten
 HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD node -e "require('http').get({socketPath:'/run/arcten-providers/runner.sock',path:'/health'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/main.js"]
+
+# The MCP server over HTTP, so Claude can connect by URL. It has no login of its own: every request
+# carries the caller's Arcten API token, which is passed on to the API.
+FROM runtime AS mcp
+WORKDIR /app
+COPY --from=mcp-build --chown=arcten:arcten /out/mcp ./
+COPY --from=mcp-build --chown=arcten:arcten /repo/apps/mcp/dist ./dist
+ENV NODE_ENV=production ARCTEN_API_ORIGIN=http://api:8080 ARCTEN_MCP_HOST=0.0.0.0 ARCTEN_MCP_PORT=8090
+USER arcten
+EXPOSE 8090
+HEALTHCHECK --interval=15s --timeout=3s --retries=5 CMD wget -qO- http://127.0.0.1:8090/health || exit 1
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "dist/http.js"]

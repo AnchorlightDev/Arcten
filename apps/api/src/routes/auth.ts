@@ -76,6 +76,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         await tx`UPDATE users SET password_hash = ${passwordHash}, failed_login_count = 0, locked_until = NULL WHERE id = ${user.id}`;
         await tx`UPDATE sessions SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
         await tx`UPDATE api_tokens SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
+        await tx`UPDATE oauth_grants SET revoked_at = now() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
         await tx`UPDATE password_reset_requests SET status = 'cancelled', token_cipher = NULL
           WHERE user_id = ${user.id} AND id <> ${reset.id} AND status IN ('pending', 'delivered')`;
         await tx`UPDATE password_reset_requests SET status = 'consumed', token_cipher = NULL WHERE id = ${reset.id}`;
@@ -138,7 +139,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const token = newToken("lsat_");
       const [created] = await sql.begin(async (tx) => {
         await tx`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
-        const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens WHERE user_id = ${user.id} AND revoked_at IS NULL AND expires_at > now()`;
+        const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens WHERE user_id = ${user.id} AND revoked_at IS NULL AND expires_at > now() AND oauth_grant_id IS NULL`;
         if ((count?.n ?? 0) >= 20) throw new ApiError(409, "api_token_limit", "Revoke an unused API token before creating another.");
         const rows = await tx<{ expires_at: Date }[]>`INSERT INTO api_tokens (id, user_id, organization_id, name, token_hash, scopes, expires_at)
           VALUES (${id}, ${user.id}, ${organizationRow.id}, ${name}, ${token.hash}, ${scopes}, now() + interval '90 days') RETURNING expires_at`;
@@ -164,7 +165,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const rows = await sql<{ id: string; name: string; organization_id: string | null; organization_name: string | null; scopes: string[]; created_at: Date; last_used_at: Date | null; expires_at: Date }[]>`
         SELECT t.id, t.name, t.organization_id, o.name AS organization_name, t.scopes, t.created_at, t.last_used_at, t.expires_at
         FROM api_tokens t LEFT JOIN organizations o ON o.id = t.organization_id
-        WHERE t.user_id = ${auth.userId} AND t.revoked_at IS NULL ORDER BY t.created_at DESC`;
+        WHERE t.user_id = ${auth.userId} AND t.revoked_at IS NULL AND t.oauth_grant_id IS NULL ORDER BY t.created_at DESC`;
       return { items: rows.map((r) => ({ id: r.id, name: r.name, organizationId: r.organization_id, organizationName: r.organization_name, scopes: r.scopes, createdAt: isoReq(r.created_at), lastUsedAt: iso(r.last_used_at), expiresAt: isoReq(r.expires_at) })) };
     },
   );
@@ -207,7 +208,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const [created] = await sql.begin(async (tx) => {
         await tx`SELECT id FROM users WHERE id = ${auth.userId} FOR UPDATE`;
         const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens
-          WHERE user_id = ${auth.userId} AND revoked_at IS NULL AND expires_at > now()`;
+          WHERE user_id = ${auth.userId} AND revoked_at IS NULL AND expires_at > now() AND oauth_grant_id IS NULL`;
         if ((count?.n ?? 0) >= 20) throw new ApiError(409, "api_token_limit", "Revoke an unused API token before creating another.");
         return tx<{ expires_at: Date }[]>`INSERT INTO api_tokens (id, user_id, organization_id, name, token_hash, scopes, expires_at)
           VALUES (${id}, ${auth.userId}, ${req.body.organizationId}, ${req.body.name}, ${token.hash}, ${req.body.scopes}, now() + interval '90 days')

@@ -10,7 +10,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { createPackage, generateSigningKey, RELEASE_FILES, type Channel } from "./release-format.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const argv = process.argv.slice(2);
 const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 const configDir = path.join(homedir(), ".arcten");

@@ -184,7 +184,10 @@ const JOBS: Job[] = [
       const i = await sql`DELETE FROM invitations WHERE (accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at < now())
                           AND created_at < now() - interval '30 days'`;
       const t = await sql`DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
-      return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count };
+      // Connected apps (OAuth): codes nobody used, and connections that ended more than a week ago.
+      await sql`DELETE FROM oauth_authorization_codes WHERE expires_at < now()`;
+      const g = await sql`DELETE FROM oauth_grants WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
+      return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count, oauthGrants: g.count };
     },
   },
   {

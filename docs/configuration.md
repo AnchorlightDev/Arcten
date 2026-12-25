@@ -126,6 +126,7 @@ The panel provides an installable PWA manifest and a small offline page. Its ser
 | Variable | Default | Notes |
 |---|---|---|
 | `ARCTEN_API_ORIGIN` | `http://localhost:8080` | Where `/api/*` is proxied. **Baked in at build time** for standalone builds. |
+| `ARCTEN_MCP_ORIGIN` | `http://localhost:8090` | Where `/mcp` is proxied: the [MCP server](mcp.md). **Baked in at build time** for standalone builds. |
 
 ## Agent (`arcten-agent`)
 

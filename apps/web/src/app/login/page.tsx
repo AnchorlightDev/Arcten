@@ -9,6 +9,12 @@ import { AuthFrame } from "@/components/auth-frame";
 import { Button, ErrorBanner, Field } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap, useMe, useSetupStatus } from "@/lib/api";
 
+/** Where to go after signing in: the page that sent the person here, if it is one of ours. */
+function nextPath(): string {
+  const next = new URLSearchParams(window.location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/overview";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const qc = useQueryClient();
@@ -25,7 +31,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (setup.data?.setupRequired) router.replace("/setup");
-    else if (me.data) router.replace("/overview");
+    else if (me.data) router.replace(nextPath());
   }, [me.data, setup.data, router]);
 
   useEffect(() => {
@@ -40,8 +46,7 @@ export default function LoginPage() {
     try {
       await unwrap(api.POST("/api/v1/auth/login", { body: { email, password, ...(totp ? { totp } : {}) } }));
       await qc.invalidateQueries({ queryKey: ["me"] });
-      const next = new URLSearchParams(window.location.search).get("next");
-      router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/overview");
+      router.replace(nextPath());
     } catch (err) {
       if (err instanceof ArctenApiError && err.body.code === "mfa_required") {
         setMfaRequired(true);

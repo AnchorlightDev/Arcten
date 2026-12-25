@@ -3,6 +3,33 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## 1.3.0 (unreleased)
+
+### Added
+- **Connect Claude by URL**: the MCP server now also runs on your Arcten server, at
+  your panel's address followed by `/mcp`. Nothing needs installing: add the URL
+  as a connector in Claude and sign in with your Arcten account, or use an API
+  token. See [Connecting Claude with MCP](docs/mcp.md).
+- **Sign in to connect an app**: when Claude connects, Arcten asks you which
+  organisation it may see and whether it may only read or also manage, and has you
+  confirm your password. It can never do more than your own role allows.
+- **Connected apps**: Settings > Security lists the apps you have connected. You
+  can disconnect one at any time, and it loses access straight away.
+- **More MCP tools**: Claude can now work with Minecraft servers (status, console,
+  commands, metrics, backups, networks), servers at external hosting providers,
+  deployments and their logs, and off-node backups.
+
+### Changed
+- **MCP tools say what they do**: each tool is marked as read-only or as able to
+  change things, so Claude can ask before it stops a server or cancels a deployment.
+
+### Added
+- **Change a shared database server's limits**: platform administrators get a
+  Change limits button on the page of any database that runs on a shared server.
+  It sets the CPU and memory for the whole server, takes effect straight away
+  without a restart, and is refused when the node cannot give that much. The
+  node needs the updated agent before the change can be applied.
+
 ## 1.2.0 (2026-12-25)
 
 ### Added
