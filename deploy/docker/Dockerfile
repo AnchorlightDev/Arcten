@@ -83,7 +83,7 @@ RUN if [ -n "$ARCTEN_AGENT_VERSION" ]; then node -e ' \
       fs.writeFileSync(f, src.replace(re, "AGENT_VERSION = \"" + v + "\"")); console.log("Stamped agent version " + v);'; fi
 
 # What the finished images start from. They only run node, so the package managers that come with the
-# Node image are removed, along with their vulnerabilities. (The provider runner needs npm and doesn't use this.)
+# Node image are removed, along with their vulnerabilities.
 FROM node:22-alpine AS runtime
 RUN apk upgrade --no-cache && apk add --no-cache tini \
     && rm -rf /usr/local/lib/node_modules /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
@@ -143,11 +143,7 @@ ENTRYPOINT ["node", "dist/main.js"]
 
 # Runs hosting providers' official CLIs. They are downloaded from npm on the server at first start and are
 # never part of this image: the Shockbyte CLI's licence doesn't allow handing out copies.
-# The npm that comes with Node 22 has known vulnerabilities, so it's replaced; the other package managers go.
-FROM node:22-alpine AS provider-runner
-RUN apk upgrade --no-cache && apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten \
-    && npm install -g --ignore-scripts --no-audit --no-fund npm@11.21.3 && rm -rf /root/.npm \
-    && rm -rf /usr/local/lib/node_modules/corepack /opt/yarn-* /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+FROM runtime AS provider-runner
 RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers /data
 WORKDIR /app
 COPY --from=provider-runner-build --chown=arcten:arcten /out/provider-runner ./
