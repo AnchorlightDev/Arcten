@@ -143,8 +143,11 @@ ENTRYPOINT ["node", "dist/main.js"]
 
 # Runs hosting providers' official CLIs. They are downloaded from npm on the server at first start and are
 # never part of this image: the Shockbyte CLI's licence doesn't allow handing out copies.
+# The npm that comes with Node 22 has known vulnerabilities, so it's replaced; the other package managers go.
 FROM node:22-alpine AS provider-runner
-RUN apk upgrade --no-cache && apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+RUN apk upgrade --no-cache && apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten \
+    && npm install -g --ignore-scripts --no-audit --no-fund npm@11.21.3 && rm -rf /root/.npm \
+    && rm -rf /usr/local/lib/node_modules/corepack /opt/yarn-* /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers /data
 WORKDIR /app
 COPY --from=provider-runner-build --chown=arcten:arcten /out/provider-runner ./

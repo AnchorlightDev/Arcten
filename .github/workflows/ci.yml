@@ -186,6 +186,17 @@ jobs:
           severity: HIGH,CRITICAL
           scanners: vuln,secret
           trivy-config: trivy.yaml
+      - name: Scan provider runner image for high and critical vulnerabilities and secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: arcten/provider-runner:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          scanners: vuln,secret
+          trivy-config: trivy.yaml
 
   detect-agent-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

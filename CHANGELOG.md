@@ -37,7 +37,8 @@
   disk.
 - **Security updates**: every dependency with a known high or critical
   vulnerability is updated. This includes a new major version of `zod`, so the
-  wording of some validation messages has changed.
+  wording of some validation messages has changed. The images are updated
+  too, and GitHub now checks all four of them for known vulnerabilities.
 
 ### Fixed
 - New and revoked SFTP credentials now reach the node straight away. Before, they
