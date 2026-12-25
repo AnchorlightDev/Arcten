@@ -91,7 +91,7 @@ export default function ActivityPage() {
               onKeyDown={(e) => { if (e.key === "Enter") { setSearch(searchInput.trim()); setOffset(0); } }}
             />
             {search && (
-              <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-subtle hover:text-fg" aria-label="Clear search" onClick={() => { setSearch(""); setSearchInput(""); setOffset(0); }} aria-label="Clear search">
+              <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-subtle hover:text-fg" onClick={() => { setSearch(""); setSearchInput(""); setOffset(0); }} aria-label="Clear search">
                 <X className="h-3.5 w-3.5" />
               </button>
             )}

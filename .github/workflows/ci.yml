@@ -127,7 +127,7 @@ jobs:
       - name: Show what was on the page and in the logs
         if: failure()
         run: |
-          for f in tests/e2e/test-results/*/error-context.md; do echo "::group::$f"; head -c 14000 "$f"; echo; echo "::endgroup::"; done
+          for f in tests/e2e/test-results/*/error-context.md; do [ -f "$f" ] || continue; echo "::group::$f"; head -c 14000 "$f"; echo; echo "::endgroup::"; done
           for f in api worker web; do echo "::group::$f.log"; grep -vE '"level":(10|20|30),' /tmp/$f.log | tail -40 | cut -c1-600; echo "::endgroup::"; done
       - if: failure()
         continue-on-error: true # the pages above are enough when GitHub's artifact storage is full
