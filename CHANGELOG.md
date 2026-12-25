@@ -3,6 +3,51 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## 1.2.0 (2026-12-25)
+
+### Added
+- **External hosting providers, starting with Shockbyte**: connect a Shockbyte
+  account from the new Providers page and its servers appear in the Minecraft
+  list next to your own. You can see whether each one is online, how many players
+  are on, and start, stop or restart it. Shockbyte proxies are listed under
+  Networks.
+- **Link and code sign-in for providers**: approve the sign-in on Shockbyte's own
+  page, on any device. Arcten never sees the password, and each connection keeps
+  its own private login.
+- **Provider runner**: a separate, locked-down service runs Shockbyte's official
+  CLI for a fixed list of actions. The CLI is downloaded on first start and isn't
+  bundled with Arcten.
+- **Migration plans**: plan a move from a provider to one of your nodes and check
+  that it's ready. Arcten can't copy the files or backups yet, so a started
+  migration stops with an explanation and leaves the original server alone.
+- **Platform console**: a Console page where platform admins can read the logs of
+  Arcten's own containers. It needs access to Docker, which the API doesn't have
+  in the standard Docker install, so the list is empty there for now.
+- **Provider commands in the CLI**: list and check providers, and list or discover
+  their servers.
+
+### Changed
+- **Environment variable changes redeploy the service**: a running service picks
+  up new values without a manual redeploy. Build-time changes rebuild the running
+  commit, and production asks for confirmation first.
+- **Faster upgrades**: only the apps a commit changed are rebuilt, and services
+  that didn't change keep running.
+- **Automatic Docker clean-up on nodes**: every 6 hours the agent removes build
+  cache and leftover untagged images older than 7 days, so they don't fill the
+  disk.
+- **Security updates**: every dependency with a known high or critical
+  vulnerability is updated. This includes a new major version of `zod`, so the
+  wording of some validation messages has changed.
+
+### Fixed
+- New and revoked SFTP credentials now reach the node straight away. Before, they
+  only took effect when the node next reconnected.
+- A network's proxy shows its address again.
+- The API description and the typed API client cover every current route.
+- Files keep Linux line endings when deploying from Windows, so the updater no
+  longer refuses an update because of them.
+- GitHub checks run again. A pnpm version conflict stopped every run during setup.
+
 ## 1.1.0 (2026-12-20)
 
 ### Added

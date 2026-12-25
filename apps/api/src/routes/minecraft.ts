@@ -190,7 +190,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         jvmPreset: z.enum(["aikar", "none"]).default("aikar"),
         jvmExtraArgs: JvmArgs.default(""),
         properties: Properties.default({}),
-        acceptEula: z.literal(true, { errorMap: () => ({ message: "You must accept the Minecraft EULA to run a server." }) }),
+        acceptEula: z.literal(true, { error: "You must accept the Minecraft EULA to run a server." }),
       }),
       response: { 201: ServerOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },

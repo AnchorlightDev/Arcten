@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { expand, networkSecret } from "../src/inject.js";
-import { client, OWNER, setupTestApp } from "./helpers.js";
+import { answerPortChecks, client, NODE_SUPPORT, OWNER, setupTestApp } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 let owner: ReturnType<typeof client>;
@@ -28,7 +28,8 @@ function startUpstream() {
 async function addNode(name: string, memGiB = 16) {
   const id = crypto.randomUUID();
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
-              VALUES (${id}, ${name}, ${["minecraft"]}, 'connected', ${t.sql.json({ cpuCores: 8, memoryTotalBytes: memGiB * GiB } as never)}, ${t.sql.json({ diskFreeBytes: 200 * GiB } as never)}, '203.0.113.30')`;
+              VALUES (${id}, ${name}, ${["minecraft"]}, 'connected', ${t.sql.json({ cpuCores: 8, memoryTotalBytes: memGiB * GiB, ...NODE_SUPPORT } as never)}, ${t.sql.json({ diskFreeBytes: 200 * GiB } as never)}, '203.0.113.30')`;
+  answerPortChecks(t, id, { "mc.stop": () => ({}) });
   return id;
 }
 
@@ -62,7 +63,7 @@ describe("creating a network", () => {
     expect((await owner.post(`${base()}/projects/${projectId}/minecraft/networks`, body({ acceptEula: false }))).status).toBe(400);
     const tooBig = await owner.post(`${base()}/projects/${projectId}/minecraft/networks`, body({ backends: [backend("huge", { memoryBytes: 64 * GiB })], tryOrder: ["huge"] }));
     expect(tooBig.status).toBe(409);
-    expect(tooBig.body.error.message).toMatch(/No single node can host this network/);
+    expect(tooBig.body.error.message).toMatch(/Cannot place backend huge/);
   });
 
   it("refuses standalone Velocity servers (they only make sense in a network)", async () => {
@@ -130,12 +131,12 @@ describe("changing a network", () => {
     expect(prov!.params).toMatchObject({ hostPort: 0, network: { dockerNetwork: `ls-net-${networkId.slice(0, 8)}` } });
   });
 
-  it("refuses servers on another node, and servers already in a network", async () => {
+  it("refuses servers on another node without a private overlay, and servers already in a network", async () => {
     otherNodeId = await addNode("mc-02");
     const s = await owner.post(`${base()}/projects/${projectId}/minecraft/servers`, { name: "Far away", software: "paper", version: "1.21.4", memoryBytes: GiB, cpuMillis: 500, nodeId: otherNodeId, acceptEula: true });
     const r = await owner.post(`${base()}/minecraft/networks/${networkId}/backends`, { serverId: s.body.id, backendName: "far" });
-    expect(r.body.error.code).toBe("different_node");
-    expect(r.body.error.message).toMatch(/Milestone 6/);
+    expect(r.body.error.code).toBe("network_overlay_required");
+    expect(r.body.error.message).toMatch(/WireGuard/);
     const lobby = (await owner.get(`${base()}/minecraft/networks/${networkId}`)).body.backends.find((b: { network: { backendName: string } }) => b.network.backendName === "lobby");
     const again = await owner.post(`${base()}/minecraft/networks/${networkId}/backends`, { serverId: lobby.id, backendName: "lobby2" });
     expect(again.body.error.code).toBe("already_in_network");

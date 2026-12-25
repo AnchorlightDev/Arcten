@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-const VERSION = "1.0.0";
+const VERSION = "1.2.0";
 
 interface CliConfig { url?: string; token?: string; tokenId?: string }
 function readConfig(): CliConfig {

@@ -1,6 +1,6 @@
 {
   "name": "@arcten/api",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -22,13 +22,13 @@
     "@grpc/proto-loader": "0.8",
     "@node-rs/argon2": "2",
     "fastify": "5",
-    "fastify-type-provider-zod": "4",
+    "fastify-type-provider-zod": "7",
     "ioredis": "5",
-    "node-forge": "1.4",
+    "node-forge": "^1.4.5",
     "pino": "9",
     "postgres": "3",
     "ws": "^8.23.4",
-    "zod": "3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "22",

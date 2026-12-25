@@ -18,7 +18,7 @@ function requirePlatform(auth: AuthContext) {
 
 const Role = z.enum(NODE_ROLES);
 const Label = z.string().regex(/^[a-z0-9]([a-z0-9._/-]{0,62}[a-z0-9])?$/, "Labels use lowercase letters, numbers, . _ / -");
-const PublicIp = z.string().ip().nullable();
+const PublicIp = z.union([z.ipv4(), z.ipv6()]).nullable();
 const PrivateIpv4Cidr = z.string().regex(/^(?:\d{1,3}\.){3}\d{1,3}\/32$/).refine((value) => {
   const ip = value.slice(0, -3);
   const octets = ip.split(".").map(Number);
@@ -121,7 +121,7 @@ const NodeDetail = NodeSummary.extend({
 });
 
 const Operation = z.object({
-  id: Id, nodeId: Id, kind: z.string(), params: z.record(z.unknown()),
+  id: Id, nodeId: Id, kind: z.string(), params: z.record(z.string(), z.unknown()),
   status: z.enum(["queued", "dispatched", "succeeded", "failed", "timed_out", "cancelled"]),
   attempts: z.number(), requestedBy: z.string().nullable(), createdAt: z.string(), dispatchedAt: z.string().nullable(),
   finishedAt: z.string().nullable(), deadlineAt: z.string(), result: z.unknown(), error: z.string().nullable(),

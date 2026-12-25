@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { client, OWNER, setupTestApp } from "./helpers.js";
+import { answerPortChecks, client, NODE_SUPPORT, OWNER, setupTestApp } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 let owner: ReturnType<typeof client>;
@@ -14,7 +14,8 @@ async function addNode(name: string) {
   const id = crypto.randomUUID();
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
               VALUES (${id}, ${name}, ${["minecraft"]}, 'connected',
-                      ${t.sql.json({ cpuCores: 8, memoryTotalBytes: 16 * GiB } as never)}, ${t.sql.json({ diskFreeBytes: 200 * GiB } as never)}, '203.0.113.20')`;
+                      ${t.sql.json({ cpuCores: 8, memoryTotalBytes: 16 * GiB, ...NODE_SUPPORT } as never)}, ${t.sql.json({ diskFreeBytes: 200 * GiB } as never)}, '203.0.113.20')`;
+  answerPortChecks(t, id);
   return id;
 }
 

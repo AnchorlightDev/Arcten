@@ -61,7 +61,7 @@ import { PROVIDER_ERROR_STATUS, ProviderError } from "./providers/types.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
-export const VERSION = "1.0.0";
+export const VERSION = "1.2.0";
 
 export interface Deps {
   config: Config;

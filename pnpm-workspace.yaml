@@ -4,3 +4,10 @@ packages:
   - tests/e2e
 onlyBuiltDependencies:
   - esbuild
+# Security fixes for packages other packages bring in. Remove one once its parent asks for a fixed version.
+overrides:
+  axios@<0.34.0: ^0.34.0
+  follow-redirects@<1.16.2: ^1.16.2
+  postcss@<8.5.18: ^8.5.18
+  tinypool@<2.1.2: ^2.1.2
+  vite@>=7.0.0 <7.3.8: ^7.3.8

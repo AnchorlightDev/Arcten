@@ -37,8 +37,8 @@ const schema = z.object({
   ARCTEN_AGENT_GATEWAY_ADDRESS: z.string().default("localhost:8443"),
   /** Extra DNS names / IPs for the gateway certificate, comma-separated. */
   ARCTEN_AGENT_GATEWAY_NAMES: z.string().default(""),
-  ARCTEN_SHARED_INGRESS_IP: z.union([z.string().ip({ version: "v4" }), z.literal("")]).default(""),
-  ARCTEN_INGRESS_SOURCE_IP: z.union([z.string().ip({ version: "v4" }), z.literal("")]).default(""),
+  ARCTEN_SHARED_INGRESS_IP: z.union([z.ipv4(), z.literal("")]).default(""),
+  ARCTEN_INGRESS_SOURCE_IP: z.union([z.ipv4(), z.literal("")]).default(""),
   ARCTEN_NODE_CERT_TTL_MS: durationMs(30 * 24 * 60 * 60 * 1000),
   ARCTEN_ENROLL_TTL_MS: durationMs(60 * 60 * 1000),
   ARCTEN_HEARTBEAT_INTERVAL_S: z.coerce.number().int().min(2).max(120).default(10),

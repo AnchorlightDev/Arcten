@@ -129,7 +129,7 @@ function CreateMonitorModal({ orgId, open, onOpenChange }: { orgId: string; open
 function CreateIncidentModal({ orgId, open, onOpenChange }: { orgId: string; open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
   const [title, setTitle] = useState("");
-  const [severity, setSeverity] = useState("minor");
+  const [severity, setSeverity] = useState<"minor" | "major" | "critical">("minor");
   const [message, setMessage] = useState("");
 
   const create = useMutation({
@@ -150,7 +150,7 @@ function CreateIncidentModal({ orgId, open, onOpenChange }: { orgId: string; ope
         </div>
         <div>
           <label className="mb-1 block text-sm font-medium">Severity</label>
-          <select className="w-full rounded border border-line bg-bg px-3 py-2 text-sm" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+          <select className="w-full rounded border border-line bg-bg px-3 py-2 text-sm" value={severity} onChange={(e) => setSeverity(e.target.value as typeof severity)}>
             <option value="minor">Minor</option><option value="major">Major</option><option value="critical">Critical</option>
           </select>
         </div>
@@ -204,7 +204,7 @@ export default function StatusPage() {
   });
 
   const updateIncident = useMutation({
-    mutationFn: ({ id, ...body }: { id: string; status?: string }) => unwrap(api.PATCH("/api/v1/organizations/{orgId}/incidents/{incidentId}", {
+    mutationFn: ({ id, ...body }: { id: string; status?: "investigating" | "identified" | "monitoring" | "resolved" }) => unwrap(api.PATCH("/api/v1/organizations/{orgId}/incidents/{incidentId}", {
       params: { path: { orgId: org.id, incidentId: id } }, body,
     })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["incidents"] }),
@@ -296,7 +296,7 @@ export default function StatusPage() {
                       <select
                         className="rounded border border-line bg-bg px-2 py-1 text-xs"
                         value={inc.status}
-                        onChange={(e) => updateIncident.mutate({ id: inc.id, status: e.target.value })}
+                        onChange={(e) => updateIncident.mutate({ id: inc.id, status: e.target.value as "investigating" | "identified" | "monitoring" | "resolved" })}
                       >
                         <option value="investigating">Investigating</option>
                         <option value="identified">Identified</option>

@@ -9,7 +9,7 @@ describe("githubManifest", () => {
     expect(m.redirect_url).toBe("https://panel.test/settings/integrations/github/app-callback");
     expect(m.default_permissions).toEqual({ contents: "read", metadata: "read" });
     expect(m.default_events).toEqual(["push"]);
-    expect(m.public).toBe(false);
+    expect(m.public).toBe(true); // installable on other GitHub accounts; each owner still has to approve it
   });
 });
 

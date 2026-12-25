@@ -112,7 +112,7 @@ export const logRoutes: FastifyPluginAsyncZod = async (app) => {
             stream: z.enum(["stdout", "stderr"]).default("stdout"),
             level: z.enum(["debug", "info", "warn", "error", "fatal"]).default("info"),
             text: z.string().max(4000),
-            metadata: z.record(z.unknown()).optional(),
+            metadata: z.record(z.string(), z.unknown()).optional(),
           })).min(1).max(1000),
         }),
         response: { 202: z.object({ ingested: z.number().int() }), 403: ErrorBody, 404: ErrorBody },

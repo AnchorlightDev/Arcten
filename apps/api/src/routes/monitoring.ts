@@ -689,7 +689,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
   const AlertRuleSchema = z.object({
     id: Id, name: z.string(), enabled: z.boolean(),
     conditionType: z.enum(CONDITION_TYPES), targetType: z.enum(TARGET_TYPES), targetId: z.string().nullable(),
-    threshold: z.record(z.unknown()), severity: z.enum(SEVERITIES),
+    threshold: z.record(z.string(), z.unknown()), severity: z.enum(SEVERITIES),
     cooldownMinutes: z.number().int(), notifyChannels: z.array(z.string()),
     lastTriggeredAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string(),
   });
@@ -733,7 +733,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
           conditionType: z.enum(CONDITION_TYPES),
           targetType: z.enum(TARGET_TYPES),
           targetId: Id.optional(),
-          threshold: z.record(z.unknown()).default({}),
+          threshold: z.record(z.string(), z.unknown()).default({}),
           severity: z.enum(SEVERITIES).default("warning"),
           cooldownMinutes: z.number().int().min(1).max(1440).default(15),
           notifyChannels: z.array(Id).max(10).default([]),
@@ -773,7 +773,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
           conditionType: z.enum(CONDITION_TYPES).optional(),
           targetType: z.enum(TARGET_TYPES).optional(),
           targetId: Id.nullable().optional(),
-          threshold: z.record(z.unknown()).optional(),
+          threshold: z.record(z.string(), z.unknown()).optional(),
           severity: z.enum(SEVERITIES).optional(),
           cooldownMinutes: z.number().int().min(1).max(1440).optional(),
           notifyChannels: z.array(Id).max(10).optional(),

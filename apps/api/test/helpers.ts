@@ -51,6 +51,29 @@ export async function setupTestApp(opts: { redis?: boolean; rateLimit?: number; 
 
 type App = Awaited<ReturnType<typeof setupTestApp>>["app"];
 
+/** What an up-to-date agent reports about a node that can host every kind of workload. */
+export const NODE_SUPPORT = { storageQuotaSupported: true, persistentVolumeQuotaSupported: true, databaseVolumeQuotaSupported: true, buildxAvailable: true };
+
+/**
+ * Answers the port checks Arcten makes before handing out a port, as an agent on a node with nothing else
+ * running would. `also` answers other operations the API waits for, by kind.
+ */
+export function answerPortChecks(t: Awaited<ReturnType<typeof setupTestApp>>, nodeId: string, also: Record<string, () => object> = {}) {
+  const kinds = ["node.listening_ports", "node.port_reachable", ...Object.keys(also)];
+  t.bus.subscribe(nodeId, () => {
+    void (async () => {
+      const ops = await t.sql<{ id: string; kind: string; params: { ports?: number[] } }[]>`
+        SELECT id, kind, params FROM operations WHERE node_id = ${nodeId} AND status = 'queued' AND kind = ANY(${kinds})`;
+      for (const op of ops) {
+        const result = also[op.kind] ? also[op.kind]!() : op.kind === "node.listening_ports"
+          ? { tcp: [], udp: [] }
+          : { results: (op.params.ports ?? []).map((port) => ({ port, reachable: true, ip: "203.0.113.1", error: null })) };
+        await t.sql`UPDATE operations SET status = 'succeeded', finished_at = now(), result = ${t.sql.json(result as never)} WHERE id = ${op.id}`;
+      }
+    })().catch(() => {}); // the database closes when the tests finish
+  });
+}
+
 /** Minimal cookie-carrying client over fastify.inject. */
 export function client(app: App) {
   let cookie = "";

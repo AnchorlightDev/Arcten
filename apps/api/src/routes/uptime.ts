@@ -70,7 +70,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
         intervalSeconds: z.number().int().min(15).max(3600).default(60),
         timeoutSeconds: z.number().int().min(1).max(60).default(10),
         expectedStatus: z.number().int().min(100).max(599).default(200),
-        headers: z.record(z.string()).optional(),
+        headers: z.record(z.string(), z.string()).optional(),
       }),
       response: { 201: Monitor, 403: ErrorBody },
     },

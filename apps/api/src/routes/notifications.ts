@@ -204,7 +204,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
   ] as const;
 
   const Preference = z.object({
-    category: z.string(),
+    category: z.enum(NOTIFICATION_CATEGORIES),
     emailEnabled: z.boolean(),
     pushEnabled: z.boolean(),
     inAppEnabled: z.boolean(),

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runAgent, ReenrollRequired } from "../../agent/src/agent.js";
+import { AGENT_VERSION, runAgent, ReenrollRequired } from "../../agent/src/agent.js";
 import type { Runtime } from "../../agent/src/docker.js";
 import { newKeyAndCsr, State } from "../../agent/src/state.js";
 import { AgentGateway } from "../src/gateway.js";
@@ -27,7 +27,7 @@ const silent = () => {};
 const runtimeLog: string[] = [];
 const runtime: Runtime = {
   version: async () => "27.0-test",
-  info: async () => ({ ServerVersion: "27.0-test", Containers: 1 }),
+  info: async () => ({ ServerVersion: "27.0-test", Containers: 1, Driver: "btrfs" }), // a driver with disk limits
   list: async () => [{ id: MANAGED, name: "web-demo", image: "probe", state: "running", status: "Up", managed: true, createdUnix: 1 }],
   isManaged: async (id) => id === MANAGED || MANAGED.startsWith(id),
   start: async (id) => void runtimeLog.push(`start ${id.slice(0, 6)}`),
@@ -129,7 +129,7 @@ describe("agent session", () => {
     });
     expect(n.facts.dockerVersion).toBe("27.0-test");
     expect(n.facts.cpuCores).toBeGreaterThan(0);
-    expect(n.agentVersion).toBe("1.0.0");
+    expect(n.agentVersion).toBe(AGENT_VERSION);
     expect(n.allocatable.memoryBytes).toBeGreaterThan(0);
     expect(n.containerList[0]).toMatchObject({ name: "web-demo", managed: true });
     expect(n.certificates[0]).toMatchObject({ issuedReason: "enrollment", revokedAt: null });

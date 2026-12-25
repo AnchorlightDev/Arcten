@@ -22,7 +22,7 @@ import { WireGuard } from "./wireguard.js";
 import { HostFirewall } from "./host-firewall.js";
 import forge from "node-forge";
 
-export const AGENT_VERSION = "1.1.0";
+export const AGENT_VERSION = "1.2.0";
 
 type Log = (msg: string, extra?: Record<string, unknown>) => void;
 

@@ -239,7 +239,7 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: {
       tags: ["Platform updates"], summary: "Host updater: publish a host-signed agent release", security: [], hide: true,
       body: z.object({
-        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string()) }),
+        package: z.object({ format: z.literal(RELEASE_FORMAT), manifest: z.string().max(64 * 1024), signature: z.string().max(200), keyId: z.string().max(64), files: z.record(z.string(), z.string()) }),
         notes: z.string().max(2000).optional(),
         rollout: z.boolean().default(false),
       }),

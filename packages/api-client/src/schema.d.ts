@@ -50,6 +50,140 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/containers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List platform containers and their status */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            containers: {
+                                name: string;
+                                status: string;
+                                image: string;
+                                uptime: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/containers/{name}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read logs from a platform container */
+        get: {
+            parameters: {
+                query?: {
+                    tail?: number;
+                };
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            container: string;
+                            lines: string[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup/status": {
         parameters: {
             query?: never;
@@ -262,9 +396,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -477,7 +609,6 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 name: string;
-                                /** Format: uuid */
                                 organizationId: string | null;
                                 organizationName: string | null;
                                 scopes: string[];
@@ -625,9 +756,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -685,9 +814,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 401: {
@@ -785,9 +912,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
             };
         };
@@ -834,9 +959,8 @@ export interface paths {
                                 id: string;
                                 slug: string;
                                 name: string;
-                                /** @enum {string|null} */
-                                role: "org_admin" | "operator" | "developer" | "viewer" | null;
-                                permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage")[];
+                                role: ("org_admin" | "operator" | "developer" | "viewer") | null;
+                                permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                                 brandColor: string | null;
                                 logoUrl: string | null;
                                 /** Format: date-time */
@@ -866,6 +990,108 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your active sessions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                current: boolean;
+                                ipAddress: string | null;
+                                userAgent: string | null;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                /** Format: date-time */
+                                expiresAt: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke one of your sessions */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    sessionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -996,97 +1222,8 @@ export interface paths {
                         };
                     };
                 };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Your active sessions */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
                 /** @description Default Response */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            items: {
-                                /** Format: uuid */
-                                id: string;
-                                current: boolean;
-                                ipAddress: string | null;
-                                userAgent: string | null;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** Format: date-time */
-                                lastSeenAt: string;
-                                /** Format: date-time */
-                                expiresAt: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/sessions/{sessionId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Revoke one of your sessions */
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    sessionId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Default Response */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": "null";
-                    };
-                };
-                /** @description Default Response */
-                404: {
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1103,6 +1240,79 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify MFA for a sensitive action (valid for 15 minutes) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1179,9 +1389,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -1508,7 +1716,6 @@ export interface paths {
                     "application/json": {
                         /** @enum {string} */
                         provider: "smtp" | "microsoft_graph";
-                        /** Format: email */
                         sender: string | null;
                     };
                 };
@@ -1601,9 +1808,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -1779,9 +1984,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -1934,9 +2137,8 @@ export interface paths {
                             id: string;
                             slug: string;
                             name: string;
-                            /** @enum {string|null} */
-                            role: "org_admin" | "operator" | "developer" | "viewer" | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage")[];
+                            role: ("org_admin" | "operator" | "developer" | "viewer") | null;
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -1998,9 +2200,8 @@ export interface paths {
                             id: string;
                             slug: string;
                             name: string;
-                            /** @enum {string|null} */
-                            role: "org_admin" | "operator" | "developer" | "viewer" | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage")[];
+                            role: ("org_admin" | "operator" | "developer" | "viewer") | null;
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -2062,9 +2263,8 @@ export interface paths {
                             id: string;
                             slug: string;
                             name: string;
-                            /** @enum {string|null} */
-                            role: "org_admin" | "operator" | "developer" | "viewer" | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage")[];
+                            role: ("org_admin" | "operator" | "developer" | "viewer") | null;
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -2153,9 +2353,7 @@ export interface paths {
                             projects: {
                                 total: number;
                                 byEnvironment: {
-                                    development: number;
-                                    staging: number;
-                                    production: number;
+                                    [key: string]: number;
                                 };
                             };
                             members: number;
@@ -2671,9 +2869,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -2868,7 +3064,6 @@ export interface paths {
                                 platformRole: "owner" | "admin" | "none";
                                 /** Format: date-time */
                                 joinedAt: string;
-                                /** Format: date-time */
                                 lastLoginAt: string | null;
                             }[];
                             invitations: {
@@ -3038,9 +3233,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -3109,9 +3302,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -3190,9 +3381,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -3460,7 +3649,7 @@ export interface paths {
                          */
                         roles?: ("general" | "web" | "minecraft" | "proxy" | "database" | "build")[];
                         /** @default null */
-                        publicIp?: ((string | unknown | unknown) | null) | unknown | unknown;
+                        publicIp?: (string) | null;
                     };
                 };
             };
@@ -3548,9 +3737,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -4075,9 +4262,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -4163,7 +4348,7 @@ export interface paths {
                         resourceVersion: number;
                         labels?: string[];
                         roles?: ("general" | "web" | "minecraft" | "proxy" | "database" | "build")[];
-                        publicIp?: ((string | unknown | unknown) | null) | unknown | unknown;
+                        publicIp?: (string) | null;
                         maintenance?: boolean;
                         draining?: boolean;
                         ingressFenced?: boolean;
@@ -4517,7 +4702,7 @@ export interface paths {
                                 dispatchedAt: string | null;
                                 finishedAt: string | null;
                                 deadlineAt: string;
-                                result?: unknown;
+                                result: unknown;
                                 error: string | null;
                             }[];
                         };
@@ -4614,7 +4799,7 @@ export interface paths {
                             dispatchedAt: string | null;
                             finishedAt: string | null;
                             deadlineAt: string;
-                            result?: unknown;
+                            result: unknown;
                             error: string | null;
                         };
                     };
@@ -4733,7 +4918,7 @@ export interface paths {
                             dispatchedAt: string | null;
                             finishedAt: string | null;
                             deadlineAt: string;
-                            result?: unknown;
+                            result: unknown;
                             error: string | null;
                         };
                     };
@@ -4796,9 +4981,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -5485,6 +5668,12 @@ export interface paths {
                                     stage: string | null;
                                     error: string | null;
                                     previousKept: boolean | null;
+                                    pipeline: {
+                                        stage: string;
+                                        label: string;
+                                        /** @enum {string} */
+                                        state: "pending" | "running" | "done" | "failed" | "skipped";
+                                    }[];
                                 } | null;
                                 domains: string[];
                                 envPendingRedeploy: boolean;
@@ -5626,6 +5815,12 @@ export interface paths {
                                 stage: string | null;
                                 error: string | null;
                                 previousKept: boolean | null;
+                                pipeline: {
+                                    stage: string;
+                                    label: string;
+                                    /** @enum {string} */
+                                    state: "pending" | "running" | "done" | "failed" | "skipped";
+                                }[];
                             } | null;
                             domains: string[];
                             envPendingRedeploy: boolean;
@@ -5682,9 +5877,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -5769,6 +5962,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         resourceVersion: number;
+                        /** Format: uuid */
+                        projectId?: string;
                         name?: string;
                         branch?: string;
                         dockerfilePath?: string;
@@ -5879,6 +6074,12 @@ export interface paths {
                                 stage: string | null;
                                 error: string | null;
                                 previousKept: boolean | null;
+                                pipeline: {
+                                    stage: string;
+                                    label: string;
+                                    /** @enum {string} */
+                                    state: "pending" | "running" | "done" | "failed" | "skipped";
+                                }[];
                             } | null;
                             domains: string[];
                             envPendingRedeploy: boolean;
@@ -6101,10 +6302,7 @@ export interface paths {
                         persistentMountPath?: string | null;
                         persistentDataLimitBytes?: number | null;
                         persistentDataLimitInodes?: number | null;
-                        /**
-                         * Format: uuid
-                         * @default null
-                         */
+                        /** @default null */
                         nodeId?: string | null;
                         /** @default true */
                         autoDeploy?: boolean;
@@ -6134,6 +6332,7 @@ export interface paths {
                             version?: string;
                             /** @default DATABASE_URL */
                             envKey?: string;
+                            /** @description External connection string to import data from after provisioning */
                             importFrom?: string;
                         };
                     };
@@ -6224,6 +6423,12 @@ export interface paths {
                                 stage: string | null;
                                 error: string | null;
                                 previousKept: boolean | null;
+                                pipeline: {
+                                    stage: string;
+                                    label: string;
+                                    /** @enum {string} */
+                                    state: "pending" | "running" | "done" | "failed" | "skipped";
+                                }[];
                             } | null;
                             domains: string[];
                             envPendingRedeploy: boolean;
@@ -6742,9 +6947,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -6953,6 +7156,12 @@ export interface paths {
                                 finishedAt: string | null;
                                 durationSeconds: number | null;
                                 scanOverride: boolean;
+                                pipeline: {
+                                    stage: string;
+                                    label: string;
+                                    /** @enum {string} */
+                                    state: "pending" | "running" | "done" | "failed" | "skipped";
+                                }[];
                             }[];
                         };
                     };
@@ -7016,6 +7225,12 @@ export interface paths {
                             finishedAt: string | null;
                             durationSeconds: number | null;
                             scanOverride: boolean;
+                            pipeline: {
+                                stage: string;
+                                label: string;
+                                /** @enum {string} */
+                                state: "pending" | "running" | "done" | "failed" | "skipped";
+                            }[];
                         };
                     };
                 };
@@ -7253,6 +7468,12 @@ export interface paths {
                             finishedAt: string | null;
                             durationSeconds: number | null;
                             scanOverride: boolean;
+                            pipeline: {
+                                stage: string;
+                                label: string;
+                                /** @enum {string} */
+                                state: "pending" | "running" | "done" | "failed" | "skipped";
+                            }[];
                         };
                     };
                 };
@@ -7354,6 +7575,12 @@ export interface paths {
                                 finishedAt: string | null;
                                 durationSeconds: number | null;
                                 scanOverride: boolean;
+                                pipeline: {
+                                    stage: string;
+                                    label: string;
+                                    /** @enum {string} */
+                                    state: "pending" | "running" | "done" | "failed" | "skipped";
+                                }[];
                             };
                             logs: {
                                 build: {
@@ -7453,6 +7680,12 @@ export interface paths {
                                 finishedAt: string | null;
                                 durationSeconds: number | null;
                                 scanOverride: boolean;
+                                pipeline: {
+                                    stage: string;
+                                    label: string;
+                                    /** @enum {string} */
+                                    state: "pending" | "running" | "done" | "failed" | "skipped";
+                                }[];
                                 serviceName: string;
                                 serviceSlug: string;
                                 projectName: string;
@@ -8082,9 +8315,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -8181,7 +8412,7 @@ export interface paths {
                 };
             };
         };
-        /** Add, update or remove variables. Omit `value` to keep an existing secret. Changes apply on the next deployment. */
+        /** Add, update or remove variables. Omit `value` to keep an existing secret. A running service is redeployed to apply changes (in production, only with `confirmed`). */
         put: {
             parameters: {
                 query?: never;
@@ -8378,11 +8609,9 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 envKey: string;
-                                /** Format: uuid */
                                 databaseId: string | null;
                                 databaseName: string | null;
-                                /** @enum {string|null} */
-                                engine: "postgres" | "mysql" | "mariadb" | "redis" | null;
+                                engine: ("postgres" | "mysql" | "mariadb" | "redis") | null;
                                 enabled: boolean;
                                 needsRedeploy: boolean;
                                 redeployFailed: boolean;
@@ -8473,11 +8702,9 @@ export interface paths {
                             /** Format: uuid */
                             id: string;
                             envKey: string;
-                            /** Format: uuid */
                             databaseId: string | null;
                             databaseName: string | null;
-                            /** @enum {string|null} */
-                            engine: "postgres" | "mysql" | "mariadb" | "redis" | null;
+                            engine: ("postgres" | "mysql" | "mariadb" | "redis") | null;
                             enabled: boolean;
                             needsRedeploy: boolean;
                             redeployFailed: boolean;
@@ -8572,9 +8799,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -8647,7 +8872,6 @@ export interface paths {
                                 /** Format: uuid */
                                 serviceId: string;
                                 serviceName: string;
-                                /** Format: uuid */
                                 nodeId: string | null;
                                 nodeName: string | null;
                                 /** @enum {string} */
@@ -8720,7 +8944,6 @@ export interface paths {
                                 /** Format: uuid */
                                 scheduleId: string;
                                 scheduleName: string;
-                                /** Format: uuid */
                                 nodeId: string | null;
                                 nodeName: string | null;
                                 sizeBytes: number | null;
@@ -9665,9 +9888,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -9855,9 +10076,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -10293,9 +10512,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -10315,6 +10532,80 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/domains/{domainId}/repair-tunnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-add a missing Cloudflare Tunnel ingress rule for this domain */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            repaired: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10418,7 +10709,6 @@ export interface paths {
                             image: string;
                             httpPort: number;
                             httpsPort: number;
-                            /** Format: email */
                             acmeEmail: string | null;
                             acmeStaging: boolean;
                             rateLimitAverage: number;
@@ -10443,7 +10733,6 @@ export interface paths {
                         image: string;
                         httpPort: number;
                         httpsPort: number;
-                        /** Format: email */
                         acmeEmail: string | null;
                         acmeStaging: boolean;
                         rateLimitAverage: number;
@@ -10462,7 +10751,6 @@ export interface paths {
                             image: string;
                             httpPort: number;
                             httpsPort: number;
-                            /** Format: email */
                             acmeEmail: string | null;
                             acmeStaging: boolean;
                             rateLimitAverage: number;
@@ -10596,7 +10884,6 @@ export interface paths {
                             /** Format: uuid */
                             id: string;
                             hostPort: number;
-                            /** Format: uuid */
                             deploymentId: string | null;
                         };
                     };
@@ -10704,7 +10991,6 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            /** Format: uuid */
                             deploymentId: string | null;
                         };
                     };
@@ -10811,6 +11097,7 @@ export interface paths {
                     "application/json": {
                         appId: string;
                         slug: string;
+                        /** Format: includes */
                         privateKeyPem: string;
                         webhookSecret: string;
                     };
@@ -10822,9 +11109,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -11219,9 +11504,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -11291,9 +11574,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -11713,10 +11994,8 @@ export interface paths {
                                 kind: "server" | "proxy";
                                 software: string;
                                 version: string;
-                                /** Format: uuid */
                                 nodeId: string | null;
                                 nodeName: string | null;
-                                /** Format: uuid */
                                 networkId: string | null;
                                 sizeBytes: number | null;
                                 protectedAt: string | null;
@@ -11931,6 +12210,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -12073,6 +12354,8 @@ export interface paths {
                             startedAt: string | null;
                             restartRequired: boolean;
                             eulaAcceptedAt: string;
+                            hostingProvider: string | null;
+                            externalBindingId: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -12237,6 +12520,8 @@ export interface paths {
                             startedAt: string | null;
                             restartRequired: boolean;
                             eulaAcceptedAt: string;
+                            hostingProvider: string | null;
+                            externalBindingId: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -12287,9 +12572,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -12442,6 +12725,8 @@ export interface paths {
                             startedAt: string | null;
                             restartRequired: boolean;
                             eulaAcceptedAt: string;
+                            hostingProvider: string | null;
+                            externalBindingId: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -12631,7 +12916,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": unknown | {
+                    "application/json": {
                         ports?: number[];
                     };
                 };
@@ -12813,6 +13098,8 @@ export interface paths {
                             startedAt: string | null;
                             restartRequired: boolean;
                             eulaAcceptedAt: string;
+                            hostingProvider: string | null;
+                            externalBindingId: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -12965,6 +13252,8 @@ export interface paths {
                             startedAt: string | null;
                             restartRequired: boolean;
                             eulaAcceptedAt: string;
+                            hostingProvider: string | null;
+                            externalBindingId: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -13383,9 +13672,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 409: {
@@ -13660,9 +13947,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 409: {
@@ -13722,9 +14007,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 409: {
@@ -14176,9 +14459,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -14408,11 +14689,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             javaImages: {
-                                8: string;
-                                11: string;
-                                17: string;
-                                21: string;
-                                25: string;
+                                [key: string]: string;
                             };
                             portRangeStart: number;
                             portRangeEnd: number;
@@ -14433,11 +14710,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         javaImages: {
-                            8: string;
-                            11: string;
-                            17: string;
-                            21: string;
-                            25: string;
+                            [key: string]: string;
                         };
                         portRangeStart: number;
                         portRangeEnd: number;
@@ -14453,11 +14726,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             javaImages: {
-                                8: string;
-                                11: string;
-                                17: string;
-                                21: string;
-                                25: string;
+                                [key: string]: string;
                             };
                             portRangeStart: number;
                             portRangeEnd: number;
@@ -14806,7 +15075,6 @@ export interface paths {
                                 withdrawnAt: string | null;
                                 nodesOnVersion: number;
                             };
-                            /** Format: uuid */
                             rolloutId: string | null;
                             rolloutNote: string | null;
                         };
@@ -15018,7 +15286,6 @@ export interface paths {
                                 withdrawnAt: string | null;
                                 nodesOnVersion: number;
                             };
-                            /** Format: uuid */
                             rolloutId: string | null;
                             rolloutNote: string | null;
                         };
@@ -15122,9 +15389,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -15418,9 +15683,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -15713,6 +15976,47 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform-updates/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List branches of the tracked repository */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            branches: {
+                                name: string;
+                                isDefault: boolean;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16015,6 +16319,8 @@ export interface paths {
                                     startedAt: string | null;
                                     restartRequired: boolean;
                                     eulaAcceptedAt: string;
+                                    hostingProvider: string | null;
+                                    externalBindingId: string | null;
                                     resourceVersion: number;
                                     createdAt: string;
                                     updatedAt: string;
@@ -16079,6 +16385,8 @@ export interface paths {
                                     startedAt: string | null;
                                     restartRequired: boolean;
                                     eulaAcceptedAt: string;
+                                    hostingProvider: string | null;
+                                    externalBindingId: string | null;
                                     resourceVersion: number;
                                     createdAt: string;
                                     updatedAt: string;
@@ -16268,6 +16576,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -16332,6 +16642,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -16386,9 +16698,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -16535,6 +16845,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -16599,6 +16911,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -16825,6 +17139,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -16889,6 +17205,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -17112,6 +17430,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -17176,6 +17496,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -17368,6 +17690,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -17432,6 +17756,8 @@ export interface paths {
                                 startedAt: string | null;
                                 restartRequired: boolean;
                                 eulaAcceptedAt: string;
+                                hostingProvider: string | null;
+                                externalBindingId: string | null;
                                 resourceVersion: number;
                                 createdAt: string;
                                 updatedAt: string;
@@ -17848,9 +18174,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 404: {
@@ -18174,9 +18498,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -18257,9 +18579,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -18503,9 +18823,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -18568,9 +18886,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -18651,9 +18967,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -18709,9 +19023,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -18763,7 +19075,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    scopeType?: "organization" | "project" | "service" | "minecraft_server" | "minecraft_network";
+                    scopeType?: "organization" | "project" | "service" | "minecraft_server" | "minecraft_network" | "external_server";
                     scopeId?: string;
                 };
                 header?: never;
@@ -18858,7 +19170,7 @@ export interface paths {
                         /** Format: uuid */
                         customRoleId?: string;
                         /** @enum {string} */
-                        scopeType: "organization" | "project" | "service" | "minecraft_server" | "minecraft_network";
+                        scopeType: "organization" | "project" | "service" | "minecraft_server" | "minecraft_network" | "external_server";
                         /** Format: uuid */
                         scopeId: string;
                         /** @default true */
@@ -18979,9 +19291,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -19034,7 +19344,7 @@ export interface paths {
             parameters: {
                 query: {
                     userId?: string;
-                    scopeType: "organization" | "project" | "service" | "minecraft_server" | "minecraft_network";
+                    scopeType: "organization" | "project" | "service" | "minecraft_server" | "minecraft_network" | "external_server";
                     scopeId: string;
                 };
                 header?: never;
@@ -19331,9 +19641,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -19712,9 +20020,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -20032,9 +20338,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -20314,9 +20618,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -20592,6 +20894,8 @@ export interface paths {
                             startedAt: string | null;
                             restartRequired: boolean;
                             eulaAcceptedAt: string;
+                            hostingProvider: string | null;
+                            externalBindingId: string | null;
                             resourceVersion: number;
                             createdAt: string;
                             updatedAt: string;
@@ -20690,8 +20994,7 @@ export interface paths {
                                 name: string;
                                 size: number;
                                 modifiedUnixMs: number;
-                                /** @enum {string|null} */
-                                source: "modrinth" | "spigot" | null;
+                                source: ("modrinth" | "spigot") | null;
                                 projectId: string | null;
                                 title: string | null;
                                 pageUrl: string | null;
@@ -21142,9 +21445,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -21664,9 +21965,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -21743,9 +22042,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -22293,9 +22590,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -22741,9 +23036,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -23275,7 +23568,6 @@ export interface paths {
                                 /** @enum {string} */
                                 engine: "postgres" | "mysql" | "mariadb" | "redis";
                                 version: string;
-                                /** Format: uuid */
                                 nodeId: string | null;
                                 nodeName: string | null;
                                 sizeBytes: number | null;
@@ -23792,9 +24084,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -23956,7 +24246,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import data from an external database */
+        /** Import data from an external database into this managed database */
         post: {
             parameters: {
                 query?: never;
@@ -23970,6 +24260,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** @description Connection URI of the external database (e.g. postgresql://user:pass@host:5432/dbname) */
                         connectionString: string;
                         /** @enum {boolean} */
                         confirm: true;
@@ -23985,9 +24276,17 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** Format: uuid */
-                            importId: string;
+                            id: string;
                             /** Format: uuid */
-                            operationId: string;
+                            databaseId: string;
+                            /** @enum {string} */
+                            status: "running" | "succeeded" | "failed";
+                            /** @enum {string} */
+                            engine: "postgres" | "mysql" | "mariadb" | "redis";
+                            sourceHost: string;
+                            error?: string | null;
+                            createdAt: string;
+                            finishedAt?: string | null;
                         };
                     };
                 };
@@ -24009,6 +24308,22 @@ export interface paths {
                 };
                 /** @description Default Response */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -24038,7 +24353,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List imports for a database */
+        /** List database imports */
         get: {
             parameters: {
                 query?: never;
@@ -24059,11 +24374,15 @@ export interface paths {
                     content: {
                         "application/json": {
                             items: {
+                                /** Format: uuid */
                                 id: string;
+                                /** Format: uuid */
                                 databaseId: string;
-                                engine: string;
-                                sourceHost: string;
+                                /** @enum {string} */
                                 status: "running" | "succeeded" | "failed";
+                                /** @enum {string} */
+                                engine: "postgres" | "mysql" | "mariadb" | "redis";
+                                sourceHost: string;
                                 error?: string | null;
                                 createdAt: string;
                                 finishedAt?: string | null;
@@ -24072,22 +24391,6 @@ export interface paths {
                     };
                 };
                 /** @description Default Response */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                code: string;
-                                message: string;
-                                correlationId: string;
-                                details?: unknown;
-                            };
-                        };
-                    };
-                };
-                /** @description Default Response */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -24106,175 +24409,6 @@ export interface paths {
             };
         };
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/alert-rules": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
-            requestBody?: never;
-            responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: string; name: string; enabled: boolean; conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low"; targetType: "service" | "node" | "database" | "minecraft_server" | "all"; targetId: string | null; threshold: Record<string, unknown>; severity: "info" | "warning" | "critical"; cooldownMinutes: number; notifyChannels: string[]; lastTriggeredAt: string | null; createdAt: string; updatedAt: string }[] } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-            };
-        };
-        put?: never;
-        post: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { name: string; conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low"; targetType: "service" | "node" | "database" | "minecraft_server" | "all"; targetId?: string; threshold?: Record<string, unknown>; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number; notifyChannels?: string[] } } };
-            responses: {
-                201: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; name: string; enabled: boolean; conditionType: string; targetType: string; targetId: string | null; threshold: Record<string, unknown>; severity: string; cooldownMinutes: number; notifyChannels: string[]; lastTriggeredAt: string | null; createdAt: string; updatedAt: string } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-            };
-        };
-        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/alert-rules/{ruleId}": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get?: never; put?: never; post?: never;
-        delete: {
-            parameters: { query?: never; header?: never; path: { orgId: string; ruleId: string }; cookie?: never };
-            requestBody?: never;
-            responses: {
-                204: { headers: { [name: string]: unknown }; content: { "application/json": null } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-            };
-        };
-        options?: never; head?: never;
-        patch: {
-            parameters: { query?: never; header?: never; path: { orgId: string; ruleId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { name?: string; enabled?: boolean; conditionType?: string; targetType?: string; targetId?: string | null; threshold?: Record<string, unknown>; severity?: string; cooldownMinutes?: number; notifyChannels?: string[] } } };
-            responses: {
-                204: { headers: { [name: string]: unknown }; content: { "application/json": null } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-            };
-        };
-        trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/logs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Search stored log entries across all services */
-        get: {
-            parameters: {
-                query?: {
-                    limit?: number;
-                    offset?: number;
-                    serviceId?: string;
-                    stream?: "stdout" | "stderr";
-                    level?: "debug" | "info" | "warn" | "error" | "fatal";
-                    minLevel?: "debug" | "info" | "warn" | "error" | "fatal";
-                    search?: string;
-                    since?: string;
-                    until?: string;
-                };
-                header?: never;
-                path: {
-                    orgId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Default Response */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            items: {
-                                id: number;
-                                serviceId: string;
-                                serviceName: string;
-                                occurredAt: string;
-                                stream: "stdout" | "stderr";
-                                level: "debug" | "info" | "warn" | "error" | "fatal";
-                                message: string;
-                                nodeName: string | null;
-                            }[];
-                            total: number;
-                            limit: number;
-                            offset: number;
-                        };
-                    };
-                };
-                403: {
-                    headers: { [name: string]: unknown };
-                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
-                };
-                404: {
-                    headers: { [name: string]: unknown };
-                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/log-retention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: { orgId: string };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                200: {
-                    headers: { [name: string]: unknown };
-                    content: { "application/json": { retentionDays: number; updatedAt: string | null } };
-                };
-                403: {
-                    headers: { [name: string]: unknown };
-                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
-                };
-            };
-        };
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: { orgId: string };
-                cookie?: never;
-            };
-            requestBody: {
-                content: { "application/json": { retentionDays: number } };
-            };
-            responses: {
-                200: {
-                    headers: { [name: string]: unknown };
-                    content: { "application/json": { retentionDays: number } };
-                };
-                403: {
-                    headers: { [name: string]: unknown };
-                    content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } };
-                };
-            };
-        };
         post?: never;
         delete?: never;
         options?: never;
@@ -24926,9 +25060,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -24968,6 +25100,306 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/alert-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List alert rules for the organisation */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                enabled: boolean;
+                                /** @enum {string} */
+                                conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
+                                /** @enum {string} */
+                                targetType: "service" | "node" | "database" | "minecraft_server" | "all";
+                                targetId: string | null;
+                                threshold: {
+                                    [key: string]: unknown;
+                                };
+                                /** @enum {string} */
+                                severity: "info" | "warning" | "critical";
+                                cooldownMinutes: number;
+                                notifyChannels: string[];
+                                lastTriggeredAt: string | null;
+                                createdAt: string;
+                                updatedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create an alert rule */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @enum {string} */
+                        conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
+                        /** @enum {string} */
+                        targetType: "service" | "node" | "database" | "minecraft_server" | "all";
+                        /** Format: uuid */
+                        targetId?: string;
+                        /** @default {} */
+                        threshold?: {
+                            [key: string]: unknown;
+                        };
+                        /**
+                         * @default warning
+                         * @enum {string}
+                         */
+                        severity?: "info" | "warning" | "critical";
+                        /** @default 15 */
+                        cooldownMinutes?: number;
+                        /** @default [] */
+                        notifyChannels?: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            enabled: boolean;
+                            /** @enum {string} */
+                            conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
+                            /** @enum {string} */
+                            targetType: "service" | "node" | "database" | "minecraft_server" | "all";
+                            targetId: string | null;
+                            threshold: {
+                                [key: string]: unknown;
+                            };
+                            /** @enum {string} */
+                            severity: "info" | "warning" | "critical";
+                            cooldownMinutes: number;
+                            notifyChannels: string[];
+                            lastTriggeredAt: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/alert-rules/{ruleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an alert rule */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    ruleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Update an alert rule */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    ruleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        enabled?: boolean;
+                        /** @enum {string} */
+                        conditionType?: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
+                        /** @enum {string} */
+                        targetType?: "service" | "node" | "database" | "minecraft_server" | "all";
+                        targetId?: string | null;
+                        threshold?: {
+                            [key: string]: unknown;
+                        };
+                        /** @enum {string} */
+                        severity?: "info" | "warning" | "critical";
+                        cooldownMinutes?: number;
+                        notifyChannels?: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/api/v1/organizations/{orgId}/overview/health": {
@@ -25045,6 +25477,23 @@ export interface paths {
                                 createdAt: string;
                                 finishedAt: string | null;
                             }[];
+                            uptime: {
+                                monitorsTotal: number;
+                                monitorsUp: number;
+                                /** @enum {string} */
+                                overallStatus: "operational" | "degraded" | "outage" | "none";
+                            };
+                            resources: {
+                                totalCpuPercent: number | null;
+                                totalMemoryUsedBytes: number | null;
+                                totalStorageBytes: number | null;
+                            };
+                            deploymentStats: {
+                                last30d: number;
+                                succeeded: number;
+                                failed: number;
+                                successRate: number | null;
+                            };
                         };
                     };
                 };
@@ -25305,9 +25754,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -25497,9 +25944,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -25562,9 +26007,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -25778,6 +26221,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get your notification preferences */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** @enum {string} */
+                                category: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "deployment_succeeded" | "database_unhealthy" | "incident_created" | "incident_resolved" | "security_alert" | "backup_failed";
+                                emailEnabled: boolean;
+                                pushEnabled: boolean;
+                                inAppEnabled: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Update your notification preferences */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        preferences: {
+                            /** @enum {string} */
+                            category: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "deployment_succeeded" | "database_unhealthy" | "incident_created" | "incident_resolved" | "security_alert" | "backup_failed";
+                            emailEnabled: boolean;
+                            pushEnabled: boolean;
+                            inAppEnabled: boolean;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/backup-storage": {
         parameters: {
             query?: never;
@@ -25916,9 +26469,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -26108,9 +26659,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 400: {
@@ -26347,9 +26896,7 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "application/json": "null";
-                    };
+                    content?: never;
                 };
                 /** @description Default Response */
                 403: {
@@ -27035,8 +27582,7 @@ export interface paths {
                         "application/json": {
                             /** @enum {string} */
                             host: "created" | "updated" | "unchanged";
-                            /** @enum {string|null} */
-                            srv: "created" | "updated" | "unchanged" | null;
+                            srv: ("created" | "updated" | "unchanged") | null;
                         };
                     };
                 };
@@ -27168,152 +27714,3952 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/organizations/{orgId}/uptime-monitors": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+    "/api/v1/organizations/{orgId}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search stored log entries across all services in the organisation */
         get: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            parameters: {
+                query?: {
+                    limit?: number;
+                    offset?: number;
+                    serviceId?: string;
+                    stream?: "stdout" | "stderr";
+                    level?: "debug" | "info" | "warn" | "error" | "fatal";
+                    minLevel?: "debug" | "info" | "warn" | "error" | "fatal";
+                    search?: string;
+                    since?: string;
+                    until?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
             requestBody?: never;
             responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: string; name: string; url: string; method: string; intervalSeconds: number; timeoutSeconds: number; expectedStatus: number; enabled: boolean; lastCheckedAt: string | null; lastStatus: string | null; lastLatencyMs: number | null; lastError: string | null; consecutiveFailures: number; createdAt: string }[] } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: number;
+                                /** Format: uuid */
+                                serviceId: string;
+                                serviceName: string;
+                                occurredAt: string;
+                                /** @enum {string} */
+                                stream: "stdout" | "stderr";
+                                /** @enum {string} */
+                                level: "debug" | "info" | "warn" | "error" | "fatal";
+                                message: string;
+                                nodeName: string | null;
+                            }[];
+                            total: number;
+                            limit: number;
+                            offset: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/services/{serviceId}/logs/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest a batch of log lines from an agent */
         post: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { name: string; url: string; method?: string; intervalSeconds?: number; timeoutSeconds?: number; expectedStatus?: number; headers?: Record<string, string> } } };
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    serviceId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        nodeId: string;
+                        /** Format: uuid */
+                        revisionId?: string;
+                        lines: {
+                            at: string;
+                            /**
+                             * @default stdout
+                             * @enum {string}
+                             */
+                            stream?: "stdout" | "stderr";
+                            /**
+                             * @default info
+                             * @enum {string}
+                             */
+                            level?: "debug" | "info" | "warn" | "error" | "fatal";
+                            text: string;
+                            metadata?: {
+                                [key: string]: unknown;
+                            };
+                        }[];
+                    };
+                };
+            };
             responses: {
-                201: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; name: string; url: string; method: string; intervalSeconds: number; timeoutSeconds: number; expectedStatus: number; enabled: boolean; lastCheckedAt: string | null; lastStatus: string | null; lastLatencyMs: number | null; lastError: string | null; consecutiveFailures: number; createdAt: string } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ingested: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
-        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
     };
-    "/api/v1/organizations/{orgId}/uptime-monitors/{monitorId}": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get?: never; put?: never; post?: never;
-        delete: {
-            parameters: { query?: never; header?: never; path: { orgId: string; monitorId: string }; cookie?: never };
+    "/api/v1/organizations/{orgId}/log-retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the log retention policy */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
             requestBody?: never;
             responses: {
-                204: { headers: { [name: string]: unknown }; content?: never };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            retentionDays: number;
+                            updatedAt: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
-        options?: never; head?: never;
-        patch: {
-            parameters: { query?: never; header?: never; path: { orgId: string; monitorId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { name?: string; url?: string; method?: string; intervalSeconds?: number; timeoutSeconds?: number; expectedStatus?: number; enabled?: boolean } } };
+        /** Set the log retention policy */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        retentionDays: number;
+                    };
+                };
+            };
             responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; name: string } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            retentionDays: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Real-time platform events (text/event-stream) */
+        get: {
+            parameters: {
+                query?: {
+                    types?: string;
+                    resourceId?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/uptime-monitors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List uptime monitors */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                url: string;
+                                method: string;
+                                intervalSeconds: number;
+                                timeoutSeconds: number;
+                                expectedStatus: number;
+                                enabled: boolean;
+                                lastCheckedAt: string | null;
+                                lastStatus: string | null;
+                                lastLatencyMs: number | null;
+                                lastError: string | null;
+                                consecutiveFailures: number;
+                                createdAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create an uptime monitor */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** Format: uri */
+                        url: string;
+                        /**
+                         * @default GET
+                         * @enum {string}
+                         */
+                        method?: "GET" | "HEAD" | "POST";
+                        /** @default 60 */
+                        intervalSeconds?: number;
+                        /** @default 10 */
+                        timeoutSeconds?: number;
+                        /** @default 200 */
+                        expectedStatus?: number;
+                        headers?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            url: string;
+                            method: string;
+                            intervalSeconds: number;
+                            timeoutSeconds: number;
+                            expectedStatus: number;
+                            enabled: boolean;
+                            lastCheckedAt: string | null;
+                            lastStatus: string | null;
+                            lastLatencyMs: number | null;
+                            lastError: string | null;
+                            consecutiveFailures: number;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/uptime-monitors/{monitorId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an uptime monitor */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    monitorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Update an uptime monitor */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    monitorId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        /** Format: uri */
+                        url?: string;
+                        /** @enum {string} */
+                        method?: "GET" | "HEAD" | "POST";
+                        intervalSeconds?: number;
+                        timeoutSeconds?: number;
+                        expectedStatus?: number;
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
         trace?: never;
     };
     "/api/v1/organizations/{orgId}/uptime-monitors/{monitorId}/checks": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get: {
-            parameters: { query?: { limit?: number }; header?: never; path: { orgId: string; monitorId: string }; cookie?: never };
-            requestBody?: never;
-            responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: number; checkedAt: string; status: string; latencyMs: number | null; statusCode: number | null; error: string | null }[] } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-            };
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
         };
-        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/uptime-summary": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        /** Get recent uptime check results */
         get: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
-            requestBody?: never;
-            responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { totalMonitors: number; monitorsUp: number; monitorsDown: number; overallStatus: "operational" | "degraded" | "outage" } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+            parameters: {
+                query?: {
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    monitorId: string;
+                };
+                cookie?: never;
             };
-        };
-        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
-    };
-    "/api/v1/organizations/{orgId}/incidents": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get: {
-            parameters: { query?: { limit?: number; offset?: number; status?: string }; header?: never; path: { orgId: string }; cookie?: never };
             requestBody?: never;
             responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { id: string; title: string; status: string; severity: string; message: string; startedAt: string; resolvedAt: string | null; createdAt: string }[]; total: number } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: number;
+                                checkedAt: string;
+                                status: string;
+                                latencyMs: number | null;
+                                statusCode: number | null;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
         put?: never;
-        post: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { title: string; severity?: string; message?: string } } };
-            responses: {
-                201: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; title: string; status: string; severity: string; message: string; startedAt: string; resolvedAt: string | null; createdAt: string } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-            };
-        };
-        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
     };
-    "/api/v1/organizations/{orgId}/incidents/{incidentId}": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get?: never; put?: never; post?: never;
-        delete: {
-            parameters: { query?: never; header?: never; path: { orgId: string; incidentId: string }; cookie?: never };
+    "/api/v1/organizations/{orgId}/uptime-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get uptime summary across all monitors */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
             requestBody?: never;
             responses: {
-                204: { headers: { [name: string]: unknown }; content?: never };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            totalMonitors: number;
+                            monitorsUp: number;
+                            monitorsDown: number;
+                            /** @enum {string} */
+                            overallStatus: "operational" | "degraded" | "outage";
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
-        options?: never; head?: never;
-        patch: {
-            parameters: { query?: never; header?: never; path: { orgId: string; incidentId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { status?: string; severity?: string; message?: string; title?: string } } };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List incidents */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    offset?: number;
+                    status?: "investigating" | "identified" | "monitoring" | "resolved" | "active" | "all";
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
             responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { id: string; title: string; status: string; severity: string; message: string; startedAt: string; resolvedAt: string | null; createdAt: string } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
-                404: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                title: string;
+                                status: string;
+                                severity: string;
+                                message: string;
+                                startedAt: string;
+                                resolvedAt: string | null;
+                                createdAt: string;
+                            }[];
+                            total: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create an incident */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title: string;
+                        /**
+                         * @default minor
+                         * @enum {string}
+                         */
+                        severity?: "minor" | "major" | "critical";
+                        /** @default  */
+                        message?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            status: string;
+                            severity: string;
+                            message: string;
+                            startedAt: string;
+                            resolvedAt: string | null;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/incidents/{incidentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an incident */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    incidentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Update an incident (status, message, severity) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    incidentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status?: "investigating" | "identified" | "monitoring" | "resolved";
+                        /** @enum {string} */
+                        severity?: "minor" | "major" | "critical";
+                        message?: string;
+                        title?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            title: string;
+                            status: string;
+                            severity: string;
+                            message: string;
+                            startedAt: string;
+                            resolvedAt: string | null;
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
         trace?: never;
     };
     "/api/v1/organizations/{orgId}/resource-usage": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get current resource usage summary across all services */
         get: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
             requestBody?: never;
             responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { services: { total: number; running: number; stopped: number }; databases: { total: number; running: number; stopped: number }; nodes: { total: number; online: number; offline: number }; compute: { totalCpuPercent: number; totalMemoryBytes: number; totalNetworkRxBytesPerSecond: number; totalNetworkTxBytesPerSecond: number }; topServices: { id: string; name: string; cpuPercent: number; memoryBytes: number; networkRxBytesPerSecond: number | null; networkTxBytesPerSecond: number | null }[]; storageBytes: number } } };
-                403: { headers: { [name: string]: unknown }; content: { "application/json": { error: { code: string; message: string; correlationId: string; details?: unknown } } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            services: {
+                                total: number;
+                                running: number;
+                                stopped: number;
+                            };
+                            databases: {
+                                total: number;
+                                running: number;
+                                stopped: number;
+                            };
+                            nodes: {
+                                total: number;
+                                online: number;
+                                offline: number;
+                            };
+                            compute: {
+                                totalCpuPercent: number;
+                                totalMemoryBytes: number;
+                                totalNetworkRxBytesPerSecond: number;
+                                totalNetworkTxBytesPerSecond: number;
+                            };
+                            topServices: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                cpuPercent: number;
+                                memoryBytes: number;
+                                networkRxBytesPerSecond: number | null;
+                                networkTxBytesPerSecond: number | null;
+                            }[];
+                            storageBytes: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
-        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
     };
-    "/api/v1/organizations/{orgId}/notification-preferences": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        /** Get your notification preferences */
+    "/api/v1/providers/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List available provider types and their metadata */
         get: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
             requestBody?: never;
             responses: {
-                200: { headers: { [name: string]: unknown }; content: { "application/json": { items: { category: string; emailEnabled: boolean; pushEnabled: boolean; inAppEnabled: boolean }[] } } };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            type: string;
+                            name: string;
+                            website: string;
+                            logoUrl: string | null;
+                            description: string;
+                        }[];
+                    };
+                };
             };
         };
-        /** Update your notification preferences */
-        put: {
-            parameters: { query?: never; header?: never; path: { orgId: string }; cookie?: never };
-            requestBody: { content: { "application/json": { preferences: { category: string; emailEnabled: boolean; pushEnabled: boolean; inAppEnabled: boolean }[] } } };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/providers/types/{providerType}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get default capabilities for a provider type */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    providerType: "shockbyte";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
             responses: {
-                204: { headers: { [name: string]: unknown }; content?: never };
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
             };
         };
-        post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List provider connections for an organization */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            providerType: "shockbyte";
+                            label: string;
+                            /** @enum {string} */
+                            status: "pending" | "connected" | "degraded" | "authentication_required" | "disconnected" | "disabled";
+                            accountId: string | null;
+                            accountName: string | null;
+                            capabilities: {
+                                [key: string]: unknown;
+                            };
+                            lastSyncAt: string | null;
+                            lastSyncError: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a new provider connection */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        providerType: "shockbyte";
+                        label: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            providerType: "shockbyte";
+                            label: string;
+                            /** @enum {string} */
+                            status: "pending" | "connected" | "degraded" | "authentication_required" | "disconnected" | "disabled";
+                            accountId: string | null;
+                            accountName: string | null;
+                            capabilities: {
+                                [key: string]: unknown;
+                            };
+                            lastSyncAt: string | null;
+                            lastSyncError: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a provider connection */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    connectionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            providerType: "shockbyte";
+                            label: string;
+                            /** @enum {string} */
+                            status: "pending" | "connected" | "degraded" | "authentication_required" | "disconnected" | "disabled";
+                            accountId: string | null;
+                            accountName: string | null;
+                            capabilities: {
+                                [key: string]: unknown;
+                            };
+                            lastSyncAt: string | null;
+                            lastSyncError: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Remove a provider connection */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    connectionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start signing in to a provider account with a link and code */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    connectionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            verificationUri: string;
+                            userCode: string;
+                            expiresIn: number;
+                            interval: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check whether a provider sign-in has been approved */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    connectionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "pending" | "connected" | "expired" | "error";
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/connections/{connectionId}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate a provider connection and update its status */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    connectionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            valid: boolean;
+                            accountId: string | null;
+                            accountName: string | null;
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/connections/{connectionId}/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discover servers from a provider connection */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    connectionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            connectionId: string;
+                            /** @enum {string} */
+                            providerType: "shockbyte";
+                            externalId: string;
+                            name: string;
+                            gameType: string;
+                            /** @enum {string} */
+                            edition: "java" | "bedrock" | "unknown";
+                            software: string | null;
+                            version: string | null;
+                            /** @enum {string} */
+                            status: "unknown" | "offline" | "starting" | "online" | "stopping" | "restarting" | "crashed" | "unreachable" | "maintenance" | "authentication_required" | "provider_unavailable" | "connector_unavailable";
+                            address: string | null;
+                            port: number | null;
+                            location: string | null;
+                            allocatedMemoryMb: number | null;
+                            playersOnline: number | null;
+                            playersMax: number | null;
+                            arctenServerId: string | null;
+                            importedAt: string | null;
+                            lastSeenAt: string | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all discovered external servers */
+        get: {
+            parameters: {
+                query?: {
+                    connectionId?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            connectionId: string;
+                            /** @enum {string} */
+                            providerType: "shockbyte";
+                            externalId: string;
+                            name: string;
+                            gameType: string;
+                            /** @enum {string} */
+                            edition: "java" | "bedrock" | "unknown";
+                            software: string | null;
+                            version: string | null;
+                            /** @enum {string} */
+                            status: "unknown" | "offline" | "starting" | "online" | "stopping" | "restarting" | "crashed" | "unreachable" | "maintenance" | "authentication_required" | "provider_unavailable" | "connector_unavailable";
+                            address: string | null;
+                            port: number | null;
+                            location: string | null;
+                            allocatedMemoryMb: number | null;
+                            playersOnline: number | null;
+                            playersMax: number | null;
+                            arctenServerId: string | null;
+                            importedAt: string | null;
+                            lastSeenAt: string | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/power": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a power action to an external server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "start" | "stop" | "restart";
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/console/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a console command to an external server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        command: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            output: string | null;
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/console/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get console history for an external server */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            lines: string[];
+                            timestamp: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List files on an external server */
+        get: {
+            parameters: {
+                query?: {
+                    path?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            name: string;
+                            path: string;
+                            isDirectory: boolean;
+                            size: number | null;
+                            modifiedAt: string | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete a file on an external server */
+        delete: {
+            parameters: {
+                query: {
+                    path: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List backups for an external server */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            name: string;
+                            resourceType: string;
+                            status: string;
+                            size: number | null;
+                            createdAt: string;
+                            completedAt: string | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a backup for an external server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            status: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import an external server into Arcten as a managed minecraft_server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        projectId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            serverId: string;
+                            /** Format: uuid */
+                            bindingId: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get detailed information about an external server */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            name: string;
+                            status: string;
+                            edition: string;
+                            software: string | null;
+                            version: string | null;
+                            address: string | null;
+                            port: number | null;
+                            uptimeSeconds: number | null;
+                            cpuPercent: number | null;
+                            memoryUsedBytes: number | null;
+                            diskUsedBytes: number | null;
+                            playersOnline: number | null;
+                            playersMax: number | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a file from an external server */
+        get: {
+            parameters: {
+                query: {
+                    path: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            content: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write a file on an external server */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        path: string;
+                        content: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/mkdir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a directory on an external server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        path: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rename/move a file on an external server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        oldPath: string;
+                        newPath: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/backups/{backupId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a backup on an external server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                    backupId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            error: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/backups/{backupId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a download URL for a backup */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                    backupId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            url: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List server migrations for an organization */
+        get: {
+            parameters: {
+                query?: {
+                    status?: "planning" | "preflight" | "ready" | "transferring" | "validating" | "awaiting_cutover" | "cutting_over" | "completed" | "rolled_back" | "failed" | "cancelled";
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            sourceBindingId: string | null;
+                            sourceServerId: string | null;
+                            destinationNodeId: string | null;
+                            destinationServerId: string | null;
+                            /** @enum {string} */
+                            migrationType: "cold" | "pre_copy" | "backup_based";
+                            migrationStrategy: string | null;
+                            /** @enum {string} */
+                            status: "planning" | "preflight" | "ready" | "transferring" | "validating" | "awaiting_cutover" | "cutting_over" | "completed" | "rolled_back" | "failed" | "cancelled";
+                            progress: number;
+                            currentStage: string | null;
+                            requestedBy: string | null;
+                            approvedBy: string | null;
+                            scheduledAt: string | null;
+                            startedAt: string | null;
+                            completedAt: string | null;
+                            rollbackAvailableUntil: string | null;
+                            validationResults: {
+                                [key: string]: unknown;
+                            } | null;
+                            failureReason: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a new migration plan */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        projectId: string;
+                        /** Format: uuid */
+                        sourceBindingId: string;
+                        /** @enum {string} */
+                        migrationType: "cold" | "pre_copy" | "backup_based";
+                        migrationStrategy?: string;
+                        /** Format: uuid */
+                        destinationNodeId?: string;
+                        /** Format: date-time */
+                        scheduledAt?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            sourceBindingId: string | null;
+                            sourceServerId: string | null;
+                            destinationNodeId: string | null;
+                            destinationServerId: string | null;
+                            /** @enum {string} */
+                            migrationType: "cold" | "pre_copy" | "backup_based";
+                            migrationStrategy: string | null;
+                            /** @enum {string} */
+                            status: "planning" | "preflight" | "ready" | "transferring" | "validating" | "awaiting_cutover" | "cutting_over" | "completed" | "rolled_back" | "failed" | "cancelled";
+                            progress: number;
+                            currentStage: string | null;
+                            requestedBy: string | null;
+                            approvedBy: string | null;
+                            scheduledAt: string | null;
+                            startedAt: string | null;
+                            completedAt: string | null;
+                            rollbackAvailableUntil: string | null;
+                            validationResults: {
+                                [key: string]: unknown;
+                            } | null;
+                            failureReason: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a migration */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            sourceBindingId: string | null;
+                            sourceServerId: string | null;
+                            destinationNodeId: string | null;
+                            destinationServerId: string | null;
+                            /** @enum {string} */
+                            migrationType: "cold" | "pre_copy" | "backup_based";
+                            migrationStrategy: string | null;
+                            /** @enum {string} */
+                            status: "planning" | "preflight" | "ready" | "transferring" | "validating" | "awaiting_cutover" | "cutting_over" | "completed" | "rolled_back" | "failed" | "cancelled";
+                            progress: number;
+                            currentStage: string | null;
+                            requestedBy: string | null;
+                            approvedBy: string | null;
+                            scheduledAt: string | null;
+                            startedAt: string | null;
+                            completedAt: string | null;
+                            rollbackAvailableUntil: string | null;
+                            validationResults: {
+                                [key: string]: unknown;
+                            } | null;
+                            failureReason: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run preflight checks for a migration */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            passed: boolean;
+                            checks: {
+                                name: string;
+                                passed: boolean;
+                                message: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start the migration transfer */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            started: boolean;
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/cutover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve and execute cutover to the new server */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Roll back a completed migration */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a migration */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List file transfers for a migration */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            sourcePath: string;
+                            destinationPath: string;
+                            fileSize: number | null;
+                            transferredBytes: number;
+                            sourceChecksum: string | null;
+                            destinationChecksum: string | null;
+                            /** @enum {string} */
+                            status: "pending" | "transferring" | "completed" | "failed" | "skipped";
+                            retryCount: number;
+                            completedAt: string | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/migrations/{migrationId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get migration event log */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    migrationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            stage: string;
+                            /** @enum {string} */
+                            severity: "info" | "warning" | "error" | "critical";
+                            message: string;
+                            metadata: {
+                                [key: string]: unknown;
+                            } | null;
+                            createdAt: string;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
     };
 }
 export type webhooks = Record<string, never>;

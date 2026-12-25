@@ -23,7 +23,7 @@ export const ServerOut = z.object({
   node: z.object({ id: Id, name: z.string(), connected: z.boolean(), publicIp: z.string().nullable() }).nullable(),
   port: z.number().nullable(), address: z.string().nullable(),
   memoryBytes: z.number(), cpuMillis: z.number(), diskBytes: z.number(), jvmPreset: z.enum(["aikar", "none"]), jvmExtraArgs: z.string(),
-  properties: z.record(z.string()), playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
+  properties: z.record(z.string(), z.string()), playersOnline: z.number().nullable(), playersMax: z.number().nullable(),
   reportedVersion: z.string().nullable(), lastError: z.string().nullable(), startedAt: z.string().nullable(),
   restartRequired: z.boolean(), eulaAcceptedAt: z.string(),
   hostingProvider: z.string().nullable(), externalBindingId: z.string().nullable(),
@@ -61,9 +61,9 @@ export function toOut(r: Row): z.infer<typeof ServerOut> {
     software: r.software, softwareName: r.edition === "bedrock" ? "Bedrock Dedicated Server" : r.jar_id ? "Uploaded JAR" : SOFTWARE_INFO[r.software as Software]?.name ?? r.software, version: r.mc_version, build: r.build, javaVersion: r.java_version,
     status: status(r), desiredState: r.desired_state, pendingAction: r.pending_action,
     node: r.node_id ? { id: r.node_id, name: r.node_name ?? "", connected: !!r.node_connected, publicIp: r.node_ip } : null,
-    // Network members are reached through their proxy. Cross-node backend
-    // bind addresses are private overlay endpoints, never public addresses.
-    port: r.port, address: !r.network_id && r.node_ip && r.port ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
+    // Network backends are reached through their proxy, so only the proxy has an address. Cross-node
+    // backend bind addresses are private overlay endpoints, never public addresses.
+    port: r.port, address: (!r.network_id || r.kind === "proxy") && r.node_ip && r.port ? `${r.node_ip}${r.port === 25565 ? "" : `:${r.port}`}` : null,
     memoryBytes: Number(r.memory_bytes), cpuMillis: r.cpu_millis, diskBytes: Number(r.disk_bytes), jvmPreset: r.jvm_preset, jvmExtraArgs: r.jvm_extra_args,
     properties: r.properties ?? {}, playersOnline: r.players_online, playersMax: r.players_max, reportedVersion: r.reported_version,
     lastError: r.last_error, startedAt: iso(r.started_at),

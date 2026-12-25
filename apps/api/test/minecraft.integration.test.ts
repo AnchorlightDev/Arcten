@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { minecraftReconciler } from "../../worker/src/minecraft.js";
 import { javaFor } from "../src/minecraft-software.js";
-import { client, OWNER, setupTestApp } from "./helpers.js";
+import { answerPortChecks, client, NODE_SUPPORT, OWNER, setupTestApp } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 let owner: ReturnType<typeof client>;
@@ -82,8 +82,9 @@ beforeAll(async () => {
   projectId = (await owner.post(`${base()}/projects`, { name: "CFC" })).body.id;
   nodeId = crypto.randomUUID();
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
-              VALUES (${nodeId}, 'mc-01', ${["minecraft"]}, 'connected', ${t.sql.json({ cpuCores: 8, memoryTotalBytes: 16 * GiB } as never)},
+              VALUES (${nodeId}, 'mc-01', ${["minecraft"]}, 'connected', ${t.sql.json({ cpuCores: 8, memoryTotalBytes: 16 * GiB, ...NODE_SUPPORT } as never)},
                       ${t.sql.json({ diskFreeBytes: 200 * GiB } as never)}, '203.0.113.20')`;
+  answerPortChecks(t, nodeId);
 });
 afterAll(async () => {
   await t.close();
@@ -296,7 +297,7 @@ describe("backups", () => {
     expect(r.body.status).toBe("running");
     const again = await owner.post(`${base()}/minecraft/servers/${serverId}/backups`, {});
     expect(again.status).toBe(409);
-    const restoreEarly = await owner.post(`${base()}/minecraft/servers/${serverId}/backups/${backupId}/restore`, { confirm: true });
+    const restoreEarly = await owner.post(`${base()}/minecraft/servers/${serverId}/backups/${backupId}/restore`, { confirm: true, targetConsumersStopped: true });
     expect(restoreEarly.status).toBe(409);
     await finishOp("mc.backup", true, { sizeBytes: 123456, sha256: "e".repeat(64), live: true });
     await reconcile();
@@ -305,7 +306,7 @@ describe("backups", () => {
   });
 
   it("restores with the recorded checksum and reports failures", async () => {
-    const r = await owner.post(`${base()}/minecraft/servers/${serverId}/backups/${backupId}/restore`, { confirm: true });
+    const r = await owner.post(`${base()}/minecraft/servers/${serverId}/backups/${backupId}/restore`, { confirm: true, targetConsumersStopped: true });
     expect(r.status).toBe(202);
     const [op] = await t.sql<{ params: { sha256: string } }[]>`SELECT params FROM operations WHERE kind = 'mc.restore'`;
     expect(op!.params.sha256).toBe("e".repeat(64));

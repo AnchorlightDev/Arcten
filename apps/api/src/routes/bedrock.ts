@@ -174,7 +174,7 @@ export const bedrockRoutes: FastifyPluginAsyncZod = async (app) => {
           port: z.number().int().min(1024).max(65535).optional(),
           nodeId: Id.optional(),
           properties: Properties.default({}),
-          acceptEula: z.literal(true, { errorMap: () => ({ message: "You must accept the Minecraft EULA to run a server." }) }),
+          acceptEula: z.literal(true, { error: "You must accept the Minecraft EULA to run a server." }),
         }),
         response: { 201: ServerOut, 400: ErrorBody, 404: ErrorBody, 409: ErrorBody },
       },
