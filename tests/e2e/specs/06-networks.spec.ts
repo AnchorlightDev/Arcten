@@ -83,10 +83,12 @@ test("the wizard creates a proxy and two private backends; players reach the pro
   await signIn(page);
   await page.goto("/networks");
   await expect(page.getByRole("tab", { name: "Networks", selected: true })).toBeVisible();
+  // PaperMC's version list is down, whether or not this machine can really reach it.
+  await page.route(/\/minecraft\/versions\?/, (r) => r.fulfill({ status: 502, json: { error: { code: "upstream_unreachable", message: "PaperMC is down (simulated by the test)." } } }));
   await page.goto("/networks/new");
   await page.getByLabel("Network name").fill(NAME);
   await page.getByRole("button", { name: "Next" }).click();
-  // PaperMC is unreachable here, so the wizard says so and offers other sources.
+  // The wizard says so and offers other sources.
   await expect(page.getByText(/Couldn't reach PaperMC/)).toBeVisible({ timeout: 15_000 });
   await page.getByRole("radio", { name: "Jar URL" }).click();
   await page.getByLabel("Proxy jar URL").fill(jarUrl);
