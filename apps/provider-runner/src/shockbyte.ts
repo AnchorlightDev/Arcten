@@ -10,6 +10,7 @@ import path from "node:path";
 import type { RunnerLoginPrompt, RunnerLoginState, RunnerPowerAction, RunnerServer } from "@arcten/core/provider-runner";
 import { RunnerFailure, safeText } from "./errors.js";
 import { normalizeServer } from "./normalize.js";
+import { isPublicIp, pingJava } from "./ping.js";
 
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -37,6 +38,8 @@ export interface ShockbyteOptions {
   /** Path of the CLI's entry script, or null while it is still being installed. */
   cliEntry: () => string | null;
   promptTimeoutMs?: number;
+  /** Replaced in tests. */
+  ping?: typeof pingJava;
 }
 
 export class Shockbyte {
@@ -67,13 +70,20 @@ export class Shockbyte {
     const out = (await this.run(connectionId, ["server", "list"], 45_000)) as { items?: unknown };
     if (!Array.isArray(out.items)) throw new RunnerFailure("provider_error", "Shockbyte returned a server list Arcten can't read.");
     const servers = out.items.map(normalizeServer).filter((s) => UUID.test(s.id));
-    if (!details) return servers;
+    if (!details) return Promise.all(servers.map((s) => this.withPlayers(s)));
     // One server's details failing shouldn't hide the rest: fall back to what the list says.
-    return Promise.all(servers.map((s) => this.server(connectionId, s.id).catch(() => s)));
+    return Promise.all(servers.map((s) => this.server(connectionId, s.id).catch(() => this.withPlayers(s))));
   }
 
   async server(connectionId: string, serverId: string): Promise<RunnerServer> {
-    return normalizeServer(await this.run(connectionId, ["server", "show", "--server", serverId], 30_000));
+    return this.withPlayers(normalizeServer(await this.run(connectionId, ["server", "show", "--server", serverId], 30_000)));
+  }
+
+  /** Use the server's own player count when it answers, and Shockbyte's when it doesn't. */
+  private async withPlayers(s: RunnerServer): Promise<RunnerServer> {
+    if (s.status !== "online" || s.edition === "bedrock" || !s.address || !s.port || !isPublicIp(s.address)) return s;
+    const players = await (this.opts.ping ?? pingJava)(s.address, s.port);
+    return players ? { ...s, playersOnline: players.online, maxPlayers: players.max } : s;
   }
 
   async power(connectionId: string, serverId: string, action: RunnerPowerAction): Promise<void> {

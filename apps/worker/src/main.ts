@@ -198,7 +198,7 @@ const JOBS: Job[] = [
   },
   {
     name: "sync-hosting-providers",
-    everyMs: 5 * 60_000,
+    everyMs: 60_000,
     timeoutMs: 60_000,
     run: providerSyncWorker(sql),
   },

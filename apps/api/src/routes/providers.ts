@@ -49,6 +49,8 @@ const ExternalServerOut = z.object({
   port: z.number().nullable(),
   location: z.string().nullable(),
   allocatedMemoryMb: z.number().nullable(),
+  playersOnline: z.number().nullable(),
+  playersMax: z.number().nullable(),
   arctenServerId: z.string().nullable(),
   importedAt: z.string().nullable(),
   lastSeenAt: z.string().nullable(),
@@ -415,6 +417,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
           port: s.port,
           location: s.location,
           allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
+          playersOnline: s.playersOnline,
+          playersMax: s.playersMax,
           arctenServerId: null,
           importedAt: null,
           lastSeenAt: new Date().toISOString(),
@@ -443,6 +447,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
           port: s.port,
           location: s.location,
           allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
+          playersOnline: s.playersOnline,
+          playersMax: s.playersMax,
           arctenServerId: null,
           importedAt: null,
           lastSeenAt: new Date().toISOString(),
@@ -484,7 +490,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT b.id, b.connection_id, b.external_server_id, b.external_name, b.external_status,
              b.external_address, b.external_port, b.external_edition, b.external_software,
              b.external_version, b.minecraft_server_id, b.imported_at, b.last_seen_at,
-             b.external_metadata, c.provider_type
+             b.external_metadata, c.provider_type,
+             coalesce(b.last_seen_at > now() - interval '10 minutes', false) AS fresh
       FROM external_server_bindings b JOIN hosting_provider_connections c ON c.id = b.connection_id
       WHERE b.organization_id = ${req.params.orgId}
         ${filter ? sql`AND b.connection_id = ${filter}` : sql``}
@@ -500,11 +507,14 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       edition: r.external_edition ?? "unknown",
       software: r.external_software,
       version: r.external_version,
-      status: r.external_status ?? "unknown",
+      // Once updates stop arriving, an old status would be a guess.
+      status: (r.fresh && r.external_status) || "unknown",
       address: r.external_address,
       port: r.external_port,
       location: r.external_metadata?.location ?? null,
       allocatedMemoryMb: r.external_metadata?.allocatedMemoryBytes ? Math.round(r.external_metadata.allocatedMemoryBytes / MiB) : null,
+      playersOnline: r.fresh ? r.external_metadata?.playersOnline ?? null : null,
+      playersMax: r.external_metadata?.maxPlayers ?? null,
       arctenServerId: r.minecraft_server_id,
       importedAt: isoOrNull(r.imported_at),
       lastSeenAt: isoOrNull(r.last_seen_at),
@@ -546,6 +556,11 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const { action } = req.body;
     const fn = action === "start" ? adapter.startServer : action === "stop" ? adapter.stopServer : adapter.restartServer;
     const result = await call(conn.id, () => fn.call(adapter, conn.id, binding.external_server_id));
+    if (result.success) {
+      // Show it straight away. The next sync, within a minute, records what really happened.
+      const status = { start: "starting", stop: "stopping", restart: "restarting" }[action];
+      await sql`UPDATE external_server_bindings SET external_status = ${status}, updated_at = now() WHERE id = ${binding.id}`;
+    }
 
     await audit(sql, req, {
       organizationId: req.params.orgId,

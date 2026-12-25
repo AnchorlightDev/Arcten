@@ -168,7 +168,7 @@ export function shockbyteVerifiedCapabilities(): ProviderCapabilities {
     authentication: supported,
     power: { start: supported, stop: supported, restart: supported, kill: noCommand },
     console: { history: notYet, send: notYet, stream: notYet },
-    monitoring: { serverStatus: noCommand, resources: noCommand, players: noCommand },
+    monitoring: { serverStatus: supported, resources: noCommand, players: supported },
     files: { list: notYet, read: notYet, write: notYet, upload: notYet, download: notYet, mkdir: notYet, rename: notYet, delete: notYet, search: notYet, zip: notYet, unzip: notYet },
     sftp: noCommand,
     backups: { list: notYet, create: notYet, restore: notYet, download: notYet, delete: noCommand },

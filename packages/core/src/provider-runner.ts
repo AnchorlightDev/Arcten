@@ -33,6 +33,7 @@ export interface RunnerServer {
   region: string | null;
   memoryMb: number | null;
   cpuCores: number | null;
+  playersOnline: number | null;
   maxPlayers: number | null;
 }
 

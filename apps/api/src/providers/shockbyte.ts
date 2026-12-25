@@ -144,8 +144,8 @@ function toDiscovered(s: RunnerServer): DiscoveredServer {
     allocatedMemoryBytes,
     allocatedStorageBytes: null,
     allocatedCpuMillis: s.cpuCores === null ? null : Math.round(s.cpuCores * 1000),
-    playersOnline: null,
+    playersOnline: s.playersOnline,
     playersMax: s.maxPlayers,
-    metadata: { gameType, location: s.region, allocatedMemoryBytes, maxPlayers: s.maxPlayers },
+    metadata: { gameType, location: s.region, allocatedMemoryBytes, playersOnline: s.playersOnline, maxPlayers: s.maxPlayers },
   };
 }

@@ -3,13 +3,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pickaxe, Plus, Users } from "lucide-react";
 import Link from "next/link";
-import { externalAddress, ExternalPowerButtons, ExternalServerNotes, ExternalStatusBadge, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
 import { MinecraftTabs } from "@/components/minecraft-tabs";
+import { ServerCard } from "@/components/server-card";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+
+/** Project, node and network, shown under the server's name. */
+function serverDetail(s: { projectName: string; kind: string; node: { name: string } | null; network: { name: string; backendName: string | null } | null }) {
+  const network = s.network && `${s.kind === "proxy" ? "proxy" : s.network.backendName} in ${s.network.name}`;
+  return [s.projectName, s.node?.name ?? "unplaced", network].filter(Boolean).join(" · ");
+}
 
 export default function MinecraftServersPage() {
   const { org, can } = useOrg();
@@ -35,13 +42,27 @@ export default function MinecraftServersPage() {
       {found.isError && <div className="mb-3"><ErrorBanner message={`Couldn't load servers from your hosting providers. ${errorMessage(found.error)}`} onRetry={() => found.refetch()} /></div>}
       <div className="card">
         <ExternalServerNotes servers={external} power={power} />
-        <div className="overflow-x-auto">
         {!list.data || (showExternal && found.isLoading) ? (
           <div className="space-y-px">{[0, 1, 2].map((i) => <div key={i} className="px-4 py-4"><Skeleton className="h-5" /></div>)}</div>
         ) : list.data.items.length === 0 && external.length === 0 ? (
           <EmptyState icon={<Pickaxe className="h-5 w-5" />} title="No Minecraft servers yet"
             body="Create a Paper server and Arcten downloads and verifies the jar, picks the right Java, and starts it on a node." action={create} />
         ) : (
+          <>
+          <ul className="divide-y divide-line border-t border-line first:border-t-0 md:hidden">
+            {list.data.items.map((s) => (
+              <ServerCard key={s.id} name={s.name} href={`/minecraft/${s.id}`} detail={serverDetail(s)}
+                status={<><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn">Restart to apply</Badge>}</>}
+                facts={[
+                  ["Software", `${s.softwareName} ${s.version}`],
+                  ["Address", <span key="a" className="font-mono">{s.address ?? (s.network ? "via proxy" : `port ${s.port}`)}</span>],
+                  ["Memory", fmtBytes(s.memoryBytes)],
+                  ["Players", s.status === "running" && s.playersOnline != null && `${s.playersOnline} / ${s.playersMax}`],
+                ]} />
+            ))}
+            {external.map((s) => <ExternalServerCard key={s.id} server={s} power={power} canPower={canPower} />)}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[760px] text-[13px]">
             <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
               <tr>
@@ -60,7 +81,7 @@ export default function MinecraftServersPage() {
                   <td className="px-4 py-3">
                     <Link href={`/minecraft/${s.id}`} className="after:absolute after:inset-0">
                       <div className="font-medium group-hover:text-accent-text">{s.name}</div>
-                      <div className="text-2xs text-subtle">{s.projectName} · {s.node?.name ?? "unplaced"}{s.network ? ` · ${s.kind === "proxy" ? "proxy" : s.network.backendName} in ${s.network.name}` : ""}</div>
+                      <div className="text-2xs text-subtle">{serverDetail(s)}</div>
                     </Link>
                   </td>
                   <td className="px-4 py-3"><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn" className="ml-1.5">Restart to apply</Badge>}</td>
@@ -79,10 +100,14 @@ export default function MinecraftServersPage() {
                 <tr key={s.id} className="hover:bg-raised/40">
                   <td className="whitespace-nowrap px-4 py-3">
                     <div className="font-medium">{s.name}</div>
-                    <div className="text-2xs text-subtle">{providerName(s.providerType)}{s.location ? ` · ${s.location}` : ""}</div>
+                    <div className="text-2xs text-subtle">{externalDetail(s)}</div>
                   </td>
                   <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
-                  <td className="px-4 py-3 text-xs text-subtle">-</td>
+                  <td className="px-4 py-3 text-xs">
+                    {externalPlayers(s)
+                      ? <span className="inline-flex items-center gap-1 whitespace-nowrap"><Users className="h-3 w-3 text-subtle" />{externalPlayers(s)}</span>
+                      : <span className="text-subtle">-</span>}
+                  </td>
                   <td className="px-4 py-3 text-xs">{s.software ?? "-"} <span className="font-mono text-subtle">{s.version}</span></td>
                   <td className="px-4 py-3 font-mono text-xs text-muted">{externalAddress(s) ?? "-"}</td>
                   <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? fmtBytes(s.allocatedMemoryMb * 1024 * 1024) : "-"}</td>
@@ -91,8 +116,9 @@ export default function MinecraftServersPage() {
               ))}
             </tbody>
           </table>
+          </div>
+          </>
         )}
-        </div>
       </div>
     </>
   );

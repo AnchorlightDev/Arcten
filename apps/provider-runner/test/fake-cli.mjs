@@ -18,7 +18,8 @@ if (command === "login") {
   const host = control("evil-link") ? "https://evil.example" : "https://auth.shockbyte.com";
   process.stderr.write(`To sign in to shockbyte, open:\n\n  ${host}/realms/shockbyte/device\n\nand enter the code:\n\n  ABCD-EFGH\n\nOnly enter this code if you started this login yourself.\n\nWaiting for authorization…\n`);
   for (;;) {
-    if (control("approve")) {
+    // An empty file is still being written.
+    if (control("approve") && readFileSync(path.join(root, "approve"), "utf8")) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(file, JSON.stringify({ user: readFileSync(path.join(root, "approve"), "utf8") }));
       done({ ok: true, user: JSON.parse(readFileSync(file)).user, env: "shockbyte" });
@@ -34,7 +35,7 @@ if (command === "whoami") done({ user: JSON.parse(readFileSync(file)).user, env:
 const id = "11111111-2222-4333-8444-555555555555";
 const server = {
   id, name: "Lobby\u001b[31m", cpu: 3, memory: 1024, loadingState: "ready", dedicatedPort: "none", suspended: false,
-  slots: 50, ip: "192.0.2.10", user: { email: "owner@example.com" }, participants: [{ email: "friend@example.com" }],
+  slots: 50, ip: "203.0.113.10", port: "20879", serverStatus: control("status") ? readFileSync(path.join(root, "status"), "utf8") : "ONLINE", playerCount: 0, user: { email: "owner@example.com" }, participants: [{ email: "friend@example.com" }],
 };
 if (command === "server list") done({ items: [server], total: 1 });
 if (command === "server show") {

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, Key, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { externalAddress, ExternalPowerButtons, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -243,13 +243,17 @@ export default function ProvidersPage() {
               body="Run discovery on the connection above to find servers from this provider."
             />
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <ul className="divide-y divide-line border-t border-line md:hidden">
+              {servers.data.map((s) => <ExternalServerCard key={s.id} server={s} power={power} canPower={can("providers.manage")} />)}
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[640px] text-[13px]">
               <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Server</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
-                  <th className="px-4 py-2.5 font-medium">Edition</th>
+                  <th className="px-4 py-2.5 font-medium">Players</th>
                   <th className="px-4 py-2.5 font-medium">Software</th>
                   <th className="px-4 py-2.5 font-medium">Address</th>
                   <th className="px-4 py-2.5 text-right font-medium">Memory</th>
@@ -264,10 +268,10 @@ export default function ProvidersPage() {
                         <span className="font-medium">{s.name}</span>
                         {s.arctenServerId && <Badge tone="ok">Imported</Badge>}
                       </div>
-                      <div className="text-2xs text-subtle font-mono">{s.externalId}</div>
+                      <div className="whitespace-nowrap text-2xs text-subtle">{externalDetail(s)}</div>
                     </td>
                     <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
-                    <td className="px-4 py-3 text-xs">{s.edition}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs">{externalPlayers(s) ?? <span className="text-subtle">-</span>}</td>
                     <td className="px-4 py-3 text-xs">{s.software ?? "-"} {s.version ?? ""}</td>
                     <td className="px-4 py-3 font-mono text-xs text-muted">{externalAddress(s) ?? "-"}</td>
                     <td className="px-4 py-3 text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? `${s.allocatedMemoryMb} MB` : "-"}</td>
@@ -279,6 +283,7 @@ export default function ProvidersPage() {
               </tbody>
             </table>
             </div>
+            </>
           )}
         </div>
       )}

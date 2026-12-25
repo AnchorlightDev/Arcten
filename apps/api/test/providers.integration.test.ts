@@ -11,8 +11,8 @@ import { client, OWNER, setupTestApp } from "./helpers.js";
 const SOCKET = path.join(tmpdir(), `runner-${process.pid}.sock`);
 const SERVER = "11111111-2222-4333-8444-555555555555";
 const server = {
-  id: SERVER, name: "Lobby", game: "Minecraft", software: "Paper", version: "1.21", edition: "java", status: "unknown",
-  address: "192.0.2.10", port: null, region: "Melbourne", memoryMb: 1024, cpuCores: 3, maxPlayers: 50,
+  id: SERVER, name: "Lobby", game: "Minecraft", software: "Paper", version: "1.21", edition: "java", status: "online",
+  address: "192.0.2.10", port: 20879, region: "Melbourne", memoryMb: 1024, cpuCores: 3, playersOnline: 11, maxPlayers: 500,
 };
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
@@ -86,12 +86,32 @@ describe("Shockbyte connections", () => {
     }
     const list = await owner.get(`${base}/providers/servers?connectionId=${connectionId}`);
     expect(list.body).toHaveLength(1);
-    expect(list.body[0]).toMatchObject({ name: "Lobby", providerType: "shockbyte", gameType: "minecraft", software: "Paper", version: "1.21", edition: "java", location: "Melbourne", allocatedMemoryMb: 1024, address: "192.0.2.10", port: null, status: "unknown" });
+    expect(list.body[0]).toMatchObject({ name: "Lobby", providerType: "shockbyte", gameType: "minecraft", software: "Paper", version: "1.21", edition: "java", location: "Melbourne", allocatedMemoryMb: 1024, address: "192.0.2.10", port: 20879, status: "online", playersOnline: 11, playersMax: 500 });
+  });
+
+  it("keeps status and players current, and stops trusting them once updates stop", async () => {
+    const shown = async () => { const [s] = (await owner.get(`${base}/providers/servers`)).body; return [s.status, s.playersOnline, s.playersMax, s.location]; };
+    const sync = async () => {
+      await t.sql`UPDATE hosting_provider_connections SET last_sync_at = now() - interval '2 minutes' WHERE id = ${connectionId}`;
+      return providerSyncWorker(t.sql, new ProviderRunnerClient(SOCKET))();
+    };
+    answers["GET /shockbyte"] = [200, { connections: [] }];
+    answers["GET /shockbyte/:c/servers"] = [200, { servers: [{ ...server, playersOnline: 4 }] }];
+    expect(await sync()).toMatchObject({ synced: 1, errors: 0 });
+    await sync();
+    expect(await shown()).toEqual(["online", 4, 500, "Melbourne"]);
+    const [history] = await t.sql`SELECT count(*)::int AS n FROM provider_sync_history WHERE connection_id = ${connectionId}`;
+    expect(history!.n).toBe(1);
+    await t.sql`UPDATE external_server_bindings SET last_seen_at = now() - interval '11 minutes' WHERE id = ${bindingId}`;
+    expect(await shown()).toEqual(["unknown", null, 500, "Melbourne"]);
+    answers["GET /shockbyte/:c/servers"] = [200, { servers: [server] }];
+    await sync();
   });
 
   it("sends power actions and reports a provider's refusal", async () => {
     const power = (action: string) => owner.post(`${base}/providers/servers/${bindingId}/power`, { action });
     expect((await power("restart")).body).toEqual({ success: true, error: null });
+    expect((await owner.get(`${base}/providers/servers`)).body[0].status).toBe("restarting");
     answers["POST /shockbyte/:c/servers/:s/stop"] = error("provider_error", "Server is locked");
     expect((await power("stop")).body).toEqual({ success: false, error: "Server is locked" });
     expect((await power("delete")).status).toBe(400);

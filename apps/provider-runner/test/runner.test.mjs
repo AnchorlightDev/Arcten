@@ -6,7 +6,9 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { createServer } from "node:net";
 import { safeText } from "../dist/errors.js";
+import { isPublicIp, pingJava } from "../dist/ping.js";
 import { createRunnerServer } from "../dist/server.js";
 import { Shockbyte } from "../dist/shockbyte.js";
 
@@ -15,7 +17,7 @@ const A = "aaaaaaaa-0000-4000-8000-000000000001";
 const B = "bbbbbbbb-0000-4000-8000-000000000002";
 const SERVER = "11111111-2222-4333-8444-555555555555";
 
-let root, socket, shockbyte, server, client, cliEntry, logs;
+let root, socket, shockbyte, server, client, cliEntry, logs, pings, pong;
 const flag = (name, content = "") => writeFile(path.join(root, name), content);
 const calls = async () => (await readFile(path.join(root, "calls.log"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
 const code = (c) => (e) => e.code === c;
@@ -25,8 +27,10 @@ beforeEach(async () => {
   socket = path.join(root, "runner.sock");
   cliEntry = FAKE;
   logs = [];
+  pings = [];
+  pong = { online: 11, max: 500 };
   process.env.ARCTEN_MASTER_KEY = "must-not-reach-the-cli";
-  shockbyte = new Shockbyte({ loginsDir: path.join(root, "logins"), cliEntry: () => cliEntry, promptTimeoutMs: 1_500 });
+  shockbyte = new Shockbyte({ loginsDir: path.join(root, "logins"), cliEntry: () => cliEntry, promptTimeoutMs: 1_500, ping: async (...to) => { pings.push(to); return pong; } });
   await shockbyte.init();
   server = createRunnerServer(shockbyte, () => cliEntry !== null, (e) => logs.push(e));
   await new Promise((r) => server.listen(socket, r));
@@ -65,8 +69,8 @@ test("signs in with a link and code, then lists servers", async () => {
 
   const [s] = await client.listServers(A, { details: true });
   assert.deepEqual(s, {
-    id: SERVER, name: "Lobby [31m", game: "Minecraft", software: "Paper", version: "1.21", edition: "java", status: "unknown",
-    address: "192.0.2.10", port: null, region: "Melbourne", memoryMb: 1024, cpuCores: 3, maxPlayers: 50,
+    id: SERVER, name: "Lobby [31m", game: "Minecraft", software: "Paper", version: "1.21", edition: "java", status: "online",
+    address: "203.0.113.10", port: 20879, region: "Melbourne", memoryMb: 1024, cpuCores: 3, playersOnline: 11, maxPlayers: 500,
   });
   assert.ok(!JSON.stringify(await client.listServers(A)).includes("@example.com"));
 });
@@ -141,6 +145,40 @@ test("falls back to the list when details fail, and strips tokens from errors", 
   assert.equal((await client.listServers(A, { details: true }))[0].software, null);
   await assert.rejects(client.getServer(A, SERVER), (e) => e.code === "provider_error" && !e.message.includes("eyJ"));
   assert.equal(safeText("Device code expired"), "Device code expired");
+});
+
+test("reports status and players, and only asks servers that are online", async () => {
+  await signIn(A, "ann");
+  const one = async () => { const [s] = await client.listServers(A); return [s.status, s.playersOnline, s.maxPlayers]; };
+  assert.deepEqual(await one(), ["online", 11, 500]);
+  assert.deepEqual(pings, [["203.0.113.10", 20879]]);
+  pong = null; // no answer: Shockbyte's own count
+  assert.deepEqual(await one(), ["online", 0, 50]);
+  pings = [];
+  for (const [theirs, ours] of [["OFFLINE", "offline"], ["STARTING", "starting"], ["SOMETHING_NEW", "unknown"]]) {
+    await flag("status", theirs);
+    assert.deepEqual(await one(), [ours, null, 50]);
+  }
+  assert.deepEqual(pings, []);
+});
+
+test("reads a player count from a server, and gives up on bad answers", async () => {
+  const answer = async (chunks) => {
+    const s = createServer((c) => { c.on("error", () => {}); c.once("data", () => chunks.forEach((b, i) => setTimeout(() => c.write(b), i * 20))); });
+    await new Promise((r) => s.listen(0, "127.0.0.1", r));
+    try { return await pingJava("127.0.0.1", s.address().port, 400); } finally { s.close(); }
+  };
+  const varint = (n) => { const o = []; do { o.push((n & 127) | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return Buffer.from(o); };
+  const reply = (json) => { const t = Buffer.from(json); const b = Buffer.concat([varint(0), varint(t.length), t]); return Buffer.concat([varint(b.length), b]); };
+  const good = reply(JSON.stringify({ description: "\u00e9".repeat(300), players: { online: 11, max: 500 } }));
+  assert.deepEqual(await answer([good]), { online: 11, max: 500 });
+  assert.deepEqual(await answer([good.subarray(0, 1), good.subarray(1, 200), good.subarray(200)]), { online: 11, max: 500 });
+  for (const bad of [[], [Buffer.from("HTTP/1.1 400 Bad Request\r\n\r\n")], [reply("{}")], [reply("nope")], [reply('{"players":{"online":"9","max":1}}')], [Buffer.alloc(9, 255)]]) {
+    assert.equal(await answer(bad), null);
+  }
+  assert.equal(await pingJava("127.0.0.1", 1, 400), null);
+  assert.ok(isPublicIp("8.8.8.8"));
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.17.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "::1", "localhost"]) assert.ok(!isPublicIp(ip), ip);
 });
 
 test("says so when the CLI is not installed yet or the runner is down", async () => {
