@@ -67,6 +67,18 @@
   one is uploaded. You can change what is replaced on each server, and Arcten
   asks you to choose when it can't tell. A restart with a warning can follow, so
   the plugin loads.
+- **Plugin updates from Modrinth, Hangar and SpigotMC for Shockbyte servers**:
+  a server's page now lists its plugins and the newer versions there are for its
+  Minecraft version, and the Minecraft page lists the updates on every server.
+  Arcten looks four times a day. A plugin is matched by its file's checksum or by
+  the page it names itself. For any other, choose "Link to its page" and paste
+  the address once: it counts on all your provider servers. Betas aren't offered.
+  Paid plugins and ones hosted elsewhere are listed with a link to download them.
+- **Approve plugin updates, and load them at a quiet time**: nothing is installed
+  until you tick it and press the button. Arcten checks each download, puts the
+  new version up and then removes the old one. A plugin loads when the server
+  starts, so choose when it restarts: at its quietest hour, once there are three
+  days of player counts, now after a warning, or whenever it next does.
 - **Provider servers live under Minecraft**: a Shockbyte server's page, its files,
   software updates and the plugin install are now part of the Minecraft section,
   beside your other game servers. Providers is only for connecting accounts and

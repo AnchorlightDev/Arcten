@@ -49,6 +49,10 @@
     "./plugin-jars": {
       "types": "./dist/plugin-jars.d.ts",
       "default": "./dist/plugin-jars.js"
+    },
+    "./plugin-sites": {
+      "types": "./dist/plugin-sites.d.ts",
+      "default": "./dist/plugin-sites.js"
     }
   },
   "scripts": {

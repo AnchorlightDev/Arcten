@@ -1,0 +1,359 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, RefreshCw, XCircle } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { Button, ErrorBanner, timeAgo } from "@/components/ui";
+import { api, errorMessage, unwrap } from "@/lib/api";
+import { useOrg } from "@/lib/org";
+
+const SITES = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC" } as const;
+const DELAYS = [1, 2, 5, 10, 15, 30];
+
+/**
+ * The official pages of common plugins whose files the sites often don't recognise, by the name in the jar.
+ * They only fill in the link form: a person still confirms that it is the right plugin.
+ */
+const KNOWN_PAGES: Record<string, string> = {
+  bungeeguard: "https://www.spigotmc.org/resources/79601/",
+  citizens: "https://www.spigotmc.org/resources/13811/",
+  coreprotect: "https://modrinth.com/plugin/coreprotect",
+  griefdefender: "https://www.spigotmc.org/resources/68900/",
+  luckperms: "https://modrinth.com/plugin/luckperms",
+  nuvotifier: "https://www.spigotmc.org/resources/13449/",
+  plotsquared: "https://www.spigotmc.org/resources/77506/",
+  protocollib: "https://www.spigotmc.org/resources/1997/",
+  vault: "https://www.spigotmc.org/resources/34315/",
+  votifierplus: "https://www.spigotmc.org/resources/74040/",
+};
+
+type ServerPlugins = NonNullable<Awaited<ReturnType<typeof getPlugins>>>;
+type Plugin = ServerPlugins["plugins"][number];
+type Quiet = ServerPlugins["quietTime"];
+type Restart = "none" | "now" | "quiet";
+
+const getPlugins = (orgId: string, bindingId: string) =>
+  unwrap(api.GET("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins", { params: { path: { orgId, bindingId } } }));
+
+/** Everything that shows plugins, updates or restarts is out of date once an update is approved. */
+function useRefresh() {
+  const { org } = useOrg();
+  const qc = useQueryClient();
+  return () => {
+    for (const key of ["provider-server-plugins", "provider-plugin-updates", "provider-server-restart"]) void qc.invalidateQueries({ queryKey: [key, org.id] });
+  };
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+const quietLabel = (q: NonNullable<Quiet>) => `${clock(q.at)}, when about ${q.averagePlayers} player${q.averagePlayers === 1 ? " is" : "s are"} on`;
+
+/** When the server restarts to load the new versions, and how long players are warned for. */
+function RestartChoice({ id, value, onChange, delay, onDelay, quiet, disabled }: {
+  id: string; value: Restart; onChange: (v: Restart) => void; delay: number; onDelay: (m: number) => void;
+  /** What the quiet time option says, or null when Arcten doesn't know it yet. */
+  quiet: string | null; disabled: boolean;
+}) {
+  return (
+    <>
+      <div>
+        <label className="label" htmlFor={`${id}-restart`}>Restart to load them</label>
+        <select id={`${id}-restart`} className="input w-auto max-w-full" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as Restart)}>
+          {quiet && <option value="quiet">{quiet}</option>}
+          <option value="now">Now, after a warning</option>
+          <option value="none">Don&apos;t restart, wait for the next one</option>
+        </select>
+      </div>
+      {value !== "none" && (
+        <div>
+          <label className="label" htmlFor={`${id}-delay`}>Warn players for</label>
+          <select id={`${id}-delay`} className="input w-auto" value={delay} disabled={disabled} onChange={(e) => onDelay(Number(e.target.value))}>
+            {DELAYS.map((m) => <option key={m} value={m}>{m} minute{m === 1 ? "" : "s"}</option>)}
+          </select>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Source({ plugin: p }: { plugin: Plugin }) {
+  if (!p.source) return null;
+  const name = SITES[p.source.site];
+  return p.source.url
+    ? <a href={p.source.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent-text hover:underline">{name} <ExternalLink className="h-3 w-3" aria-hidden /></a>
+    : <span>{name}</span>;
+}
+
+/**
+ * The plugins on a server at a hosting provider and the updates there are for them on Modrinth, Hangar and
+ * SpigotMC. Nothing is installed until someone ticks it and presses the button. A plugin Arcten can't place,
+ * because no site knows its file, can be linked to its page by hand.
+ */
+export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; canManage: boolean }) {
+  const { org } = useOrg();
+  const qc = useQueryClient();
+  const refresh = useRefresh();
+  const path = { orgId: org.id, bindingId };
+  const key = ["provider-server-plugins", org.id, bindingId];
+  const state = useQuery({
+    queryKey: key,
+    queryFn: () => getPlugins(org.id, bindingId),
+    refetchInterval: (q) => (q.state.data?.checking || ["queued", "installing"].includes(q.state.data?.update?.status ?? "") ? 3000 : 60_000),
+  });
+  const show = (data: ServerPlugins) => qc.setQueryData(key, data);
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [linking, setLinking] = useState<string | null>(null);
+  const [restart, setRestart] = useState<Restart | null>(null);
+  const [delay, setDelay] = useState(5);
+
+  const check = useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/check", { params: { path } })), onSuccess: show,
+  });
+  const unlink = useMutation({
+    mutationFn: (file: string) => unwrap(api.DELETE("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link", { params: { path, query: { file } } })), onSuccess: show,
+  });
+  const cancel = useMutation({
+    mutationFn: () => unwrap(api.DELETE("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/update", { params: { path } })), onSuccess: show,
+  });
+  const update = useMutation({
+    mutationFn: async (v: { plugins: Plugin[]; restart: Restart }) => {
+      const { results } = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/plugins/update", {
+        params: { path: { orgId: org.id } },
+        body: { servers: [{ bindingId, plugins: v.plugins.map((p) => ({ file: p.file, versionId: p.latestVersionId! })) }], restart: v.restart, delayMinutes: delay },
+      }));
+      if (!results[0]?.started) throw new Error(results[0]?.error ?? "The update wasn't started.");
+    },
+    onSettled: refresh,
+  });
+
+  // The Restarts card learns of the countdown as soon as an install finishes.
+  const status = state.data?.update?.status;
+  const before = useRef(status);
+  useEffect(() => {
+    if (before.current && before.current !== status) refresh();
+    before.current = status;
+  });
+
+  const s = state.data;
+  if (state.isError) return <div className="mt-4"><ErrorBanner message={errorMessage(state.error)} onRetry={() => void state.refetch()} /></div>;
+  if (!s || !s.supported) return null;
+
+  const u = s.update;
+  const busy = u !== null && ["queued", "installing", "waiting"].includes(u.status);
+  const updates = s.plugins.filter((p) => p.updateAvailable);
+  const ready = updates.filter((p) => p.installable && p.latestVersionId);
+  const chosen = ready.filter((p) => !skipped.has(p.file));
+  const when: Restart = restart === "quiet" && !s.quietTime ? "none" : restart ?? (s.quietTime ? "quiet" : "none");
+  const toggle = (file: string) => setSkipped((old) => {
+    const next = new Set(old);
+    if (!next.delete(file)) next.add(file);
+    return next;
+  });
+  const failure = check.error ?? unlink.error ?? cancel.error ?? update.error;
+
+  return (
+    <section className="card mt-4" aria-labelledby="plugins-title">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line px-4 py-3">
+        <div className="min-w-0">
+          <h2 id="plugins-title" className="text-sm font-semibold">Plugins</h2>
+          <p className="mt-0.5 text-xs text-muted">
+            {!s.checkedAt ? "Reading this server's plugins. The first time takes up to a minute."
+              : `${s.plugins.length} plugin${s.plugins.length === 1 ? "" : "s"}, ${updates.length ? `${updates.length} with an update` : "no updates found"}.`}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-subtle">
+          {s.checking ? <span role="status">Checking now</span> : s.checkedAt && <span>Checked {timeAgo(s.checkedAt)}</span>}
+          {canManage && <Button size="sm" variant="ghost" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={check.isPending || s.checking} onClick={() => check.mutate()}>Check now</Button>}
+        </div>
+      </div>
+
+      {u && <LastUpdate update={u} canManage={canManage} cancelling={cancel.isPending} onCancel={() => cancel.mutate()} />}
+
+      {s.plugins.length > 0 && (
+        <ul className="divide-y divide-line">
+          {[...updates, ...s.plugins.filter((p) => !p.updateAvailable)].map((p) => (
+            <li key={p.file} className="px-4 py-2.5 text-sm">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <label className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:flex-1" title={p.file}>
+                  {canManage && !busy && ready.includes(p) && <input type="checkbox" checked={!skipped.has(p.file)} disabled={update.isPending} onChange={() => toggle(p.file)} aria-label={`Update ${p.name}`} />}
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
+                    <span className="break-words font-medium">{p.name ?? p.file}</span>
+                    <span className={`break-all font-mono text-xs ${p.updateAvailable ? "text-accent-text" : "text-muted"}`}>{p.version}{p.updateAvailable && ` to ${p.latestVersion}`}</span>
+                  </span>
+                </label>
+                <span className="flex items-center gap-3 text-xs text-muted">
+                  <Source plugin={p} />
+                  {canManage && p.name && p.source?.matchedBy === "link" && <button type="button" className="hover:text-fg hover:underline" disabled={unlink.isPending} onClick={() => unlink.mutate(p.file)}>Unlink</button>}
+                  {canManage && p.name && !p.source && linking !== p.file && (
+                    <button type="button" className="inline-flex items-center gap-1 hover:text-fg hover:underline" onClick={() => setLinking(p.file)}><Link2 className="h-3 w-3" aria-hidden /> Link to its page</button>
+                  )}
+                </span>
+              </div>
+              {linking === p.file && <LinkForm bindingId={bindingId} plugin={p} onDone={(data) => { if (data) show(data); setLinking(null); }} />}
+              {p.updateAvailable && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
+              {!p.updateAvailable && p.source && !p.latestVersion && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
+              {p.error && <p className="mt-1 text-xs text-danger">{p.error}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {canManage && !busy && ready.length > 0 && (
+        <div className="flex flex-wrap items-end gap-2 border-t border-line px-4 py-3">
+          <RestartChoice id="plugins" value={when} onChange={setRestart} delay={delay} onDelay={setDelay} disabled={update.isPending} quiet={s.quietTime && `At its quiet time: ${quietLabel(s.quietTime)}`} />
+          <Button variant="primary" icon={<ArrowUpCircle className="h-4 w-4" />} loading={update.isPending} disabled={chosen.length === 0} onClick={() => update.mutate({ plugins: chosen, restart: when })}>
+            Update {chosen.length} plugin{chosen.length === 1 ? "" : "s"}
+          </Button>
+          <p className="w-full text-xs text-subtle">
+            A new version can change a plugin&apos;s settings or data, so read its page first for a big step.
+            {!s.quietTime && " Arcten can suggest a quiet time once it has three days of player counts for this server."}
+          </p>
+        </div>
+      )}
+      {s.error && <p className="border-t border-line px-4 py-3 text-xs text-danger">{s.error}</p>}
+      {failure && <div className="px-4 pb-3 pt-1"><ErrorBanner message={errorMessage(failure)} /></div>}
+    </section>
+  );
+}
+
+/** What happened to the updates approved last. */
+function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: NonNullable<ServerPlugins["update"]>; canManage: boolean; cancelling: boolean; onCancel: () => void }) {
+  const open = ["queued", "installing", "waiting"].includes(u.status);
+  // A finished update is news for a day. After that the audit log has it.
+  if (!open && Date.now() - new Date(u.requestedAt).getTime() > 24 * 3600_000) return null;
+  const title = {
+    queued: "The updates are about to start.", installing: "Installing the updates now.",
+    waiting: `The new versions are in place. The server restarts ${u.restartAt ? clock(u.restartAt) : "at its quiet time"} to load them.`,
+    done: u.restart === "none" ? "The new versions are in place and load when the server next restarts." : "The updates were installed.",
+    failed: "The updates weren't installed.", cancelled: "The updates were cancelled.",
+  }[u.status];
+  return (
+    <div role="status" className={`border-b border-line px-4 py-3 text-sm ${open ? "bg-warn-soft" : ""}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>{title}</span>
+        {canManage && (u.status === "queued" || u.status === "waiting") && <Button size="sm" loading={cancelling} onClick={onCancel}>{u.status === "waiting" ? "Cancel the restart" : "Cancel"}</Button>}
+      </div>
+      {u.note && <p className="mt-1 text-xs text-muted">{u.note}</p>}
+      <ul className="mt-2 space-y-1 text-xs">
+        {u.items.map((i) => (
+          <li key={i.file} className="flex items-start gap-1.5">
+            {i.status === "done" ? <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-ok" aria-hidden /> : i.status === "failed" ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-danger" aria-hidden /> : <span className="w-3.5 shrink-0" />}
+            <span>{i.name} {i.from} to {i.to}{i.status === "failed" && <span className="text-danger">: {i.error}</span>}{i.status === "waiting" && u.status === "installing" && <span className="text-muted">: waiting</span>}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function LinkForm({ bindingId, plugin, onDone }: { bindingId: string; plugin: Plugin; onDone: (data: ServerPlugins | null) => void }) {
+  const { org } = useOrg();
+  const known = KNOWN_PAGES[plugin.name?.toLowerCase() ?? ""];
+  const [url, setUrl] = useState(known ?? "");
+  const link = useMutation({
+    mutationFn: () => unwrap(api.PUT("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link", { params: { path: { orgId: org.id, bindingId } }, body: { file: plugin.file, url } })),
+    onSuccess: onDone,
+  });
+  return (
+    <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); link.mutate(); }}>
+      <div className="min-w-0 flex-1 basis-64">
+        <label className="label" htmlFor="plugin-page">{plugin.name}&apos;s page on Modrinth, Hangar or SpigotMC</label>
+        <input id="plugin-page" className="input" autoFocus required maxLength={500} placeholder="https://modrinth.com/plugin/..." value={url} onChange={(e) => setUrl(e.target.value)} />
+      </div>
+      <Button type="submit" variant="primary" loading={link.isPending} disabled={!url.trim()}>Link</Button>
+      <Button type="button" variant="ghost" onClick={() => onDone(null)}>Close</Button>
+      <p className="w-full text-xs text-subtle">{known && "This is its usual page. "}Counts for {plugin.name} on all your provider servers. A file is only installed if it says it is {plugin.name}.</p>
+      {link.isError && <p className="w-full text-xs text-danger">{errorMessage(link.error)}</p>}
+    </form>
+  );
+}
+
+/** Plugin updates across every server at a hosting provider, approved together. Shows nothing when there are none. */
+export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
+  const { org } = useOrg();
+  const refresh = useRefresh();
+  const list = useQuery({
+    queryKey: ["provider-plugin-updates", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/providers/plugins/updates", { params: { path: { orgId: org.id } } })),
+    refetchInterval: (q) => (q.state.data?.some((s) => s.busy) ? 5000 : 60_000),
+  });
+  /** What someone unticked, as "server/file". */
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [restart, setRestart] = useState<Restart | null>(null);
+  const [delay, setDelay] = useState(5);
+  const update = useMutation({
+    mutationFn: (v: { servers: { bindingId: string; plugins: { file: string; versionId: string }[] }[]; restart: Restart }) =>
+      unwrap(api.POST("/api/v1/organizations/{orgId}/providers/plugins/update", { params: { path: { orgId: org.id } }, body: { ...v, delayMinutes: delay } })),
+    onSettled: refresh,
+  });
+
+  const servers = list.data ?? [];
+  if (servers.length === 0) return null;
+  const id = (bindingId: string, file: string) => `${bindingId}/${file}`;
+  const chosen = servers.filter((s) => !s.busy)
+    .map((s) => ({ bindingId: s.bindingId, quiet: s.quietTime, plugins: s.plugins.filter((p) => p.installable && p.latestVersionId && !skipped.has(id(s.bindingId, p.file))).map((p) => ({ file: p.file, versionId: p.latestVersionId! })) }))
+    .filter((s) => s.plugins.length > 0);
+  const count = chosen.reduce((n, s) => n + s.plugins.length, 0);
+  // Only offered when it can be kept for every ticked server.
+  const quiet = chosen.length > 0 && chosen.every((s) => s.quiet);
+  const when: Restart = restart === "quiet" && !quiet ? "none" : restart ?? (quiet ? "quiet" : "none");
+  const results = new Map((update.data?.results ?? []).map((r) => [r.bindingId, r]));
+  const toggle = (keys: string[], on: boolean) => setSkipped((old) => {
+    const next = new Set(old);
+    for (const k of keys) if (on) next.delete(k); else next.add(k);
+    return next;
+  });
+
+  return (
+    <section className="card mb-4" aria-labelledby="plugin-updates-title">
+      <div className="border-b border-line px-4 py-3">
+        <h2 id="plugin-updates-title" className="text-sm font-medium">Plugin updates</h2>
+        <p className="mt-0.5 text-xs text-muted">Newer versions on Modrinth, Hangar and SpigotMC for {servers.length === 1 ? "one server" : `${servers.length} servers`}. Nothing is installed until you approve it here.</p>
+      </div>
+      <ul className="divide-y divide-line">
+        {servers.map((s) => {
+          const keys = s.plugins.filter((p) => p.installable).map((p) => id(s.bindingId, p.file));
+          const error = results.get(s.bindingId)?.error;
+          return (
+            <li key={s.bindingId} className="px-4 py-2.5 text-sm">
+              <div className="flex items-center gap-2.5">
+                {canManage && !s.busy && keys.length > 0 && <input type="checkbox" checked={keys.every((k) => !skipped.has(k))} disabled={update.isPending} onChange={(e) => toggle(keys, e.target.checked)} aria-label={`Every update on ${s.name}`} />}
+                <Link href={`/minecraft/external/${s.bindingId}`} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
+                {s.busy && <span role="status" className="text-xs text-muted">Update under way</span>}
+              </div>
+              <ul className="mt-1.5 space-y-1.5 pl-6 text-xs">
+                {s.plugins.map((p) => {
+                  const k = id(s.bindingId, p.file);
+                  return (
+                    <li key={p.file} className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <label className="flex min-w-0 items-center gap-2">
+                        {canManage && !s.busy && p.installable && <input type="checkbox" checked={!skipped.has(k)} disabled={update.isPending} onChange={(e) => toggle([k], e.target.checked)} aria-label={`${p.name} on ${s.name}`} />}
+                        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                          <span className="break-words">{p.name}</span>
+                          <span className="break-all font-mono text-muted">{p.version} to {p.latestVersion}</span>
+                        </span>
+                      </label>
+                      <Source plugin={p} />
+                      {!p.installable && p.note && <span className="w-full text-muted">{p.note}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+              {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      {canManage && (
+        <div className="flex flex-wrap items-end gap-2 border-t border-line px-4 py-3">
+          <RestartChoice id="plugin-updates" value={when} onChange={setRestart} delay={delay} onDelay={setDelay} disabled={update.isPending} quiet={quiet ? "At each server's quiet time" : null} />
+          <Button variant="primary" icon={<ArrowUpCircle className="h-4 w-4" />} loading={update.isPending} disabled={count === 0}
+            onClick={() => update.mutate({ servers: chosen.map(({ bindingId, plugins }) => ({ bindingId, plugins })), restart: when })}>
+            {count === 1 ? "Install 1 update" : `Install ${count} updates`}{chosen.length > 1 && ` on ${chosen.length} servers`}
+          </Button>
+        </div>
+      )}
+      {update.isError && <div className="px-4 pb-3"><ErrorBanner message={errorMessage(update.error)} /></div>}
+    </section>
+  );
+}

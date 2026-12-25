@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Pickaxe, Plus, Puzzle, Users } from "lucide-react";
 import Link from "next/link";
 import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { ExternalPluginUpdates } from "@/components/external-plugins";
 import { ExternalSoftwareUpdates } from "@/components/external-software";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
@@ -48,6 +49,7 @@ export default function MinecraftServersPage() {
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       {found.isError && <div className="mb-3"><ErrorBanner message={`Couldn't load servers from your hosting providers. ${errorMessage(found.error)}`} onRetry={() => found.refetch()} /></div>}
       {showExternal && <ExternalSoftwareUpdates canManage={can("providers.manage")} />}
+      {showExternal && <ExternalPluginUpdates canManage={can("providers.manage")} />}
       <div className="card">
         <ExternalServerNotes servers={external} power={power} />
         {!list.data || (showExternal && found.isLoading) ? (

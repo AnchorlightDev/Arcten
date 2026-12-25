@@ -30,6 +30,7 @@ import { envRedeployer } from "./env-redeploy.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerRestartWorker } from "./provider-restarts.js";
+import { providerPluginChecker, providerPluginInstaller } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
@@ -223,6 +224,19 @@ const JOBS: Job[] = [
     everyMs: 10_000,
     timeoutMs: 180_000,
     run: providerSoftwareWorker(sql),
+  },
+  {
+    // The first check of a server downloads all its plugins, which takes some seconds. Later ones are quick.
+    name: "check-provider-plugins",
+    everyMs: 10_000,
+    timeoutMs: 300_000,
+    run: providerPluginChecker(sql),
+  },
+  {
+    name: "install-provider-plugins",
+    everyMs: 5_000,
+    timeoutMs: 600_000,
+    run: providerPluginInstaller(sql),
   },
   {
     name: "process-migrations",

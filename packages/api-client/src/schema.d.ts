@@ -32452,6 +32452,819 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plugins on an external server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look for plugin updates now. The check runs in the background: read the plugins again a few seconds later. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every external server of the organisation. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        file: string;
+                        url: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove the page a person linked a plugin to, on every external server of the organisation. Audited. */
+        delete: {
+            parameters: {
+                query: {
+                    file: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/plugins/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every external server with plugin updates, and which plugins have one */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bindingId: string;
+                            name: string;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                            busy: boolean;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/plugins/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve plugin updates on one or several external servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        servers: {
+                            /** Format: uuid */
+                            bindingId: string;
+                            plugins: {
+                                file: string;
+                                versionId: string;
+                            }[];
+                        }[];
+                        /** @enum {string} */
+                        restart: "none" | "now" | "quiet";
+                        /** @default 5 */
+                        delayMinutes?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string | null;
+                                started: boolean;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel plugin updates that haven't started, or the restart at the quiet time that would load them. Plugins already installed stay, and load at the next restart. Audited. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/migrations": {
         parameters: {
             query?: never;
