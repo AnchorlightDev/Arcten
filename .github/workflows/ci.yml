@@ -33,6 +33,8 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - name: Build the shared package the apps import
+        run: pnpm --filter @arcten/core build
       - name: Audit workspace dependencies
         run: pnpm audit --audit-level high
       - name: OpenAPI contract is up to date
@@ -94,7 +96,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - run: tests/e2e/fixtures/mc-test-server/build.sh
-      - run: pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
+      - run: pnpm --filter @arcten/core build && pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
       - name: Start API and panel (production builds)
         run: |
           (cd apps/api && node dist/main.js > /tmp/api.log 2>&1 &)
@@ -214,7 +216,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: Build agent
-        run: pnpm --filter @arcten/agent build
+        run: pnpm --filter @arcten/core build && pnpm --filter @arcten/agent build
       - name: Pack signed release
         env:
           ARCTEN_AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.ARCTEN_AGENT_RELEASE_PRIVATE_KEY }}
