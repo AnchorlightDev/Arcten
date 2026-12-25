@@ -49,7 +49,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - name: Build the Minecraft test server jar
-        run: tests/e2e/fixtures/mc-test-server/build.sh
+        run: bash tests/e2e/fixtures/mc-test-server/build.sh
       - name: Agent unit tests + real-Docker tests (web deploys, edge, Minecraft lifecycle/console/backups)
         run: docker pull node:22-alpine && docker pull traefik:v3.3 && docker pull eclipse-temurin:21-jre && ARCTEN_DOCKER_TESTS=1 pnpm --filter @arcten/agent test
       - name: Installer syntax
@@ -95,7 +95,7 @@ jobs:
         run: docker pull node:22-alpine && docker pull traefik:v3.3 && docker pull eclipse-temurin:21-jre
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
-      - run: tests/e2e/fixtures/mc-test-server/build.sh
+      - run: bash tests/e2e/fixtures/mc-test-server/build.sh
       - run: pnpm --filter @arcten/core build && pnpm --filter @arcten/api build && pnpm --filter @arcten/worker build && pnpm --filter @arcten/agent build && pnpm --filter @arcten/web build
       - name: Start API and panel (production builds)
         run: |
