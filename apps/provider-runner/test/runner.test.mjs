@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { createServer } from "node:net";
 import { safeText } from "../dist/errors.js";
+import { normalizeServer } from "../dist/normalize.js";
 import { isPublicIp, pingJava } from "../dist/ping.js";
 import { createRunnerServer } from "../dist/server.js";
 import { Shockbyte } from "../dist/shockbyte.js";
@@ -155,11 +156,23 @@ test("reports status and players, and only asks servers that are online", async 
   pong = null; // no answer: Shockbyte's own count
   assert.deepEqual(await one(), ["online", 0, 50]);
   pings = [];
-  for (const [theirs, ours] of [["OFFLINE", "offline"], ["STARTING", "starting"], ["SOMETHING_NEW", "unknown"]]) {
+  for (const [theirs, ours] of [["OFFLINE", "offline"], ["INITIALIZING", "starting"], ["STARTING", "starting"], ["STOPPING", "stopping"],
+    ["RESTARTING_STOPPING", "restarting"], ["RESTARTING_STARTING", "restarting"], ["SOMETHING_NEW", "unknown"]]) {
     await flag("status", theirs);
     assert.deepEqual(await one(), [ours, null, 50]);
   }
   assert.deepEqual(pings, []);
+});
+
+test("understands suspended, hibernating and incomplete servers", () => {
+  const pick = (raw) => { const s = normalizeServer(raw); return [s.status, s.port, s.playersOnline]; };
+  const up = { serverStatus: "ONLINE", playerCount: 3, port: "20879" };
+  assert.deepEqual(pick(up), ["online", 20879, 3]);
+  assert.deepEqual(pick({ ...up, isHibernating: true }), ["offline", 20879, null]);
+  assert.deepEqual(pick({ ...up, suspended: true }), ["maintenance", 20879, null]);
+  assert.deepEqual(pick({ port: null, dedicatedPort: "25565" }), ["unknown", 25565, null]);
+  for (const port of [null, "", "none", "0", "70000", "1.5"]) assert.equal(normalizeServer({ port, dedicatedPort: "none" }).port, null);
+  for (const raw of [null, "text", [], {}]) assert.equal(normalizeServer(raw).name, "Unnamed server");
 });
 
 test("reads a player count from a server, and gives up on bad answers", async () => {

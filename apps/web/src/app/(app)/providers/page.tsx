@@ -41,6 +41,7 @@ export default function ProvidersPage() {
   const connections = useQuery({
     queryKey: ["provider-connections", org.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/providers/connections" as any, { params: { path: { orgId: org.id } } })),
+    refetchInterval: 30_000,
   });
 
   const servers = useExternalServers(selectedConn, !!selectedConn);
@@ -59,7 +60,8 @@ export default function ProvidersPage() {
       unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/discover" as any, {
         params: { path: { orgId: org.id, connectionId } },
       })),
-    onSuccess: () => {
+    // After a failure too: it may have found that the sign-in expired.
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
       qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
     },
@@ -71,6 +73,7 @@ export default function ProvidersPage() {
         params: { path: { orgId: org.id, connectionId } },
       })),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
       qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
       setSelectedConn(null);
     },

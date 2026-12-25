@@ -76,6 +76,10 @@ describe("Shockbyte connections", () => {
     expect(row).toMatchObject({ account_name: "ann", encrypted_auth: null });
   });
 
+  it("rejects a blank label instead of failing", async () => {
+    expect((await owner.post(`${base}/providers/connections`, { providerType: "shockbyte", label: "   " })).status).toBe(400);
+  });
+
   it("discovers servers, repeatedly, before they belong to a project", async () => {
     for (let i = 0; i < 2; i++) {
       const r = await owner.post(`${base}/providers/connections/${connectionId}/discover`);
@@ -87,6 +91,75 @@ describe("Shockbyte connections", () => {
     const list = await owner.get(`${base}/providers/servers?connectionId=${connectionId}`);
     expect(list.body).toHaveLength(1);
     expect(list.body[0]).toMatchObject({ name: "Lobby", providerType: "shockbyte", gameType: "minecraft", software: "Paper", version: "1.21", edition: "java", location: "Melbourne", allocatedMemoryMb: 1024, address: "192.0.2.10", port: 20879, status: "online", playersOnline: 11, playersMax: 500 });
+  });
+
+  it("two people discovering a new server at once both succeed", async () => {
+    await t.sql`DELETE FROM external_server_bindings WHERE connection_id = ${connectionId}`;
+    // Hold back both inserts until both requests have checked whether the server is known.
+    await t.sql`CREATE FUNCTION slow_binding() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END'`;
+    await t.sql`CREATE TRIGGER slow_binding BEFORE INSERT ON external_server_bindings FOR EACH ROW EXECUTE FUNCTION slow_binding()`;
+    try {
+      const both = await Promise.all([1, 2].map(() => owner.post(`${base}/providers/connections/${connectionId}/discover`)));
+      expect(both.map((r) => r.status)).toEqual([200, 200]);
+      expect(both[0]!.body[0].id).toBe(both[1]!.body[0].id);
+      bindingId = both[0]!.body[0].id;
+    } finally {
+      await t.sql`DROP FUNCTION slow_binding CASCADE`;
+    }
+  });
+
+  it("notices when a server's software changes", async () => {
+    const run = providerSyncWorker(t.sql, new ProviderRunnerClient(SOCKET));
+    const shown = async () => { const [s] = (await owner.get(`${base}/providers/servers`)).body; return [s.software, s.version, s.edition]; };
+    answers["GET /shockbyte"] = [200, { connections: [] }];
+    for (const [change, expected] of [
+      [{ software: "Velocity", version: "4.3.1" }, ["Velocity", "4.3.1", "java"]],
+      [{ software: null, version: null, edition: "unknown" }, ["Velocity", "4.3.1", "java"]], // not reported: keep what's known
+      [{}, ["Paper", "1.21", "java"]],
+    ] as const) {
+      answers["GET /shockbyte/:c/servers"] = [200, { servers: [{ ...server, ...change }] }];
+      await t.sql`UPDATE hosting_provider_connections SET last_sync_at = NULL`;
+      await run();
+      expect(await shown()).toEqual(expected);
+    }
+  });
+
+  it("finishes a sign-in that was approved after its page was closed", async () => {
+    const run = providerSyncWorker(t.sql, new ProviderRunnerClient(SOCKET));
+    const reset = () => t.sql`UPDATE hosting_provider_connections SET status = 'pending', account_name = NULL, last_sync_at = NULL WHERE id = ${connectionId}`;
+    await reset();
+    answers["GET /shockbyte"] = [200, { connections: [] }]; // nothing approved yet
+    await run();
+    expect(await status()).toBe("pending");
+    answers["GET /shockbyte"] = [200, { connections: [connectionId] }];
+    await run();
+    expect(await status()).toBe("connected");
+    // The page may still be open: its next check must record the account all the same.
+    expect((await owner.post(`${base}/providers/connections/${connectionId}/auth/device/poll`)).body.status).toBe("connected");
+    const [row] = await t.sql`SELECT account_name FROM hosting_provider_connections WHERE id = ${connectionId}`;
+    expect(row!.account_name).toBe("ann");
+    answers["GET /shockbyte"] = [200, { connections: [] }];
+  });
+
+  it("keeps updating healthy connections when others, or a clean-up, keep failing", async () => {
+    const run = providerSyncWorker(t.sql, new ProviderRunnerClient(SOCKET));
+    const [org] = await t.sql`SELECT organization_id AS id FROM hosting_provider_connections WHERE id = ${connectionId}`;
+    // 25 connections that always fail and have never synced, so they look the most overdue.
+    await t.sql`INSERT INTO hosting_provider_connections (organization_id, provider_type, label, status, updated_at)
+                SELECT ${org!.id}, 'shockbyte', 'broken', 'connected', now() - interval '1 day' FROM generate_series(1, 25)`;
+    try {
+      const orphan = crypto.randomUUID(); // removing its login fails: nothing answers its DELETE
+      for (const saved of [[connectionId], [connectionId, orphan]]) {
+        answers["GET /shockbyte"] = [200, { connections: saved }];
+        await t.sql`UPDATE hosting_provider_connections SET last_sync_at = now() - interval '5 minutes' WHERE id = ${connectionId}`;
+        asked = [];
+        for (let i = 0; i < 2; i++) await run().catch(() => {});
+        expect(asked).toContain("GET /shockbyte/:c/servers");
+      }
+    } finally {
+      await t.sql`DELETE FROM hosting_provider_connections WHERE label = 'broken'`;
+      answers["GET /shockbyte"] = [200, { connections: [] }];
+    }
   });
 
   it("keeps status and players current, and stops trusting them once updates stop", async () => {
@@ -117,10 +190,51 @@ describe("Shockbyte connections", () => {
     expect((await power("delete")).status).toBe(400);
   });
 
+  const changes = (server: string) => [
+    ["post", `${server}/console/send`, { command: "list" }], ["put", `${server}/files/write`, { path: "/a", content: "b" }],
+    ["del", `${server}/files?path=/a`], ["post", `${server}/files/mkdir`, { path: "/a" }],
+    ["post", `${server}/files/rename`, { oldPath: "/a", newPath: "/b" }], ["post", `${server}/backups`, { name: "a" }],
+    ["post", `${server}/backups/1/restore`],
+  ] as const;
+  const reads = (server: string) => ["console/history", "files", "files/read?path=/a", "backups", "backups/1/download"].map((p) => `${server}/${p}`);
+
   it("says plainly which features aren't available yet", async () => {
-    const r = await owner.get(`${base}/providers/servers/${bindingId}/files`);
-    expect(r.status).toBe(501);
-    expect(r.body.error.message).toMatch(/isn't available in Arcten yet/);
+    const url = `${base}/providers/servers/${bindingId}`;
+    const replies = [
+      ...(await Promise.all(reads(url).map(async (u) => [u, await owner.get(u)] as const))),
+      ...(await Promise.all(changes(url).map(async ([method, u, body]) => [u, await owner[method](u, body)] as const))),
+    ];
+    for (const [u, r] of replies) {
+      expect(r.status, u).toBe(501);
+      expect(r.body.error.message, u).toMatch(/isn't available in Arcten yet/);
+    }
+  });
+
+  it("shows provider types, one connection and one server's details", async () => {
+    expect((await owner.get("/api/v1/providers/types")).body).toMatchObject([{ type: "shockbyte" }]);
+    expect((await owner.get("/api/v1/providers/types/shockbyte/capabilities")).status).toBe(200);
+    expect((await owner.get(`${base}/providers/connections/${connectionId}`)).body).toMatchObject({ id: connectionId, label: "Main", status: "connected", accountName: "ann" });
+    expect((await owner.get(`${base}/providers/connections/${crypto.randomUUID()}`)).status).toBe(404);
+    expect((await owner.get(`${base}/providers/servers/${bindingId}/details`)).body).toMatchObject({ id: SERVER, status: "online", port: 20879, playersOnline: 11, playersMax: 500 });
+  });
+
+  it("lets a viewer look but not change anything", async () => {
+    const inv = await owner.post(`${base}/invitations`, { email: "viewer@anchorlight.dev", role: "viewer" });
+    const viewer = client(t.app);
+    await viewer.post("/api/v1/invitations/accept", { token: inv.body.inviteUrl.split("/invite/")[1], displayName: "Viewer", password: "another correct horse" });
+    expect((await viewer.get(`${base}/providers/servers`)).body).toHaveLength(1);
+    expect((await viewer.get(`${base}/providers/connections`)).status).toBe(200);
+    asked = [];
+    const conn = `${base}/providers/connections/${connectionId}`;
+    const server = `${base}/providers/servers/${bindingId}`;
+    for (const [method, u, body] of [
+      ["post", `${base}/providers/connections`, { providerType: "shockbyte", label: "Mine" }], ["del", conn],
+      ["post", `${conn}/auth/device/start`], ["post", `${conn}/auth/device/poll`], ["post", `${conn}/validate`], ["post", `${conn}/discover`],
+      ["post", `${server}/power`, { action: "stop" }], ["post", `${server}/import`, { projectId }], ...changes(server),
+    ] as const) {
+      expect((await viewer[method](u, body)).status, u).toBe(403);
+    }
+    expect(asked).toEqual([]);
   });
 
   it("asks for a new sign-in when the login expires, but not when Shockbyte is having trouble", async () => {

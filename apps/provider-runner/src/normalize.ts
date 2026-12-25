@@ -12,7 +12,8 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
 /** The provider's own words for each status. Anything new stays "unknown" rather than being guessed. */
 const STATUS: Record<string, ExternalServerStatus> = {
-  ONLINE: "online", OFFLINE: "offline", STARTING: "starting", STOPPING: "stopping", RESTARTING: "restarting", CRASHED: "crashed",
+  ONLINE: "online", OFFLINE: "offline", CRASHED: "crashed", INITIALIZING: "starting", STARTING: "starting", STOPPING: "stopping",
+  RESTARTING: "restarting", RESTARTING_STOPPING: "restarting", RESTARTING_STARTING: "restarting",
 };
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 /** Names come from the provider and its users, so control characters are removed. */
@@ -27,8 +28,7 @@ export function normalizeServer(raw: unknown): RunnerServer {
   const hint = `${software ?? ""} ${game ?? ""}`;
   // `port` is the game port. `dedicatedPort` is "none" on shared addresses.
   const port = [s.port, s.dedicatedPort].map(Number).find((p) => Number.isInteger(p) && p > 0 && p < 65536) ?? null;
-  const hibernating = s.isHibernating === true;
-  const status = hibernating ? "offline" : STATUS[String(s.serverStatus).toUpperCase()] ?? "unknown";
+  const status = s.suspended === true ? "maintenance" : s.isHibernating === true ? "offline" : STATUS[String(s.serverStatus).toUpperCase()] ?? "unknown";
   return {
     id: String(s.id ?? ""),
     name: text(s.name) ?? "Unnamed server",
@@ -36,7 +36,7 @@ export function normalizeServer(raw: unknown): RunnerServer {
     software,
     version: text(instance.version),
     edition: BEDROCK.test(hint) ? "bedrock" : JAVA.test(hint) ? "java" : "unknown",
-    status: s.suspended === true ? "maintenance" : status,
+    status,
     address: text(s.ip),
     port,
     region: text(obj(s.region).name),

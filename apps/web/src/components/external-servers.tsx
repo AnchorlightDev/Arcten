@@ -83,7 +83,10 @@ export function useExternalPower() {
       })) as { success: boolean; error: string | null };
       if (!r.success) throw new PowerRefused(r.error ?? `Could not ${action} the server.`);
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ["provider-servers", org.id] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
+      qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+    },
   });
   const send = (server: ExternalServer, action: PowerAction) => {
     if (action !== "start" && !confirm(`${action === "stop" ? "Stop" : "Restart"} ${server.name}? Anyone playing on it is disconnected.`)) return;

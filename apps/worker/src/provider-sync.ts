@@ -11,18 +11,21 @@ export function providerSyncWorker(sql: postgres.Sql, runner = new ProviderRunne
     if (saved.length) {
       const known = new Set((await sql<{ id: string }[]>`SELECT id FROM hosting_provider_connections WHERE id = ANY(${saved}::uuid[])`).map((r) => r.id));
       for (const id of saved.filter((x) => !known.has(x))) {
-        await runner.removeConnection(id);
-        removed++;
+        // One that can't be removed now is tried again next time. It must not hold up the updates below.
+        await runner.removeConnection(id).then(() => { removed++; }, () => {});
       }
     }
 
+    // A saved login on a connection that isn't connected means the sign-in was approved after its page was
+    // closed. updated_at also moves on when a sync fails, so failing connections go to the back of the queue.
     const connections = await sql<{ id: string; organization_id: string }[]>`
       SELECT id, organization_id FROM hosting_provider_connections
-      WHERE status = 'connected' AND (last_sync_at IS NULL OR last_sync_at < now() - interval '50 seconds')
-      ORDER BY last_sync_at ASC NULLS FIRST LIMIT 5`;
+      WHERE (status = 'connected' OR (status IN ('pending', 'authentication_required') AND id = ANY(${saved}::uuid[])))
+        AND (last_sync_at IS NULL OR last_sync_at < now() - interval '50 seconds')
+      ORDER BY updated_at LIMIT 20`;
     let synced = 0;
     let errors = 0;
-    for (const conn of connections) {
+    await Promise.all(connections.map(async (conn) => {
       try {
         const servers = await runner.listServers(conn.id);
         // Servers missing from the list are left alone: one bad response must not remove anything.
@@ -30,11 +33,13 @@ export function providerSyncWorker(sql: postgres.Sql, runner = new ProviderRunne
           await sql`
             UPDATE external_server_bindings
             SET external_name = ${s.name}, external_status = ${s.status}, external_address = ${s.address}, external_port = ${s.port},
+                external_software = coalesce(${s.software}, external_software), external_version = coalesce(${s.version}, external_version),
+                external_edition = CASE WHEN ${s.edition} = 'unknown' THEN external_edition ELSE ${s.edition} END,
                 external_metadata = external_metadata || ${sql.json({ playersOnline: s.playersOnline, maxPlayers: s.maxPlayers })},
                 last_seen_at = now(), updated_at = now()
             WHERE connection_id = ${conn.id} AND external_server_id = ${s.id}`;
         }
-        await sql`UPDATE hosting_provider_connections SET last_sync_at = now(), last_sync_error = NULL, updated_at = now() WHERE id = ${conn.id}`;
+        await sql`UPDATE hosting_provider_connections SET status = 'connected', last_sync_at = now(), last_sync_error = NULL, updated_at = now() WHERE id = ${conn.id}`;
         // This runs every minute, so an hourly entry is enough.
         await sql`
           INSERT INTO provider_sync_history (id, connection_id, organization_id, sync_type, status, servers_found, started_at, completed_at)
@@ -50,7 +55,7 @@ export function providerSyncWorker(sql: postgres.Sql, runner = new ProviderRunne
           WHERE id = ${conn.id}`;
         errors++;
       }
-    }
+    }));
     return { synced, errors, removed };
   };
 }

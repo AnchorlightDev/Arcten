@@ -148,7 +148,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       params: OrgParams,
       body: z.object({
         providerType: z.enum(PROVIDER_TYPES),
-        label: z.string().min(1).max(100),
+        label: z.string().trim().min(1).max(100),
       }),
       response: { 201: ProviderConnectionOut, 403: ErrorBody },
     },
@@ -277,7 +277,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       UPDATE hosting_provider_connections
       SET status = 'connected', account_name = ${login.account}, last_sync_error = NULL,
           capabilities = ${sql.json(adapters[conn.provider_type].getCapabilities() as any)}, updated_at = now()
-      WHERE id = ${conn.id} AND status <> 'connected' RETURNING id`;
+      WHERE id = ${conn.id} AND (status <> 'connected' OR account_name IS DISTINCT FROM ${login.account}) RETURNING id`;
     if (updated.length) {
       await audit(sql, req, {
         organizationId: req.params.orgId,
@@ -389,71 +389,42 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const results = [];
     for (const s of servers) {
-      const existing = await sql<{ id: string }[]>`
-        SELECT id FROM external_server_bindings
-        WHERE connection_id = ${conn.id} AND external_server_id = ${s.externalId}`;
-
-      if (existing.length > 0) {
-        await sql`
-          UPDATE external_server_bindings
-          SET external_name = ${s.name}, external_status = ${s.status},
-              external_address = ${s.address}, external_port = ${s.port},
-              external_edition = ${s.edition}, external_software = ${s.software},
-              external_version = ${s.version}, external_metadata = ${sql.json(s.metadata as any)},
-              last_seen_at = now(), updated_at = now()
-          WHERE id = ${existing[0]!.id}`;
-        results.push({
-          id: existing[0]!.id,
-          connectionId: conn.id,
-          providerType: conn.provider_type,
-          externalId: s.externalId,
-          name: s.name,
-          gameType: s.gameType,
-          edition: s.edition,
-          software: s.software,
-          version: s.version,
-          status: s.status,
-          address: s.address,
-          port: s.port,
-          location: s.location,
-          allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
-          playersOnline: s.playersOnline,
-          playersMax: s.playersMax,
-          arctenServerId: null,
-          importedAt: null,
-          lastSeenAt: new Date().toISOString(),
-        });
-      } else {
-        const bindingId = newId();
-        await sql`
-          INSERT INTO external_server_bindings (id, organization_id, connection_id, external_server_id,
-            external_name, external_status, external_address, external_port, external_edition,
-            external_software, external_version, external_metadata, last_seen_at)
-          VALUES (${bindingId}, ${req.params.orgId}, ${conn.id}, ${s.externalId},
-            ${s.name}, ${s.status}, ${s.address}, ${s.port}, ${s.edition},
-            ${s.software}, ${s.version}, ${sql.json(s.metadata as any)}, now())`;
-        results.push({
-          id: bindingId,
-          connectionId: conn.id,
-          providerType: conn.provider_type,
-          externalId: s.externalId,
-          name: s.name,
-          gameType: s.gameType,
-          edition: s.edition,
-          software: s.software,
-          version: s.version,
-          status: s.status,
-          address: s.address,
-          port: s.port,
-          location: s.location,
-          allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
-          playersOnline: s.playersOnline,
-          playersMax: s.playersMax,
-          arctenServerId: null,
-          importedAt: null,
-          lastSeenAt: new Date().toISOString(),
-        });
-      }
+      // One statement, so two people discovering at once can't both try to add the same server.
+      const [saved] = await sql<{ id: string; minecraft_server_id: string | null; imported_at: Date | null }[]>`
+        INSERT INTO external_server_bindings (id, organization_id, connection_id, external_server_id,
+          external_name, external_status, external_address, external_port, external_edition,
+          external_software, external_version, external_metadata, last_seen_at)
+        VALUES (${newId()}, ${req.params.orgId}, ${conn.id}, ${s.externalId},
+          ${s.name}, ${s.status}, ${s.address}, ${s.port}, ${s.edition},
+          ${s.software}, ${s.version}, ${sql.json(s.metadata as any)}, now())
+        ON CONFLICT (connection_id, external_server_id) DO UPDATE
+        SET external_name = excluded.external_name, external_status = excluded.external_status,
+            external_address = excluded.external_address, external_port = excluded.external_port,
+            external_edition = excluded.external_edition, external_software = excluded.external_software,
+            external_version = excluded.external_version, external_metadata = excluded.external_metadata,
+            last_seen_at = now(), updated_at = now()
+        RETURNING id, minecraft_server_id, imported_at`;
+      results.push({
+        id: saved!.id,
+        connectionId: conn.id,
+        providerType: conn.provider_type,
+        externalId: s.externalId,
+        name: s.name,
+        gameType: s.gameType,
+        edition: s.edition,
+        software: s.software,
+        version: s.version,
+        status: s.status,
+        address: s.address,
+        port: s.port,
+        location: s.location,
+        allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
+        playersOnline: s.playersOnline,
+        playersMax: s.playersMax,
+        arctenServerId: saved!.minecraft_server_id,
+        importedAt: isoOrNull(saved!.imported_at),
+        lastSeenAt: new Date().toISOString(),
+      });
     }
 
     await sql`
