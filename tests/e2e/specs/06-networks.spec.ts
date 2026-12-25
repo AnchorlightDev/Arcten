@@ -42,7 +42,11 @@ async function ping() {
   } catch { return null; }
 }
 const network = async (page: Page) => (await (await page.request.get(`/api/v1/organizations/${orgId}/minecraft/networks/${netUrl.split("/networks/")[1]}`)).json());
-const hostPorts = (name: string) => execFileSync("docker", ["inspect", "-f", "{{json .HostConfig.PortBindings}}", name]).toString().trim();
+/** The container's published ports, or "" while there's no container (it's removed, then created again, to change them). */
+const hostPorts = (name: string) => {
+  try { return execFileSync("docker", ["inspect", "-f", "{{json .HostConfig.PortBindings}}", name], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); }
+  catch { return ""; }
+};
 const containerOf = (serverId: string) => execFileSync("docker", ["ps", "-a", "--filter", `label=arcten.minecraft=${serverId}`, "--format", "{{.Names}}"]).toString().trim();
 
 test.beforeAll(async ({ browser }) => {
