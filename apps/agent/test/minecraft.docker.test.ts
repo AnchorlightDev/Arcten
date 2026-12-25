@@ -133,7 +133,7 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
 
   it("backs up a live server with autosave paused and resumed", async () => {
     const level = mc.readFile(ID, "world/level.dat", true).base64;
-    const r = await mc.backup(ID, BACKUP, log);
+    const r = await mc.backup(ID, BACKUP, undefined, log);
     expect(r.live).toBe(true);
     expect(r.sizeBytes).toBeGreaterThan(1000);
     await sawLine(/Automatic saving is now disabled/);
@@ -142,12 +142,12 @@ describe.skipIf(!enabled)("Minecraft on real Docker", () => {
     // Damage the world, then restore.
     mc.deletePath(ID, "world/level.dat");
     mc.writeFile(ID, "griefed.txt", { text: "oops" });
-    await mc.restore(ID, BACKUP, r.sha256, log);
+    await mc.restore(ID, BACKUP, r.sha256, undefined, log);
     expect(mc.readFile(ID, "world/level.dat", true).base64).toBe(level);
     expect(() => mc.readFile(ID, "griefed.txt", false)).toThrow(/Not found/);
     // It came back up after the restore.
     await until(status, (x) => !!x?.ready, 90_000);
-    await expect(mc.restore(ID, BACKUP, "f".repeat(64), log)).rejects.toThrow(/checksum/);
+    await expect(mc.restore(ID, BACKUP, "f".repeat(64), undefined, log)).rejects.toThrow(/checksum/);
   }, 240_000);
 
   it("stops gracefully: the server saves and exits cleanly, and stays stopped", async () => {
