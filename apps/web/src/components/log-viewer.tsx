@@ -141,7 +141,7 @@ export function LogViewer({ lines, state, message, fileName, onClear, height = 5
           <span>{headerNote}</span>
           <span>{shown.length.toLocaleString()} of {lines.length.toLocaleString()} lines{lines.length >= MAX_LINES ? " (oldest dropped)" : ""}</span>
         </div>
-        <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto theme-term bg-term-bg font-mono text-[11.5px] text-term-fg" role="log" aria-live="off">
+        <div ref={box} onScroll={onScroll} style={{ height }} className="relative overflow-auto theme-term bg-term-bg font-mono text-[11.5px] text-term-fg" role="log" tabIndex={0} aria-label="Logs" aria-live="off">
           {shown.length === 0 ? (
             <div className="p-3 text-term-muted">{state === "connecting" ? "Connecting to the node…" : lines.length ? "No matching lines." : "Waiting for output…"}</div>
           ) : wrap ? (

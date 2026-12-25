@@ -75,7 +75,8 @@ export async function loadPackage(sql: Sql, releaseId: string): Promise<ReleaseP
 
 /**
  * Creates a rollout for a release: every eligible node (not held, on a matching channel, older agent),
- * least-loaded first so the canary is the node with the least to lose. Supersedes older active rollouts.
+ * online then least-loaded first, so the canary is a reachable node with the least to lose. Supersedes
+ * older active rollouts.
  */
 export async function startRollout(sql: Sql, releaseId: string, userId: string | null, opts: { nodeIds?: string[]; batchPercent?: number } = {}) {
   const [rel] = await sql<{ version: string; channel: string; withdrawn_at: Date | null }[]>`SELECT version, channel, withdrawn_at FROM agent_releases WHERE id = ${releaseId}`;
@@ -87,7 +88,7 @@ export async function startRollout(sql: Sql, releaseId: string, userId: string |
       coalesce(jsonb_array_length(n.observed_containers), 0) AS load
     FROM nodes n WHERE n.removed_at IS NULL AND n.connection_state <> 'never_connected'
       ${opts.nodeIds ? sql`AND n.id = ANY(${opts.nodeIds}::uuid[])` : sql``}
-    ORDER BY load, n.name`;
+    ORDER BY (n.connection_state = 'connected') DESC, load, n.name`;
   const eligible = nodes.filter((n) =>
     (opts.nodeIds || !n.update_hold) &&
     (rel.channel === "stable" || n.update_channel === "beta") &&

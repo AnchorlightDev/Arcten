@@ -101,7 +101,9 @@ test.afterAll(async ({ browser }) => {
     const id = serviceUrl.split("/services/")[1]!.split("/")[0]!;
     const me = await (await page.request.get("/api/v1/auth/me")).json();
     const svc = await (await page.request.get(`/api/v1/organizations/${me.organizations[0].id}/services/${id}`)).json();
-    await page.request.delete(`/api/v1/organizations/${me.organizations[0].id}/services/${id}`, { headers: { "x-arcten-csrf": "1" }, data: { confirmSlug: svc.slug } });
+    // The project is a production one, so deleting has to be confirmed.
+    const gone = await page.request.delete(`/api/v1/organizations/${me.organizations[0].id}/services/${id}?confirmed=true`, { headers: { "x-arcten-csrf": "1" }, data: { confirmSlug: svc.slug } });
+    expect(gone.status()).toBe(204);
     await new Promise((r) => setTimeout(r, 4000));
   }
   await ctx.close();

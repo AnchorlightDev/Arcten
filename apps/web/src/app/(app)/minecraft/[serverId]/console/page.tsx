@@ -160,7 +160,7 @@ export default function MinecraftConsole() {
         </span>
       </div>
       {error && <div className="border-b border-line p-2"><ErrorBanner message={error} /></div>}
-      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" aria-live="off" aria-label="Server console">
+      <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" tabIndex={0} aria-live="off" aria-label="Server console">
         {!loaded ? <div className="text-term-muted">Loading…</div>
           : lines.length === 0 ? <div className="text-term-muted">No output yet. It appears here as soon as the server starts.</div>
           : lines.map((l) => (

@@ -82,7 +82,7 @@ test.afterAll(async ({ browser }) => {
 test("the wizard creates a proxy and two private backends; players reach the proxy", async ({ page }) => {
   await signIn(page);
   await page.goto("/networks");
-  await expect(page.getByRole("heading", { name: "Minecraft Networks" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Networks", selected: true })).toBeVisible();
   await page.goto("/networks/new");
   await page.getByLabel("Network name").fill(NAME);
   await page.getByRole("button", { name: "Next" }).click();

@@ -46,6 +46,9 @@
 - The panel no longer reloads itself the first time you open it in a browser, which
   could wipe what you had started typing on the setup or sign-in page.
 - The Activity page's filters have names that screen readers can announce.
+- Log and console boxes can be scrolled with the keyboard.
+- An agent update never labels an offline node as its canary. The first node updated
+  was always an online one, but the page could point at the wrong node.
 - The API description and the typed API client cover every current route.
 - Files keep Linux line endings when deploying from Windows, so the updater no
   longer refuses an update because of them.

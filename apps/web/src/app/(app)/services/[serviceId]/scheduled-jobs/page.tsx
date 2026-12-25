@@ -242,7 +242,7 @@ export default function ScheduledJobsPage() {
             <span className={`w-20 font-medium ${run.status === "failed" || run.status === "timed_out" ? "text-danger" : run.status === "succeeded" ? "text-success" : "text-muted"}`}>{run.status}</span>
             <span className="text-muted">{timeAgo(run.startedAt)}</span>
             {run.error && <span className="min-w-0 flex-1 text-danger">{run.error}</span>}
-            {run.logs.length > 0 && <details className="basis-full rounded bg-bg/50 px-3 py-2"><summary className="cursor-pointer text-muted">View run output ({run.logs.length} lines)</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted">{run.logs.map((line) => `[${new Date(line.at).toLocaleTimeString()} ${line.stream}] ${line.line}`).join("\n")}</pre></details>}
+            {run.logs.length > 0 && <details className="basis-full rounded bg-bg/50 px-3 py-2"><summary className="cursor-pointer text-muted">View run output ({run.logs.length} lines)</summary><pre tabIndex={0} className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted">{run.logs.map((line) => `[${new Date(line.at).toLocaleTimeString()} ${line.stream}] ${line.line}`).join("\n")}</pre></details>}
           </div>)}
         </div>
       </section>)}
