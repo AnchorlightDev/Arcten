@@ -94,7 +94,7 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
   async function syncNode(nodeId: string, userId: string | null) {
     const creds = await sql<
       { username: string; password_sha256: string | null; public_keys: string[]; server_id: string; read_only: boolean; expires_at: Date | null }[]
-    >`SELECT c.username, c.password_sha256, c.public_keys, c.server_id, c.read_only, c.expires_at
+    >`SELECT c.username, c.password_sha256, c.public_keys, c.server_id::text AS server_id, c.read_only, c.expires_at
       FROM sftp_credentials c JOIN minecraft_servers m ON m.id = c.server_id
       WHERE m.node_id = ${nodeId} AND c.revoked_at IS NULL AND m.deleted_at IS NULL
       UNION ALL
@@ -117,7 +117,7 @@ export const sftpRoutes: FastifyPluginAsyncZod = async (app) => {
   async function syncNodeNow(r: Awaited<ReturnType<typeof load>>, userId: string) {
     const creds = await sql<
       { username: string; password_sha256: string | null; public_keys: string[]; server_id: string; read_only: boolean; expires_at: Date | null }[]
-    >`SELECT c.username, c.password_sha256, c.public_keys, c.server_id, c.read_only, c.expires_at
+    >`SELECT c.username, c.password_sha256, c.public_keys, c.server_id::text AS server_id, c.read_only, c.expires_at
       FROM sftp_credentials c JOIN minecraft_servers m ON m.id = c.server_id
       WHERE m.node_id = ${r.node_id} AND c.revoked_at IS NULL AND m.deleted_at IS NULL
       UNION ALL

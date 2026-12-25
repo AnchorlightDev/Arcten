@@ -65,10 +65,18 @@ describe("SFTP credentials", () => {
     expect(list.body.credentials[0]).toMatchObject({ label: "Ben's laptop", readOnly: true, hasPassword: true });
   });
 
-  it("revokes a credential", async () => {
+  it("revokes a credential and queues its removal from an offline node", async () => {
     const c = await owner.post(`${base()}/minecraft/${serverId}/sftp/credentials`, {});
     const del = await owner.del(`${base()}/minecraft/${serverId}/sftp/credentials/${c.body.id}`);
-    expect(del.status).toBe(204);
+    expect(del.status).toBe(202);
+    expect(del.body.status).toBe("revocation_pending");
+    const [op] = await t.sql<{ kind: string; params: { credentials: { username: string; serverId: string }[] } }[]>`
+      SELECT kind, params FROM operations WHERE id = ${del.body.operationId}`;
+    expect(op!.kind).toBe("sftp.sync");
+    // The other active credential is still sent; the revoked one isn't.
+    expect(op!.params.credentials).toHaveLength(1);
+    expect(op!.params.credentials[0]!.serverId).toBe(serverId);
+    expect(op!.params.credentials[0]!.username).not.toBe(c.body.username);
     const again = await owner.del(`${base()}/minecraft/${serverId}/sftp/credentials/${c.body.id}`);
     expect(again.status).toBe(404);
   });
