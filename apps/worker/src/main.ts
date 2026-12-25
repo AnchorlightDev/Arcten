@@ -26,6 +26,7 @@ import { scheduledServiceJobs } from "./scheduled-service-jobs.js";
 import { scheduledServiceBackupReconciler } from "./scheduled-service-backups.js";
 import { serviceVolumeBackupReconciler } from "./service-volume-backups.js";
 import { databaseBindingRedeployer } from "./database-bindings.js";
+import { envRedeployer } from "./env-redeploy.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerSyncWorker } from "./provider-sync.js";
@@ -103,6 +104,12 @@ const JOBS: Job[] = [
     everyMs: 5_000,
     timeoutMs: 10_000,
     run: () => databaseBindingRedeployer(sql),
+  },
+  {
+    name: "redeploy-changed-environments",
+    everyMs: 5_000,
+    timeoutMs: 10_000,
+    run: () => envRedeployer(sql),
   },
   {
     name: "deliver-alert-notifications",
@@ -193,13 +200,13 @@ const JOBS: Job[] = [
     name: "sync-hosting-providers",
     everyMs: 5 * 60_000,
     timeoutMs: 60_000,
-    run: providerSyncWorker(sql, process.env.ARCTEN_MASTER_KEY),
+    run: providerSyncWorker(sql),
   },
   {
     name: "process-migrations",
     everyMs: 30_000,
     timeoutMs: 120_000,
-    run: migrationWorker(sql, process.env.ARCTEN_MASTER_KEY),
+    run: migrationWorker(sql),
   },
 ];
 

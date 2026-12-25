@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Cloud, Download, Key, Link2, Play, Plus, RefreshCw, Server, Square, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Cloud, Key, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { externalAddress, ExternalPowerButtons, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -20,20 +21,7 @@ type Connection = {
   createdAt: string;
 };
 
-type ExternalServer = {
-  id: string;
-  connectionId: string;
-  externalId: string;
-  name: string;
-  edition: string;
-  software: string | null;
-  version: string | null;
-  status: string;
-  address: string | null;
-  port: number | null;
-  allocatedMemoryMb: number | null;
-  arctenServerId: string | null;
-};
+type SignInPrompt = { verificationUri: string; userCode: string; expiresIn: number; interval: number };
 
 const STATUS_TONE: Record<string, "ok" | "warn" | "danger" | "neutral"> = {
   connected: "ok",
@@ -42,16 +30,6 @@ const STATUS_TONE: Record<string, "ok" | "warn" | "danger" | "neutral"> = {
   disconnected: "danger",
   pending: "neutral",
   disabled: "neutral",
-};
-
-const SERVER_STATUS_TONE: Record<string, "ok" | "warn" | "danger" | "neutral"> = {
-  online: "ok",
-  starting: "warn",
-  stopping: "warn",
-  restarting: "warn",
-  offline: "neutral",
-  crashed: "danger",
-  unknown: "neutral",
 };
 
 export default function ProvidersPage() {
@@ -65,13 +43,8 @@ export default function ProvidersPage() {
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/providers/connections" as any, { params: { path: { orgId: org.id } } })),
   });
 
-  const servers = useQuery({
-    queryKey: ["provider-servers", org.id, selectedConn],
-    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/providers/servers" as any, {
-      params: { path: { orgId: org.id }, query: selectedConn ? { connectionId: selectedConn } : {} },
-    })),
-    enabled: !!selectedConn,
-  });
+  const servers = useExternalServers(selectedConn, !!selectedConn);
+  const power = useExternalPower();
 
   const validate = useMutation({
     mutationFn: (connectionId: string) =>
@@ -92,44 +65,6 @@ export default function ProvidersPage() {
     },
   });
 
-  const projects = useQuery({
-    queryKey: ["projects", org.id, "all"],
-    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/projects", { params: { path: { orgId: org.id }, query: { limit: 100, offset: 0, sort: "name" } } })),
-  });
-
-  const importServer = useMutation({
-    mutationFn: ({ bindingId, projectId }: { bindingId: string; projectId: string }) =>
-      unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/import" as any, {
-        params: { path: { orgId: org.id, bindingId } },
-        body: { projectId },
-      })),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
-    },
-  });
-
-  const powerAction = useMutation({
-    mutationFn: ({ bindingId, action }: { bindingId: string; action: "start" | "stop" | "restart" }) =>
-      unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/power" as any, {
-        params: { path: { orgId: org.id, bindingId } },
-        body: { action },
-      })),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
-    },
-  });
-
-  const router = useRouter();
-
-  const createMigration = useMutation({
-    mutationFn: ({ bindingId, projectId }: { bindingId: string; projectId: string }) =>
-      unwrap(api.POST("/api/v1/organizations/{orgId}/migrations" as any, {
-        params: { path: { orgId: org.id } },
-        body: { projectId, sourceBindingId: bindingId, migrationType: "backup_based" },
-      })),
-    onSuccess: () => router.push("/migrations"),
-  });
-
   const removeConn = useMutation({
     mutationFn: (connectionId: string) =>
       unwrap(api.DELETE("/api/v1/organizations/{orgId}/providers/connections/{connectionId}" as any, {
@@ -141,74 +76,49 @@ export default function ProvidersPage() {
     },
   });
 
-  const [deviceAuth, setDeviceAuth] = useState<{
-    connectionId: string;
-    userCode: string;
-    verificationUri: string;
-    verificationUriComplete: string | null;
-    interval: number;
-  } | null>(null);
-  const [deviceLoading, setDeviceLoading] = useState<string | null>(null);
-  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState<{ connectionId: string; prompt: SignInPrompt | null } | null>(null);
+  const [signInError, setSignInError] = useState<{ connectionId: string; message: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  // Only the latest sign-in keeps polling: starting another, or leaving the page, ends the previous one.
+  const attempt = useRef(0);
+  useEffect(() => () => { attempt.current++; }, []);
 
-  const startDeviceAuth = async (connectionId: string) => {
-    setDeviceLoading(connectionId);
-    setDeviceError(null);
-    setDeviceAuth(null);
+  const startSignIn = async (connectionId: string) => {
+    const mine = ++attempt.current;
+    const path = { orgId: org.id, connectionId };
+    setSignInError(null);
+    setCopied(false);
+    setSignIn({ connectionId, prompt: null });
+    const fail = (message: string) => { setSignIn(null); setSignInError({ connectionId, message }); };
     try {
-      const res = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/start" as any, {
-        params: { path: { orgId: org.id, connectionId } },
-      })) as { verificationUri: string; verificationUriComplete: string | null; userCode: string; expiresIn: number; interval: number };
-
-      setDeviceAuth({
-        connectionId,
-        userCode: res.userCode,
-        verificationUri: res.verificationUri,
-        verificationUriComplete: res.verificationUriComplete,
-        interval: res.interval,
-      });
-
-      // Start polling for approval
-      const pollInterval = setInterval(async () => {
+      const prompt = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/start" as any, { params: { path } })) as SignInPrompt;
+      if (mine !== attempt.current) return;
+      setSignIn({ connectionId, prompt });
+      const giveUpAt = Date.now() + (prompt.expiresIn + 15) * 1000;
+      let failures = 0;
+      while (Date.now() < giveUpAt) {
+        await new Promise((r) => setTimeout(r, prompt.interval * 1000));
+        if (mine !== attempt.current) return;
+        let poll: { status: string; error: string | null };
         try {
-          const poll = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/poll" as any, {
-            params: { path: { orgId: org.id, connectionId } },
-          })) as { status: string; error: string | null };
-
-          if (poll.status === "connected") {
-            clearInterval(pollInterval);
-            setDeviceAuth(null);
-            setDeviceLoading(null);
-            qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
-          } else if (poll.status === "expired" || poll.status === "error") {
-            clearInterval(pollInterval);
-            setDeviceAuth(null);
-            setDeviceLoading(null);
-            setDeviceError(poll.error || "Authentication failed.");
-          }
-        } catch {
-          clearInterval(pollInterval);
-          setDeviceAuth(null);
-          setDeviceLoading(null);
-          setDeviceError("Polling failed.");
+          poll = await unwrap(api.POST("/api/v1/organizations/{orgId}/providers/connections/{connectionId}/auth/device/poll" as any, { params: { path } })) as typeof poll;
+          failures = 0;
+        } catch (err) {
+          if (++failures < 5) continue; // ride out a brief connection problem
+          throw err;
         }
-      }, (res.interval || 5) * 1000);
-
-      // Auto-expire after expiresIn seconds
-      setTimeout(() => {
-        clearInterval(pollInterval);
-        setDeviceAuth((prev) => {
-          if (prev?.connectionId === connectionId) {
-            setDeviceLoading(null);
-            setDeviceError("Device code expired. Please try again.");
-            return null;
-          }
-          return prev;
-        });
-      }, res.expiresIn * 1000);
+        if (mine !== attempt.current) return;
+        if (poll.status === "pending") continue;
+        if (poll.status !== "connected") return fail(poll.error || "The sign-in failed.");
+        setSignIn(null);
+        await qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
+        setSelectedConn(connectionId);
+        discover.mutate(connectionId);
+        return;
+      }
+      fail("The sign-in code expired. Please start again.");
     } catch (err) {
-      setDeviceLoading(null);
-      setDeviceError(errorMessage(err));
+      if (mine === attempt.current) fail(errorMessage(err));
     }
   };
 
@@ -222,7 +132,7 @@ export default function ProvidersPage() {
     <>
       <PageHeader
         title="Hosting Providers"
-        description="Connect external hosting providers to manage, monitor and migrate servers from a unified dashboard."
+        description="Connect accounts at other hosting companies to see and control their servers from Arcten."
         actions={actions}
       />
 
@@ -261,9 +171,9 @@ export default function ProvidersPage() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {(c.status === "authentication_required" || c.status === "pending") && (
                       <Button size="sm" variant="primary" icon={<Key className="h-3.5 w-3.5" />}
-                        loading={deviceLoading === c.id}
-                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); startDeviceAuth(c.id); }}>
-                        Sign in
+                        loading={signIn?.connectionId === c.id && !signIn.prompt}
+                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); void startSignIn(c.id); }}>
+                        {signIn?.connectionId === c.id && signIn.prompt ? "Get a new code" : "Sign in"}
                       </Button>
                     )}
                     <Button size="sm" onClick={(e: React.MouseEvent) => { e.stopPropagation(); validate.mutate(c.id); }}
@@ -277,36 +187,37 @@ export default function ProvidersPage() {
                     </Button>
                     <Button size="sm" variant="danger" onClick={(e: React.MouseEvent) => {
                       e.stopPropagation();
-                      if (confirm("Remove this provider connection? Discovered servers will remain but cannot be managed.")) removeConn.mutate(c.id);
+                      if (confirm("Remove this provider connection? Arcten signs out of the account and forgets its discovered servers. Nothing at the provider is changed or cancelled.")) removeConn.mutate(c.id);
                     }} icon={<Trash2 className="h-3.5 w-3.5" />} />
                   </div>
                 )}
-                {deviceAuth && deviceAuth.connectionId === c.id && (
+                {signIn?.connectionId === c.id && signIn.prompt && (
                   <div className="mt-3 rounded-lg border border-line bg-raised/60 p-4" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
                     <p className="text-sm font-medium mb-2">Sign in to your Shockbyte account</p>
                     <p className="text-xs text-subtle mb-3">
-                      Open the link below and enter this code to connect your account:
+                      Open Shockbyte&apos;s sign-in page and enter this code. Your password stays with Shockbyte; Arcten never sees it.
                     </p>
-                    <div className="flex items-center gap-3 mb-3">
-                      <code className="rounded bg-surface px-3 py-2 text-lg font-mono font-bold tracking-widest">{deviceAuth.userCode}</code>
+                    <div className="flex flex-wrap items-center gap-3 mb-3">
+                      <code className="rounded bg-surface px-3 py-2 text-lg font-mono font-bold tracking-widest">{signIn.prompt.userCode}</code>
                       <Button size="sm" onClick={() => {
-                        navigator.clipboard.writeText(deviceAuth.userCode);
-                      }}>Copy code</Button>
+                        void navigator.clipboard.writeText(signIn.prompt!.userCode).then(() => setCopied(true));
+                      }}>{copied ? "Copied" : "Copy code"}</Button>
                     </div>
-                    <a
-                      href={deviceAuth.verificationUriComplete || deviceAuth.verificationUri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-sm text-accent hover:underline"
-                    >
-                      {deviceAuth.verificationUri} &rarr;
+                    <a href={signIn.prompt.verificationUri} target="_blank" rel="noopener noreferrer" className="break-all text-sm text-accent-text hover:underline">
+                      {signIn.prompt.verificationUri} &rarr;
                     </a>
-                    <p className="text-xs text-subtle mt-2">Waiting for approval...</p>
+                    <p className="text-xs text-subtle mt-2">Waiting for you to approve it. The code works for {Math.round(signIn.prompt.expiresIn / 60)} minutes.</p>
                   </div>
                 )}
-                {deviceError && deviceLoading === null && (
-                  <div className="mt-2"><ErrorBanner message={deviceError} /></div>
+                {signInError?.connectionId === c.id && (
+                  <div className="mt-2"><ErrorBanner message={signInError.message} /></div>
                 )}
+                {c.lastSyncError && signIn?.connectionId !== c.id && signInError?.connectionId !== c.id && (
+                  <p className="mt-2 text-xs text-warn">{c.lastSyncError}</p>
+                )}
+                {[validate, discover, removeConn].map((m, i) => m.isError && m.variables === c.id && (
+                  <div key={i} className="mt-2"><ErrorBanner message={errorMessage(m.error)} /></div>
+                ))}
               </div>
             ))}
           </div>
@@ -316,7 +227,11 @@ export default function ProvidersPage() {
       {/* Discovered servers */}
       {selectedConn && (
         <div className="card">
-          <div className="border-b border-line px-4 py-3 text-sm font-medium">Discovered servers</div>
+          <div className="flex items-center justify-between border-b border-line px-4 py-3 text-sm font-medium">
+            Discovered servers
+            <Link href="/minecraft" className="text-xs font-normal text-accent-text hover:underline">Open in Minecraft</Link>
+          </div>
+          <ExternalServerNotes servers={servers.data} power={power} />
           {servers.isLoading ? (
             <div className="space-y-px">{[0, 1, 2].map((i) => <div key={i} className="px-4 py-4"><Skeleton className="h-5" /></div>)}</div>
           ) : servers.isError ? (
@@ -328,6 +243,7 @@ export default function ProvidersPage() {
               body="Run discovery on the connection above to find servers from this provider."
             />
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-[13px]">
               <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
                 <tr>
@@ -350,62 +266,19 @@ export default function ProvidersPage() {
                       </div>
                       <div className="text-2xs text-subtle font-mono">{s.externalId}</div>
                     </td>
-                    <td className="px-4 py-3"><Badge tone={SERVER_STATUS_TONE[s.status] ?? "neutral"}>{s.status}</Badge></td>
+                    <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
                     <td className="px-4 py-3 text-xs">{s.edition}</td>
                     <td className="px-4 py-3 text-xs">{s.software ?? "-"} {s.version ?? ""}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted">{s.address ? `${s.address}:${s.port}` : "-"}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-muted">{externalAddress(s) ?? "-"}</td>
                     <td className="px-4 py-3 text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? `${s.allocatedMemoryMb} MB` : "-"}</td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        {can("providers.manage") && (
-                          <>
-                            {s.status === "offline" && (
-                              <Button size="sm" icon={<Play className="h-3.5 w-3.5" />}
-                                onClick={() => powerAction.mutate({ bindingId: s.id, action: "start" })}
-                                loading={powerAction.isPending && (powerAction.variables as any)?.bindingId === s.id}>
-                                Start
-                              </Button>
-                            )}
-                            {s.status === "online" && (
-                              <Button size="sm" icon={<Square className="h-3.5 w-3.5" />}
-                                onClick={() => powerAction.mutate({ bindingId: s.id, action: "stop" })}
-                                loading={powerAction.isPending && (powerAction.variables as any)?.bindingId === s.id}>
-                                Stop
-                              </Button>
-                            )}
-                            <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />}
-                              onClick={() => powerAction.mutate({ bindingId: s.id, action: "restart" })}
-                              loading={powerAction.isPending && (powerAction.variables as any)?.bindingId === s.id}>
-                              Restart
-                            </Button>
-                            {!s.arctenServerId && projects.data?.items?.length && (
-                              <Button size="sm" variant="primary" icon={<Download className="h-3.5 w-3.5" />}
-                                onClick={() => {
-                                  const p = projects.data.items[0];
-                                  if (p) importServer.mutate({ bindingId: s.id, projectId: p.id });
-                                }}
-                                loading={importServer.isPending && (importServer.variables as any)?.bindingId === s.id}>
-                                Import
-                              </Button>
-                            )}
-                            {s.arctenServerId && projects.data?.items?.length && can("migrations.manage") && (
-                              <Button size="sm" icon={<ArrowRightLeft className="h-3.5 w-3.5" />}
-                                onClick={() => {
-                                  const p = projects.data.items[0];
-                                  if (p) createMigration.mutate({ bindingId: s.id, projectId: p.id });
-                                }}
-                                loading={createMigration.isPending && (createMigration.variables as any)?.bindingId === s.id}>
-                                Migrate
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
+                      {can("providers.manage") && <ExternalPowerButtons server={s} power={power} />}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
@@ -442,7 +315,7 @@ function AddConnectionModal({ orgId, open, onOpenChange }: { orgId: string; open
     <Modal title="Connect hosting provider" open={open} onOpenChange={onOpenChange}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-sm text-subtle">
-          Connect a Shockbyte account to discover and manage your external servers. After creating the connection, set your panel API key to authenticate.
+          Connect a Shockbyte account to discover and manage your external servers. After creating the connection, choose Sign in to get a link and code.
         </p>
         <Field label="Connection label" hint="A name to identify this connection, e.g. 'Production Shockbyte'" htmlFor="conn-label">
           <input id="conn-label" className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="My Shockbyte account" required />

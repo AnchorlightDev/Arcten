@@ -35,15 +35,15 @@ export ARCTEN_AGENT_VERSION
 
 if [[ "$UPDATE_SOURCE" == "published" ]]; then
   echo "Pulling published Arcten ${ARCTEN_VERSION} images before changing the running stack..."
-  "${compose[@]}" pull api worker web
+  "${compose[@]}" pull api worker web provider-runner
 else
-  # Always ask for all three: BuildKit compares the actual files and reuses every stage that didn't
+  # Always ask for all of them: BuildKit compares the actual files and reuses every stage that didn't
   # change, so only the affected apps are rebuilt (see the per-app stages in the Dockerfile).
   echo "Building changed images before changing the running stack (unchanged apps come from the build cache)..."
   # Build attestations contain timestamps, so they'd give an unchanged image a new ID and restart it.
   export BUILDX_NO_DEFAULT_ATTESTATIONS=1
   build_started=$SECONDS
-  "${compose[@]}" build api worker web
+  "${compose[@]}" build api worker web provider-runner
   echo "Images ready after $((SECONDS - build_started))s."
 fi
 
@@ -156,6 +156,10 @@ wait_ready worker
 echo "Worker remained ready. Updating web..."
 start_service web
 wait_ready web
+
+# Only external hosting providers depend on this one, so a problem here doesn't fail the upgrade.
+echo "Web is ready. Updating provider-runner..."
+{ start_service provider-runner && wait_ready provider-runner; } || echo "provider-runner isn't ready: external hosting providers are unavailable until it is. Everything else is updated." >&2
 
 echo "Upgrade applied. Current service state:"
 "${compose[@]}" ps

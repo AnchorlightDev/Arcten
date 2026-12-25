@@ -20,13 +20,14 @@ async function addNode(name: string, opts: { connected?: boolean; memGiB?: numbe
   const id = crypto.randomUUID();
   await t.sql`INSERT INTO nodes (id, name, roles, connection_state, facts, last_metrics, public_ip)
               VALUES (${id}, ${name}, ${["web"]}, ${opts.connected === false ? "disconnected" : "connected"},
-                      ${t.sql.json({ cpuCores: 4, memoryTotalBytes: (opts.memGiB ?? 8) * GiB } as never)},
+                      ${t.sql.json({ cpuCores: 4, memoryTotalBytes: (opts.memGiB ?? 8) * GiB, storageQuotaSupported: true, buildxAvailable: true } as never)},
                       ${t.sql.json({ diskFreeBytes: 100 * GiB } as never)}, '203.0.113.7')`;
   return id;
 }
 
 const serviceBody = (over: Record<string, unknown> = {}) => ({
   name: "Hello Web",
+  kind: "web_application",
   source: { type: "git", repoUrl: "https://example.com/hello.git", branch: "main" },
   port: 3000,
   healthPath: "/healthz",

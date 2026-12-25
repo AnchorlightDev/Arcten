@@ -45,6 +45,7 @@ services:
       ARCTEN_IMAGE_REGISTRY_PASSWORD: ${ARCTEN_IMAGE_REGISTRY_PASSWORD:-}
       ARCTEN_SENTRY_DSN: ${ARCTEN_SENTRY_DSN:-}
       ARCTEN_VAPID_PUBLIC_KEY: ${ARCTEN_VAPID_PUBLIC_KEY:-}
+    volumes: ["providersock:/run/arcten-providers"]
     # Agents dial this port with mutual TLS. Must be reachable from every node.
     ports: ["${ARCTEN_GATEWAY_BIND:-0.0.0.0:8443}:8443"]
     networks: [internal]
@@ -72,8 +73,24 @@ services:
       ARCTEN_VAPID_PUBLIC_KEY: ${ARCTEN_VAPID_PUBLIC_KEY:-}
       ARCTEN_VAPID_PRIVATE_KEY: ${ARCTEN_VAPID_PRIVATE_KEY:-}
       ARCTEN_VAPID_SUBJECT: ${ARCTEN_VAPID_SUBJECT:-}
-    volumes: [ingressdata:/var/lib/arcten/ingress]
+    volumes: ["ingressdata:/var/lib/arcten/ingress", "providersock:/run/arcten-providers"]
     networks: [internal]
+
+  # Runs hosting providers' official CLIs for the API and worker, which reach it only through the shared
+  # socket: it has no port, no secrets of its own and no network path to the other services. It downloads
+  # the CLI from npm on first start. providerdata holds provider logins, so treat it like a password store.
+  provider-runner:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: provider-runner }
+    image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}provider-runner:${ARCTEN_VERSION:-0.1.0}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    volumes: ["providerdata:/data", "providersock:/run/arcten-providers"]
+    networks: [providers]
 
   web:
     build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}" } }
@@ -131,9 +148,12 @@ services:
 
 networks:
   internal: {}
+  providers: {}
 volumes:
   pgdata:
   redisdata:
   ingressdata:
   ingressacme:
   cliconfig:
+  providerdata:
+  providersock:

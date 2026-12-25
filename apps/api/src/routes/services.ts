@@ -206,7 +206,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       d.id AS dep_id, d.number AS dep_number, d.status AS dep_status, d.trigger AS dep_trigger, d.created_at AS dep_created, d.finished_at AS dep_finished,
       d.stage AS dep_stage, d.error AS dep_error, d.previous_kept AS dep_previous_kept,
       (SELECT array_agg(hostname ORDER BY created_at) FROM domains WHERE service_id = s.id) AS domains,
-      (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id) AS env_changed,
+      greatest(s.env_changed_at, (SELECT max(updated_at) FROM service_env_vars WHERE service_id = s.id)) AS env_changed,
       (SELECT bool_or(needs_redeploy) FROM service_database_bindings WHERE service_id = s.id) AS database_binding_pending
     FROM services s
     JOIN projects p ON p.id = s.project_id
@@ -1659,13 +1659,16 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         tags: ["Environment"],
-        summary: "Add, update or remove variables. Omit `value` to keep an existing secret. Changes apply on the next deployment.",
+        summary: "Add, update or remove variables. Omit `value` to keep an existing secret. A running service is redeployed to apply changes (in production, only with `confirmed`).",
         params: SvcParams,
         body: z.object({
           set: z.array(z.object({ key: EnvKey, value: z.string().max(32_768).optional(), isSecret: z.boolean().default(true), buildTime: z.boolean().default(false) })).max(200).default([]),
           remove: z.array(EnvKey).max(200).default([]),
+          redeploy: z.boolean().default(true),
+          confirmed: z.boolean().optional(),
         }),
-        response: { 200: z.object({ items: z.array(EnvVar) }), 400: ErrorBody, 403: ErrorBody },
+        // `redeploying`: the change will be applied by an automatic redeploy.
+        response: { 200: z.object({ items: z.array(EnvVar), redeploying: z.boolean() }), 400: ErrorBody, 403: ErrorBody },
       },
     },
     async (req, reply) => {
@@ -1678,31 +1681,57 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         if (RESERVED_ENV.has(e.key)) throw new ApiError(400, "reserved_env", `${e.key} is set by Arcten.`);
         if (e.isSecret && e.buildTime) throw new ApiError(400, "secret_build_arg", `${e.key}: build-time variables are visible in image history, so they can't be secrets.`);
       }
-      await sql.begin(async (tx) => {
+      const production = (s as { project_environment?: string }).project_environment === "production";
+      const mayRedeploy = req.body.redeploy && (!production || req.body.confirmed === true)
+        && await serviceAccessAllowed(auth, req.params.orgId, s.id, "service.deploy");
+      const redeploying = await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-service-database-bindings:${s.id}`}))`;
         const bindingConflicts = await tx<{ env_key: string }[]>`SELECT env_key FROM service_database_bindings
           WHERE service_id = ${s.id} AND (env_key = ANY(${set.map((item) => item.key)}::text[]) OR env_key || '_KEY_PREFIX' = ANY(${set.map((item) => item.key)}::text[]))`;
         if (bindingConflicts.length) throw new ApiError(409, "database_binding_env_conflict", `Environment key ${bindingConflicts[0]!.env_key} is managed by a database binding.`);
+        const before = new Map((await tx<{ key: string; value_cipher: Buffer; key_version: number; is_secret: boolean; build_time: boolean }[]>`
+          SELECT key, value_cipher, key_version, is_secret, build_time FROM service_env_vars WHERE service_id = ${s.id}`).map((r) => [r.key, r]));
+        let changed = false; // something the running service would notice
+        let rebuild = false; // ... that is baked into its image
+        const note = (...buildTime: boolean[]) => { changed = true; rebuild ||= buildTime.includes(true); };
         for (const e of set) {
-          if (e.value === undefined) {
-            const r = await tx`UPDATE service_env_vars SET is_secret = ${e.isSecret}, build_time = ${e.buildTime}, updated_by = ${auth.userId}, updated_at = now()
-                               WHERE service_id = ${s.id} AND key = ${e.key} RETURNING key`;
-            if (!r.length) throw new ApiError(400, "value_required", `${e.key} is new, so it needs a value.`);
+          const old = before.get(e.key);
+          if (!old && e.value === undefined) throw new ApiError(400, "value_required", `${e.key} is new, so it needs a value.`);
+          if (old && (e.value === undefined || openValue(mk, old.value_cipher, old.key_version, `env:${s.id}:${e.key}`) === e.value)) {
+            // Same value. updated_at marks changes that need a deployment, so hiding or showing it doesn't count.
+            const moved = old.build_time !== e.buildTime;
+            if (moved) note(true);
+            if (moved || old.is_secret !== e.isSecret) {
+              await tx`UPDATE service_env_vars SET is_secret = ${e.isSecret}, build_time = ${e.buildTime}, updated_by = ${auth.userId},
+                         updated_at = CASE WHEN ${moved} THEN now() ELSE updated_at END
+                       WHERE service_id = ${s.id} AND key = ${e.key}`;
+            }
             continue;
           }
-          const sealed = sealValue(mk, e.value, `env:${s.id}:${e.key}`);
+          note(e.buildTime, !!old?.build_time);
+          const sealed = sealValue(mk, e.value!, `env:${s.id}:${e.key}`);
           await tx`INSERT INTO service_env_vars (service_id, key, value_cipher, key_version, is_secret, build_time, updated_by)
                    VALUES (${s.id}, ${e.key}, ${sealed.cipher}, ${sealed.version}, ${e.isSecret}, ${e.buildTime}, ${auth.userId})
                    ON CONFLICT (service_id, key) DO UPDATE SET value_cipher = EXCLUDED.value_cipher, key_version = EXCLUDED.key_version,
                      is_secret = EXCLUDED.is_secret, build_time = EXCLUDED.build_time, updated_by = EXCLUDED.updated_by, updated_at = now()`;
         }
+        for (const key of remove) {
+          const old = before.get(key);
+          if (old) note(old.build_time);
+        }
         if (remove.length) await tx`DELETE FROM service_env_vars WHERE service_id = ${s.id} AND key = ANY(${remove})`;
-        // Touch something so "pending redeploy" shows even when only removing.
-        if (remove.length && !set.length) await tx`UPDATE services SET updated_at = now() WHERE id = ${s.id}`;
+        if (!changed) return false;
+        const redeploy = mayRedeploy && !!s.current_revision_id;
+        // The worker queues it. A rebuild that's already due isn't downgraded by a later runtime-only change.
+        await tx`UPDATE services SET env_changed_at = now(), updated_at = now(),
+            env_redeploy = CASE WHEN ${redeploy} THEN CASE WHEN ${rebuild} OR env_redeploy = 'build' THEN 'build' ELSE 'runtime' END ELSE env_redeploy END,
+            env_redeploy_by = CASE WHEN ${redeploy} THEN ${auth.userId}::uuid ELSE env_redeploy_by END
+          WHERE id = ${s.id}`;
+        return redeploy;
       });
       await audit(sql, req, {
         organizationId: req.params.orgId, action: "service.env.update", targetType: "service", targetId: s.id, outcome: "success",
-        metadata: { name: s.name, set: set.map((e) => e.key), removed: remove },
+        metadata: { name: s.name, set: set.map((e) => e.key), removed: remove, redeploying },
       });
       reply.code(200);
       const rows = await sql<{ key: string; is_secret: boolean; build_time: boolean; value_cipher: Buffer; key_version: number; updated_at: Date; updater: string | null }[]>`
@@ -1713,6 +1742,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           value: r.is_secret ? null : openValue(mk, r.value_cipher, r.key_version, `env:${s.id}:${r.key}`),
           updatedAt: isoReq(r.updated_at), updatedBy: r.updater,
         })),
+        redeploying,
       };
     },
   );

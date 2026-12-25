@@ -78,6 +78,15 @@ export default function EnvironmentTab() {
     { actionLabel: "Redeploy", onError: setError, onSuccess: (d) => { refresh(); router.push(`/services/${s.id}/deployments/${d.id}`); } },
   );
   const [saved, setSaved] = useState(false);
+  /** Set after a save that redeploys by itself: the number of the last deployment before it. */
+  const [redeployAfter, setRedeployAfter] = useState<number | null>(null);
+  const redeploysOnSave = canDeploy && !!s.currentRevision && s.desiredState === "running";
+  const last = s.lastDeployment;
+  const deploymentActive = !!last && ["queued", "building", "deploying"].includes(last.status);
+  const deploymentFailed = last?.status === "failed" && (redeployAfter !== null
+    ? last.number > redeployAfter
+    : !!s.currentRevision && Date.parse(last.createdAt) > Date.parse(s.currentRevision.createdAt));
+  const redeploying = redeployAfter !== null;
   const [busy, setBusy] = useState(false);
   const [bindingKey, setBindingKey] = useState("DATABASE_URL");
   const [databaseId, setDatabaseId] = useState("");
@@ -148,7 +157,9 @@ export default function EnvironmentTab() {
     }));
     const remove = rows.filter((r) => r.removed && r.existing).map((r) => r.key);
     try {
-      await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/env", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { set, remove } }));
+      // The review dialog says that saving redeploys, so it doubles as the production confirmation.
+      const result = await unwrap(api.PUT("/api/v1/organizations/{orgId}/services/{serviceId}/env", { params: { path: { orgId: org.id, serviceId: s.id } }, body: { set, remove, confirmed: true } }));
+      setRedeployAfter(result.redeploying ? last?.number ?? 0 : null);
       await qc.invalidateQueries({ queryKey: ["env", s.id] });
       refresh();
       setSaved(true);
@@ -185,13 +196,19 @@ export default function EnvironmentTab() {
   return (
     <div className="max-w-4xl">
       <p className="mb-4 text-sm text-muted">
-        Encrypted at rest with the platform master key. Secret values are write-only here{access.has("secret.reveal") ? " (you can reveal them; each reveal is audited)" : ""}. Changes apply on the next deployment.
+        Encrypted at rest with the platform master key. Secret values are write-only here{access.has("secret.reveal") ? " (you can reveal them; each reveal is audited)" : ""}. {redeploysOnSave ? "Saving changes redeploys this service to apply them." : "Changes apply on the next deployment."}
       </p>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
-      {(saved || s.envPendingRedeploy) && !dirty && (
+      {(s.envPendingRedeploy || (saved && !s.currentRevision)) && !dirty && (
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warn/30 bg-warn/[.07] px-3 py-2.5 text-[13px]">
-          <span className="min-w-0 flex-1 basis-56">Environment or database binding changes are waiting for a deployment.</span>
-          {canDeploy && s.currentRevision && (
+          <span className="min-w-0 flex-1 basis-56">{
+            deploymentActive ? `Deployment #${last!.number} is in progress. Changes apply once it's live.`
+              : redeploying && s.desiredState !== "running" ? "Changes are saved. They apply shortly after this service is started."
+              : redeploying && !deploymentFailed ? "Changes are saved. A redeploy to apply them starts in a few seconds."
+              : deploymentFailed ? `Deployment #${last!.number} failed, so the changes aren't applied yet.`
+              : "Environment or database binding changes are waiting for a deployment."
+          }</span>
+          {canDeploy && s.currentRevision && !deploymentActive && (!redeploying || deploymentFailed) && (
             <Button size="sm" variant="primary" icon={<RotateCw className="h-3.5 w-3.5" />} loading={redeploy.busy} onClick={() => void redeploy.execute()}>Redeploy now</Button>
           )}
         </div>
@@ -299,7 +316,7 @@ export default function EnvironmentTab() {
         </div>
       </Modal>
       <ReviewChangesModal open={review} onOpenChange={setReview} busy={busy} onConfirm={() => void save()} before={beforeText} after={afterText}
-        description="Secret values are masked. Changes apply on the next deployment." />
+        description={redeploysOnSave ? "Secret values are masked. Saving redeploys this service right away, using the version that's running now." : "Secret values are masked. Changes apply on the next deployment."} />
       <p className="mt-4 text-2xs text-subtle">PORT is set automatically from the service's port. Build-time variables are passed as Docker build arguments and are visible in the image history, which is why they can't be secrets.</p>
     </div>
   );

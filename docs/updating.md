@@ -1,6 +1,6 @@
 # Updating a production install
 
-The control plane runs from a Git checkout (default `/opt/arcten`) owned by the `arcten` account. Updates rebuild the API, worker and web images from that checkout; `.env`, keys and data are kept.
+The control plane runs from a Git checkout (default `/opt/arcten`) owned by the `arcten` account. Updates rebuild the API, worker, web and provider-runner images from that checkout; `.env`, keys and data are kept.
 
 ## Manual update (SSH)
 

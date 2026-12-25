@@ -8,23 +8,13 @@ import {
   defaultCapabilities,
   type ProviderType,
 } from "@arcten/core";
+import { ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id, Timestamp } from "../schemas.js";
-import { pkce } from "../oidc.js";
 import { newId } from "../security.js";
-import { encrypt, decrypt } from "../secrets.js";
-import { ShockbyteAdapter } from "../providers/shockbyte.js";
-import {
-  isFirewallChallenge,
-  requestDeviceCode,
-  requestDeviceToken,
-  SHOCKBYTE_BLOCKED_MESSAGE,
-  SHOCKBYTE_CLIENT_ID,
-  SHOCKBYTE_HEADERS,
-  SHOCKBYTE_OIDC_TOKEN_URL,
-} from "../providers/shockbyte-auth.js";
-import { ProviderError } from "../providers/types.js";
+import { onRunner, ShockbyteAdapter } from "../providers/shockbyte.js";
+import { ProviderError, type ProviderAdapter } from "../providers/types.js";
 
 const OrgParams = z.object({ orgId: Id });
 const ConnParams = z.object({ orgId: Id, connectionId: Id });
@@ -47,6 +37,7 @@ const ProviderConnectionOut = z.object({
 const ExternalServerOut = z.object({
   id: Id,
   connectionId: Id,
+  providerType: z.enum(PROVIDER_TYPES),
   externalId: z.string(),
   name: z.string(),
   gameType: z.string(),
@@ -67,51 +58,22 @@ function isoOrNull(d: Date | null | undefined): string | null {
   return d ? d.toISOString() : null;
 }
 
-let _configureAdapter: ((a: ShockbyteAdapter) => void) | null = null;
-
-function getAdapter(providerType: ProviderType): ShockbyteAdapter {
-  if (providerType === "shockbyte") {
-    const a = new ShockbyteAdapter();
-    _configureAdapter?.(a);
-    return a;
-  }
-  throw new ApiError(400, "unsupported_provider", `Provider type "${providerType}" is not supported`);
-}
-
-function buildConnectionContext(authData: Record<string, unknown>): import("../providers/shockbyte.js").ConnectionContext {
-  if ((authData.authMethod === "oauth" || authData.authMethod === "api_key") && typeof authData.accessToken === "string") {
-    return {
-      mode: "api",
-      accessToken: authData.accessToken,
-      refreshToken: typeof authData.refreshToken === "string" ? authData.refreshToken : undefined,
-      expiresAt: typeof authData.expiresAt === "string" ? authData.expiresAt : undefined,
-      keycloakTokenUrl: typeof authData.keycloakTokenUrl === "string" ? authData.keycloakTokenUrl : undefined,
-      keycloakClientId: typeof authData.keycloakClientId === "string" ? authData.keycloakClientId : undefined,
-    };
-  }
-  return { mode: "cli", cliPath: (authData.cliPath as string) ?? "panel" };
-}
-
 export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { sql, mk, eventBus, config } = app.deps;
+  const { sql, eventBus, config } = app.deps;
+  const runner = new ProviderRunnerClient(config.providerRunnerSocket);
+  const adapters: Record<ProviderType, ProviderAdapter> = { shockbyte: new ShockbyteAdapter(runner) };
 
-  _configureAdapter = configureAdapter;
-
-  function configureAdapter(adapter: ShockbyteAdapter): void {
-    adapter.setOAuthConfig(app.deps.config.shockbyteClientId, app.deps.config.shockbyteClientSecret);
-    adapter.setOnTokenRefresh(async (connectionId, tokens) => {
-      const authPayload = JSON.stringify({
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        expiresAt: tokens.expiresAt,
-        authMethod: "oauth",
-      });
-      const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${connectionId}`);
-      await sql`
-        UPDATE hosting_provider_connections
-        SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version}, updated_at = now()
-        WHERE id = ${connectionId}`;
-    });
+  /** Run a provider call; if the provider says the sign-in is gone, show that on the connection too. */
+  async function call<T>(connectionId: string, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof ProviderError && e.code === "PROVIDER_AUTH_REQUIRED") {
+        await sql`UPDATE hosting_provider_connections SET status = 'authentication_required', last_sync_error = ${e.message}, updated_at = now()
+                  WHERE id = ${connectionId}`;
+      }
+      throw e;
+    }
   }
 
   // --- Provider metadata ---
@@ -185,7 +147,6 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({
         providerType: z.enum(PROVIDER_TYPES),
         label: z.string().min(1).max(100),
-        cliPath: z.string().min(1).max(500).optional(),
       }),
       response: { 201: ProviderConnectionOut, 403: ErrorBody },
     },
@@ -196,12 +157,10 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const id = newId();
     const capabilities = defaultCapabilities();
-    const authPayload = JSON.stringify({ cliPath: req.body.cliPath ?? "panel" });
-    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${id}`);
 
     await sql`
-      INSERT INTO hosting_provider_connections (id, organization_id, provider_type, label, status, capabilities, encrypted_auth, auth_key_version)
-      VALUES (${id}, ${req.params.orgId}, ${req.body.providerType}, ${req.body.label}, 'pending', ${sql.json(capabilities as any)}, ${encAuth}, ${mk.version})`;
+      INSERT INTO hosting_provider_connections (id, organization_id, provider_type, label, status, capabilities)
+      VALUES (${id}, ${req.params.orgId}, ${req.body.providerType}, ${req.body.label}, 'pending', ${sql.json(capabilities as any)})`;
 
     await audit(sql, req, {
       organizationId: req.params.orgId,
@@ -266,46 +225,15 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     };
   });
 
-  app.put("/organizations/:orgId/providers/connections/:connectionId/auth", {
-    schema: {
-      tags: ["Hosting Providers"],
-      summary: "Set API key for a provider connection",
-      params: ConnParams,
-      body: z.object({ apiKey: z.string().min(1).max(500) }),
-      response: { 200: z.object({ ok: z.boolean() }), 403: ErrorBody, 404: ErrorBody },
-    },
-  }, async (req) => {
-    const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
-
-    const [conn] = await sql<{ id: string }[]>`
-      SELECT id FROM hosting_provider_connections
-      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
-    if (!conn) throw notFound("Provider connection");
-
-    const authPayload = JSON.stringify({ authMethod: "api_key", accessToken: req.body.apiKey });
-    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
-
-    await sql`
-      UPDATE hosting_provider_connections
-      SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
-          status = 'pending', updated_at = now()
-      WHERE id = ${conn.id}`;
-
-    return { ok: true };
-  });
-
-  // OAuth Device Grant flow: Step 1 - request device code
+  // Sign-in, step 1: get a link and code to approve on the provider's own site
   app.post("/organizations/:orgId/providers/connections/:connectionId/auth/device/start", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Start OAuth device grant login flow for Shockbyte panel",
+      summary: "Start signing in to a provider account with a link and code",
       params: ConnParams,
       response: {
         200: z.object({
           verificationUri: z.string(),
-          verificationUriComplete: z.string().nullable(),
           userCode: z.string(),
           expiresIn: z.number(),
           interval: z.number(),
@@ -314,64 +242,23 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
   }, async (req) => {
-    const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
-
-    const [conn] = await sql<{ id: string; provider_type: string }[]>`
-      SELECT id, provider_type FROM hosting_provider_connections
-      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
-    if (!conn) throw notFound("Provider connection");
-
-    const { verifier, challenge } = pkce();
-    let deviceRes: Response;
-    try {
-      deviceRes = await requestDeviceCode(challenge);
-    } catch (e) {
-      req.log.error({ err: e }, "Keycloak device authorization network error");
-      throw new ApiError(502, "device_auth_failed", "Could not reach Shockbyte authentication server.");
-    }
-
-    if (isFirewallChallenge(deviceRes)) {
-      req.log.warn({ status: deviceRes.status }, "Shockbyte firewall challenged the device authorization request");
-      throw new ApiError(502, "provider_blocked", SHOCKBYTE_BLOCKED_MESSAGE);
-    }
-    if (!deviceRes.ok) {
-      const body = await deviceRes.text().catch(() => "");
-      req.log.warn({ status: deviceRes.status, body }, "Keycloak device authorization failed");
-      let msg = "Failed to start device login.";
-      try { msg = (JSON.parse(body) as { error_description?: string }).error_description || msg; } catch {}
-      throw new ApiError(502, "device_auth_failed", msg);
-    }
-
-    const device = await deviceRes.json() as {
-      device_code: string;
-      user_code: string;
-      verification_uri: string;
-      verification_uri_complete?: string;
-      expires_in: number;
-      interval?: number;
-    };
-
-    // Store the device code (id) and PKCE verifier for polling (expires per Keycloak's expires_in)
-    await sql`
-      INSERT INTO provider_oauth_states (id, connection_id, organization_id, code_verifier, created_at)
-      VALUES (${device.device_code}, ${conn.id}, ${req.params.orgId}, ${verifier}, now())`;
-
-    return {
-      verificationUri: device.verification_uri,
-      verificationUriComplete: device.verification_uri_complete ?? null,
-      userCode: device.user_code,
-      expiresIn: device.expires_in,
-      interval: device.interval ?? 5,
-    };
+    const conn = await manageableConnection(requireAuth(req), req.params);
+    const prompt = await onRunner(runner.startLogin(conn.id));
+    await audit(sql, req, {
+      organizationId: req.params.orgId,
+      action: "provider.connection.sign_in_start",
+      targetType: "hosting_provider_connection",
+      targetId: conn.id,
+      outcome: "success",
+    });
+    return { verificationUri: prompt.verificationUri, userCode: prompt.userCode, expiresIn: prompt.expiresInSeconds, interval: 3 };
   });
 
-  // OAuth Device Grant flow: Step 2 - poll for token
+  // Sign-in, step 2: poll until it's approved
   app.post("/organizations/:orgId/providers/connections/:connectionId/auth/device/poll", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Poll for device grant token after user approves",
+      summary: "Check whether a provider sign-in has been approved",
       params: ConnParams,
       response: {
         200: z.object({ status: z.enum(["pending", "connected", "expired", "error"]), error: z.string().nullable() }),
@@ -379,101 +266,25 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
   }, async (req) => {
-    const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    const conn = await manageableConnection(requireAuth(req), req.params);
+    const login = await onRunner(runner.loginState(conn.id));
+    if (login.state === "none") return { status: "expired" as const, error: "This sign-in is no longer running. Please start again." };
+    if (login.state !== "connected") return { status: login.state, error: login.error };
 
-    const [conn] = await sql<{ id: string; provider_type: string }[]>`
-      SELECT id, provider_type FROM hosting_provider_connections
-      WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
-    if (!conn) throw notFound("Provider connection");
-
-    // Find the pending device code
-    const [state] = await sql<{ id: string; code_verifier: string; created_at: Date }[]>`
-      SELECT id, code_verifier, created_at FROM provider_oauth_states
-      WHERE connection_id = ${conn.id} AND organization_id = ${req.params.orgId}
-      AND created_at > now() - interval '10 minutes'
-      ORDER BY created_at DESC LIMIT 1`;
-
-    if (!state) {
-      return { status: "expired" as const, error: "Device code expired. Please start again." };
-    }
-
-    const PANEL_BASE = "https://panel.shockbyte.com";
-
-    let tokenRes: Response;
-    try {
-      tokenRes = await requestDeviceToken(state.id, state.code_verifier);
-    } catch (e) {
-      req.log.error({ err: e }, "Keycloak token poll network error");
-      return { status: "error" as const, error: "Could not reach Shockbyte authentication server." };
-    }
-
-    if (isFirewallChallenge(tokenRes)) {
-      req.log.warn({ status: tokenRes.status }, "Shockbyte firewall challenged the device token poll");
-      return { status: "error" as const, error: SHOCKBYTE_BLOCKED_MESSAGE };
-    }
-    if (!tokenRes.ok) {
-      const err = await tokenRes.json().catch(() => ({})) as { error?: string; error_description?: string };
-      if (err.error === "authorization_pending") {
-        return { status: "pending" as const, error: null };
-      }
-      if (err.error === "slow_down") {
-        return { status: "pending" as const, error: null };
-      }
-      if (err.error === "expired_token") {
-        await sql`DELETE FROM provider_oauth_states WHERE id = ${state.id}`;
-        return { status: "expired" as const, error: "Device code expired. Please start again." };
-      }
-      req.log.warn({ status: tokenRes.status, err }, "Device grant token poll failed");
-      await sql`DELETE FROM provider_oauth_states WHERE id = ${state.id}`;
-      return { status: "error" as const, error: err.error_description || "Authentication failed." };
-    }
-
-    const tokens = await tokenRes.json() as {
-      access_token: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
-
-    // Clean up the state
-    await sql`DELETE FROM provider_oauth_states WHERE id = ${state.id}`;
-
-    // Fetch account info
-    let accountName: string | null = null;
-    try {
-      const accountRes = await fetch(`${PANEL_BASE}/api/client/account`, {
-        headers: { ...SHOCKBYTE_HEADERS, Authorization: `Bearer ${tokens.access_token}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (accountRes.ok) {
-        const acct = await accountRes.json() as { attributes?: { email?: string; first_name?: string; last_name?: string } };
-        const a = acct.attributes;
-        accountName = a ? [a.first_name, a.last_name].filter(Boolean).join(" ") || a.email || null : null;
-      }
-    } catch {
-      // Not critical
-    }
-
-    // Store tokens encrypted
-    const authPayload = JSON.stringify({
-      authMethod: "oauth",
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token ?? null,
-      expiresAt: tokens.expires_in
-        ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
-        : null,
-      keycloakTokenUrl: SHOCKBYTE_OIDC_TOKEN_URL,
-      keycloakClientId: SHOCKBYTE_CLIENT_ID,
-    });
-    const encAuth = encrypt(mk, Buffer.from(authPayload, "utf8"), `provider:${conn.id}`);
-
-    await sql`
+    const updated = await sql`
       UPDATE hosting_provider_connections
-      SET encrypted_auth = ${encAuth}, auth_key_version = ${mk.version},
-          status = 'connected', account_name = ${accountName}, updated_at = now()
-      WHERE id = ${conn.id} AND organization_id = ${req.params.orgId}`;
-
+      SET status = 'connected', account_name = ${login.account}, last_sync_error = NULL,
+          capabilities = ${sql.json(adapters[conn.provider_type].getCapabilities() as any)}, updated_at = now()
+      WHERE id = ${conn.id} AND status <> 'connected' RETURNING id`;
+    if (updated.length) {
+      await audit(sql, req, {
+        organizationId: req.params.orgId,
+        action: "provider.connection.sign_in",
+        targetType: "hosting_provider_connection",
+        targetId: conn.id,
+        outcome: "success",
+      });
+    }
     return { status: "connected" as const, error: null };
   });
 
@@ -485,9 +296,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
-    const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    const conn = await manageableConnection(requireAuth(req), req.params);
+    // If the runner is down the login stays there for now; the worker's sync removes logins without a connection.
+    await runner.removeConnection(conn.id).catch((err) => req.log.warn({ code: err.code }, "could not sign out of the provider"));
 
     const [r] = await sql<{ id: string; provider_type: string }[]>`
       DELETE FROM hosting_provider_connections
@@ -530,28 +341,22 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, req.params.orgId);
     demand(subject, "providers.manage");
 
-    const [conn] = await sql<{ id: string; provider_type: ProviderType; encrypted_auth: Buffer; auth_key_version: number }[]>`
-      SELECT id, provider_type, encrypted_auth, auth_key_version
+    const [conn] = await sql<{ id: string; provider_type: ProviderType }[]>`
+      SELECT id, provider_type
       FROM hosting_provider_connections
       WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
     if (!conn) throw notFound("Provider connection");
 
-    const adapter = getAdapter(conn.provider_type);
-    const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, buildConnectionContext(authData));
+    const adapter = adapters[conn.provider_type];
 
-    try {
-      const result = await adapter.validateConnection(conn.id);
-      const newStatus = result.valid ? "connected" : "authentication_required";
-      await sql`
-        UPDATE hosting_provider_connections
-        SET status = ${newStatus}, account_id = ${result.accountId}, account_name = ${result.accountName},
-            last_sync_error = ${result.error}, updated_at = now()
-        WHERE id = ${conn.id}`;
-      return result;
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    const result = await call(conn.id, () => adapter.validateConnection(conn.id));
+    const newStatus = result.valid ? "connected" : "authentication_required";
+    await sql`
+      UPDATE hosting_provider_connections
+      SET status = ${newStatus}, account_id = ${result.accountId}, account_name = ${result.accountName},
+          last_sync_error = ${result.error}, updated_at = now()
+      WHERE id = ${conn.id}`;
+    return result;
   });
 
   // --- Server discovery ---
@@ -568,99 +373,95 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, req.params.orgId);
     demand(subject, "providers.manage");
 
-    const [conn] = await sql<{ id: string; provider_type: ProviderType; encrypted_auth: Buffer; auth_key_version: number; status: string }[]>`
-      SELECT id, provider_type, encrypted_auth, auth_key_version, status
+    const [conn] = await sql<{ id: string; provider_type: ProviderType; status: string }[]>`
+      SELECT id, provider_type, status
       FROM hosting_provider_connections
       WHERE id = ${req.params.connectionId} AND organization_id = ${req.params.orgId}`;
     if (!conn) throw notFound("Provider connection");
     if (conn.status !== "connected") throw new ApiError(409, "connection_not_ready", "Connection must be validated before discovery");
 
-    const adapter = getAdapter(conn.provider_type);
-    const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, buildConnectionContext(authData));
+    const adapter = adapters[conn.provider_type];
 
-    try {
-      const servers = await adapter.listServers(conn.id);
-      const MiB = 1024 * 1024;
+    const servers = await call(conn.id, () => adapter.listServers(conn.id));
+    const MiB = 1024 * 1024;
 
-      const results = [];
-      for (const s of servers) {
-        const existing = await sql<{ id: string }[]>`
-          SELECT id FROM external_server_bindings
-          WHERE connection_id = ${conn.id} AND external_server_id = ${s.externalId}`;
+    const results = [];
+    for (const s of servers) {
+      const existing = await sql<{ id: string }[]>`
+        SELECT id FROM external_server_bindings
+        WHERE connection_id = ${conn.id} AND external_server_id = ${s.externalId}`;
 
-        if (existing.length > 0) {
-          await sql`
-            UPDATE external_server_bindings
-            SET external_name = ${s.name}, external_status = ${s.status},
-                external_address = ${s.address}, external_port = ${s.port},
-                external_edition = ${s.edition}, external_software = ${s.software},
-                external_version = ${s.version}, external_metadata = ${sql.json(s.metadata as any)},
-                last_seen_at = now(), updated_at = now()
-            WHERE id = ${existing[0]!.id}`;
-          results.push({
-            id: existing[0]!.id,
-            connectionId: conn.id,
-            externalId: s.externalId,
-            name: s.name,
-            gameType: s.gameType,
-            edition: s.edition,
-            software: s.software,
-            version: s.version,
-            status: s.status,
-            address: s.address,
-            port: s.port,
-            location: s.location,
-            allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
-            arctenServerId: null,
-            importedAt: null,
-            lastSeenAt: new Date().toISOString(),
-          });
-        } else {
-          const bindingId = newId();
-          await sql`
-            INSERT INTO external_server_bindings (id, organization_id, connection_id, external_server_id,
-              external_name, external_status, external_address, external_port, external_edition,
-              external_software, external_version, external_metadata, last_seen_at)
-            VALUES (${bindingId}, ${req.params.orgId}, ${conn.id}, ${s.externalId},
-              ${s.name}, ${s.status}, ${s.address}, ${s.port}, ${s.edition},
-              ${s.software}, ${s.version}, ${sql.json(s.metadata as any)}, now())`;
-          results.push({
-            id: bindingId,
-            connectionId: conn.id,
-            externalId: s.externalId,
-            name: s.name,
-            gameType: s.gameType,
-            edition: s.edition,
-            software: s.software,
-            version: s.version,
-            status: s.status,
-            address: s.address,
-            port: s.port,
-            location: s.location,
-            allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
-            arctenServerId: null,
-            importedAt: null,
-            lastSeenAt: new Date().toISOString(),
-          });
-        }
+      if (existing.length > 0) {
+        await sql`
+          UPDATE external_server_bindings
+          SET external_name = ${s.name}, external_status = ${s.status},
+              external_address = ${s.address}, external_port = ${s.port},
+              external_edition = ${s.edition}, external_software = ${s.software},
+              external_version = ${s.version}, external_metadata = ${sql.json(s.metadata as any)},
+              last_seen_at = now(), updated_at = now()
+          WHERE id = ${existing[0]!.id}`;
+        results.push({
+          id: existing[0]!.id,
+          connectionId: conn.id,
+          providerType: conn.provider_type,
+          externalId: s.externalId,
+          name: s.name,
+          gameType: s.gameType,
+          edition: s.edition,
+          software: s.software,
+          version: s.version,
+          status: s.status,
+          address: s.address,
+          port: s.port,
+          location: s.location,
+          allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
+          arctenServerId: null,
+          importedAt: null,
+          lastSeenAt: new Date().toISOString(),
+        });
+      } else {
+        const bindingId = newId();
+        await sql`
+          INSERT INTO external_server_bindings (id, organization_id, connection_id, external_server_id,
+            external_name, external_status, external_address, external_port, external_edition,
+            external_software, external_version, external_metadata, last_seen_at)
+          VALUES (${bindingId}, ${req.params.orgId}, ${conn.id}, ${s.externalId},
+            ${s.name}, ${s.status}, ${s.address}, ${s.port}, ${s.edition},
+            ${s.software}, ${s.version}, ${sql.json(s.metadata as any)}, now())`;
+        results.push({
+          id: bindingId,
+          connectionId: conn.id,
+          providerType: conn.provider_type,
+          externalId: s.externalId,
+          name: s.name,
+          gameType: s.gameType,
+          edition: s.edition,
+          software: s.software,
+          version: s.version,
+          status: s.status,
+          address: s.address,
+          port: s.port,
+          location: s.location,
+          allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
+          arctenServerId: null,
+          importedAt: null,
+          lastSeenAt: new Date().toISOString(),
+        });
       }
-
-      await sql`
-        UPDATE hosting_provider_connections
-        SET last_sync_at = now(), last_sync_error = NULL, updated_at = now()
-        WHERE id = ${conn.id}`;
-
-      eventBus.emit({
-        type: "provider.sync",
-        organizationId: req.params.orgId,
-        data: { connectionId: conn.id, serversFound: servers.length },
-      });
-
-      return results;
-    } finally {
-      adapter.removeConnection(conn.id);
     }
+
+    await sql`
+      UPDATE hosting_provider_connections
+      SET last_sync_at = now(), last_sync_error = NULL, updated_at = now()
+      WHERE id = ${conn.id}`;
+
+    eventBus.emit({
+      type: "provider.sync",
+      organizationId: req.params.orgId,
+      data: { connectionId: conn.id, serversFound: servers.length },
+    });
+
+    return results;
   });
 
   // --- External server bindings ---
@@ -683,8 +484,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT b.id, b.connection_id, b.external_server_id, b.external_name, b.external_status,
              b.external_address, b.external_port, b.external_edition, b.external_software,
              b.external_version, b.minecraft_server_id, b.imported_at, b.last_seen_at,
-             b.external_metadata
-      FROM external_server_bindings b
+             b.external_metadata, c.provider_type
+      FROM external_server_bindings b JOIN hosting_provider_connections c ON c.id = b.connection_id
       WHERE b.organization_id = ${req.params.orgId}
         ${filter ? sql`AND b.connection_id = ${filter}` : sql``}
       ORDER BY b.external_name`;
@@ -692,6 +493,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     return rows.map((r) => ({
       id: r.id,
       connectionId: r.connection_id,
+      providerType: r.provider_type,
       externalId: r.external_server_id,
       name: r.external_name,
       gameType: r.external_metadata?.gameType ?? "minecraft",
@@ -734,33 +536,27 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE b.id = ${req.params.bindingId} AND b.organization_id = ${req.params.orgId}`;
     if (!binding) throw notFound("External server");
 
-    const [conn] = await sql<{ id: string; provider_type: ProviderType; encrypted_auth: Buffer; auth_key_version: number }[]>`
-      SELECT id, provider_type, encrypted_auth, auth_key_version
+    const [conn] = await sql<{ id: string; provider_type: ProviderType }[]>`
+      SELECT id, provider_type
       FROM hosting_provider_connections WHERE id = ${binding.connection_id}`;
     if (!conn) throw notFound("Provider connection");
 
-    const adapter = getAdapter(conn.provider_type);
-    const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, buildConnectionContext(authData));
+    const adapter = adapters[conn.provider_type];
 
-    try {
-      const { action } = req.body;
-      const fn = action === "start" ? adapter.startServer : action === "stop" ? adapter.stopServer : adapter.restartServer;
-      const result = await fn.call(adapter, conn.id, binding.external_server_id);
+    const { action } = req.body;
+    const fn = action === "start" ? adapter.startServer : action === "stop" ? adapter.stopServer : adapter.restartServer;
+    const result = await call(conn.id, () => fn.call(adapter, conn.id, binding.external_server_id));
 
-      await audit(sql, req, {
-        organizationId: req.params.orgId,
-        action: `provider.server.${action}`,
-        targetType: "external_server_binding",
-        targetId: binding.id,
-        outcome: result.success ? "success" : "failure",
-        metadata: { externalServerId: binding.external_server_id, error: result.error },
-      });
+    await audit(sql, req, {
+      organizationId: req.params.orgId,
+      action: `provider.server.${action}`,
+      targetType: "external_server_binding",
+      targetId: binding.id,
+      outcome: result.success ? "success" : "failure",
+      metadata: { externalServerId: binding.external_server_id, error: result.error },
+    });
 
-      return result;
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    return result;
   });
 
   // --- Console ---
@@ -788,20 +584,14 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE b.id = ${req.params.bindingId} AND b.organization_id = ${req.params.orgId}`;
     if (!binding) throw notFound("External server");
 
-    const [conn] = await sql<{ id: string; provider_type: ProviderType; encrypted_auth: Buffer; auth_key_version: number }[]>`
-      SELECT id, provider_type, encrypted_auth, auth_key_version
+    const [conn] = await sql<{ id: string; provider_type: ProviderType }[]>`
+      SELECT id, provider_type
       FROM hosting_provider_connections WHERE id = ${binding.connection_id}`;
     if (!conn) throw notFound("Provider connection");
 
-    const adapter = getAdapter(conn.provider_type);
-    const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, buildConnectionContext(authData));
+    const adapter = adapters[conn.provider_type];
 
-    try {
-      return await adapter.sendConsoleCommand(conn.id, binding.external_server_id, req.body.command);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    return await call(conn.id, () => adapter.sendConsoleCommand(conn.id, binding.external_server_id, req.body.command));
   });
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/console/history", {
@@ -826,20 +616,14 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE b.id = ${req.params.bindingId} AND b.organization_id = ${req.params.orgId}`;
     if (!binding) throw notFound("External server");
 
-    const [conn] = await sql<{ id: string; provider_type: ProviderType; encrypted_auth: Buffer; auth_key_version: number }[]>`
-      SELECT id, provider_type, encrypted_auth, auth_key_version
+    const [conn] = await sql<{ id: string; provider_type: ProviderType }[]>`
+      SELECT id, provider_type
       FROM hosting_provider_connections WHERE id = ${binding.connection_id}`;
     if (!conn) throw notFound("Provider connection");
 
-    const adapter = getAdapter(conn.provider_type);
-    const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, buildConnectionContext(authData));
+    const adapter = adapters[conn.provider_type];
 
-    try {
-      return await adapter.getConsoleHistory(conn.id, binding.external_server_id);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    return await call(conn.id, () => adapter.getConsoleHistory(conn.id, binding.external_server_id));
   });
 
   // --- Files ---
@@ -862,11 +646,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.view");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      return await adapter.listFiles(conn.id, binding.external_server_id, req.query.path);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    return await call(conn.id, () => adapter.listFiles(conn.id, binding.external_server_id, req.query.path));
   });
 
   // --- Backups ---
@@ -888,11 +668,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.view");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      return await adapter.listBackups(conn.id, binding.external_server_id);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    return await call(conn.id, () => adapter.listBackups(conn.id, binding.external_server_id));
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/backups", {
@@ -913,13 +689,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      const result = await adapter.createBackup(conn.id, binding.external_server_id, req.body.name);
-      reply.code(201);
-      return result;
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    const result = await call(conn.id, () => adapter.createBackup(conn.id, binding.external_server_id, req.body.name));
+    reply.code(201);
+    return result;
   });
 
   // --- Import: link an external server to an Arcten minecraft_server record ---
@@ -942,78 +714,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, req.params.orgId);
     demand(subject, "providers.import");
 
-    const [binding] = await sql<{
-      id: string; connection_id: string; external_server_id: string;
-      external_name: string; external_edition: string; external_software: string | null;
-      external_version: string | null; external_address: string | null;
-      external_port: number | null; external_status: string;
-      minecraft_server_id: string | null; external_metadata: Record<string, unknown>;
-    }[]>`
-      SELECT id, connection_id, external_server_id, external_name, external_edition,
-             external_software, external_version, external_address, external_port,
-             external_status, minecraft_server_id, external_metadata
-      FROM external_server_bindings
-      WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
-    if (!binding) throw notFound("External server");
-    if (binding.minecraft_server_id) throw new ApiError(409, "already_imported", "This external server is already linked to an Arcten server");
-
-    const [project] = await sql<{ id: string }[]>`
-      SELECT id FROM projects WHERE id = ${req.body.projectId} AND organization_id = ${req.params.orgId}`;
-    if (!project) throw notFound("Project");
-
-    const [conn] = await sql<{ id: string; provider_type: string }[]>`
-      SELECT id, provider_type FROM hosting_provider_connections WHERE id = ${binding.connection_id}`;
-    if (!conn) throw notFound("Provider connection");
-
-    const serverId = newId();
-    const slug = binding.external_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || `ext-${serverId.slice(0, 8)}`;
-    const edition = binding.external_edition === "bedrock" ? "bedrock" : "java";
-    const software = binding.external_software ?? (edition === "bedrock" ? "bedrock" : "paper");
-    const version = binding.external_version ?? "1.21";
-    const memoryBytes = binding.external_metadata?.allocatedMemoryBytes as number | undefined;
-
-    await sql`
-      INSERT INTO minecraft_servers (
-        id, project_id, organization_id, name, slug, kind, edition,
-        software, mc_version, hosting_provider, external_binding_id,
-        memory_bytes, cpu_millis, disk_bytes,
-        jar_url, jar_checksum, port,
-        jvm_preset, jvm_extra_args, properties,
-        observed_state, desired_state,
-        eula_accepted_at, created_by
-      ) VALUES (
-        ${serverId}, ${req.body.projectId}, ${req.params.orgId}, ${binding.external_name}, ${slug},
-        'server', ${edition}, ${software}, ${version},
-        ${conn.provider_type}, ${binding.id},
-        ${memoryBytes ?? 2147483648}, ${1000}, ${10737418240},
-        'external', 'external:none', ${binding.external_port},
-        'none', '', '{}',
-        ${binding.external_status === "online" ? "running" : "stopped"},
-        ${binding.external_status === "online" ? "running" : "stopped"},
-        now(), ${auth.userId}
-      )`;
-
-    await sql`
-      UPDATE external_server_bindings
-      SET minecraft_server_id = ${serverId}, imported_at = now(), updated_at = now()
-      WHERE id = ${binding.id}`;
-
-    await audit(sql, req, {
-      organizationId: req.params.orgId,
-      action: "provider.server.import",
-      targetType: "external_server_binding",
-      targetId: binding.id,
-      outcome: "success",
-      metadata: { serverId, externalServerId: binding.external_server_id, projectId: req.body.projectId },
-    });
-
-    eventBus.emit({
-      type: "external_server.imported",
-      organizationId: req.params.orgId,
-      data: { bindingId: binding.id, serverId, providerType: conn.provider_type },
-    });
-
-    return { serverId, bindingId: binding.id };
+    // Arcten runs every minecraft_server on its own nodes. Until an imported server's controls go to its
+    // provider instead, importing would create one whose start, stop and settings don't work.
+    throw new ProviderError("PROVIDER_UNSUPPORTED", "Importing servers isn't available yet. You can start, stop and restart them from the Providers page.");
   });
 
   // --- Server detail for external servers ---
@@ -1041,20 +744,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.view");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      const details = await adapter.getServer(conn.id, binding.external_server_id);
-      if (!details) throw notFound("Server not reachable at provider");
-      return {
-        id: details.externalId, name: details.name, status: details.status,
-        edition: details.edition, software: details.software, version: details.version,
-        address: details.address, port: details.port,
-        uptimeSeconds: details.uptimeSeconds,
-        cpuPercent: details.cpuPercent, memoryUsedBytes: details.memoryUsedBytes, diskUsedBytes: details.diskUsedBytes,
-        playersOnline: details.playersOnline, playersMax: details.playersMax,
-      };
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    const details = await call(conn.id, () => adapter.getServer(conn.id, binding.external_server_id));
+    if (!details) throw notFound("Server not reachable at provider");
+    return {
+      id: details.externalId, name: details.name, status: details.status,
+      edition: details.edition, software: details.software, version: details.version,
+      address: details.address, port: details.port,
+      uptimeSeconds: details.uptimeSeconds,
+      cpuPercent: details.cpuPercent, memoryUsedBytes: details.memoryUsedBytes, diskUsedBytes: details.diskUsedBytes,
+      playersOnline: details.playersOnline, playersMax: details.playersMax,
+    };
   });
 
   // --- File read/write/delete/mkdir/rename ---
@@ -1073,12 +772,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.view");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      const content = await adapter.readFile(conn.id, binding.external_server_id, req.query.path);
-      return { content };
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    const content = await call(conn.id, () => adapter.readFile(conn.id, binding.external_server_id, req.query.path));
+    return { content };
   });
 
   app.put("/organizations/:orgId/providers/servers/:bindingId/files/write", {
@@ -1095,12 +790,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      await adapter.writeFile(conn.id, binding.external_server_id, req.body.path, req.body.content);
-      return noContent(reply);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    await call(conn.id, () => adapter.writeFile(conn.id, binding.external_server_id, req.body.path, req.body.content));
+    return noContent(reply);
   });
 
   app.delete("/organizations/:orgId/providers/servers/:bindingId/files", {
@@ -1117,12 +808,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      await adapter.deleteFile(conn.id, binding.external_server_id, req.query.path);
-      return noContent(reply);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    await call(conn.id, () => adapter.deleteFile(conn.id, binding.external_server_id, req.query.path));
+    return noContent(reply);
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/files/mkdir", {
@@ -1139,12 +826,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      await adapter.createDirectory(conn.id, binding.external_server_id, req.body.path);
-      return noContent(reply);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    await call(conn.id, () => adapter.createDirectory(conn.id, binding.external_server_id, req.body.path));
+    return noContent(reply);
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/files/rename", {
@@ -1161,12 +844,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      await adapter.renameFile(conn.id, binding.external_server_id, req.body.oldPath, req.body.newPath);
-      return noContent(reply);
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    await call(conn.id, () => adapter.renameFile(conn.id, binding.external_server_id, req.body.oldPath, req.body.newPath));
+    return noContent(reply);
   });
 
   // --- Backup restore and download ---
@@ -1187,20 +866,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      const result = await adapter.restoreBackup(conn.id, binding.external_server_id, req.params.backupId);
-      await audit(sql, req, {
-        organizationId: req.params.orgId,
-        action: "provider.backup.restore",
-        targetType: "external_server_binding",
-        targetId: binding.id,
-        outcome: result.success ? "success" : "failure",
-        metadata: { backupId: req.params.backupId, error: result.error },
-      });
-      return result;
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    const result = await call(conn.id, () => adapter.restoreBackup(conn.id, binding.external_server_id, req.params.backupId));
+    await audit(sql, req, {
+      organizationId: req.params.orgId,
+      action: "provider.backup.restore",
+      targetType: "external_server_binding",
+      targetId: binding.id,
+      outcome: result.success ? "success" : "failure",
+      metadata: { backupId: req.params.backupId, error: result.error },
+    });
+    return result;
   });
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/backups/:backupId/download", {
@@ -1219,13 +894,20 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(subject, "providers.view");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    try {
-      const url = await adapter.downloadBackupUrl(conn.id, binding.external_server_id, req.params.backupId);
-      return { url };
-    } finally {
-      adapter.removeConnection(conn.id);
-    }
+    const url = await call(conn.id, () => adapter.downloadBackupUrl(conn.id, binding.external_server_id, req.params.backupId));
+    return { url };
   });
+
+  /** The connection in the request, once the caller is known to be allowed to manage it. */
+  async function manageableConnection(auth: ReturnType<typeof requireAuth>, { orgId, connectionId }: z.infer<typeof ConnParams>) {
+    const subject = await orgSubject(sql, auth, orgId);
+    demand(subject, "providers.manage");
+    const [conn] = await sql<{ id: string; provider_type: ProviderType }[]>`
+      SELECT id, provider_type FROM hosting_provider_connections
+      WHERE id = ${connectionId} AND organization_id = ${orgId}`;
+    if (!conn) throw notFound("Provider connection");
+    return conn;
+  }
 
   async function resolveBinding(orgId: string, bindingId: string) {
     const [binding] = await sql<{ id: string; connection_id: string; external_server_id: string }[]>`
@@ -1234,14 +916,12 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE b.id = ${bindingId} AND b.organization_id = ${orgId}`;
     if (!binding) throw notFound("External server");
 
-    const [conn] = await sql<{ id: string; provider_type: ProviderType; encrypted_auth: Buffer; auth_key_version: number }[]>`
-      SELECT id, provider_type, encrypted_auth, auth_key_version
+    const [conn] = await sql<{ id: string; provider_type: ProviderType }[]>`
+      SELECT id, provider_type
       FROM hosting_provider_connections WHERE id = ${binding.connection_id}`;
     if (!conn) throw notFound("Provider connection");
 
-    const adapter = getAdapter(conn.provider_type);
-    const authData = JSON.parse(decrypt(mk, conn.encrypted_auth, `provider:${conn.id}`).toString("utf8"));
-    adapter.registerConnection(conn.id, buildConnectionContext(authData));
+    const adapter = adapters[conn.provider_type];
 
     return { adapter, conn, binding };
   }

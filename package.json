@@ -9,7 +9,7 @@
     "dev": "pnpm -r --parallel --filter ./apps/api --filter ./apps/web --filter ./apps/worker dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r --filter ./apps/api test",
+    "test": "pnpm -r --filter ./apps/api --filter ./apps/provider-runner test",
     "test:e2e": "pnpm --filter @arcten/e2e test",
     "migrate": "pnpm --filter @arcten/api migrate",
     "openapi": "pnpm --filter @arcten/api openapi && pnpm --filter @arcten/api-client generate"

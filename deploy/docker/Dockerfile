@@ -3,6 +3,7 @@
 #   docker build -f deploy/docker/Dockerfile --target worker -t arcten/worker .
 #   docker build -f deploy/docker/Dockerfile --target web    -t arcten/web .
 #   docker build -f deploy/docker/Dockerfile --target cli    -t arcten/cli .
+#   docker build -f deploy/docker/Dockerfile --target provider-runner -t arcten/provider-runner .
 
 FROM node:22-alpine AS base
 RUN npm install -g pnpm@10.18.0 && apk add --no-cache tini
@@ -15,6 +16,7 @@ COPY apps/worker/package.json apps/worker/
 COPY apps/web/package.json apps/web/
 COPY apps/cli/package.json apps/cli/
 COPY apps/agent/package.json apps/agent/
+COPY apps/provider-runner/package.json apps/provider-runner/
 COPY packages/core/package.json packages/core/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/contracts/package.json packages/contracts/
@@ -59,6 +61,10 @@ COPY apps/cli/tsconfig.json apps/cli/
 COPY apps/cli/src apps/cli/src
 RUN pnpm --filter @arcten/cli build
 
+FROM core-build AS provider-runner-build
+COPY apps/provider-runner apps/provider-runner
+RUN pnpm --filter @arcten/provider-runner build && pnpm --filter @arcten/provider-runner deploy --prod --legacy /out/provider-runner
+
 FROM core-build AS agent-build
 COPY packages/observability packages/observability
 COPY packages/contracts/agent.proto packages/contracts/
@@ -78,6 +84,8 @@ RUN if [ -n "$ARCTEN_AGENT_VERSION" ]; then node -e ' \
 
 FROM node:22-alpine AS api
 RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+# Shared with the provider runner through a volume, so it needs the same owner in every image.
+RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers
 WORKDIR /app
 COPY --from=api-build --chown=arcten:arcten /out/api ./
 COPY --from=api-build --chown=arcten:arcten /repo/apps/api/dist ./dist
@@ -98,6 +106,8 @@ CMD ["node", "dist/main.js"]
 
 FROM node:22-alpine AS worker
 RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+# Shared with the provider runner through a volume, so it needs the same owner in every image.
+RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers
 RUN mkdir -p /var/lib/arcten/ingress && chown -R arcten:arcten /var/lib/arcten
 WORKDIR /app
 COPY --from=worker-build --chown=arcten:arcten /out/worker ./
@@ -127,3 +137,17 @@ COPY --from=cli-build --chown=arcten:arcten /repo/apps/cli/package.json ./
 ENV NODE_ENV=production
 USER arcten
 ENTRYPOINT ["node", "dist/main.js"]
+
+# Runs hosting providers' official CLIs. They are downloaded from npm on the server at first start and are
+# never part of this image: the Shockbyte CLI's licence doesn't allow handing out copies.
+FROM node:22-alpine AS provider-runner
+RUN apk add --no-cache tini && addgroup -S arcten && adduser -S -G arcten arcten
+RUN install -d -o arcten -g arcten -m 0700 /run/arcten-providers /data
+WORKDIR /app
+COPY --from=provider-runner-build --chown=arcten:arcten /out/provider-runner ./
+COPY --from=provider-runner-build --chown=arcten:arcten /repo/apps/provider-runner/dist ./dist
+ENV NODE_ENV=production
+USER arcten
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD node -e "require('http').get({socketPath:'/run/arcten-providers/runner.sock',path:'/health'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "dist/main.js"]

@@ -78,7 +78,7 @@ if [ "${ARCTEN_CLEAN_BUILD:-}" = 1 ]; then
   docker builder prune -af >/dev/null 2>&1 || true
 fi
 
-for s in api worker web; do
+for s in api worker web provider-runner; do
   step "Building $s (several minutes the first time)"
   $C --progress=plain build "$s"
 done

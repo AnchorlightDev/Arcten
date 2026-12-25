@@ -134,7 +134,7 @@ export const PROVIDER_REGISTRY: Record<ProviderType, ProviderMetadata> = {
     supportedServiceTypes: ["minecraft"],
     connectorRequired: true,
     cliPackage: "@shockbyte/panel-cli",
-    cliMinVersion: "0.12.0",
+    cliMinVersion: "0.14.1",
   },
 };
 
@@ -157,62 +157,26 @@ export function defaultCapabilities(): ProviderCapabilities {
   };
 }
 
+/** What Arcten can do with a Shockbyte connection today. The CLI also covers console, files and backups; Arcten doesn't use those yet. */
 export function shockbyteVerifiedCapabilities(): ProviderCapabilities {
   const supported: CapabilityInfo = { status: "supported" };
   const unsupported = (reason: string): CapabilityInfo => ({ status: "unsupported", reason });
+  const notYet = unsupported("Not available in Arcten yet.");
+  const noCommand = unsupported("The Shockbyte CLI has no command for this.");
   return {
     discovery: supported,
     authentication: supported,
-    power: {
-      start: supported,
-      stop: supported,
-      restart: supported,
-      kill: unsupported("The Shockbyte CLI does not expose a force-kill operation."),
-    },
-    console: {
-      history: supported,
-      send: supported,
-      stream: { status: "unverified", reason: "Socket.io streaming has not been verified in unattended mode." },
-    },
-    monitoring: {
-      serverStatus: supported,
-      resources: { status: "unverified", reason: "Resource metrics availability depends on `server show` output." },
-      players: { status: "unverified", reason: "Player counts depend on `server show` output." },
-    },
-    files: {
-      list: supported,
-      read: supported,
-      write: supported,
-      upload: supported,
-      download: supported,
-      mkdir: supported,
-      rename: supported,
-      delete: supported,
-      search: supported,
-      zip: supported,
-      unzip: supported,
-    },
-    sftp: unsupported("SFTP is available through Shockbyte's panel directly, not via the CLI."),
-    backups: {
-      list: supported,
-      create: supported,
-      restore: supported,
-      download: supported,
-      delete: unsupported("The Shockbyte CLI does not expose backup deletion."),
-    },
-    schedules: unsupported("The Shockbyte CLI does not expose schedule management."),
-    configuration: supported,
-    plugins: { status: "supported", reason: "File-based plugin management through the file operations." },
-    migration: {
-      fileExport: supported,
-      backupExport: supported,
-    },
-    databases: {
-      list: supported,
-      create: supported,
-      delete: supported,
-      credentials: supported,
-    },
+    power: { start: supported, stop: supported, restart: supported, kill: noCommand },
+    console: { history: notYet, send: notYet, stream: notYet },
+    monitoring: { serverStatus: noCommand, resources: noCommand, players: noCommand },
+    files: { list: notYet, read: notYet, write: notYet, upload: notYet, download: notYet, mkdir: notYet, rename: notYet, delete: notYet, search: notYet, zip: notYet, unzip: notYet },
+    sftp: noCommand,
+    backups: { list: notYet, create: notYet, restore: notYet, download: notYet, delete: noCommand },
+    schedules: noCommand,
+    configuration: notYet,
+    plugins: notYet,
+    migration: { fileExport: notYet, backupExport: notYet },
+    databases: { list: notYet, create: notYet, delete: notYet, credentials: notYet },
   };
 }
 

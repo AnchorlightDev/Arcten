@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fileURLToPath } from "node:url";
+import { PROVIDER_RUNNER_SOCKET } from "@arcten/core/provider-runner";
 
 // Cross-platform: URL.pathname yields "/C:/…" on Windows, which fs then
 // resolves to a bogus "C:\C:\…". fileURLToPath produces a native path.
@@ -45,10 +46,8 @@ const schema = z.object({
   ARCTEN_SENTRY_DSN: z.union([z.literal(""), z.string().url().refine((value) => value.startsWith("https://"), "Must be an HTTPS Sentry DSN")]).default(""),
   /** VAPID public key used by browser push subscriptions. Private key stays in the worker environment. */
   ARCTEN_VAPID_PUBLIC_KEY: z.union([z.literal(""), z.string().regex(/^[A-Za-z0-9_-]{87}=?$/, "Must be a base64url P-256 public key")]).default(""),
-  /** Shockbyte OAuth application client ID. */
-  ARCTEN_SHOCKBYTE_CLIENT_ID: z.string().default(""),
-  /** Shockbyte OAuth application client secret. */
-  ARCTEN_SHOCKBYTE_CLIENT_SECRET: z.string().default(""),
+  /** Unix socket of the provider runner, which runs hosting providers' official CLIs. */
+  ARCTEN_PROVIDER_RUNNER_SOCKET: z.string().default(PROVIDER_RUNNER_SOCKET),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -111,7 +110,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     nodeCertTtlMs: e.ARCTEN_NODE_CERT_TTL_MS,
     enrollTtlMs: e.ARCTEN_ENROLL_TTL_MS,
     heartbeatIntervalS: e.ARCTEN_HEARTBEAT_INTERVAL_S,
-    shockbyteClientId: e.ARCTEN_SHOCKBYTE_CLIENT_ID || null,
-    shockbyteClientSecret: e.ARCTEN_SHOCKBYTE_CLIENT_SECRET || null,
+    providerRunnerSocket: e.ARCTEN_PROVIDER_RUNNER_SOCKET,
   };
 }

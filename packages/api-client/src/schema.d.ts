@@ -8206,6 +8206,9 @@ export interface paths {
                         }[];
                         /** @default [] */
                         remove?: string[];
+                        /** @default true */
+                        redeploy?: boolean;
+                        confirmed?: boolean;
                     };
                 };
             };
@@ -8225,6 +8228,7 @@ export interface paths {
                                 updatedAt: string;
                                 updatedBy: string | null;
                             }[];
+                            redeploying: boolean;
                         };
                     };
                 };

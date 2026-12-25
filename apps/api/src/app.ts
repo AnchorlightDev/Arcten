@@ -57,6 +57,7 @@ import type { EventBus } from "./event-bus.js";
 import { rateLimitHook } from "./rate-limit.js";
 import type { CA } from "./pki.js";
 import type { AgentGateway } from "./gateway.js";
+import { PROVIDER_ERROR_STATUS, ProviderError } from "./providers/types.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
@@ -224,6 +225,9 @@ export async function buildApp(deps: Deps) {
     }
     if (err instanceof ApiError) {
       return reply.code(err.status).send({ error: { code: err.code, message: err.message, correlationId, details: err.details } });
+    }
+    if (err instanceof ProviderError) {
+      return reply.code(PROVIDER_ERROR_STATUS[err.code] ?? 502).send({ error: { code: err.code.toLowerCase(), message: err.message, correlationId } });
     }
     const e = err as { statusCode?: number; message?: string };
     if (e.statusCode && e.statusCode >= 400 && e.statusCode < 500) {

@@ -52,6 +52,11 @@ async function waitForDeployment(page: Page, label: RegExp) {
   await expect(page.getByText(label).first()).toBeVisible({ timeout: 180_000 });
 }
 
+/** Link of the newest entry on the Deployments tab. */
+async function newestDeployment(page: Page) {
+  return (await page.locator('a[href*="/deployments/"]').first().getAttribute("href"))!;
+}
+
 test.beforeAll(async ({ browser }) => {
   cpSync(FIXTURE, repo, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
@@ -160,6 +165,8 @@ test("an update rolls out without dropping requests", async ({ page }) => {
 test("a failing update keeps the previous revision serving; rollback works", async ({ page }) => {
   await signIn(page);
   const before = (await viaEdge()).body;
+  await page.goto(serviceUrl);
+  const newestBefore = await newestDeployment(page);
   await page.goto(serviceUrl.replace(/\/deployments$/, "/environment"));
   await page.getByRole("button", { name: "Add variable" }).click();
   await page.getByLabel("Variable name").last().fill("CRASH_ON_START");
@@ -167,9 +174,9 @@ test("a failing update keeps the previous revision serving; rollback works", asy
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
 
-  await page.goto(serviceUrl);
-  await page.getByRole("button", { name: "Redeploy" }).first().click();
-  await page.waitForURL(/deployments\/[0-9a-f-]{36}$/);
+  // Saving a variable redeploys by itself: wait for a deployment newer than the last one.
+  await expect.poll(async () => { await page.goto(serviceUrl); return newestDeployment(page); }, { timeout: 30_000, intervals: [2_000] }).not.toBe(newestBefore);
+  await page.goto(await newestDeployment(page));
   await waitForDeployment(page, /crashed during startup/);
   await expect(page.getByText("Nothing changed for users: the previous revision kept serving.")).toBeVisible();
   expect((await viaEdge()).body).toBe(before);

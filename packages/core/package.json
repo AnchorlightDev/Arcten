@@ -33,6 +33,10 @@
     "./events": {
       "types": "./dist/events.d.ts",
       "default": "./dist/events.js"
+    },
+    "./provider-runner": {
+      "types": "./dist/provider-runner.d.ts",
+      "default": "./dist/provider-runner.js"
     }
   },
   "scripts": {
@@ -40,6 +44,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "devDependencies": {
+    "@types/node": "22",
     "typescript": "5.8"
   }
 }

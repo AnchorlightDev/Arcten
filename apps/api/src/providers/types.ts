@@ -19,6 +19,16 @@ export class ProviderError extends Error {
   }
 }
 
+/** HTTP status for each provider error; any other is a 502. */
+export const PROVIDER_ERROR_STATUS: Record<string, number> = {
+  PROVIDER_INVALID_REQUEST: 400,
+  PROVIDER_AUTH_REQUIRED: 409,
+  PROVIDER_BUSY: 429,
+  PROVIDER_UNSUPPORTED: 501,
+  PROVIDER_UNAVAILABLE: 503,
+  PROVIDER_TIMEOUT: 504,
+};
+
 export interface DiscoveredServer {
   externalId: string;
   name: string;
