@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Pickaxe, Plus, Users } from "lucide-react";
+import { Pickaxe, Plus, Puzzle, Users } from "lucide-react";
 import Link from "next/link";
-import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { ExternalSoftwareUpdates } from "@/components/external-software";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
 import { MinecraftTabs } from "@/components/minecraft-tabs";
@@ -32,7 +33,13 @@ export default function MinecraftServersPage() {
   const power = useExternalPower();
   const canPower = can("providers.manage") && external.length > 0;
   const create = can("service.deploy") && <Link href="/minecraft/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New server</Button></Link>;
-  const actions = <div className="flex gap-2"><Link href="/minecraft/jars"><Button>Jar library</Button></Link>{create}</div>;
+  const actions = (
+    <div className="flex flex-wrap gap-2">
+      {/* For servers at a hosting provider: one jar onto several of them, replacing the old version. */}
+      {canPower && <Link href="/minecraft/plugins"><Button icon={<Puzzle className="h-4 w-4" />}>Install a plugin</Button></Link>}
+      <Link href="/minecraft/jars"><Button>Jar library</Button></Link>{create}
+    </div>
+  );
 
   return (
     <>
@@ -40,6 +47,7 @@ export default function MinecraftServersPage() {
       <MinecraftTabs />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       {found.isError && <div className="mb-3"><ErrorBanner message={`Couldn't load servers from your hosting providers. ${errorMessage(found.error)}`} onRetry={() => found.refetch()} /></div>}
+      {showExternal && <ExternalSoftwareUpdates canManage={can("providers.manage")} />}
       <div className="card">
         <ExternalServerNotes servers={external} power={power} />
         {!list.data || (showExternal && found.isLoading) ? (
@@ -110,7 +118,7 @@ export default function MinecraftServersPage() {
                       ? <span className="inline-flex items-center gap-1 whitespace-nowrap"><Users className="h-3 w-3 text-subtle" />{externalPlayers(s)}</span>
                       : <span className="text-subtle">-</span>}
                   </td>
-                  <td className="px-4 py-3 text-xs">{s.software ?? "-"} <span className="font-mono text-subtle">{s.version}</span></td>
+                  <td className="px-4 py-3 text-xs">{s.software ?? "-"} <span className="font-mono text-subtle">{s.version}</span><ExternalUpdateBadge server={s} /></td>
                   <td className="px-4 py-3 font-mono text-xs text-muted">{externalAddress(s) ?? "-"}</td>
                   <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? fmtBytes(s.allocatedMemoryMb * 1024 * 1024) : "-"}</td>
                   {canPower && <td className="px-4 py-3"><ExternalPowerButtons server={s} power={power} /></td>}

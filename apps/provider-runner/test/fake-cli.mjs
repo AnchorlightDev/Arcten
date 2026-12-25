@@ -102,6 +102,11 @@ if (positional[0] === "file") {
 // The real CLI joins every word after "console send" into the command.
 if (command.startsWith("console send ")) done({ ok: true, command: command.slice("console send ".length) });
 if (command === "server start" && args.includes("--yes")) fail("Nonexistent flag: --yes", 2);
+if (positional.slice(0, 3).join(" ") === "server config set") {
+  if (!args.includes("--yes")) fail("Aborted", 2);
+  if (control("config-fails")) fail('Unknown build "latest". Choose from: 1, 2.', 1);
+  done({ ok: true, instanceId: "i-1", configuration: { buildId: "Latest" }, resync: "skipped" });
+}
 if (["server stop", "server restart"].includes(command) && !args.includes("--yes")) fail("Aborted", 2);
 if (/^server (start|stop|restart)$/.test(command)) done({ ok: true });
 fail(`command ${command} not found`, 2);

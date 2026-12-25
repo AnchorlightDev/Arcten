@@ -1,3 +1,4 @@
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import {
@@ -9,7 +10,8 @@ import {
   type ProviderType,
 } from "@arcten/core";
 import { Readable } from "node:stream";
-import { MAX_CONSOLE_COMMAND, MAX_PROVIDER_FILE_BYTES, MAX_PROVIDER_PATH, providerPath, ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { MAX_CONSOLE_COMMAND, MAX_PROVIDER_FILE_BYTES, MAX_PROVIDER_PATH, providerPath, ProviderRunnerClient, RUNNER_SOFTWARE_TARGETS, type RunnerSoftwareTarget } from "@arcten/core/provider-runner";
+import { SOFTWARE_PROJECT_NAMES, SOFTWARE_PROJECTS, softwareProject, softwareUpdate, type SoftwareProject } from "@arcten/core/provider-software";
 import {
   cleanRestartReason, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
   nextDailyRestart, quietestHour, restartWarningKind,
@@ -64,6 +66,11 @@ const ExternalServerOut = z.object({
   arctenServerId: z.string().nullable(),
   importedAt: z.string().nullable(),
   lastSeenAt: z.string().nullable(),
+  /** A newer build of this server's software is out. See the server's software for the details. */
+  updateAvailable: z.boolean(),
+  /** The build the server runs and the newest build of its version, when Arcten has worked them out. */
+  softwareBuild: z.number().nullable(),
+  latestBuild: z.number().nullable(),
 });
 
 function isoOrNull(d: Date | null | undefined): string | null {
@@ -434,6 +441,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         arctenServerId: saved!.minecraft_server_id,
         importedAt: isoOrNull(saved!.imported_at),
         lastSeenAt: new Date().toISOString(),
+        updateAvailable: false,
+        softwareBuild: null,
+        latestBuild: null,
       });
     }
 
@@ -472,8 +482,13 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
              b.external_address, b.external_port, b.external_edition, b.external_software,
              b.external_version, b.minecraft_server_id, b.imported_at, b.last_seen_at,
              b.external_metadata, c.provider_type,
-             coalesce(b.last_seen_at > now() - interval '10 minutes', false) AS fresh
+             coalesce(b.last_seen_at > now() - interval '10 minutes', false) AS fresh,
+             -- Only what was found about the software the server runs now counts.
+             coalesce(sw.latest_build > sw.build AND b.external_software ~* sw.project, false) AS update_available,
+             CASE WHEN b.external_software ~* sw.project THEN sw.build END AS software_build,
+             CASE WHEN b.external_software ~* sw.project THEN sw.latest_build END AS latest_build
       FROM external_server_bindings b JOIN hosting_provider_connections c ON c.id = b.connection_id
+      LEFT JOIN external_server_software sw ON sw.binding_id = b.id
       WHERE b.organization_id = ${req.params.orgId}
         ${filter ? sql`AND b.connection_id = ${filter}` : sql``}
       ORDER BY b.external_name`;
@@ -499,6 +514,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       arctenServerId: r.minecraft_server_id,
       importedAt: isoOrNull(r.imported_at),
       lastSeenAt: isoOrNull(r.last_seen_at),
+      updateAvailable: r.update_available,
+      softwareBuild: r.software_build,
+      latestBuild: r.latest_build,
     }));
   });
 
@@ -701,11 +719,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     open: z.object({
       id: Id, source: z.enum(["manual", "daily"]), reason: z.string(), restartAt: z.string(), countdownSeconds: z.number(),
       status: z.enum(["pending", "restarting", "cancelling"]), requestedBy: z.string().nullable(),
+      /** True when the countdown ends in a software update, which the provider applies by restarting the server. */
+      update: z.boolean(),
       /** Why the last warning couldn't be sent, if it couldn't. The restart still goes ahead. */
       warningError: z.string().nullable(),
     }).nullable(),
     /** The restart that finished most recently, or null. */
-    last: z.object({ source: z.enum(["manual", "daily"]), status: z.enum(["cancelled", "done", "failed"]), finishedAt: z.string().nullable(), error: z.string().nullable() }).nullable(),
+    last: z.object({
+      source: z.enum(["manual", "daily"]), status: z.enum(["cancelled", "done", "failed"]), finishedAt: z.string().nullable(), error: z.string().nullable(),
+      update: z.boolean(),
+    }).nullable(),
     schedule: z.object({
       enabled: z.boolean(), useQuietest: z.boolean(), time: z.string(), timeZone: z.string(), countdownMinutes: z.number(),
       /** The quietest hour of the day in UTC, or null until there are three days of player counts. */
@@ -716,13 +739,13 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   interface RestartBinding {
-    id: string; connection_id: string; external_server_id: string; external_name: string; status: string;
+    id: string; organization_id: string; connection_id: string; external_server_id: string; external_name: string; status: string;
     external_edition: string | null; external_software: string | null; game_type: string | null;
   }
   /** An external server of this organisation, with a status that is "unknown" once updates stop arriving. */
   async function restartBinding(orgId: string, bindingId: string): Promise<RestartBinding> {
     const [b] = await sql<RestartBinding[]>`
-      SELECT id, connection_id, external_server_id, external_name, external_edition, external_software, external_metadata->>'gameType' AS game_type,
+      SELECT id, organization_id, connection_id, external_server_id, external_name, external_edition, external_software, external_metadata->>'gameType' AS game_type,
              CASE WHEN last_seen_at > now() - interval '10 minutes' THEN coalesce(external_status, 'unknown') ELSE 'unknown' END AS status
       FROM external_server_bindings WHERE id = ${bindingId} AND organization_id = ${orgId}`;
     if (!b) throw notFound("External server");
@@ -731,11 +754,11 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function restartState(b: RestartBinding): Promise<z.infer<typeof RestartOut>> {
     const [open] = await sql<any[]>`
-      SELECT r.id, r.source, r.reason, r.restart_at, r.countdown_seconds, r.status, r.error, u.display_name
+      SELECT r.id, r.source, r.action, r.reason, r.restart_at, r.countdown_seconds, r.status, r.error, u.display_name
       FROM external_server_restarts r LEFT JOIN users u ON u.id = r.requested_by
       WHERE r.binding_id = ${b.id} AND r.status IN ('pending', 'restarting', 'cancelling')`;
     const [last] = await sql<any[]>`
-      SELECT source, status, finished_at, error FROM external_server_restarts
+      SELECT source, action, status, finished_at, error FROM external_server_restarts
       WHERE binding_id = ${b.id} AND status IN ('cancelled', 'done', 'failed') ORDER BY finished_at DESC NULLS LAST LIMIT 1`;
     const [s] = await sql<{ enabled: boolean; use_quietest: boolean; restart_time: string; time_zone: string; countdown_seconds: number }[]>`
       SELECT enabled, use_quietest, restart_time, time_zone, countdown_seconds FROM external_server_restart_schedules WHERE binding_id = ${b.id}`;
@@ -748,9 +771,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       warnings: restartWarningKind({ gameType: b.game_type ?? "minecraft", edition: b.external_edition ?? "unknown", software: b.external_software }),
       open: open ? {
         id: open.id, source: open.source, reason: open.reason, restartAt: open.restart_at.toISOString(), countdownSeconds: open.countdown_seconds,
-        status: open.status, requestedBy: open.display_name ?? null, warningError: open.error ?? null,
+        status: open.status, requestedBy: open.display_name ?? null, update: open.action !== "restart", warningError: open.error ?? null,
       } : null,
-      last: last ? { source: last.source, status: last.status, finishedAt: isoOrNull(last.finished_at), error: last.error ?? null } : null,
+      last: last ? { source: last.source, status: last.status, finishedAt: isoOrNull(last.finished_at), error: last.error ?? null, update: last.action !== "restart" } : null,
       schedule: {
         ...schedule,
         countdownMinutes: Math.round((s?.countdown_seconds ?? 300) / 60),
@@ -861,6 +884,214 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, ...s },
     });
     return restartState(b);
+  });
+
+  /** The most servers one request can update. */
+  const MAX_BULK_SERVERS = 50;
+
+  // --- Software updates: which Paper, Purpur or Velocity build a server runs, and the newest one ---
+  // The worker does the checking (see apps/worker/src/provider-software.ts). These routes read what it
+  // found, ask it to look again, and start an update, which runs through the restart countdown above.
+
+  const SoftwareOut = z.object({
+    /** False when this server's software isn't one Arcten can check for updates. Everything else is then empty. */
+    supported: z.boolean(),
+    project: z.enum(SOFTWARE_PROJECTS).nullable(),
+    /** The project's name, such as "Paper". */
+    name: z.string().nullable(),
+    /** What the server runs, or null until a check has worked it out. */
+    version: z.string().nullable(),
+    build: z.number().nullable(),
+    /** The newest build of the running version, and the newest version of the project. */
+    latestBuild: z.number().nullable(),
+    latestVersion: z.string().nullable(),
+    updateAvailable: z.boolean(),
+    buildsBehind: z.number(),
+    /** A newer version than the one running, or null. */
+    newerVersion: z.string().nullable(),
+    /** Whether Arcten will move the server to the newer version itself. Only for proxies, which have no world to convert. */
+    canUpdateVersion: z.boolean(),
+    checkedAt: z.string().nullable(),
+    /** A check is waiting to run or running now. */
+    checking: z.boolean(),
+    /** Why the last check couldn't tell. */
+    error: z.string().nullable(),
+    /** An update that is counting down or being applied now. Cancel it with DELETE .../restart. */
+    pending: z.object({ target: z.enum(RUNNER_SOFTWARE_TARGETS), restartAt: z.string(), status: z.enum(["pending", "restarting", "cancelling"]) }).nullable(),
+    /**
+     * The last update Arcten asked the provider for. "waiting": the server hasn't come back with a new build
+     * yet. "unchanged": it has had long enough and still runs the old build, so the update didn't take.
+     */
+    lastUpdate: z.object({ requestedAt: z.string(), outcome: z.enum(["applied", "waiting", "unchanged"]), fromBuild: z.number().nullable(), fromVersion: z.string().nullable() }).nullable(),
+  });
+
+  interface SoftwareRow {
+    project: SoftwareProject | null; version: string | null; build: number | null; latest_build: number | null; latest_version: string | null;
+    checked_at: Date | null; error: string | null; due: boolean;
+    update_requested_at: Date | null; update_from_version: string | null; update_from_build: number | null; update_recent: boolean | null;
+  }
+
+  async function softwareState(b: RestartBinding): Promise<z.infer<typeof SoftwareOut>> {
+    const project = softwareProject(b.external_software);
+    const none = {
+      supported: false, project: null, name: null, version: null, build: null, latestBuild: null, latestVersion: null, updateAvailable: false, buildsBehind: 0,
+      newerVersion: null, canUpdateVersion: false, checkedAt: null, checking: false, error: null, pending: null, lastUpdate: null,
+    };
+    if (!project) return none;
+    const [row] = await sql<SoftwareRow[]>`
+      SELECT project, version, build, latest_build, latest_version, checked_at, error, check_after <= now() AS due,
+             update_requested_at, update_from_version, update_from_build, update_requested_at > now() - interval '15 minutes' AS update_recent
+      FROM external_server_software WHERE binding_id = ${b.id}`;
+    const [open] = await sql<{ action: "update_build" | "update_version"; restart_at: Date; status: "pending" | "restarting" | "cancelling" }[]>`
+      SELECT action, restart_at, status FROM external_server_restarts
+      WHERE binding_id = ${b.id} AND action <> 'restart' AND status IN ('pending', 'restarting', 'cancelling')`;
+    // What an earlier check found about other software (the server was Paper, and is Velocity now) says nothing.
+    const s = row?.project === project ? row : undefined;
+    const running = s?.version && s.build !== null ? { version: s.version, build: s.build } : null;
+    const update = softwareUpdate(running, { latestBuild: s?.latest_build ?? null, latestVersion: s?.latest_version ?? null });
+    const changed = !!s && (s.build !== s.update_from_build || s.version !== s.update_from_version);
+    return {
+      ...none,
+      supported: true, project, name: SOFTWARE_PROJECT_NAMES[project],
+      version: running?.version ?? null, build: running?.build ?? null,
+      latestBuild: s?.latest_build ?? null, latestVersion: s?.latest_version ?? null,
+      ...update,
+      canUpdateVersion: project === "velocity" && update.newerVersion !== null,
+      checkedAt: isoOrNull(s?.checked_at), checking: !row || row.due || (row.project !== null && row.project !== project), error: s?.error ?? null,
+      pending: open ? { target: open.action === "update_version" ? "version" : "build", restartAt: open.restart_at.toISOString(), status: open.status } : null,
+      lastUpdate: s?.update_requested_at ? {
+        requestedAt: s.update_requested_at.toISOString(), outcome: changed ? "applied" : s.update_recent ? "waiting" : "unchanged",
+        fromBuild: s.update_from_build, fromVersion: s.update_from_version,
+      } : null,
+    };
+  }
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/software", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out",
+      params: BindingParams,
+      response: { 200: SoftwareOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.view");
+    return softwareState(await restartBinding(req.params.orgId, req.params.bindingId));
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/software/check", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Look for a software update now. The check runs in the background: read the software again a few seconds later.",
+      params: BindingParams,
+      response: { 200: SoftwareOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await sql`
+      INSERT INTO external_server_software (binding_id, check_after) VALUES (${b.id}, now())
+      ON CONFLICT (binding_id) DO UPDATE SET check_after = now()`;
+    return softwareState(b);
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/software/update", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited.",
+      params: BindingParams,
+      body: z.object({
+        target: z.enum(RUNNER_SOFTWARE_TARGETS).default("build"),
+        /** How long players are warned for. 0 updates straight away, without a warning. A stopped server is always updated straight away. */
+        delayMinutes: z.number().int().min(0).max(MAX_RESTART_COUNTDOWN_S / 60),
+      }),
+      response: { 201: SoftwareOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await startSoftwareUpdate(req, auth.userId, b, req.body.target, req.body.delayMinutes);
+    return reply.code(201).send(await softwareState(b));
+  });
+
+  /** Start the countdown to a software update on one server. Throws an ApiError saying why when it can't. */
+  async function startSoftwareUpdate(req: FastifyRequest, userId: string, b: RestartBinding, target: RunnerSoftwareTarget, delayMinutes: number) {
+    const state = await softwareState(b);
+    if (!state.supported || state.build === null) {
+      throw new ApiError(409, "software_unknown", "Arcten doesn't know which build this server runs yet. Check for updates first.");
+    }
+    if (target === "build" && !state.updateAvailable) throw new ApiError(409, "up_to_date", "This server already runs the newest build of its version.");
+    if (target === "version" && !state.canUpdateVersion) {
+      throw new ApiError(409, "version_update_unavailable", state.newerVersion
+        ? "Arcten doesn't change a game server's Minecraft version, because the world is converted and can't go back. Change it in your provider's panel after a backup."
+        : "This server already runs the newest version.");
+    }
+    const to = target === "build" ? `${state.name} build ${state.latestBuild}` : `${state.name} ${state.newerVersion}`;
+    // Nobody is on a stopped server to warn. The update is saved now and applies when it next starts.
+    const seconds = b.status === "offline" ? 0 : delayMinutes * 60;
+    const added = await sql`
+      INSERT INTO external_server_restarts (binding_id, organization_id, source, action, requested_by, reason, countdown_seconds, restart_at)
+      VALUES (${b.id}, ${b.organization_id}, 'manual', ${target === "build" ? "update_build" : "update_version"}, ${userId},
+              ${cleanRestartReason(`update to ${to}`)}, ${seconds}, now() + make_interval(secs => ${seconds}))
+      ON CONFLICT DO NOTHING`;
+    if (!added.count) throw new ApiError(409, "restart_in_progress", "A restart countdown is already running on this server. Cancel it first.");
+    await audit(sql, req, {
+      organizationId: b.organization_id, action: "provider.server.software.update.schedule", targetType: "external_server_binding", targetId: b.id,
+      outcome: "success", metadata: {
+        externalServerId: b.external_server_id, name: b.external_name, target, from: `${state.name} ${state.version} build ${state.build}`, to,
+        delayMinutes: Math.round(seconds / 60),
+      },
+    });
+    return to;
+  }
+
+  app.post("/organizations/:orgId/providers/software/update", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server.",
+      params: z.object({ orgId: Id }),
+      body: z.object({
+        bindingIds: z.array(Id).min(1).max(MAX_BULK_SERVERS),
+        /** How long players are warned for on each server. 0 updates straight away. */
+        delayMinutes: z.number().int().min(0).max(MAX_RESTART_COUNTDOWN_S / 60),
+      }),
+      response: {
+        200: z.object({
+          results: z.array(z.object({
+            bindingId: Id, name: z.string().nullable(), started: z.boolean(),
+            /** What the server is being updated to, such as "Paper build 232". */
+            to: z.string().nullable(),
+            /** Why this server's update didn't start. */
+            error: z.string().nullable(),
+          })),
+        }),
+        403: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+    const results = [];
+    // One at a time, in the order asked for. A server that can't be updated doesn't stop the others.
+    for (const bindingId of new Set(req.body.bindingIds)) {
+      let name: string | null = null;
+      try {
+        const b = await restartBinding(req.params.orgId, bindingId);
+        name = b.external_name;
+        const to = await startSoftwareUpdate(req, auth.userId, b, "build", req.body.delayMinutes);
+        results.push({ bindingId, name, started: true, to, error: null });
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        results.push({ bindingId, name, started: false, to: null, error: err.message });
+      }
+    }
+    return { results };
   });
 
   // --- Files ---

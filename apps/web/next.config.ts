@@ -32,6 +32,14 @@ const config: NextConfig = {
       { source: "/.well-known/oauth-authorization-server/mcp", destination: `${apiOrigin}/api/v1/oauth/authorization-server` },
     ];
   },
+  // Pages for servers at a hosting provider moved from Providers to Minecraft. Old links still work.
+  async redirects() {
+    return [
+      { source: "/providers/servers/:bindingId", destination: "/minecraft/external/:bindingId", permanent: false },
+      { source: "/providers/servers/:bindingId/files", destination: "/minecraft/external/:bindingId/files", permanent: false },
+      { source: "/providers/plugins", destination: "/minecraft/plugins", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

@@ -1,5 +1,6 @@
 /**
- * Restarts servers at a hosting provider after warning the players.
+ * Restarts servers at a hosting provider after warning the players. A countdown can also end in a
+ * software update, which the provider applies by restarting the server.
  *
  * Each run does three things:
  *   1. starts a countdown for every daily restart that is now due,
@@ -19,7 +20,7 @@ import {
 
 interface OpenRestart {
   id: string; binding_id: string; organization_id: string; connection_id: string; external_server_id: string; external_name: string;
-  source: "manual" | "daily"; reason: string; countdown_seconds: number; status: "pending" | "cancelling";
+  source: "manual" | "daily"; action: "restart" | "update_build" | "update_version"; reason: string; countdown_seconds: number; status: "pending" | "cancelling";
   warned_at_seconds: number | null; remaining: number;
   external_status: string | null; external_edition: string | null; external_software: string | null; game_type: string | null;
 }
@@ -47,8 +48,9 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
   async function audit(r: OpenRestart, outcome: "success" | "failure", error: string | null) {
     await sql`
       INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-      VALUES (${randomUUID()}, ${r.organization_id}, 'Arcten worker', 'provider.server.restart', 'external_server_binding', ${r.binding_id}, ${outcome},
-              ${sql.json({ externalServerId: r.external_server_id, name: r.external_name, source: r.source, reason: r.reason, error })})`;
+      VALUES (${randomUUID()}, ${r.organization_id}, 'Arcten worker', ${r.action === "restart" ? "provider.server.restart" : "provider.server.software.update"},
+              'external_server_binding', ${r.binding_id}, ${outcome},
+              ${sql.json({ externalServerId: r.external_server_id, name: r.external_name, source: r.source, action: r.action, reason: r.reason, error })})`;
   }
 
   /** Start a countdown for each daily restart whose time is closer than its warning period. */
@@ -110,19 +112,31 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
   async function restart(r: OpenRestart) {
     const [mine] = await sql`UPDATE external_server_restarts SET status = 'restarting' WHERE id = ${r.id} AND status = 'pending' RETURNING id`;
     if (!mine) return;
-    if (r.external_status === "offline") {
+    const update = r.action !== "restart";
+    // A plain restart leaves a stopped server stopped. An update is still saved, ready for its next start.
+    if (!update && r.external_status === "offline") {
       await finish(r, "failed", "The server was stopped, so it wasn't restarted.");
       return;
     }
     if (r.warned_at_seconds !== null) await send(r, restartNowCommands(kindOf(r)));
     try {
-      await runner.power(r.connection_id, r.external_server_id, "restart");
+      if (update) {
+        // Recorded first, with what the server runs now, so a later check can tell whether the update took.
+        await sql`
+          UPDATE external_server_software
+          SET update_requested_at = now(), update_from_version = version, update_from_build = build, check_after = now() + interval '2 minutes'
+          WHERE binding_id = ${r.binding_id}`;
+        await runner.updateSoftware(r.connection_id, r.external_server_id, r.action === "update_version" ? "version" : "build");
+      } else {
+        await runner.power(r.connection_id, r.external_server_id, "restart");
+      }
       // Shown straight away. The next sync, within a minute, records what really happened.
-      await sql`UPDATE external_server_bindings SET external_status = 'restarting', updated_at = now() WHERE id = ${r.binding_id}`;
+      if (r.external_status !== "offline") await sql`UPDATE external_server_bindings SET external_status = 'restarting', updated_at = now() WHERE id = ${r.binding_id}`;
       await finish(r, "done", null);
       await audit(r, "success", null);
     } catch (err) {
-      const message = err instanceof RunnerError ? err.message.slice(0, 300) : "The restart failed.";
+      if (update) await sql`UPDATE external_server_software SET update_requested_at = NULL, check_after = now() WHERE binding_id = ${r.binding_id}`;
+      const message = err instanceof RunnerError ? err.message.slice(0, 300) : update ? "The update failed." : "The restart failed.";
       await finish(r, "failed", message);
       await audit(r, "failure", message);
     }
@@ -147,7 +161,7 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       WHERE status = 'restarting' AND restart_at < now() - ${STUCK_AFTER}::interval`;
 
     const open = await sql<OpenRestart[]>`
-      SELECT r.id, r.binding_id, r.organization_id, r.source, r.reason, r.countdown_seconds, r.status, r.warned_at_seconds,
+      SELECT r.id, r.binding_id, r.organization_id, r.source, r.action, r.reason, r.countdown_seconds, r.status, r.warned_at_seconds,
              extract(epoch FROM r.restart_at - now())::float8 AS remaining,
              b.connection_id, b.external_server_id, b.external_name, b.external_status, b.external_edition, b.external_software,
              b.external_metadata->>'gameType' AS game_type

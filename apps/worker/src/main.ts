@@ -30,6 +30,7 @@ import { envRedeployer } from "./env-redeploy.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerRestartWorker } from "./provider-restarts.js";
+import { providerSoftwareWorker } from "./provider-software.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
 import { captureException } from "@arcten/observability/sentry";
@@ -215,6 +216,13 @@ const JOBS: Job[] = [
     everyMs: 5_000,
     timeoutMs: 120_000,
     run: providerRestartWorker(sql),
+  },
+  {
+    // Quick when nothing is due, so "Check now" in the panel is answered within a few seconds.
+    name: "check-provider-software",
+    everyMs: 10_000,
+    timeoutMs: 180_000,
+    run: providerSoftwareWorker(sql),
   },
   {
     name: "process-migrations",

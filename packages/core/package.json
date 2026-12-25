@@ -41,6 +41,14 @@
     "./provider-restarts": {
       "types": "./dist/provider-restarts.d.ts",
       "default": "./dist/provider-restarts.js"
+    },
+    "./provider-software": {
+      "types": "./dist/provider-software.d.ts",
+      "default": "./dist/provider-software.js"
+    },
+    "./plugin-jars": {
+      "types": "./dist/plugin-jars.d.ts",
+      "default": "./dist/plugin-jars.js"
     }
   },
   "scripts": {

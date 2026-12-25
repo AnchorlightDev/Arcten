@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { clearSoftwareCache } from "@arcten/core/provider-software";
 import { migrationWorker } from "../../worker/src/migration-worker.js";
 import { providerRestartWorker } from "../../worker/src/provider-restarts.js";
+import { providerSoftwareWorker } from "../../worker/src/provider-software.js";
 import { providerSyncWorker } from "../../worker/src/provider-sync.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 
@@ -359,6 +362,214 @@ describe("Shockbyte connections", () => {
     ]);
   });
 
+  it("counts a provider's game servers on the overview, and flags one that has crashed", async () => {
+    const health = async () => (await owner.get(`${base}/overview/health`)).body;
+    const set = (status: string, seen = "now()") => t.sql`UPDATE external_server_bindings SET external_status = ${status}, last_seen_at = ${t.sql.unsafe(seen)} WHERE id = ${bindingId}`;
+    await set("online");
+    expect(await health()).toMatchObject({ minecraft: { total: 1, failed: 0, degraded: 0 }, externalServers: 1, attention: [] });
+    await set("crashed");
+    const crashed = await health();
+    expect(crashed.minecraft).toEqual({ total: 1, failed: 1, degraded: 0 });
+    expect(crashed.attention).toMatchObject([{ id: `ext-${bindingId}`, severity: "critical", title: "Lobby has crashed", href: `/minecraft/external/${bindingId}` }]);
+    // Nothing heard from the provider for a while: the status is no longer known.
+    await set("online", "now() - interval '20 minutes'");
+    expect((await health()).minecraft).toEqual({ total: 1, failed: 0, degraded: 1 });
+    await set("online");
+  });
+
+  describe("software updates", () => {
+    const files = "/shockbyte/:c/servers/:s/files";
+    const software = () => owner.get(`${base}/providers/servers/${bindingId}/software`);
+    const file = (path: string, max: number, head: number) => `GET ${files}/content?${new URLSearchParams({ path, max: String(max), head: String(head) })}`;
+    const HISTORY = file("/version_history.json", 256 * 1024, 64 * 1024);
+    const LOG = file("/logs/latest.log", 64 * 1024 * 1024, 256 * 1024);
+    const missing = () => error("provider_error", "Failed to read: 404");
+    const history = (build: string) => [200, Buffer.from(JSON.stringify({ oldVersion: "x", currentVersion: build }))] as [number, unknown];
+    /** What the pretend PaperMC website says, by path. A missing path is a 404. */
+    let site: Record<string, unknown> = {};
+    let siteStatus = 200;
+    let upstream: Server;
+    let check: ReturnType<typeof providerSoftwareWorker>;
+    let tick: ReturnType<typeof providerRestartWorker>;
+    /** Run a check now, whatever its schedule says. */
+    const checkNow = async () => {
+      clearSoftwareCache();
+      await t.sql`UPDATE external_server_software SET check_after = now() WHERE binding_id = ${bindingId}`;
+      return check();
+    };
+
+    beforeAll(async () => {
+      upstream = createServer((req, res) => {
+        const body = site[req.url ?? ""];
+        res.writeHead(siteStatus !== 200 ? siteStatus : body === undefined ? 404 : 200, { "content-type": "application/json" }).end(JSON.stringify(body ?? {}));
+      });
+      await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+      process.env.ARCTEN_PAPER_API = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/paper`;
+      site = {
+        "/paper/v3/projects/paper": { versions: { "1.21": ["1.21.8", "1.21.4"], "1.20": ["1.20.6"], "1.22": ["1.22-pre1"] } },
+        "/paper/v3/projects/paper/versions/1.21.4/builds": [{ id: 232, channel: "STABLE" }, { id: 233, channel: "BETA" }, { id: 180, channel: "STABLE" }],
+        "/paper/v3/projects/velocity": { versions: { "3.0.0": ["3.5.0-SNAPSHOT", "3.4.0-SNAPSHOT"] } },
+        "/paper/v3/projects/velocity/versions/3.4.0-SNAPSHOT/builds": [{ id: 558, channel: "STABLE" }, { id: 527, channel: "STABLE" }],
+      };
+      check = providerSoftwareWorker(t.sql, new ProviderRunnerClient(SOCKET));
+      tick = providerRestartWorker(t.sql, new ProviderRunnerClient(SOCKET));
+      anyConsoleCommand = true;
+      answers["POST /shockbyte/:c/servers/:s/software?to=build"] = [200, { ok: true }];
+      answers["POST /shockbyte/:c/servers/:s/software?to=version"] = [200, { ok: true }];
+    });
+    afterAll(async () => {
+      anyConsoleCommand = false;
+      delete process.env.ARCTEN_PAPER_API;
+      await new Promise((r) => upstream.close(r));
+      // The restart tests that follow expect a server nothing has happened to yet.
+      await t.sql`DELETE FROM external_server_restarts`;
+      await t.sql`DELETE FROM external_server_software`;
+      await t.sql`UPDATE external_server_bindings SET external_software = 'Paper', external_status = 'online' WHERE id = ${bindingId}`;
+    });
+    beforeEach(() => t.sql`UPDATE external_server_bindings SET external_status = 'online', last_seen_at = now() WHERE id = ${bindingId}`);
+
+    it("reads the running build from the server's files and the newest from the project", async () => {
+      expect((await software()).body).toMatchObject({ supported: true, project: "paper", name: "Paper", build: null, updateAvailable: false, checking: true });
+      answers[HISTORY] = history("1.21.4-180-abc1234 (MC: 1.21.4)");
+      expect(await check()).toEqual({ checked: 1, failed: 0 });
+      expect((await software()).body).toMatchObject({
+        version: "1.21.4", build: 180, latestBuild: 232, latestVersion: "1.21.8", updateAvailable: true, buildsBehind: 52,
+        // A newer Minecraft version is named, but Arcten won't convert a world to it.
+        newerVersion: "1.21.8", canUpdateVersion: false, checking: false, error: null, pending: null, lastUpdate: null,
+      });
+      expect((await owner.get(`${base}/providers/servers`)).body.find((s: any) => s.id === bindingId).updateAvailable).toBe(true);
+      // Not due again for hours, until someone asks.
+      expect(await check()).toEqual({ checked: 0, failed: 0 });
+      expect((await owner.post(`${base}/providers/servers/${bindingId}/software/check`)).body.checking).toBe(true);
+      expect(await check()).toEqual({ checked: 1, failed: 0 });
+    });
+
+    it("falls back to the log, and keeps what it knew when a check can't tell", async () => {
+      answers[HISTORY] = missing();
+      answers[LOG] = [200, Buffer.from("[12:00:00] [ServerMain/INFO]: Loading\n[12:00:01] [Server thread/INFO]: This server is running Paper version 1.21.4-232-ver/1.21.4@12d8fe0 (2026-12-01T00:00:00Z) (Implementing API version 1.21.4-R0.1-SNAPSHOT)\n")];
+      expect(await checkNow()).toEqual({ checked: 1, failed: 0 });
+      expect((await software()).body).toMatchObject({ build: 232, latestBuild: 232, updateAvailable: false, buildsBehind: 0, error: null });
+      expect((await owner.get(`${base}/providers/servers`)).body.find((s: any) => s.id === bindingId).updateAvailable).toBe(false);
+
+      // Neither file is there: a server that has never started.
+      answers[LOG] = missing();
+      expect(await checkNow()).toEqual({ checked: 0, failed: 1 });
+      expect((await software()).body).toMatchObject({ build: 232, latestBuild: 232, error: expect.stringMatching(/Start the server once/) });
+
+      // The project's website is down: the running build is still read.
+      answers[HISTORY] = history("git-Paper-180 (MC: 1.21.4)");
+      siteStatus = 503;
+      expect(await checkNow()).toEqual({ checked: 0, failed: 1 });
+      expect((await software()).body).toMatchObject({ build: 180, latestBuild: 232, updateAvailable: true, error: expect.stringMatching(/returned HTTP 503/) });
+      siteStatus = 200;
+      expect(await checkNow()).toEqual({ checked: 1, failed: 0 });
+      expect((await software()).body).toMatchObject({ build: 180, latestBuild: 232, updateAvailable: true, error: null });
+    });
+
+    it("updates after a countdown, and says whether the update took", async () => {
+      const url = `${base}/providers/servers/${bindingId}/software/update`;
+      // A game server's Minecraft version is not changed from Arcten.
+      expect((await owner.post(url, { target: "version", delayMinutes: 0 })).body.error.code).toBe("version_update_unavailable");
+      const made = await owner.post(url, { delayMinutes: 5 });
+      expect(made.status).toBe(201);
+      expect(made.body.pending).toMatchObject({ target: "build", status: "pending" });
+      expect((await owner.post(url, { delayMinutes: 5 })).body.error.code).toBe("restart_in_progress");
+      expect((await owner.get(`${base}/providers/servers/${bindingId}/restart`)).body.open).toMatchObject({ reason: "update to Paper build 232", countdownSeconds: 300 });
+
+      asked = [];
+      expect(await tick()).toMatchObject({ warned: 1, restarted: 0 });
+      expect(decodeURIComponent(asked.find((k) => k.includes("command=say"))!)).toContain("say Server restarting in 5 minutes. Reason: update to Paper build 232");
+      await t.sql`UPDATE external_server_restarts SET restart_at = now() - interval '1 second' WHERE status = 'pending'`;
+      asked = [];
+      expect(await tick()).toMatchObject({ restarted: 1 });
+      // The update restarts the server itself, so there is no separate restart.
+      expect(asked.filter((k) => !k.includes("/console"))).toEqual(["POST /shockbyte/:c/servers/:s/software?to=build"]);
+      const events = await t.sql<{ action: string; metadata: Record<string, unknown> }[]>`
+        SELECT action, metadata FROM audit_events WHERE action LIKE 'provider.server.software.%' ORDER BY occurred_at`;
+      expect(events.map((e) => e.action)).toEqual(["provider.server.software.update.schedule", "provider.server.software.update"]);
+      expect(events[0]!.metadata).toMatchObject({ target: "build", from: "Paper 1.21.4 build 180", to: "Paper build 232", delayMinutes: 5 });
+
+      // The server hasn't restarted yet: the old build is still on file, so Arcten looks again soon.
+      expect((await software()).body).toMatchObject({ pending: null, lastUpdate: { outcome: "waiting", fromBuild: 180 } });
+      await checkNow();
+      expect((await software()).body).toMatchObject({ build: 180, lastUpdate: { outcome: "waiting" } });
+      const [soon] = await t.sql<{ soon: boolean }[]>`SELECT check_after < now() + interval '3 minutes' AS soon FROM external_server_software WHERE binding_id = ${bindingId}`;
+      expect(soon!.soon).toBe(true);
+      // Long enough has passed and nothing changed: the update didn't take, and the panel says so.
+      await t.sql`UPDATE external_server_software SET update_requested_at = now() - interval '20 minutes' WHERE binding_id = ${bindingId}`;
+      expect((await software()).body).toMatchObject({ updateAvailable: true, lastUpdate: { outcome: "unchanged" } });
+      // The server comes back on the new build.
+      answers[HISTORY] = history("1.21.4-232-12d8fe0 (MC: 1.21.4)");
+      await checkNow();
+      expect((await software()).body).toMatchObject({ build: 232, updateAvailable: false, lastUpdate: { outcome: "applied", fromBuild: 180 } });
+      expect((await owner.post(url, { delayMinutes: 0 })).body.error.code).toBe("up_to_date");
+    });
+
+    it("updates a stopped server straight away, without warning anyone", async () => {
+      answers[HISTORY] = history("1.21.4-180-abc1234 (MC: 1.21.4)");
+      await checkNow();
+      await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${bindingId}`;
+      expect((await owner.post(`${base}/providers/servers/${bindingId}/software/update`, { delayMinutes: 30 })).status).toBe(201);
+      asked = [];
+      expect(await tick()).toMatchObject({ warned: 0, restarted: 1 });
+      expect(asked).toEqual(["POST /shockbyte/:c/servers/:s/software?to=build"]);
+      const [b] = await t.sql<{ external_status: string }[]>`SELECT external_status FROM external_server_bindings WHERE id = ${bindingId}`;
+      expect(b!.external_status).toBe("offline");
+    });
+
+    it("says why when the provider refuses the update", async () => {
+      await t.sql`UPDATE external_server_software SET update_requested_at = NULL WHERE binding_id = ${bindingId}`;
+      answers["POST /shockbyte/:c/servers/:s/software?to=build"] = error("provider_error", "This server has no game set up yet.");
+      expect((await owner.post(`${base}/providers/servers/${bindingId}/software/update`, { delayMinutes: 0 })).status).toBe(201);
+      expect(await tick()).toMatchObject({ restarted: 1 });
+      expect((await owner.get(`${base}/providers/servers/${bindingId}/restart`)).body.last).toMatchObject({ status: "failed", error: "This server has no game set up yet." });
+      expect((await software()).body).toMatchObject({ updateAvailable: true, lastUpdate: null, pending: null });
+      answers["POST /shockbyte/:c/servers/:s/software?to=build"] = [200, { ok: true }];
+    });
+
+    it("starts updates on several servers in one request, and says how each went", async () => {
+      const url = `${base}/providers/software/update`;
+      const unknown = "00000000-0000-4000-8000-000000000000";
+      expect((await owner.get(`${base}/providers/servers`)).body.find((s: any) => s.id === bindingId)).toMatchObject({ updateAvailable: true, softwareBuild: 180, latestBuild: 232 });
+      // The same server twice is one update. A server that isn't there doesn't stop the others.
+      const made = await owner.post(url, { bindingIds: [unknown, bindingId, bindingId], delayMinutes: 2 });
+      expect(made.status).toBe(200);
+      expect(made.body.results).toEqual([
+        { bindingId: unknown, name: null, started: false, to: null, error: expect.stringMatching(/not found/i) },
+        { bindingId, name: expect.any(String), started: true, to: "Paper build 232", error: null },
+      ]);
+      expect((await owner.get(`${base}/providers/servers/${bindingId}/restart`)).body.open).toMatchObject({ reason: "update to Paper build 232", countdownSeconds: 120, update: true });
+      expect((await owner.post(url, { bindingIds: [bindingId], delayMinutes: 0 })).body.results[0]).toMatchObject({ started: false, error: expect.stringMatching(/already running/) });
+      expect((await owner.post(url, { bindingIds: [], delayMinutes: 0 })).status).toBe(400);
+      await t.sql`DELETE FROM external_server_restarts WHERE status = 'pending'`;
+    });
+
+    it("moves a Velocity proxy to a newer version, and forgets what it knew about other software", async () => {
+      await t.sql`UPDATE external_server_bindings SET external_software = 'Velocity' WHERE id = ${bindingId}`;
+      expect((await software()).body).toMatchObject({ project: "velocity", name: "Velocity", build: null, latestBuild: null, updateAvailable: false, checking: true });
+      expect((await owner.get(`${base}/providers/servers`)).body.find((s: any) => s.id === bindingId).updateAvailable).toBe(false);
+      answers[LOG] = [200, Buffer.from("[12:00:00 INFO]: Booting up Velocity 3.4.0-SNAPSHOT (git-9ee73b6e-b527)...\n[12:00:01 INFO]: Loading localizations...\n")];
+      asked = [];
+      // Checked without being asked, because the software changed. A proxy has no version_history.json to read.
+      expect(await check()).toEqual({ checked: 1, failed: 0 });
+      expect(asked).toEqual([LOG]);
+      expect((await software()).body).toMatchObject({
+        version: "3.4.0-SNAPSHOT", build: 527, latestBuild: 558, buildsBehind: 31, updateAvailable: true, newerVersion: "3.5.0-SNAPSHOT", canUpdateVersion: true,
+      });
+      expect((await owner.post(`${base}/providers/servers/${bindingId}/software/update`, { target: "version", delayMinutes: 0 })).body.pending).toMatchObject({ target: "version" });
+      asked = [];
+      expect(await tick()).toMatchObject({ restarted: 1 });
+      expect(asked).toEqual(["POST /shockbyte/:c/servers/:s/software?to=version"]);
+    });
+
+    it("has nothing to say about software it can't check", async () => {
+      await t.sql`UPDATE external_server_bindings SET external_software = 'Forge' WHERE id = ${bindingId}`;
+      expect((await software()).body).toMatchObject({ supported: false, project: null, build: null, updateAvailable: false, checking: false });
+      expect((await owner.post(`${base}/providers/servers/${bindingId}/software/update`, { delayMinutes: 0 })).body.error.code).toBe("software_unknown");
+      expect(await checkNow()).toEqual({ checked: 0, failed: 0 });
+    });
+  });
+
   describe("restarts with a warning", () => {
     const BAR = "bossbar set arcten:restart";
     let url: string;
@@ -509,7 +720,8 @@ describe("Shockbyte connections", () => {
       ["post", `${base}/providers/connections`, { providerType: "shockbyte", label: "Mine" }], ["del", conn],
       ["post", `${conn}/auth/device/start`], ["post", `${conn}/auth/device/poll`], ["post", `${conn}/validate`], ["post", `${conn}/discover`],
       ["post", `${server}/power`, { action: "stop" }], ["post", `${server}/import`, { projectId }], ...changes(server), ...fileActions(server),
-      ["post", `${server}/console/send`, { command: "list" }], ["post", `${server}/restart`, { delayMinutes: 5 }], ["del", `${server}/restart`],
+      ["post", `${server}/console/send`, { command: "list" }], ["post", `${server}/software/check`], ["post", `${server}/software/update`, { delayMinutes: 0 }],
+      ["post", `${base}/providers/software/update`, { bindingIds: [bindingId], delayMinutes: 0 }], ["post", `${server}/restart`, { delayMinutes: 5 }], ["del", `${server}/restart`],
       ["put", `${server}/restart/schedule`, { enabled: true, useQuietest: true, time: "04:00", timeZone: "UTC", countdownMinutes: 5 }],
     ] as const) {
       expect((await viewer[method](u, body)).status, u).toBe(403);

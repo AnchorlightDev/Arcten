@@ -67,6 +67,9 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
       case "POST servers/id/console":
         await shockbyte.consoleSend(connectionId, serverId!, url.searchParams.get("command") ?? "");
         return { action: "console.send", body: { ok: true } };
+      case "POST servers/id/software":
+        await shockbyte.updateSoftware(connectionId, serverId!, url.searchParams.get("to"));
+        return { action: "software.update", body: { ok: true } };
       case "GET servers/id/files":
         return { action: "files.list", body: { entries: await shockbyte.listFiles(connectionId, serverId!, url.searchParams.get("path")) } };
       case "DELETE servers/id/files":
@@ -90,7 +93,9 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
       case "GET content": {
         const max = url.searchParams.get("max");
         if (max !== null && !/^\d{1,12}$/.test(max)) throw new RunnerFailure("bad_request", "Invalid size limit.");
-        return { action: "files.download", ...(await shockbyte.downloadFile(connectionId, serverId, path, max === null ? Infinity : Number(max))) };
+        const head = url.searchParams.get("head");
+        if (head !== null && !/^\d{1,12}$/.test(head)) throw new RunnerFailure("bad_request", "Invalid length.");
+        return { action: "files.download", ...(await shockbyte.downloadFile(connectionId, serverId, path, max === null ? Infinity : Number(max), head === null ? Infinity : Number(head))) };
       }
       case "PUT content": {
         const length = req.headers["content-length"];
@@ -124,11 +129,16 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
         if ("file" in answer) {
           // A download: send the file, then delete the runner's copy whether or not it all arrived.
           res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": answer.size });
-          const stream = createReadStream(answer.file);
-          const finish = () => { stream.destroy(); void answer.done(); };
-          stream.on("error", () => { res.destroy(); finish(); });
-          res.on("close", finish);
-          stream.pipe(res);
+          if (answer.size === 0) {
+            res.end();
+            void answer.done();
+          } else {
+            const stream = createReadStream(answer.file, { start: 0, end: answer.size - 1 });
+            const finish = () => { stream.destroy(); void answer.done(); };
+            stream.on("error", () => { res.destroy(); finish(); });
+            res.on("close", finish);
+            stream.pipe(res);
+          }
         } else {
           reply(200, answer.body);
         }

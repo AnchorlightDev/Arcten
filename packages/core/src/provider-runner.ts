@@ -50,6 +50,10 @@ export interface RunnerConsoleLine {
   text: string;
 }
 
+/** What a software update moves a server to: the newest build of its version, or the newest version. */
+export const RUNNER_SOFTWARE_TARGETS = ["build", "version"] as const;
+export type RunnerSoftwareTarget = (typeof RUNNER_SOFTWARE_TARGETS)[number];
+
 /** A file or folder on a server at a provider. */
 export interface RunnerFileEntry {
   name: string;
@@ -134,6 +138,13 @@ export class ProviderRunnerClient {
   consoleSend(connectionId: string, serverId: string, command: string) {
     return this.call<{ ok: true }>("POST", `/shockbyte/${connectionId}/servers/${serverId}/console?command=${encodeURIComponent(command)}`, 45_000);
   }
+  /**
+   * Move a server to the newest build of its version ("build"), or to the newest version of its software
+   * ("version"). The provider restarts the server to apply it, which disconnects players.
+   */
+  updateSoftware(connectionId: string, serverId: string, to: RunnerSoftwareTarget) {
+    return this.call<{ ok: true }>("POST", `/shockbyte/${connectionId}/servers/${serverId}/software?to=${encodeURIComponent(to)}`, 90_000);
+  }
   /** What is in a folder on the server: folders first, then files, each by name. */
   listFiles(connectionId: string, serverId: string, dir: string) {
     return this.call<{ entries: RunnerFileEntry[] }>("GET", this.files(connectionId, serverId, "", { path: dir }), 45_000).then((r) => r.entries);
@@ -151,13 +162,14 @@ export class ProviderRunnerClient {
   }
   /**
    * Fetch one file from the server. The answer arrives once the runner has the whole file, so its size
-   * is known. `maxBytes` refuses a bigger file. The caller must read the stream or destroy it.
+   * is known. `maxBytes` refuses a bigger file. With `head`, only that many bytes from the start of the
+   * file are sent, for reading the top of a log. The caller must read the stream or destroy it.
    */
-  downloadFile(connectionId: string, serverId: string, path: string, maxBytes = MAX_PROVIDER_FILE_BYTES): Promise<{ size: number; stream: Readable }> {
+  downloadFile(connectionId: string, serverId: string, path: string, maxBytes = MAX_PROVIDER_FILE_BYTES, head?: number): Promise<{ size: number; stream: Readable }> {
     return new Promise((resolve, reject) => {
       const unavailable = () => reject(new RunnerError("runner_unavailable", "Arcten's provider service isn't running."));
       const req = request({
-        socketPath: this.socketPath, method: "GET", path: this.files(connectionId, serverId, "/content", { path, max: String(maxBytes) }),
+        socketPath: this.socketPath, method: "GET", path: this.files(connectionId, serverId, "/content", { path, max: String(maxBytes), ...(head === undefined ? {} : { head: String(head) }) }),
       }, (res) => {
         clearTimeout(timer);
         if (res.statusCode === 200) return resolve({ size: Number(res.headers["content-length"] ?? 0), stream: res });

@@ -123,6 +123,22 @@ test("power actions use only the fixed command lines", async () => {
   for (const c of await calls()) assert.deepEqual(c.env.filter((k) => !["HOME", "PATH", "NODE_NO_WARNINGS", "NO_COLOR"].includes(k)), []);
 });
 
+test("updates a server's software with one of two fixed command lines", async () => {
+  await signIn(A, "ann");
+  await client.updateSoftware(A, SERVER, "build");
+  await client.updateSoftware(A, SERVER, "version");
+  const tail = ["--yes", "--server", SERVER, "--env", "shockbyte", "--json"];
+  assert.deepEqual((await calls()).slice(-2).map((c) => c.args), [
+    ["server", "config", "set", "--build", "latest", ...tail], ["server", "config", "set", "--version", "latest", ...tail],
+  ]);
+  const before = (await calls()).length;
+  for (const to of ["", "1.21.4", "latest", "--type", "build --type Forge"]) await assert.rejects(client.updateSoftware(A, SERVER, to), code("bad_request"), to);
+  assert.equal((await calls()).length, before);
+  await flag("config-fails");
+  await assert.rejects(client.updateSoftware(A, SERVER, "build"), (e) => e.code === "provider_error" && /Unknown build/.test(e.message));
+  await assert.rejects(client.updateSoftware(B, SERVER, "build"), code("not_signed_in"));
+});
+
 test("reads the console: in order, cleaned up, and only the lines asked for", async () => {
   await signIn(A, "ann");
   const lines = await client.consoleHistory(A, SERVER);
@@ -200,6 +216,15 @@ test("uploads and downloads a file byte for byte, and cleans up its own copies",
   assert.deepEqual(await buffer(got.stream), jar);
   const read = (await calls()).at(-1).args;
   assert.deepEqual([...read.slice(0, 4), ...read.slice(5)], ["file", "read", "/world/level.dat", "--output", "--yes", ...tail()]);
+
+  // Only the start of a file can be asked for, to read the top of a long log.
+  await remoteFiles({ "logs/latest.log": "Booting up Velocity\n".repeat(1000), "empty.log": "" });
+  const top = await client.downloadFile(A, SERVER, "/logs/latest.log", 1024 * 1024, 40);
+  assert.equal(top.size, 40);
+  assert.equal((await buffer(top.stream)).toString(), "Booting up Velocity\nBooting up Velocity\n");
+  assert.equal((await client.downloadFile(A, SERVER, "/logs/latest.log", 1024 * 1024, 10_000_000).then((r) => buffer(r.stream))).length, 20_000);
+  assert.equal((await client.downloadFile(A, SERVER, "/empty.log", 1024, 40).then((r) => buffer(r.stream))).length, 0);
+  await assert.rejects(client.downloadFile(A, SERVER, "/logs/latest.log", 1000, 40), code("too_large"));
 
   await assert.rejects(client.downloadFile(A, SERVER, "/missing.txt"), code("provider_error"));
   await new Promise((r) => setTimeout(r, 100));

@@ -61476,6 +61476,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "externalServers": {
+                      "type": "number"
+                    },
                     "nodes": {
                       "type": "object",
                       "properties": {
@@ -61717,6 +61720,7 @@
                     "services",
                     "minecraft",
                     "databases",
+                    "externalServers",
                     "nodes",
                     "alerts",
                     "attention",
@@ -69768,6 +69772,21 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "updateAvailable": {
+                        "type": "boolean"
+                      },
+                      "softwareBuild": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "latestBuild": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -69789,7 +69808,10 @@
                       "playersMax",
                       "arctenServerId",
                       "importedAt",
-                      "lastSeenAt"
+                      "lastSeenAt",
+                      "updateAvailable",
+                      "softwareBuild",
+                      "latestBuild"
                     ],
                     "additionalProperties": false
                   }
@@ -70027,6 +70049,21 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "updateAvailable": {
+                        "type": "boolean"
+                      },
+                      "softwareBuild": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "latestBuild": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -70048,7 +70085,10 @@
                       "playersMax",
                       "arctenServerId",
                       "importedAt",
-                      "lastSeenAt"
+                      "lastSeenAt",
+                      "updateAvailable",
+                      "softwareBuild",
+                      "latestBuild"
                     ],
                     "additionalProperties": false
                   }
@@ -70851,6 +70891,9 @@
                                 "null"
                               ]
                             },
+                            "update": {
+                              "type": "boolean"
+                            },
                             "warningError": {
                               "type": [
                                 "string",
@@ -70866,6 +70909,7 @@
                             "countdownSeconds",
                             "status",
                             "requestedBy",
+                            "update",
                             "warningError"
                           ],
                           "additionalProperties": false
@@ -70906,13 +70950,17 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "update": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "source",
                             "status",
                             "finishedAt",
-                            "error"
+                            "error",
+                            "update"
                           ],
                           "additionalProperties": false
                         },
@@ -71160,6 +71208,9 @@
                                 "null"
                               ]
                             },
+                            "update": {
+                              "type": "boolean"
+                            },
                             "warningError": {
                               "type": [
                                 "string",
@@ -71175,6 +71226,7 @@
                             "countdownSeconds",
                             "status",
                             "requestedBy",
+                            "update",
                             "warningError"
                           ],
                           "additionalProperties": false
@@ -71215,13 +71267,17 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "update": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "source",
                             "status",
                             "finishedAt",
-                            "error"
+                            "error",
+                            "update"
                           ],
                           "additionalProperties": false
                         },
@@ -71481,6 +71537,9 @@
                                 "null"
                               ]
                             },
+                            "update": {
+                              "type": "boolean"
+                            },
                             "warningError": {
                               "type": [
                                 "string",
@@ -71496,6 +71555,7 @@
                             "countdownSeconds",
                             "status",
                             "requestedBy",
+                            "update",
                             "warningError"
                           ],
                           "additionalProperties": false
@@ -71536,13 +71596,17 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "update": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "source",
                             "status",
                             "finishedAt",
-                            "error"
+                            "error",
+                            "update"
                           ],
                           "additionalProperties": false
                         },
@@ -71804,6 +71868,9 @@
                                 "null"
                               ]
                             },
+                            "update": {
+                              "type": "boolean"
+                            },
                             "warningError": {
                               "type": [
                                 "string",
@@ -71819,6 +71886,7 @@
                             "countdownSeconds",
                             "status",
                             "requestedBy",
+                            "update",
                             "warningError"
                           ],
                           "additionalProperties": false
@@ -71859,13 +71927,17 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "update": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "source",
                             "status",
                             "finishedAt",
-                            "error"
+                            "error",
+                            "update"
                           ],
                           "additionalProperties": false
                         },
@@ -71966,6 +72038,1098 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software": {
+      "get": {
+        "summary": "Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "supported": {
+                      "type": "boolean"
+                    },
+                    "project": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "paper",
+                            "purpur",
+                            "velocity"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "version": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "build": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "latestBuild": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "latestVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "buildsBehind": {
+                      "type": "number"
+                    },
+                    "newerVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "canUpdateVersion": {
+                      "type": "boolean"
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checking": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pending": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "target": {
+                              "type": "string",
+                              "enum": [
+                                "build",
+                                "version"
+                              ]
+                            },
+                            "restartAt": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "restarting",
+                                "cancelling"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "restartAt",
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lastUpdate": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "requestedAt": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "applied",
+                                "waiting",
+                                "unchanged"
+                              ]
+                            },
+                            "fromBuild": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "fromVersion": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "requestedAt",
+                            "outcome",
+                            "fromBuild",
+                            "fromVersion"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "supported",
+                    "project",
+                    "name",
+                    "version",
+                    "build",
+                    "latestBuild",
+                    "latestVersion",
+                    "updateAvailable",
+                    "buildsBehind",
+                    "newerVersion",
+                    "canUpdateVersion",
+                    "checkedAt",
+                    "checking",
+                    "error",
+                    "pending",
+                    "lastUpdate"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software/check": {
+      "post": {
+        "summary": "Look for a software update now. The check runs in the background: read the software again a few seconds later.",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "supported": {
+                      "type": "boolean"
+                    },
+                    "project": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "paper",
+                            "purpur",
+                            "velocity"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "version": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "build": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "latestBuild": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "latestVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "buildsBehind": {
+                      "type": "number"
+                    },
+                    "newerVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "canUpdateVersion": {
+                      "type": "boolean"
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checking": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pending": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "target": {
+                              "type": "string",
+                              "enum": [
+                                "build",
+                                "version"
+                              ]
+                            },
+                            "restartAt": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "restarting",
+                                "cancelling"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "restartAt",
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lastUpdate": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "requestedAt": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "applied",
+                                "waiting",
+                                "unchanged"
+                              ]
+                            },
+                            "fromBuild": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "fromVersion": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "requestedAt",
+                            "outcome",
+                            "fromBuild",
+                            "fromVersion"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "supported",
+                    "project",
+                    "name",
+                    "version",
+                    "build",
+                    "latestBuild",
+                    "latestVersion",
+                    "updateAvailable",
+                    "buildsBehind",
+                    "newerVersion",
+                    "canUpdateVersion",
+                    "checkedAt",
+                    "checking",
+                    "error",
+                    "pending",
+                    "lastUpdate"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software/update": {
+      "post": {
+        "summary": "Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited.",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "default": "build",
+                    "type": "string",
+                    "enum": [
+                      "build",
+                      "version"
+                    ]
+                  },
+                  "delayMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 60
+                  }
+                },
+                "required": [
+                  "delayMinutes"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "supported": {
+                      "type": "boolean"
+                    },
+                    "project": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "paper",
+                            "purpur",
+                            "velocity"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "version": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "build": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "latestBuild": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "latestVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "buildsBehind": {
+                      "type": "number"
+                    },
+                    "newerVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "canUpdateVersion": {
+                      "type": "boolean"
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checking": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pending": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "target": {
+                              "type": "string",
+                              "enum": [
+                                "build",
+                                "version"
+                              ]
+                            },
+                            "restartAt": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "restarting",
+                                "cancelling"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "restartAt",
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lastUpdate": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "requestedAt": {
+                              "type": "string"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "applied",
+                                "waiting",
+                                "unchanged"
+                              ]
+                            },
+                            "fromBuild": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "fromVersion": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "requestedAt",
+                            "outcome",
+                            "fromBuild",
+                            "fromVersion"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "supported",
+                    "project",
+                    "name",
+                    "version",
+                    "build",
+                    "latestBuild",
+                    "latestVersion",
+                    "updateAvailable",
+                    "buildsBehind",
+                    "newerVersion",
+                    "canUpdateVersion",
+                    "checkedAt",
+                    "checking",
+                    "error",
+                    "pending",
+                    "lastUpdate"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/providers/software/update": {
+      "post": {
+        "summary": "Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server.",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bindingIds": {
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "delayMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 60
+                  }
+                },
+                "required": [
+                  "bindingIds",
+                  "delayMinutes"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bindingId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "started": {
+                            "type": "boolean"
+                          },
+                          "to": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "bindingId",
+                          "name",
+                          "started",
+                          "to",
+                          "error"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Default Response",
             "content": {
               "application/json": {

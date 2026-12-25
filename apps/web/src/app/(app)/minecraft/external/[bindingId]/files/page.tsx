@@ -18,10 +18,10 @@ export default function ExternalServerFilesPage() {
 
   const back = (href: string, label: string) => <Link href={href} className="mb-3 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"><ArrowLeft className="h-3 w-3" /> {label}</Link>;
 
-  if (servers.isError) return <>{back("/providers", "Providers")}<ErrorBanner message={errorMessage(servers.error)} onRetry={() => void servers.refetch()} /></>;
-  if (!servers.data) return <>{back("/providers", "Providers")}<Skeleton className="h-64" /></>;
+  if (servers.isError) return <>{back("/minecraft", "Minecraft")}<ErrorBanner message={errorMessage(servers.error)} onRetry={() => void servers.refetch()} /></>;
+  if (!servers.data) return <>{back("/minecraft", "Minecraft")}<Skeleton className="h-64" /></>;
   if (!s) {
-    return <>{back("/providers", "Providers")}<div className="card"><EmptyState icon={<ArrowLeft className="h-5 w-5" />} title="Server not found"
+    return <>{back("/minecraft", "Minecraft")}<div className="card"><EmptyState icon={<ArrowLeft className="h-5 w-5" />} title="Server not found"
       body="It may have been removed at the provider, or its connection was deleted." /></div></>;
   }
 

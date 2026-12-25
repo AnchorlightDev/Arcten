@@ -243,7 +243,7 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
 }
 
 /** Send a file's bytes as they are, reporting how much has left the browser (fetch can't report that). */
-function sendFile(url: string, file: File, onProgress: (fraction: number) => void): Promise<void> {
+export function sendFile(url: string, file: File, onProgress: (fraction: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);

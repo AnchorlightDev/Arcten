@@ -87,6 +87,8 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage }: 
   if (state.isError) return <div className="mt-4"><ErrorBanner message={errorMessage(state.error)} onRetry={() => void state.refetch()} /></div>;
   if (!s) return null;
   const { open, last } = s;
+  // A countdown can end in a software update (started from the Software card), which restarts the server too.
+  const what = open?.update ? "update" : "restart";
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -102,16 +104,17 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage }: 
         <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn-dot/40 bg-warn-soft px-3 py-2.5">
           <div className="min-w-0 text-sm">
             <div className="font-medium">
-              {open.status === "cancelling" ? "Cancelling the restart" : open.status === "restarting" || left <= 0 ? "Restarting now" : <>Restarting in <span className="font-mono">{clock(left)}</span></>}
+              {open.status === "cancelling" ? `Cancelling the ${what}` : open.status === "restarting" || left <= 0 ? (open.update ? "Updating now" : "Restarting now")
+                : <>{open.update ? "Updating" : "Restarting"} in <span className="font-mono">{clock(left)}</span></>}
             </div>
             <div className="text-xs text-muted">
               {open.source === "daily" ? "Daily restart" : `Started by ${open.requestedBy ?? "someone who has since left"}`}
               {open.source === "manual" && open.reason && <>: {open.reason}</>}
             </div>
-            {open.warningError && <div className="mt-1 text-xs text-danger">The last warning didn&apos;t reach the server ({open.warningError}). The restart still goes ahead.</div>}
+            {open.warningError && <div className="mt-1 text-xs text-danger">The last warning didn&apos;t reach the server ({open.warningError}). The {what} still goes ahead.</div>}
           </div>
           {canManage && open.status === "pending" && (
-            <Button size="sm" icon={<X className="h-3.5 w-3.5" />} loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel restart</Button>
+            <Button size="sm" icon={<X className="h-3.5 w-3.5" />} loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel {what}</Button>
           )}
         </div>
       ) : canManage && (
@@ -135,7 +138,7 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage }: 
       {cancel.isError && <div className="mt-3"><ErrorBanner message={errorMessage(cancel.error)} /></div>}
       {!open && last && (
         <p className="mt-3 text-xs text-muted">
-          Last {last.source === "daily" ? "daily restart" : "restart"}: {last.status === "done" ? "restarted" : last.status}
+          Last {last.source === "daily" ? "daily restart" : last.update ? "update" : "restart"}: {last.status === "done" ? (last.update ? "sent to the provider" : "restarted") : last.status}
           {last.finishedAt && <> on {new Date(last.finishedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</>}.
           {last.error && <span className="text-danger"> {last.error}</span>}
         </p>

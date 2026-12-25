@@ -27,6 +27,11 @@ export type ExternalServer = {
   playersOnline: number | null;
   playersMax: number | null;
   arctenServerId: string | null;
+  /** A newer build of its software is out. */
+  updateAvailable: boolean;
+  /** The build it runs and the newest build of its version, once Arcten has worked them out. */
+  softwareBuild: number | null;
+  latestBuild: number | null;
 };
 
 class PowerRefused extends Error {}
@@ -52,8 +57,13 @@ export function ExternalStatusBadge({ status }: { status: string }) {
   return <Badge tone={STATUS_TONE[status] ?? "neutral"}>{status}</Badge>;
 }
 
-/** The server's own page in Arcten, with its console. */
-export const externalHref = (s: ExternalServer) => `/providers/servers/${s.id}`;
+/** Shown beside a server's software when a newer build is out. Its page has the details and the update button. */
+export function ExternalUpdateBadge({ server: s }: { server: ExternalServer }) {
+  return s.updateAvailable ? <Badge tone="accent" className="ml-1.5 align-middle">Update available</Badge> : null;
+}
+
+/** The server's own page in Arcten, with its console. It sits with the other game servers, under Minecraft. */
+export const externalHref = (s: ExternalServer) => `/minecraft/external/${s.id}`;
 
 /** Whether this is a proxy that players join to reach other servers. */
 export const isExternalProxy = (s: ExternalServer) => /velocity|bungee|waterfall/i.test(s.software ?? "");
@@ -126,7 +136,7 @@ export function ExternalServerCard({ server: s, power, canPower }: { server: Ext
     <ServerCard name={s.name} href={externalHref(s)} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
       facts={[
         ["Players", externalPlayers(s)],
-        ["Software", s.software && `${s.software} ${s.version ?? ""}`],
+        ["Software", s.software && <>{s.software} {s.version ?? ""}<ExternalUpdateBadge server={s} /></>],
         ["Address", externalAddress(s) && <span className="font-mono">{externalAddress(s)}</span>],
         ["Memory", s.allocatedMemoryMb && fmtBytes(s.allocatedMemoryMb * 1024 * 1024)],
       ]}>

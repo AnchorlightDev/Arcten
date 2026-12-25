@@ -40,6 +40,35 @@
   downloading and changing files needs permission to manage providers, because
   server files hold passwords, and every change is recorded in the audit log.
   Each action is passed on to Shockbyte, so it takes a moment.
+- **Paper, Purpur and Velocity updates for Shockbyte servers**: Arcten now works
+  out which build each Shockbyte server runs, by reading the server's own files,
+  and checks PaperMC and Purpur for a newer one every six hours. A server with a
+  newer build gets an "Update available" badge in the server lists, and its page
+  has a Software card with the builds and an update button. Shockbyte restarts
+  the server to apply an update, so players are warned first with the same
+  countdown as a restart, and you can cancel it. A stopped server is updated
+  straight away. Afterwards Arcten checks that the server came back on the new
+  build and tells you if it didn't. Updating needs permission to manage
+  providers and is recorded in the audit log.
+- **Newer versions**: the Software card also names a newer version when one is
+  out. A Velocity proxy can be moved to it from Arcten. A game server's Minecraft
+  version is not changed from Arcten, because the world is converted and can't go
+  back: take a backup and change it in Shockbyte's panel.
+- **Update several servers at once**: the Minecraft page lists every provider
+  server with a newer build. Tick the ones you want and update them together. Each server
+  gets its own countdown, and the page says for each one whether its update
+  started.
+- **Install a plugin on several servers**: Minecraft > Install a plugin puts one
+  jar on as many Shockbyte servers as you tick. A new version of a plugin
+  usually has a different file name, so Arcten reads each server's plugins
+  folder, works out which jar is the older version, and removes it once the new
+  one is uploaded. You can change what is replaced on each server, and Arcten
+  asks you to choose when it can't tell. A restart with a warning can follow, so
+  the plugin loads.
+- **Provider servers live under Minecraft**: a Shockbyte server's page, its files,
+  software updates and the plugin install are now part of the Minecraft section,
+  beside your other game servers. Providers is only for connecting accounts and
+  discovering servers. Old links to a server's page still work.
 - **More MCP tools**: Claude can now work with Minecraft servers (status, console,
   commands, metrics, backups, networks), servers at external hosting providers,
   deployments and their logs, and off-node backups.
@@ -53,6 +82,15 @@
   API, so a larger server jar or file failed to upload. Uploads now pass through
   whole. The panel also no longer gives up on a request that is quiet for more
   than 30 seconds, which a large file transfer can be.
+- **Resource usage page**: the page showed "Something went wrong" whenever a
+  service had reported its memory use in the last five minutes. It now loads and
+  adds up memory correctly.
+- **Game servers on the Overview**: the Game servers tile only counted servers on
+  your own nodes. It now includes Minecraft servers at a hosting provider such
+  as Shockbyte, the same ones the Minecraft list shows. One that has crashed
+  appears under Needs attention, and one the provider hasn't reported on for
+  ten minutes counts as degraded. The summary line says how many are at a
+  provider, so "workloads on 1 node" stays true.
 
 ### Added
 - **Change a shared database server's limits**: platform administrators get a

@@ -4,16 +4,17 @@ import { ArrowLeft, FolderOpen } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback } from "react";
-import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalStatusBadge, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalStatusBadge, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { ExternalPlayerActivity } from "@/components/external-player-activity";
 import { ExternalRestarts } from "@/components/external-restarts";
+import { ExternalSoftware } from "@/components/external-software";
 import { ConsoleRefused, ServerConsole } from "@/components/server-console";
 import { EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 /**
- * One server at a hosting provider such as Shockbyte: its status, power buttons, console and restarts,
+ * One server at a hosting provider such as Shockbyte: its status, power buttons, console, software updates and restarts,
  * with a link to its files.
  * The server runs at the provider, so everything here is passed on to them.
  */
@@ -35,7 +36,7 @@ export default function ExternalServerPage() {
     if (!result.success) throw new ConsoleRefused(result.error ?? "The provider didn't accept the command.");
   }, [org.id, bindingId]);
 
-  const back = <Link href="/providers" className="mb-3 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"><ArrowLeft className="h-3 w-3" /> Providers</Link>;
+  const back = <Link href="/minecraft" className="mb-3 inline-flex items-center gap-1 text-xs text-accent-text hover:underline"><ArrowLeft className="h-3 w-3" /> Minecraft</Link>;
 
   if (servers.isError) return <>{back}<ErrorBanner message={errorMessage(servers.error)} onRetry={() => void servers.refetch()} /></>;
   if (!servers.data) return <>{back}<Skeleton className="h-64" /></>;
@@ -62,7 +63,7 @@ export default function ExternalServerPage() {
           {facts.filter(([, value]) => value).map(([label, value]) => <span key={label}>{label}: <span className={label === "Address" ? "font-mono" : undefined}>{value}</span></span>)}
         </span>}
         actions={<div className="flex flex-wrap items-center gap-2">
-          <Link href={`/providers/servers/${s.id}/files`} className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 font-display text-xs font-semibold text-fg shadow-1 transition-colors duration-100 hover:border-accent/60 hover:bg-accent-soft/40 hover:text-accent-text"><FolderOpen className="h-3.5 w-3.5" /> Files</Link>
+          <Link href={`${externalHref(s)}/files`} className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 font-display text-xs font-semibold text-fg shadow-1 transition-colors duration-100 hover:border-accent/60 hover:bg-accent-soft/40 hover:text-accent-text"><FolderOpen className="h-3.5 w-3.5" /> Files</Link>
           {can("providers.manage") && <ExternalPowerButtons server={s} power={power} />}
         </div>} />
       {m.isError && <div className="mb-4"><ErrorBanner message={powerProblem(m)} /></div>}
@@ -71,6 +72,7 @@ export default function ExternalServerPage() {
         pollMs={3000} maxCommandLength={500}
         emptyText={`No console output. ${provider} only keeps output while the server is running.`}
         note={<>Read from {provider} every few seconds, so new lines take a moment to show. Commands are recorded in the audit log.</>} />
+      <ExternalSoftware bindingId={s.id} provider={provider} running={s.status !== "offline" && s.status !== "crashed"} canManage={can("providers.manage")} />
       <ExternalRestarts bindingId={s.id} serverName={s.name} running={s.status !== "offline" && s.status !== "crashed"} canManage={can("providers.manage")} />
       <ExternalPlayerActivity bindingId={s.id} />
     </>

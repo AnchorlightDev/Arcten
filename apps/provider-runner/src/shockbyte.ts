@@ -257,6 +257,19 @@ export class Shockbyte {
     return entry;
   }
 
+  // --- Software ---
+
+  /**
+   * Move a server to the newest build of its version, or to the newest version of its software.
+   * Shockbyte restarts the server to apply it. Both command lines are fixed: nothing in them comes
+   * from the request but which of the two to run.
+   */
+  async updateSoftware(connectionId: string, serverId: string, to: string | null): Promise<void> {
+    if (to !== "build" && to !== "version") throw new RunnerFailure("bad_request", "Unknown update.");
+    // "--version latest" also takes the newest build of that version.
+    await this.run(connectionId, ["server", "config", "set", to === "build" ? "--build" : "--version", "latest", "--yes", "--server", serverId], 75_000);
+  }
+
   // --- Files ---
   // Paths are checked by filePath() before they reach the CLI. They always start with "/", so the CLI
   // can't read one as an option.
@@ -299,9 +312,9 @@ export class Shockbyte {
   /**
    * Fetch one file from the server into the transfers folder. The caller sends it on and then calls
    * done(), which deletes the copy. A file bigger than maxBytes is refused, and its download is stopped
-   * as soon as it has grown past that.
+   * as soon as it has grown past that. `head` sends on only that many bytes from the start.
    */
-  async downloadFile(connectionId: string, serverId: string, rawPath: string | null, maxBytes: number): Promise<{ file: string; size: number; done: () => Promise<void> }> {
+  async downloadFile(connectionId: string, serverId: string, rawPath: string | null, maxBytes: number, head = Infinity): Promise<{ file: string; size: number; done: () => Promise<void> }> {
     const remote = filePath(rawPath);
     const limit = Math.min(Math.max(0, maxBytes), MAX_PROVIDER_FILE_BYTES);
     const dir = await mkdtemp(path.join(this.transfersDir, "down-"));
@@ -312,7 +325,8 @@ export class Shockbyte {
       await this.run(connectionId, ["file", "read", remote, "--output", file, "--yes", "--server", serverId], TRANSFER_TIMEOUT_MS, { file, maxBytes: limit });
       const size = (await stat(file)).size;
       if (size > limit) throw tooLarge(limit);
-      return { file, size, done };
+      // With `head`, only the start of the file is sent on: enough to read the top of a log.
+      return { file, size: Math.min(size, head), done };
     } catch (err) {
       await done();
       throw err;
