@@ -1,5 +1,5 @@
 // Stands in for the Shockbyte CLI: same commands, output and exit codes, with the login kept under HOME.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -50,6 +50,54 @@ if (command === "console history") {
     { id: 2, pid: 1, output: "[12:00:02 WARN]: Can't keep up!\u0007", outputType: "stderr", timestamp: "not a time" },
     { id: "4", output: "no number" }, { id: 5 }, null,
   ] });
+}
+// Files live in a "remote" folder beside the logins, standing in for the game server's disk.
+const positional = args.slice(0, args.findIndex((a) => a.startsWith("--")));
+const flag = (name) => {
+  const joined = args.find((a) => a.startsWith(`--${name}=`));
+  return joined ? joined.slice(name.length + 3) : args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : undefined;
+};
+if (positional[0] === "file") {
+  const remote = (p) => path.join(root, "remote", ...p.split("/").filter(Boolean));
+  const [, verb, a, b] = positional;
+  const missing = () => fail(`Failed to ${verb}: 404 {"token":"eyJabc.def.ghi"}`, 1);
+  if (verb === "ls") {
+    if (!existsSync(remote(a))) missing();
+    const items = readdirSync(remote(a), { withFileTypes: true }).map((e) => (e.isDirectory()
+      ? { name: e.name, type: "directory", size: 4096, modified: 1798156800 }
+      : { name: e.name, type: "file", size: statSync(path.join(remote(a), e.name)).size, modified: "2026-12-25T00:00:00.000Z" }));
+    done({ items: control("odd-entries") ? [...items, { name: "../escape", type: "file", size: 1 }, { name: "bell\u0007", type: "file" }, { name: "a/b", type: "file" }, { type: "file" }, null] : items });
+  }
+  if (verb === "read") {
+    const output = flag("output");
+    if (!output || !args.includes("--yes")) fail("Aborted", 2);
+    if (a === "/growing.bin") {
+      // A file far bigger than anyone asked for, arriving a megabyte at a time.
+      for (let i = 0; i < 400; i++) { appendFileSync(output, Buffer.alloc(1024 * 1024)); await new Promise((r) => setTimeout(r, 25)); }
+      done({ path: a, bytes: 400 * 1024 * 1024, binary: true });
+    }
+    if (!existsSync(remote(a))) missing();
+    copyFileSync(remote(a), output);
+    done({ path: a, bytes: statSync(output).size, binary: true });
+  }
+  if (verb === "upload") {
+    if (!args.includes("--yes")) fail("Aborted", 2);
+    mkdirSync(remote(b), { recursive: true });
+    copyFileSync(a, path.join(remote(b), flag("as")));
+    done({ ok: true, filename: flag("as"), bytes: statSync(a).size, remoteDir: b });
+  }
+  if (verb === "rm") {
+    if (!args.includes("--yes")) fail("Aborted", 2);
+    if (!existsSync(remote(a))) missing();
+    rmSync(remote(a), { recursive: true });
+    done({ ok: true, deleted: [a] });
+  }
+  if (verb === "mkdir") { mkdirSync(remote(a), { recursive: true }); done({ ok: true, path: a }); }
+  if (verb === "mv") {
+    if (!existsSync(remote(a))) missing();
+    renameSync(remote(a), remote(b));
+    done({ ok: true, old: a, new: b });
+  }
 }
 // The real CLI joins every word after "console send" into the command.
 if (command.startsWith("console send ")) done({ ok: true, command: command.slice("console send ".length) });

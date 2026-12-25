@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, FolderOpen } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback } from "react";
@@ -13,7 +13,8 @@ import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
 /**
- * One server at a hosting provider such as Shockbyte: its status, power buttons and console.
+ * One server at a hosting provider such as Shockbyte: its status, power buttons, console and restarts,
+ * with a link to its files.
  * The server runs at the provider, so everything here is passed on to them.
  */
 export default function ExternalServerPage() {
@@ -60,7 +61,10 @@ export default function ExternalServerPage() {
           <span>{externalDetail(s)}</span>
           {facts.filter(([, value]) => value).map(([label, value]) => <span key={label}>{label}: <span className={label === "Address" ? "font-mono" : undefined}>{value}</span></span>)}
         </span>}
-        actions={can("providers.manage") && <ExternalPowerButtons server={s} power={power} />} />
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <Link href={`/providers/servers/${s.id}/files`} className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 font-display text-xs font-semibold text-fg shadow-1 transition-colors duration-100 hover:border-accent/60 hover:bg-accent-soft/40 hover:text-accent-text"><FolderOpen className="h-3.5 w-3.5" /> Files</Link>
+          {can("providers.manage") && <ExternalPowerButtons server={s} power={power} />}
+        </div>} />
       {m.isError && <div className="mb-4"><ErrorBanner message={powerProblem(m)} /></div>}
       {m.isSuccess && <p role="status" className="mb-4 text-xs text-muted">{provider} accepted the {m.variables.action} request.</p>}
       <ServerConsole load={load} send={send} canSend={can("providers.manage")} live={["online", "starting", "unknown"].includes(s.status)}

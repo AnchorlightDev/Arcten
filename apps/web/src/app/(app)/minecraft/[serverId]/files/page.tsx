@@ -2,7 +2,6 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, Upload, X } from "lucide-react";
-import { parseDocument } from "yaml";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { fmtBytes } from "@/components/charts";
 import { ReviewChangesModal } from "@/components/line-diff";
@@ -11,8 +10,8 @@ import { api, errorMessage, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
+import { TEXT_FILE as TEXT_EXT, validateStructuredFile } from "@/lib/structured-file";
 
-const TEXT_EXT = /\.(txt|properties|ya?ml|json|toml|conf|cfg|ini|log|md|sk|csv|xml|mcmeta|sh)$/i;
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 export default function MinecraftFiles() {
@@ -226,24 +225,6 @@ export default function MinecraftFiles() {
       </Modal>
     </>
   );
-}
-
-function validateStructuredFile(filePath: string, text: string): string | null {
-  if (/\.json$/i.test(filePath)) {
-    try {
-      JSON.parse(text);
-      return null;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : "The document is not valid JSON.";
-      return `Fix the JSON syntax before saving: ${detail}`;
-    }
-  }
-  if (/\.ya?ml$/i.test(filePath)) {
-    const document = parseDocument(text, { uniqueKeys: true, strict: true });
-    const firstError = document.errors[0];
-    return firstError ? `Fix the YAML syntax before saving: ${firstError.message}` : null;
-  }
-  return null;
 }
 
 function IconBtn({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {

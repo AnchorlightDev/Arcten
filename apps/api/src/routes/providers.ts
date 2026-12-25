@@ -8,7 +8,8 @@ import {
   defaultCapabilities,
   type ProviderType,
 } from "@arcten/core";
-import { MAX_CONSOLE_COMMAND, ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { Readable } from "node:stream";
+import { MAX_CONSOLE_COMMAND, MAX_PROVIDER_FILE_BYTES, MAX_PROVIDER_PATH, providerPath, ProviderRunnerClient } from "@arcten/core/provider-runner";
 import {
   cleanRestartReason, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
   nextDailyRestart, quietestHour, restartWarningKind,
@@ -17,12 +18,17 @@ import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id, Timestamp } from "../schemas.js";
 import { newId } from "../security.js";
-import { onRunner, ShockbyteAdapter } from "../providers/shockbyte.js";
+import { MAX_PROVIDER_TEXT_BYTES, onRunner, ShockbyteAdapter } from "../providers/shockbyte.js";
 import { ProviderError, type ProviderAdapter } from "../providers/types.js";
 
 const OrgParams = z.object({ orgId: Id });
 const ConnParams = z.object({ orgId: Id, connectionId: Id });
 const BindingParams = z.object({ orgId: Id, bindingId: Id });
+/** A folder on a provider's server, from its root: "/" or "/plugins". Tidied, so "/plugins/" becomes "/plugins". */
+const FolderPath = z.string().max(MAX_PROVIDER_PATH).refine((p) => providerPath(p) !== null, "Use a full path from the server's root, such as /plugins.")
+  .transform((p) => providerPath(p)!);
+/** A file or folder on a provider's server. The root itself is not one. */
+const FilePath = FolderPath.refine((p) => p !== "/", "Name a file or folder, not the server's root.");
 
 const ProviderConnectionOut = z.object({
   id: Id,
@@ -862,9 +868,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/providers/servers/:bindingId/files", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "List files on an external server",
+      summary: "List a folder on an external server: folders first, then files, each by name",
       params: BindingParams,
-      querystring: z.object({ path: z.string().default("/") }),
+      querystring: z.object({ path: FolderPath.default("/") }),
       response: {
         200: z.array(z.object({ name: z.string(), path: z.string(), isDirectory: z.boolean(), size: z.number().nullable(), modifiedAt: z.string().nullable() })),
         403: ErrorBody,
@@ -987,20 +993,29 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     };
   });
 
-  // --- File read/write/delete/mkdir/rename ---
+  // --- Files: view, edit, upload, download, delete, new folder, rename ---
+  // Listing a folder needs providers.view. Opening or downloading a file needs providers.manage, because
+  // server files hold secrets such as database passwords and the RCON password.
+
+  /** Record a change to a server's files. */
+  const auditFile = (req: Parameters<typeof audit>[1], orgId: string, binding: { id: string; external_server_id: string }, action: string, metadata: Record<string, unknown>) =>
+    audit(sql, req, {
+      organizationId: orgId, action: `provider.file.${action}`, targetType: "external_server_binding", targetId: binding.id,
+      outcome: "success", metadata: { externalServerId: binding.external_server_id, ...metadata },
+    });
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/files/read", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Read a file from an external server",
+      summary: "Read a text file on an external server (up to 2 MiB). Files that aren't text answer 415: download those.",
       params: BindingParams,
-      querystring: z.object({ path: z.string().min(1).max(500) }),
-      response: { 200: z.object({ content: z.string() }), 403: ErrorBody, 404: ErrorBody },
+      querystring: z.object({ path: FilePath }),
+      response: { 200: z.object({ content: z.string() }), 403: ErrorBody, 404: ErrorBody, 413: ErrorBody, 415: ErrorBody },
     },
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.view");
+    demand(subject, "providers.manage");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
     const content = await call(conn.id, () => adapter.readFile(conn.id, binding.external_server_id, req.query.path));
@@ -1008,11 +1023,12 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   app.put("/organizations/:orgId/providers/servers/:bindingId/files/write", {
+    bodyLimit: 2 * MAX_PROVIDER_TEXT_BYTES,
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Write a file on an external server",
+      summary: "Save a text file on an external server, replacing it if it exists (audited)",
       params: BindingParams,
-      body: z.object({ path: z.string().min(1).max(500), content: z.string().max(10 * 1024 * 1024) }),
+      body: z.object({ path: FilePath, content: z.string().max(MAX_PROVIDER_TEXT_BYTES) }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -1022,15 +1038,65 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
     await call(conn.id, () => adapter.writeFile(conn.id, binding.external_server_id, req.body.path, req.body.content));
+    await auditFile(req, req.params.orgId, binding, "write", { path: req.body.path, size: Buffer.byteLength(req.body.content) });
     return noContent(reply);
+  });
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/files/download", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Download one file from an external server (up to 256 MiB)",
+      params: BindingParams,
+      querystring: z.object({ path: FilePath }),
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    const { size, stream } = await call(conn.id, () => adapter.downloadFile(conn.id, binding.external_server_id, req.query.path));
+    const name = req.query.path.split("/").pop()!.replace(/[^\w.\-]/g, "_");
+    return reply.header("content-type", "application/octet-stream").header("content-length", size)
+      .header("content-disposition", `attachment; filename="${name}"`).header("x-content-type-options", "nosniff").send(stream);
+  });
+
+  // An upload is the file's bytes and nothing else, passed straight on to the provider service.
+  app.addContentTypeParser("application/octet-stream", (_req, payload, done) => done(null, payload));
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/files/upload", {
+    bodyLimit: MAX_PROVIDER_FILE_BYTES,
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Upload a file to an external server (raw bytes, Content-Type: application/octet-stream, up to 256 MiB). Replaces a file with the same name. Audited.",
+      params: BindingParams,
+      querystring: z.object({ path: FilePath }),
+      response: { 200: z.object({ path: z.string(), size: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 413: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const subject = await orgSubject(sql, auth, req.params.orgId);
+    demand(subject, "providers.manage");
+
+    const length = Number(req.headers["content-length"]);
+    if (!(req.body instanceof Readable) || !Number.isSafeInteger(length) || length < 0) {
+      throw new ApiError(400, "invalid_upload", "Send the file's bytes with Content-Type: application/octet-stream and a Content-Length.");
+    }
+    if (length > MAX_PROVIDER_FILE_BYTES) throw new ApiError(413, "file_too_large", "That file is bigger than 256 MB, the most Arcten uploads in one go.");
+
+    const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
+    const body = req.body;
+    const size = await call(conn.id, () => adapter.uploadFile(conn.id, binding.external_server_id, req.query.path, body, length));
+    await auditFile(req, req.params.orgId, binding, "upload", { path: req.query.path, size });
+    return { path: req.query.path, size };
   });
 
   app.delete("/organizations/:orgId/providers/servers/:bindingId/files", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Delete a file on an external server",
+      summary: "Delete a file on an external server, or a folder with everything in it (audited)",
       params: BindingParams,
-      querystring: z.object({ path: z.string().min(1).max(500) }),
+      querystring: z.object({ path: FilePath }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -1040,15 +1106,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
     await call(conn.id, () => adapter.deleteFile(conn.id, binding.external_server_id, req.query.path));
+    await auditFile(req, req.params.orgId, binding, "delete", { path: req.query.path });
     return noContent(reply);
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/files/mkdir", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Create a directory on an external server",
+      summary: "Create a folder on an external server (audited)",
       params: BindingParams,
-      body: z.object({ path: z.string().min(1).max(500) }),
+      body: z.object({ path: FilePath }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -1058,15 +1125,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
     await call(conn.id, () => adapter.createDirectory(conn.id, binding.external_server_id, req.body.path));
+    await auditFile(req, req.params.orgId, binding, "mkdir", { path: req.body.path });
     return noContent(reply);
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/files/rename", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Rename/move a file on an external server",
+      summary: "Rename or move a file or folder on an external server (audited)",
       params: BindingParams,
-      body: z.object({ oldPath: z.string().min(1).max(500), newPath: z.string().min(1).max(500) }),
+      body: z.object({ oldPath: FilePath, newPath: FilePath }),
       response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -1076,6 +1144,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
     await call(conn.id, () => adapter.renameFile(conn.id, binding.external_server_id, req.body.oldPath, req.body.newPath));
+    await auditFile(req, req.params.orgId, binding, "rename", { oldPath: req.body.oldPath, newPath: req.body.newPath });
     return noContent(reply);
   });
 

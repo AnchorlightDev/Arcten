@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { createServer } from "node:net";
@@ -145,6 +148,132 @@ test("sends a console command as one argument, and refuses ones the CLI would mi
   }
   assert.equal((await calls()).length, before);
   await assert.rejects(client.consoleSend(B, SERVER, "list"), code("not_signed_in"));
+});
+
+/** Put files on the pretend game server's disk. */
+async function remoteFiles(files) {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(root, "remote", name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+}
+const transfers = () => readdir(path.join(root, "transfers"));
+const tail = () => ["--server", SERVER, "--env", "shockbyte", "--json"];
+
+test("lists a folder: folders first, by name, leaving out names it couldn't use", async () => {
+  await signIn(A, "ann");
+  await remoteFiles({ "server.properties": "motd=Hi\n", "plugins/Zeta.jar": "zz", "plugins/alpha.jar": "a", "world/level.dat": "x", "Banned.json": "[]" });
+  assert.deepEqual(await client.listFiles(A, SERVER, "/"), [
+    { name: "plugins", isDirectory: true, size: null, modifiedAt: "2026-12-25T00:00:00.000Z" },
+    { name: "world", isDirectory: true, size: null, modifiedAt: "2026-12-25T00:00:00.000Z" },
+    { name: "Banned.json", isDirectory: false, size: 2, modifiedAt: "2026-12-25T00:00:00.000Z" },
+    { name: "server.properties", isDirectory: false, size: 8, modifiedAt: "2026-12-25T00:00:00.000Z" },
+  ]);
+  assert.deepEqual((await calls()).at(-1).args, ["file", "ls", "/", ...tail()]);
+  await flag("odd-entries");
+  // A trailing slash is tidied away. Names with a slash, "..", or a control character are left out.
+  assert.deepEqual((await client.listFiles(A, SERVER, "/plugins/")).map((e) => e.name), ["alpha.jar", "Zeta.jar"]);
+  assert.deepEqual((await calls()).at(-1).args, ["file", "ls", "/plugins", ...tail()]);
+  await assert.rejects(client.listFiles(A, SERVER, "/nowhere"), (e) => e.code === "provider_error" && !e.message.includes("eyJ"));
+  await assert.rejects(client.listFiles(B, SERVER, "/"), code("not_signed_in"));
+});
+
+test("uploads and downloads a file byte for byte, and cleans up its own copies", async () => {
+  await signIn(A, "ann");
+  const jar = randomBytes(300_000);
+  assert.deepEqual(await client.uploadFile(A, SERVER, "/plugins/New plugin.jar", jar, jar.length), { ok: true, bytes: jar.length });
+  assert.deepEqual(await readFile(path.join(root, "remote/plugins/New plugin.jar")), jar);
+  const upload = (await calls()).at(-1).args;
+  assert.deepEqual([...upload.slice(0, 2), ...upload.slice(3)], ["file", "upload", "/plugins", "--as=New plugin.jar", "--yes", ...tail()]);
+  assert.ok(upload[2].startsWith(path.join(root, "transfers")));
+
+  // A stream works as well as a buffer, and an upload replaces a file of the same name.
+  await client.uploadFile(A, SERVER, "/plugins/New plugin.jar", Readable.from([Buffer.from("small")]), 5);
+  assert.equal(await readFile(path.join(root, "remote/plugins/New plugin.jar"), "utf8"), "small");
+  await client.uploadFile(A, SERVER, "/empty.txt", Buffer.alloc(0), 0);
+  assert.equal((await stat(path.join(root, "remote/empty.txt"))).size, 0);
+
+  await remoteFiles({ "world/level.dat": jar });
+  const got = await client.downloadFile(A, SERVER, "/world/level.dat");
+  assert.equal(got.size, jar.length);
+  assert.deepEqual(await buffer(got.stream), jar);
+  const read = (await calls()).at(-1).args;
+  assert.deepEqual([...read.slice(0, 4), ...read.slice(5)], ["file", "read", "/world/level.dat", "--output", "--yes", ...tail()]);
+
+  await assert.rejects(client.downloadFile(A, SERVER, "/missing.txt"), code("provider_error"));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await transfers(), []);
+});
+
+test("refuses files that are too big, and stops a download as soon as it grows past the limit", async () => {
+  await signIn(A, "ann");
+  await remoteFiles({ "big.log": Buffer.alloc(5000) });
+  await assert.rejects(client.downloadFile(A, SERVER, "/big.log", 4999), code("too_large"));
+  assert.equal((await client.downloadFile(A, SERVER, "/big.log", 5000).then((r) => buffer(r.stream))).length, 5000);
+  // The pretend CLI would take ten seconds to finish this one.
+  const started = Date.now();
+  await assert.rejects(client.downloadFile(A, SERVER, "/growing.bin", 3 * 1024 * 1024), code("too_large"));
+  assert.ok(Date.now() - started < 5000);
+  // An upload that says it is too big is refused before any of it is read.
+  const before = (await calls()).length;
+  const status = await new Promise((resolve, reject) => {
+    const req = request({ socketPath: socket, method: "PUT", path: `/shockbyte/${A}/servers/${SERVER}/files/content?path=/a.bin`, headers: { "content-length": 300 * 1024 * 1024 } },
+      (r) => { r.resume(); resolve(r.statusCode); req.destroy(); });
+    req.on("error", reject);
+    req.write(Buffer.alloc(1024));
+  });
+  assert.equal(status, 413);
+  assert.equal((await calls()).length, before);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await transfers(), []);
+});
+
+test("makes folders, moves and deletes, but never the server's root", async () => {
+  await signIn(A, "ann");
+  await remoteFiles({ "server.properties": "motd=Hi\n" });
+  await client.makeDirectory(A, SERVER, "/old configs");
+  await client.moveFile(A, SERVER, "/server.properties", "/old configs/server.properties");
+  assert.equal(await readFile(path.join(root, "remote/old configs/server.properties"), "utf8"), "motd=Hi\n");
+  await client.deleteFile(A, SERVER, "/old configs");
+  assert.deepEqual(await readdir(path.join(root, "remote")), []);
+  assert.deepEqual((await calls()).slice(-3).map((c) => c.args), [
+    ["file", "mkdir", "/old configs", ...tail()],
+    ["file", "mv", "/server.properties", "/old configs/server.properties", ...tail()],
+    ["file", "rm", "/old configs", "--yes", ...tail()],
+  ]);
+  const before = (await calls()).length;
+  for (const root of ["/", "//"]) {
+    await assert.rejects(client.deleteFile(A, SERVER, root), code("bad_request"));
+    await assert.rejects(client.moveFile(A, SERVER, root, "/x"), code("bad_request"));
+    await assert.rejects(client.moveFile(A, SERVER, "/x", root), code("bad_request"));
+    await assert.rejects(client.uploadFile(A, SERVER, root, Buffer.from("x"), 1), code("bad_request"));
+  }
+  assert.equal((await calls()).length, before);
+});
+
+test("refuses paths that aren't plain paths on the server, without running the CLI", async () => {
+  await signIn(A, "ann");
+  const before = (await calls()).length;
+  for (const bad of ["", "plugins", "--help", "/a/../b", "/..", "/a/./b", "/a//b", "/a\\b", "/a\nb", "/a\u0000", `/${"x".repeat(1024)}`]) {
+    await assert.rejects(client.listFiles(A, SERVER, bad), code("bad_request"), JSON.stringify(bad));
+    await assert.rejects(client.deleteFile(A, SERVER, bad), code("bad_request"), JSON.stringify(bad));
+    await assert.rejects(client.downloadFile(A, SERVER, bad), code("bad_request"), JSON.stringify(bad));
+    await assert.rejects(client.uploadFile(A, SERVER, bad, Buffer.from("x"), 1), code("bad_request"), JSON.stringify(bad));
+    await assert.rejects(client.moveFile(A, SERVER, "/ok", bad), code("bad_request"), JSON.stringify(bad));
+  }
+  await assert.rejects(client.uploadFile(A, SERVER, "/plugins/-rf.jar", Buffer.from("x"), 1), code("bad_request"));
+  const raw = (method, p) => new Promise((resolve, reject) => {
+    request({ socketPath: socket, method, path: p }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject).end();
+  });
+  const files = `/shockbyte/${A}/servers/${SERVER}/files`;
+  for (const [m, p] of [
+    ["GET", files], ["GET", `${files}/content`], ["POST", `${files}/mkdir`], ["POST", `${files}/move?path=/a`], ["PUT", `${files}/content`],
+    ["POST", `${files}/chmod?path=/a`], ["GET", `${files}/content/x?path=/a`], ["PUT", `${files}?path=/a`], ["GET", `${files}/content?path=/a&max=lots`],
+    ["PUT", `/shockbyte/${A}/servers/not-an-id/files/content?path=/a`], ["PUT", "/health"],
+  ]) assert.equal(await raw(m, p), 400, `${m} ${p}`);
+  assert.equal((await calls()).length, before);
+  assert.deepEqual(await transfers(), []);
 });
 
 test("rejects anything that is not on the list, without running the CLI", async () => {

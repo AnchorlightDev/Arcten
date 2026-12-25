@@ -2,6 +2,7 @@
  * Provider adapter interface: the contract every hosting provider adapter must implement.
  * Operations that the provider does not support return null or throw ProviderError.
  */
+import type { Readable } from "node:stream";
 import type {
   ProviderCapabilities,
   ProviderType,
@@ -23,6 +24,8 @@ export class ProviderError extends Error {
 export const PROVIDER_ERROR_STATUS: Record<string, number> = {
   PROVIDER_INVALID_REQUEST: 400,
   PROVIDER_AUTH_REQUIRED: 409,
+  PROVIDER_TOO_LARGE: 413,
+  PROVIDER_NOT_TEXT: 415,
   PROVIDER_BUSY: 429,
   PROVIDER_UNSUPPORTED: 501,
   PROVIDER_UNAVAILABLE: 503,
@@ -116,6 +119,10 @@ export interface ProviderAdapter {
   deleteFile(connectionId: string, externalServerId: string, filePath: string): Promise<void>;
   createDirectory(connectionId: string, externalServerId: string, dirPath: string): Promise<void>;
   renameFile(connectionId: string, externalServerId: string, oldPath: string, newPath: string): Promise<void>;
+  /** Fetch one file as it is. The caller must read the stream or destroy it. */
+  downloadFile(connectionId: string, externalServerId: string, filePath: string): Promise<{ size: number; stream: Readable }>;
+  /** Put a file on the server, replacing one with the same name. Returns its size in bytes. */
+  uploadFile(connectionId: string, externalServerId: string, filePath: string, body: Readable | Buffer, size: number): Promise<number>;
 
   listBackups(connectionId: string, externalServerId: string): Promise<BackupEntry[]>;
   createBackup(connectionId: string, externalServerId: string, name: string): Promise<{ id: string; status: string }>;

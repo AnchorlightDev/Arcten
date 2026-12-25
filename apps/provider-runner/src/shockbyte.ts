@@ -5,9 +5,12 @@
  * Each connection has its own home folder, which is where the CLI saves that connection's login.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { createWriteStream, existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { MAX_CONSOLE_COMMAND, type RunnerConsoleLine, type RunnerLoginPrompt, type RunnerLoginState, type RunnerPowerAction, type RunnerServer } from "@arcten/core/provider-runner";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { MAX_CONSOLE_COMMAND, MAX_PROVIDER_FILE_BYTES, providerPath, type RunnerConsoleLine, type RunnerFileEntry, type RunnerLoginPrompt, type RunnerLoginState, type RunnerPowerAction, type RunnerServer } from "@arcten/core/provider-runner";
 import { consoleText, RunnerFailure, safeText } from "./errors.js";
 import { normalizeServer } from "./normalize.js";
 import { isPublicIp, pingJava } from "./ping.js";
@@ -21,6 +24,10 @@ const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
 /** The most console lines handed back at once. Older ones are dropped. */
 const MAX_CONSOLE_LINES = 500;
 const LOGIN_SECONDS = 10 * 60;
+/** The most files and folders listed from one folder. */
+const MAX_FILE_ENTRIES = 5000;
+/** How long one upload or download may take. */
+const TRANSFER_TIMEOUT_MS = 14 * 60_000;
 const PENDING = ".pending";
 
 const POWER_ARGS: Record<RunnerPowerAction, string[]> = {
@@ -39,6 +46,8 @@ export interface ShockbyteOptions {
   loginsDir: string;
   /** Path of the CLI's entry script, or null while it is still being installed. */
   cliEntry: () => string | null;
+  /** Where files wait on their way to or from a server. Emptied on start. Defaults to "transfers" beside the logins folder. */
+  transfersDir?: string;
   promptTimeoutMs?: number;
   /** Replaced in tests. */
   ping?: typeof pingJava;
@@ -57,6 +66,13 @@ export class Shockbyte {
     for (const name of await readdir(this.opts.loginsDir)) {
       if (name.endsWith(PENDING)) await rm(path.join(this.opts.loginsDir, name), { recursive: true, force: true });
     }
+    // Anything left here belongs to a transfer that a restart cut short.
+    await rm(this.transfersDir, { recursive: true, force: true });
+    await mkdir(this.transfersDir, { recursive: true, mode: 0o700 });
+  }
+
+  private get transfersDir(): string {
+    return this.opts.transfersDir ?? path.join(path.dirname(this.opts.loginsDir), "transfers");
   }
 
   async connections(): Promise<string[]> {
@@ -241,17 +257,114 @@ export class Shockbyte {
     return entry;
   }
 
-  private async run(connectionId: string, args: string[], timeoutMs: number): Promise<unknown> {
-    const home = this.home(connectionId);
-    if (!(await stat(home).catch(() => null))) throw new RunnerFailure("not_signed_in", "Sign in to Shockbyte to use this connection.");
-    return this.exec(home, args, timeoutMs);
+  // --- Files ---
+  // Paths are checked by filePath() before they reach the CLI. They always start with "/", so the CLI
+  // can't read one as an option.
+
+  /** What is in a folder: folders first, then files, each by name. */
+  async listFiles(connectionId: string, serverId: string, rawDir: string | null): Promise<RunnerFileEntry[]> {
+    const dir = filePath(rawDir, { root: true });
+    const out = (await this.run(connectionId, ["file", "ls", dir, "--server", serverId], 30_000)) as { items?: unknown };
+    if (!Array.isArray(out.items)) throw new RunnerFailure("provider_error", "Shockbyte returned a file list Arcten can't read.");
+    const entries: RunnerFileEntry[] = [];
+    for (const item of out.items as Record<string, unknown>[]) {
+      // A name Arcten couldn't use as a path later is left out, not shown as something that then fails.
+      if (!item || typeof item.name !== "string" || providerPath(`/${item.name}`) === null || item.name.includes("/")) continue;
+      const isDirectory = item.type === "directory" || item.type === "tree";
+      entries.push({
+        name: item.name,
+        isDirectory,
+        size: !isDirectory && typeof item.size === "number" && item.size >= 0 ? item.size : null,
+        modifiedAt: fileTime(item.modified ?? item.modifiedAt ?? item.mtime ?? item.updatedAt),
+      });
+    }
+    return entries
+      .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, "en"))
+      .slice(0, MAX_FILE_ENTRIES);
   }
 
-  private async exec(home: string, args: string[], timeoutMs: number): Promise<unknown> {
+  /** Delete a file, or a folder with everything in it. */
+  async deleteFile(connectionId: string, serverId: string, rawPath: string | null): Promise<void> {
+    await this.run(connectionId, ["file", "rm", filePath(rawPath), "--yes", "--server", serverId], 45_000);
+  }
+
+  async makeDirectory(connectionId: string, serverId: string, rawPath: string | null): Promise<void> {
+    await this.run(connectionId, ["file", "mkdir", filePath(rawPath), "--server", serverId], 30_000);
+  }
+
+  async moveFile(connectionId: string, serverId: string, rawFrom: string | null, rawTo: string | null): Promise<void> {
+    await this.run(connectionId, ["file", "mv", filePath(rawFrom), filePath(rawTo), "--server", serverId], 45_000);
+  }
+
+  /**
+   * Fetch one file from the server into the transfers folder. The caller sends it on and then calls
+   * done(), which deletes the copy. A file bigger than maxBytes is refused, and its download is stopped
+   * as soon as it has grown past that.
+   */
+  async downloadFile(connectionId: string, serverId: string, rawPath: string | null, maxBytes: number): Promise<{ file: string; size: number; done: () => Promise<void> }> {
+    const remote = filePath(rawPath);
+    const limit = Math.min(Math.max(0, maxBytes), MAX_PROVIDER_FILE_BYTES);
+    const dir = await mkdtemp(path.join(this.transfersDir, "down-"));
+    const done = () => rm(dir, { recursive: true, force: true });
+    const file = path.join(dir, "file");
+    try {
+      // "file read --output" saves one file as it is. "file download" would zip a folder.
+      await this.run(connectionId, ["file", "read", remote, "--output", file, "--yes", "--server", serverId], TRANSFER_TIMEOUT_MS, { file, maxBytes: limit });
+      const size = (await stat(file)).size;
+      if (size > limit) throw tooLarge(limit);
+      return { file, size, done };
+    } catch (err) {
+      await done();
+      throw err;
+    }
+  }
+
+  /**
+   * Put a file on the server, replacing one with the same name. The bytes are saved in the transfers
+   * folder first, because the CLI uploads from a file. `declared` is the size the sender announced.
+   */
+  async uploadFile(connectionId: string, serverId: string, rawPath: string | null, body: Readable, declared: number | null): Promise<number> {
+    const remote = filePath(rawPath);
+    const name = path.posix.basename(remote);
+    // The name is handed to the CLI as "--as=<name>". One starting with a dash is refused to be safe.
+    if (name.startsWith("-")) throw new RunnerFailure("bad_request", "A file name can't start with a dash.");
+    if (declared !== null && declared > MAX_PROVIDER_FILE_BYTES) throw tooLarge(MAX_PROVIDER_FILE_BYTES);
+    this.requireLogin(connectionId);
+    const dir = await mkdtemp(path.join(this.transfersDir, "up-"));
+    const file = path.join(dir, "file");
+    try {
+      let bytes = 0;
+      await pipeline(body, async function* (source) {
+        for await (const chunk of source as AsyncIterable<Buffer>) {
+          bytes += chunk.length;
+          if (bytes > MAX_PROVIDER_FILE_BYTES) throw tooLarge(MAX_PROVIDER_FILE_BYTES);
+          yield chunk;
+        }
+      }, createWriteStream(file, { mode: 0o600 })).catch((err: unknown) => {
+        throw err instanceof RunnerFailure ? err : new RunnerFailure("bad_request", "The upload was cut short.");
+      });
+      await this.run(connectionId, ["file", "upload", file, path.posix.dirname(remote), `--as=${name}`, "--yes", "--server", serverId], TRANSFER_TIMEOUT_MS);
+      return bytes;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  private requireLogin(connectionId: string): string {
+    const home = this.home(connectionId);
+    if (!existsSync(home)) throw new RunnerFailure("not_signed_in", "Sign in to Shockbyte to use this connection.");
+    return home;
+  }
+
+  private async run(connectionId: string, args: string[], timeoutMs: number, watch?: SizeWatch): Promise<unknown> {
+    return this.exec(this.requireLogin(connectionId), args, timeoutMs, watch);
+  }
+
+  private async exec(home: string, args: string[], timeoutMs: number, watch?: SizeWatch): Promise<unknown> {
     const entry = this.entry();
     await this.acquire();
     try {
-      const { exit, stdout } = await this.collect(this.spawn(entry, home, args), timeoutMs);
+      const { exit, stdout } = await this.collect(this.spawn(entry, home, args), timeoutMs, watch);
       const out = parseJson(stdout);
       if (exit === 0 && out) return out;
       const raw = (out as { error?: { message?: unknown } } | null)?.error?.message;
@@ -274,13 +387,19 @@ export class Shockbyte {
     });
   }
 
-  private collect(child: ChildProcess, timeoutMs: number): Promise<{ exit: number | null; stdout: string }> {
+  private collect(child: ChildProcess, timeoutMs: number, watch?: SizeWatch): Promise<{ exit: number | null; stdout: string }> {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;
       let failure: RunnerFailure | null = null;
       const stop = (f: RunnerFailure) => { failure ??= f; child.kill("SIGKILL"); };
       const timer = setTimeout(() => stop(new RunnerFailure("timeout", "Shockbyte took too long to respond.")), timeoutMs);
+      // A download is stopped as soon as it is too big, not after it has filled the disk.
+      const watcher = watch && setInterval(() => {
+        stat(watch.file).then((s) => { if (s.size > watch.maxBytes) stop(tooLarge(watch.maxBytes)); }, () => undefined);
+      }, 250);
+      child.once("close", () => clearInterval(watcher));
+      child.once("error", () => clearInterval(watcher));
       child.stdout!.on("data", (c: Buffer) => {
         size += c.length;
         if (size > MAX_OUTPUT_BYTES) stop(new RunnerFailure("provider_error", "Shockbyte returned too much data."));
@@ -307,6 +426,26 @@ export class Shockbyte {
     if (next) next();
     else this.running--;
   }
+}
+
+/** A file the CLI is writing, and how big it may get. */
+interface SizeWatch { file: string; maxBytes: number }
+
+const tooLarge = (maxBytes: number) =>
+  new RunnerFailure("too_large", `That file is bigger than ${Math.floor(maxBytes / (1024 * 1024)) || 1} MB, the most Arcten moves in one go.`);
+
+/** A path on the game server, checked. The server's root itself is only allowed where it makes sense. */
+function filePath(raw: string | null, opts: { root?: boolean } = {}): string {
+  const checked = providerPath(raw);
+  if (checked === null) throw new RunnerFailure("bad_request", "That isn't a valid path on the server.");
+  if (checked === "/" && !opts.root) throw new RunnerFailure("bad_request", "Name a file or folder, not the server's root.");
+  return checked;
+}
+
+/** A time from the provider as an ISO time. It may be seconds, milliseconds or text. */
+function fileTime(raw: unknown): string | null {
+  const at = typeof raw === "number" ? new Date(raw < 1e11 ? raw * 1000 : raw) : typeof raw === "string" ? new Date(raw) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
 }
 
 function parseJson(stdout: string): Record<string, unknown> | null {

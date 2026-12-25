@@ -30952,7 +30952,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List files on an external server */
+        /** List a folder on an external server: folders first, then files, each by name */
         get: {
             parameters: {
                 query?: {
@@ -31018,7 +31018,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a file on an external server */
+        /** Delete a file on an external server, or a folder with everything in it (audited) */
         delete: {
             parameters: {
                 query: {
@@ -31414,7 +31414,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a file from an external server */
+        /** Read a text file on an external server (up to 2 MiB). Files that aren't text answer 415: download those. */
         get: {
             parameters: {
                 query: {
@@ -31472,6 +31472,38 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Default Response */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -31490,7 +31522,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Write a file on an external server */
+        /** Save a text file on an external server, replacing it if it exists (audited) */
         put: {
             parameters: {
                 query?: never;
@@ -31558,6 +31590,153 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download one file from an external server (up to 256 MiB) */
+        get: {
+            parameters: {
+                query: {
+                    path: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a file to an external server (raw bytes, Content-Type: application/octet-stream, up to 256 MiB). Replaces a file with the same name. Audited. */
+        post: {
+            parameters: {
+                query: {
+                    path: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            path: string;
+                            size: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/mkdir": {
         parameters: {
             query?: never;
@@ -31567,7 +31746,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a directory on an external server */
+        /** Create a folder on an external server (audited) */
         post: {
             parameters: {
                 query?: never;
@@ -31642,7 +31821,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename/move a file on an external server */
+        /** Rename or move a file or folder on an external server (audited) */
         post: {
             parameters: {
                 query?: never;

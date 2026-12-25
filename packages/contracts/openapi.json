@@ -72007,15 +72007,15 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files": {
       "get": {
-        "summary": "List files on an external server",
+        "summary": "List a folder on an external server: folders first, then files, each by name",
         "tags": [
           "Hosting Providers"
         ],
         "parameters": [
           {
             "schema": {
-              "default": "/",
-              "type": "string"
+              "type": "string",
+              "maxLength": 1024
             },
             "in": "query",
             "name": "path",
@@ -72164,7 +72164,7 @@
         }
       },
       "delete": {
-        "summary": "Delete a file on an external server",
+        "summary": "Delete a file on an external server, or a folder with everything in it (audited)",
         "tags": [
           "Hosting Providers"
         ],
@@ -72172,8 +72172,7 @@
           {
             "schema": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 500
+              "maxLength": 1024
             },
             "in": "query",
             "name": "path",
@@ -72985,7 +72984,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/read": {
       "get": {
-        "summary": "Read a file from an external server",
+        "summary": "Read a text file on an external server (up to 2 MiB). Files that aren't text answer 415: download those.",
         "tags": [
           "Hosting Providers"
         ],
@@ -72993,8 +72992,7 @@
           {
             "schema": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 500
+              "maxLength": 1024
             },
             "in": "query",
             "name": "path",
@@ -73114,13 +73112,87 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         }
       }
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/write": {
       "put": {
-        "summary": "Write a file on an external server",
+        "summary": "Save a text file on an external server, replacing it if it exists (audited)",
         "tags": [
           "Hosting Providers"
         ],
@@ -73133,12 +73205,11 @@
                 "properties": {
                   "path": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 1024
                   },
                   "content": {
                     "type": "string",
-                    "maxLength": 10485760
+                    "maxLength": 2097152
                   }
                 },
                 "required": [
@@ -73252,9 +73323,265 @@
         }
       }
     },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/download": {
+      "get": {
+        "summary": "Download one file from an external server (up to 256 MiB)",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "path",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/upload": {
+      "post": {
+        "summary": "Upload a file to an external server (raw bytes, Content-Type: application/octet-stream, up to 256 MiB). Replaces a file with the same name. Audited.",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "path",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "size"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/mkdir": {
       "post": {
-        "summary": "Create a directory on an external server",
+        "summary": "Create a folder on an external server (audited)",
         "tags": [
           "Hosting Providers"
         ],
@@ -73267,8 +73594,7 @@
                 "properties": {
                   "path": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 1024
                   }
                 },
                 "required": [
@@ -73383,7 +73709,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/rename": {
       "post": {
-        "summary": "Rename/move a file on an external server",
+        "summary": "Rename or move a file or folder on an external server (audited)",
         "tags": [
           "Hosting Providers"
         ],
@@ -73396,13 +73722,11 @@
                 "properties": {
                   "oldPath": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 1024
                   },
                   "newPath": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 1024
                   }
                 },
                 "required": [

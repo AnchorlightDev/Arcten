@@ -4,6 +4,7 @@
  * own entry point and must not be exported from index.ts, which the web app bundles.
  */
 import { request } from "node:http";
+import { pipeline, type Readable } from "node:stream";
 import type { ExternalServerStatus } from "./providers.js";
 
 export const PROVIDER_RUNNER_SOCKET = "/run/arcten-providers/runner.sock";
@@ -17,6 +18,8 @@ export type RunnerErrorCode =
   | "busy"
   | "timeout"
   | "provider_error"
+  /** A file is bigger than Arcten moves in one go. */
+  | "too_large"
   /** The runner itself could not be reached. */
   | "runner_unavailable";
 
@@ -45,6 +48,35 @@ export interface RunnerConsoleLine {
   at: string | null;
   stream: "stdout" | "stderr";
   text: string;
+}
+
+/** A file or folder on a server at a provider. */
+export interface RunnerFileEntry {
+  name: string;
+  isDirectory: boolean;
+  /** Size in bytes, or null for a folder or when the provider didn't say. */
+  size: number | null;
+  /** When it last changed, as an ISO time, or null when the provider didn't say. */
+  modifiedAt: string | null;
+}
+
+/** The biggest file Arcten uploads to or downloads from a provider in one go. */
+export const MAX_PROVIDER_FILE_BYTES = 256 * 1024 * 1024;
+/** The longest path on a provider's server that Arcten accepts. */
+export const MAX_PROVIDER_PATH = 1024;
+
+/**
+ * A path on a provider's server, checked and tidied: it starts at the server's root ("/"), has no "." or
+ * ".." parts, no empty parts, no backslashes and no control characters. Returns null when it isn't one.
+ * Because it always starts with "/", it can never be read as an option by the provider's CLI.
+ */
+export function providerPath(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.startsWith("/") || raw.length > MAX_PROVIDER_PATH) return null;
+  if (/[\u0000-\u001f\u007f-\u009f\\]/.test(raw)) return null;
+  const trimmed = raw.length > 1 ? raw.replace(/\/$/, "") : raw;
+  if (trimmed === "/") return "/";
+  const parts = trimmed.slice(1).split("/");
+  return parts.some((part) => part === "" || part === "." || part === "..") ? null : trimmed;
 }
 
 /** The longest console command Arcten passes on to a provider. */
@@ -102,6 +134,74 @@ export class ProviderRunnerClient {
   consoleSend(connectionId: string, serverId: string, command: string) {
     return this.call<{ ok: true }>("POST", `/shockbyte/${connectionId}/servers/${serverId}/console?command=${encodeURIComponent(command)}`, 45_000);
   }
+  /** What is in a folder on the server: folders first, then files, each by name. */
+  listFiles(connectionId: string, serverId: string, dir: string) {
+    return this.call<{ entries: RunnerFileEntry[] }>("GET", this.files(connectionId, serverId, "", { path: dir }), 45_000).then((r) => r.entries);
+  }
+  /** Delete a file, or a folder with everything in it. */
+  deleteFile(connectionId: string, serverId: string, path: string) {
+    return this.call<{ ok: true }>("DELETE", this.files(connectionId, serverId, "", { path }), 60_000);
+  }
+  makeDirectory(connectionId: string, serverId: string, path: string) {
+    return this.call<{ ok: true }>("POST", this.files(connectionId, serverId, "/mkdir", { path }), 45_000);
+  }
+  /** Move or rename a file or folder. */
+  moveFile(connectionId: string, serverId: string, from: string, to: string) {
+    return this.call<{ ok: true }>("POST", this.files(connectionId, serverId, "/move", { path: from, to }), 60_000);
+  }
+  /**
+   * Fetch one file from the server. The answer arrives once the runner has the whole file, so its size
+   * is known. `maxBytes` refuses a bigger file. The caller must read the stream or destroy it.
+   */
+  downloadFile(connectionId: string, serverId: string, path: string, maxBytes = MAX_PROVIDER_FILE_BYTES): Promise<{ size: number; stream: Readable }> {
+    return new Promise((resolve, reject) => {
+      const unavailable = () => reject(new RunnerError("runner_unavailable", "Arcten's provider service isn't running."));
+      const req = request({
+        socketPath: this.socketPath, method: "GET", path: this.files(connectionId, serverId, "/content", { path, max: String(maxBytes) }),
+      }, (res) => {
+        clearTimeout(timer);
+        if (res.statusCode === 200) return resolve({ size: Number(res.headers["content-length"] ?? 0), stream: res });
+        readError(res).then(reject, unavailable);
+      });
+      // Only the wait for the first byte is timed: a big file may take a while to send after that.
+      const timer = setTimeout(() => { req.destroy(); reject(new RunnerError("timeout", "The provider took too long to respond.")); }, TRANSFER_TIMEOUT_MS);
+      req.on("error", () => { clearTimeout(timer); unavailable(); });
+      req.end();
+    });
+  }
+  /** Put a file on the server, replacing one with the same name. */
+  uploadFile(connectionId: string, serverId: string, path: string, body: Readable | Buffer, size: number): Promise<{ ok: true; bytes: number }> {
+    return new Promise((resolve, reject) => {
+      const unavailable = () => reject(new RunnerError("runner_unavailable", "Arcten's provider service isn't running."));
+      const req = request({
+        socketPath: this.socketPath, method: "PUT", path: this.files(connectionId, serverId, "/content", { path }),
+        headers: { "content-type": "application/octet-stream", "content-length": size }, signal: AbortSignal.timeout(TRANSFER_TIMEOUT_MS),
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => { if (chunks.length < 64) chunks.push(c); });
+        res.on("error", unavailable);
+        res.on("end", () => {
+          try {
+            const answer = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ok?: true; bytes?: number; error?: { code?: RunnerErrorCode; message?: string } };
+            if (res.statusCode === 200) return resolve({ ok: true, bytes: answer.bytes ?? size });
+            reject(new RunnerError(answer.error?.code ?? "provider_error", answer.error?.message ?? "The provider request failed."));
+          } catch {
+            unavailable();
+          }
+        });
+      });
+      req.on("error", (e) => {
+        if (e.name === "TimeoutError" || e.name === "AbortError") reject(new RunnerError("timeout", "The provider took too long to respond."));
+        else unavailable();
+      });
+      if (Buffer.isBuffer(body)) req.end(body);
+      // If the sender goes away part way through, the request to the runner is dropped with it.
+      else pipeline(body, req, (err) => { if (err) req.destroy(); });
+    });
+  }
+  private files(connectionId: string, serverId: string, verb: string, query: Record<string, string>) {
+    return `/shockbyte/${connectionId}/servers/${serverId}/files${verb}?${new URLSearchParams(query)}`;
+  }
   /** Connections that have a saved login on the runner. */
   listConnections() {
     return this.call<{ connections: string[] }>("GET", "/shockbyte", 10_000).then((r) => r.connections);
@@ -142,4 +242,15 @@ export class ProviderRunnerClient {
       req.end();
     });
   }
+}
+
+/** How long an upload or download may take. */
+const TRANSFER_TIMEOUT_MS = 15 * 60_000;
+
+/** The error in a runner response that wasn't a 200. */
+async function readError(res: Readable): Promise<RunnerError> {
+  const chunks: Buffer[] = [];
+  for await (const c of res) { if (chunks.length < 64) chunks.push(c as Buffer); }
+  const error = (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { error?: { code?: RunnerErrorCode; message?: string } }).error;
+  return new RunnerError(error?.code ?? "provider_error", error?.message ?? "The provider request failed.");
 }

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,19 +28,27 @@ let runner: Server;
 /** What the pretend runner answers, by "METHOD path" with IDs shortened, and what it was asked. */
 let answers: Record<string, [number, unknown]>;
 let asked: string[] = [];
+/** The bytes of each file the pretend runner was sent, by the same key as `answers`. */
+const uploads: Record<string, Buffer> = {};
 /** When set, the pretend runner accepts every console command, not only those in `answers`. */
 let anyConsoleCommand = false;
 const error = (code: string, message = code): [number, unknown] => [code === "not_signed_in" ? 401 : 502, { error: { code, message } }];
 
 beforeAll(async () => {
-  runner = createServer((req, res) => {
+  runner = createServer(async (req, res) => {
     const key = `${req.method} ${req.url!.replace(connectionId ?? "-", ":c").replace(SERVER, ":s")}`;
     asked.push(key);
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    await new Promise((r) => req.on("end", r));
+    if (req.method === "PUT") uploads[key] = Buffer.concat(chunks);
     const fallback: [number, unknown] = anyConsoleCommand && key.startsWith("POST /shockbyte/:c/servers/:s/console?command=")
       ? [200, { ok: true }]
       : [400, { error: { code: "bad_request", message: `no answer for ${key}` } }];
     const [status, body] = answers[key] ?? fallback;
-    res.writeHead(status).end(JSON.stringify(body));
+    // A buffer is a file being downloaded. Anything else is the runner's usual JSON.
+    if (Buffer.isBuffer(body)) res.writeHead(status, { "content-length": body.length }).end(body);
+    else res.writeHead(status).end(JSON.stringify(body));
   });
   await rm(SOCKET, { force: true });
   await new Promise<void>((r) => runner.listen(SOCKET, r));
@@ -205,13 +214,15 @@ describe("Shockbyte connections", () => {
     expect((await power("delete")).status).toBe(400);
   });
 
-  const changes = (server: string) => [
-    ["put", `${server}/files/write`, { path: "/a", content: "b" }],
+  const changes = (server: string) => [["post", `${server}/backups`, { name: "a" }], ["post", `${server}/backups/1/restore`]] as const;
+  const reads = (server: string) => ["backups", "backups/1/download"].map((p) => `${server}/${p}`);
+  /** Everything that opens or changes a file. Each needs providers.manage, because files hold secrets. */
+  const fileActions = (server: string) => [
+    ["get", `${server}/files/read?path=/a`], ["get", `${server}/files/download?path=/a`],
+    ["put", `${server}/files/write`, { path: "/a", content: "b" }], ["post", `${server}/files/upload?path=/a`],
     ["del", `${server}/files?path=/a`], ["post", `${server}/files/mkdir`, { path: "/a" }],
-    ["post", `${server}/files/rename`, { oldPath: "/a", newPath: "/b" }], ["post", `${server}/backups`, { name: "a" }],
-    ["post", `${server}/backups/1/restore`],
+    ["post", `${server}/files/rename`, { oldPath: "/a", newPath: "/b" }],
   ] as const;
-  const reads = (server: string) => ["files", "files/read?path=/a", "backups", "backups/1/download"].map((p) => `${server}/${p}`);
 
   it("says plainly which features aren't available yet", async () => {
     const url = `${base}/providers/servers/${bindingId}`;
@@ -275,6 +286,77 @@ describe("Shockbyte connections", () => {
     expect((await owner.get(`${url}?days=2`)).body).toMatchObject({ enough: false, quietestHour: null });
     expect((await owner.get(`${url}?days=31`)).status).toBe(400);
     expect((await owner.get(`${base}/providers/servers/${crypto.randomUUID()}/activity`)).status).toBe(404);
+  });
+
+  it("browses, opens, edits, uploads and downloads files, and records each change", async () => {
+    const url = `${base}/providers/servers/${bindingId}/files`;
+    const files = "/shockbyte/:c/servers/:s/files";
+    const entry = (name: string, isDirectory: boolean, size: number | null) => ({ name, isDirectory, size, modifiedAt: "2026-12-25T00:00:00.000Z" });
+
+    answers[`GET ${files}?path=%2F`] = [200, { entries: [entry("plugins", true, null), entry("server.properties", false, 8)] }];
+    answers[`GET ${files}?path=%2Fplugins`] = [200, { entries: [entry("A.jar", false, 3)] }];
+    expect((await owner.get(url)).body).toEqual([
+      { ...entry("plugins", true, null), path: "/plugins" }, { ...entry("server.properties", false, 8), path: "/server.properties" },
+    ]);
+    expect((await owner.get(`${url}?path=/plugins/`)).body).toEqual([{ ...entry("A.jar", false, 3), path: "/plugins/A.jar" }]);
+
+    // Text opens. A file with a zero byte isn't text, and one over 2 MiB is too big to open.
+    // The runner client writes its query the way URLSearchParams does, with a space as "+".
+    const content = (path: string, max = 2097152) => `GET ${files}/content?${new URLSearchParams({ path, max: String(max) })}`;
+    answers[content("/server.properties")] = [200, Buffer.from("motd=Hi\n")];
+    answers[content("/world/level.dat")] = [200, Buffer.from([1, 0, 2])];
+    answers[content("/logs/latest.log")] = [413, { error: { code: "too_large", message: "That file is bigger than 2 MB, the most Arcten moves in one go." } }];
+    expect((await owner.get(`${url}/read?path=/server.properties`)).body).toEqual({ content: "motd=Hi\n" });
+    expect((await owner.get(`${url}/read?path=/world/level.dat`)).status).toBe(415);
+    expect((await owner.get(`${url}/read?path=/logs/latest.log`)).status).toBe(413);
+
+    const put = (path: string) => `PUT ${files}/content?${new URLSearchParams({ path })}`;
+    answers[put("/server.properties")] = [200, { ok: true, bytes: 8 }];
+    expect((await owner.put(`${url}/write`, { path: "/server.properties", content: "motd=Yo\n" })).status).toBe(204);
+    expect(uploads[put("/server.properties")]!.toString()).toBe("motd=Yo\n");
+
+    // A file bigger than the API's usual 1 MiB body limit goes through whole.
+    const jar = randomBytes(1_500_000);
+    answers[put("/plugins/New plugin.jar")] = [200, { ok: true, bytes: jar.length }];
+    const sent = await owner.post(`${url}/upload?path=${encodeURIComponent("/plugins/New plugin.jar")}`, jar, { "content-type": "application/octet-stream" });
+    expect(sent.body).toEqual({ path: "/plugins/New plugin.jar", size: jar.length });
+    expect(uploads[put("/plugins/New plugin.jar")]!.equals(jar)).toBe(true);
+    expect((await owner.post(`${url}/upload?path=/plugins/x.jar`, { not: "a file" })).body.error.code).toBe("invalid_upload");
+
+    answers[content("/plugins/New plugin.jar", 268435456)] = [200, jar];
+    const got = await t.app.inject({ method: "GET", url: `${url}/download?path=${encodeURIComponent("/plugins/New plugin.jar")}`, headers: { cookie: owner.cookie } });
+    expect(got.statusCode).toBe(200);
+    expect(got.rawPayload.equals(jar)).toBe(true);
+    expect(got.headers["content-disposition"]).toBe('attachment; filename="New_plugin.jar"');
+    expect(got.headers["content-length"]).toBe(String(jar.length));
+
+    answers[`POST ${files}/mkdir?path=%2Fold`] = [200, { ok: true }];
+    answers[`POST ${files}/move?path=%2Fserver.properties&to=%2Fold%2Fserver.properties`] = [200, { ok: true }];
+    answers[`DELETE ${files}?path=%2Fold`] = [200, { ok: true }];
+    expect((await owner.post(`${url}/mkdir`, { path: "/old" })).status).toBe(204);
+    expect((await owner.post(`${url}/rename`, { oldPath: "/server.properties", newPath: "/old/server.properties" })).status).toBe(204);
+    expect((await owner.del(`${url}?path=/old/`)).status).toBe(204);
+    // What the provider says about a file that isn't there is passed on.
+    answers[`DELETE ${files}?path=%2Fgone`] = error("provider_error", "Failed to delete: not found");
+    expect((await owner.del(`${url}?path=/gone`)).body.error.message).toBe("Failed to delete: not found");
+
+    // Paths that aren't plain paths from the root never reach the provider.
+    asked = [];
+    for (const path of ["plugins", "/a/../b", "/a//b", "/a\\b", "--help"]) {
+      expect((await owner.get(`${url}?path=${encodeURIComponent(path)}`)).status, path).toBe(400);
+      expect((await owner.del(`${url}?path=${encodeURIComponent(path)}`)).status, path).toBe(400);
+      expect((await owner.post(`${url}/mkdir`, { path })).status, path).toBe(400);
+    }
+    for (const u of [`${url}/read?path=/`, `${url}/download?path=/`]) expect((await owner.get(u)).status, u).toBe(400);
+    expect((await owner.del(`${url}?path=/`)).status).toBe(400);
+    expect(asked).toEqual([]);
+
+    const events = await t.sql<{ action: string; metadata: Record<string, unknown> }[]>`
+      SELECT action, metadata FROM audit_events WHERE action LIKE 'provider.file.%' ORDER BY occurred_at`;
+    expect(events.map((e) => [e.action, e.metadata.path ?? e.metadata.newPath, e.metadata.size ?? null])).toEqual([
+      ["provider.file.write", "/server.properties", 8], ["provider.file.upload", "/plugins/New plugin.jar", jar.length],
+      ["provider.file.mkdir", "/old", null], ["provider.file.rename", "/old/server.properties", null], ["provider.file.delete", "/old", null],
+    ]);
   });
 
   describe("restarts with a warning", () => {
@@ -426,7 +508,7 @@ describe("Shockbyte connections", () => {
     for (const [method, u, body] of [
       ["post", `${base}/providers/connections`, { providerType: "shockbyte", label: "Mine" }], ["del", conn],
       ["post", `${conn}/auth/device/start`], ["post", `${conn}/auth/device/poll`], ["post", `${conn}/validate`], ["post", `${conn}/discover`],
-      ["post", `${server}/power`, { action: "stop" }], ["post", `${server}/import`, { projectId }], ...changes(server),
+      ["post", `${server}/power`, { action: "stop" }], ["post", `${server}/import`, { projectId }], ...changes(server), ...fileActions(server),
       ["post", `${server}/console/send`, { command: "list" }], ["post", `${server}/restart`, { delayMinutes: 5 }], ["del", `${server}/restart`],
       ["put", `${server}/restart/schedule`, { enabled: true, useQuietest: true, time: "04:00", timeZone: "UTC", countdownMinutes: 5 }],
     ] as const) {

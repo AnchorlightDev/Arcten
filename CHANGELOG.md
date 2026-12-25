@@ -33,6 +33,13 @@
 - **Daily restarts for Shockbyte servers**: have a server restart every day at its
   quietest hour, worked out from its player counts, or at a time you choose. A
   stopped server is left stopped.
+- **Files for Shockbyte servers**: the Files button on a Shockbyte server's page
+  opens its files. Browse folders, open and edit text files with a review of
+  your changes before saving, upload and download files up to 256 MB, make
+  folders, rename and delete. Anyone who can see the server can browse. Opening,
+  downloading and changing files needs permission to manage providers, because
+  server files hold passwords, and every change is recorded in the audit log.
+  Each action is passed on to Shockbyte, so it takes a moment.
 - **More MCP tools**: Claude can now work with Minecraft servers (status, console,
   commands, metrics, backups, networks), servers at external hosting providers,
   deployments and their logs, and off-node backups.
@@ -40,6 +47,12 @@
 ### Changed
 - **MCP tools say what they do**: each tool is marked as read-only or as able to
   change things, so Claude can ask before it stops a server or cancels a deployment.
+
+### Fixed
+- **Uploads over 10 MB**: the panel cut any upload at 10 MB on its way to the
+  API, so a larger server jar or file failed to upload. Uploads now pass through
+  whole. The panel also no longer gives up on a request that is quiet for more
+  than 30 seconds, which a large file transfer can be.
 
 ### Added
 - **Change a shared database server's limits**: platform administrators get a

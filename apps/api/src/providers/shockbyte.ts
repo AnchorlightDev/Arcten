@@ -9,6 +9,8 @@ import {
   type ProviderCapabilities,
   type ProviderMetadata,
 } from "@arcten/core";
+import type { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { RunnerError, type ProviderRunnerClient, type RunnerPowerAction, type RunnerServer } from "@arcten/core/provider-runner";
 import {
   ProviderError,
@@ -26,9 +28,13 @@ const ERROR_CODES: Record<RunnerError["code"], string> = {
   busy: "PROVIDER_BUSY",
   timeout: "PROVIDER_TIMEOUT",
   provider_error: "PROVIDER_ERROR",
+  too_large: "PROVIDER_TOO_LARGE",
   cli_unavailable: "PROVIDER_UNAVAILABLE",
   runner_unavailable: "PROVIDER_UNAVAILABLE",
 };
+
+/** The biggest text file Arcten opens for viewing or editing. */
+export const MAX_PROVIDER_TEXT_BYTES = 2 * 1024 * 1024;
 
 /** Run a request on the runner, turning its errors into provider errors. */
 export async function onRunner<T>(call: Promise<T>): Promise<T> {
@@ -132,12 +138,45 @@ export class ShockbyteAdapter implements ProviderAdapter {
       nextSeq: lines.at(-1)?.id ?? after ?? 0,
     };
   }
-  async listFiles(): Promise<FileEntry[]> { return notYet("File management"); }
-  async readFile(): Promise<string> { return notYet("File management"); }
-  async writeFile(): Promise<void> { return notYet("File management"); }
-  async deleteFile(): Promise<void> { return notYet("File management"); }
-  async createDirectory(): Promise<void> { return notYet("File management"); }
-  async renameFile(): Promise<void> { return notYet("File management"); }
+  async listFiles(connectionId: string, externalServerId: string, dirPath: string): Promise<FileEntry[]> {
+    const entries = await onRunner(this.runner.listFiles(connectionId, externalServerId, dirPath));
+    const dir = dirPath.replace(/\/$/, "");
+    return entries.map((e) => ({ name: e.name, path: `${dir}/${e.name}`, isDirectory: e.isDirectory, size: e.size, modifiedAt: e.modifiedAt }));
+  }
+
+  /** A text file's content. Bigger files, and files that aren't text, are for downloading. */
+  async readFile(connectionId: string, externalServerId: string, filePath: string): Promise<string> {
+    const { stream } = await onRunner(this.runner.downloadFile(connectionId, externalServerId, filePath, MAX_PROVIDER_TEXT_BYTES));
+    const bytes = await buffer(stream);
+    // A zero byte doesn't appear in text. It is how the provider's own CLI tells the two apart.
+    if (bytes.includes(0)) throw new ProviderError("PROVIDER_NOT_TEXT", "This file isn't text, so it can't be shown. Download it instead.");
+    return bytes.toString("utf8");
+  }
+
+  async writeFile(connectionId: string, externalServerId: string, filePath: string, content: string): Promise<void> {
+    const bytes = Buffer.from(content, "utf8");
+    await onRunner(this.runner.uploadFile(connectionId, externalServerId, filePath, bytes, bytes.length));
+  }
+
+  async deleteFile(connectionId: string, externalServerId: string, filePath: string): Promise<void> {
+    await onRunner(this.runner.deleteFile(connectionId, externalServerId, filePath));
+  }
+
+  async createDirectory(connectionId: string, externalServerId: string, dirPath: string): Promise<void> {
+    await onRunner(this.runner.makeDirectory(connectionId, externalServerId, dirPath));
+  }
+
+  async renameFile(connectionId: string, externalServerId: string, oldPath: string, newPath: string): Promise<void> {
+    await onRunner(this.runner.moveFile(connectionId, externalServerId, oldPath, newPath));
+  }
+
+  downloadFile(connectionId: string, externalServerId: string, filePath: string) {
+    return onRunner(this.runner.downloadFile(connectionId, externalServerId, filePath));
+  }
+
+  async uploadFile(connectionId: string, externalServerId: string, filePath: string, body: Readable | Buffer, size: number): Promise<number> {
+    return (await onRunner(this.runner.uploadFile(connectionId, externalServerId, filePath, body, size))).bytes;
+  }
   async listBackups(): Promise<BackupEntry[]> { return notYet("Backups"); }
   async createBackup(): Promise<{ id: string; status: string }> { return notYet("Backups"); }
   async restoreBackup(): Promise<{ success: boolean; error: string | null }> { return notYet("Backups"); }

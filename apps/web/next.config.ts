@@ -11,6 +11,14 @@ const config: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
   transpilePackages: ["@arcten/api-client"],
+  experimental: {
+    // The panel passes /api on to the control plane. By default Next cuts a request body at 10 MB on the
+    // way through, which breaks uploads: server jars go up to 200 MiB and provider files up to 256 MiB.
+    middlewareClientMaxBodySize: "300mb",
+    // And it gives up after 30 quiet seconds. Moving a big file to or from a hosting provider can be
+    // quiet for minutes, so wait as long as the control plane's own limit for a transfer (15 minutes).
+    proxyTimeout: 16 * 60_000,
+  },
   // The browser only ever talks to the panel's own origin; the panel proxies /api to the control plane.
   // /mcp goes to the MCP server, so Claude connects at the panel's address with an API token.
   async rewrites() {
