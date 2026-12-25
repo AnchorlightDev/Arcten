@@ -51658,6 +51658,12 @@
                               "null"
                             ]
                           },
+                          "iconUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "pageUrl": {
                             "type": [
                               "string",
@@ -51699,6 +51705,7 @@
                           "source",
                           "projectId",
                           "title",
+                          "iconUrl",
                           "pageUrl",
                           "version",
                           "latestVersion",
@@ -75389,6 +75396,12 @@
                                       "null"
                                     ]
                                   },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "matchedBy": {
                                     "type": "string",
                                     "enum": [
@@ -75402,6 +75415,7 @@
                                   "site",
                                   "title",
                                   "url",
+                                  "iconUrl",
                                   "matchedBy"
                                 ],
                                 "additionalProperties": false
@@ -75786,6 +75800,12 @@
                                       "null"
                                     ]
                                   },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "matchedBy": {
                                     "type": "string",
                                     "enum": [
@@ -75799,6 +75819,7 @@
                                   "site",
                                   "title",
                                   "url",
+                                  "iconUrl",
                                   "matchedBy"
                                 ],
                                 "additionalProperties": false
@@ -76209,6 +76230,12 @@
                                       "null"
                                     ]
                                   },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "matchedBy": {
                                     "type": "string",
                                     "enum": [
@@ -76222,6 +76249,7 @@
                                   "site",
                                   "title",
                                   "url",
+                                  "iconUrl",
                                   "matchedBy"
                                 ],
                                 "additionalProperties": false
@@ -76726,6 +76754,12 @@
                                       "null"
                                     ]
                                   },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "matchedBy": {
                                     "type": "string",
                                     "enum": [
@@ -76739,6 +76773,7 @@
                                   "site",
                                   "title",
                                   "url",
+                                  "iconUrl",
                                   "matchedBy"
                                 ],
                                 "additionalProperties": false
@@ -77157,6 +77192,12 @@
                                         "null"
                                       ]
                                     },
+                                    "iconUrl": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "matchedBy": {
                                       "type": "string",
                                       "enum": [
@@ -77170,6 +77211,7 @@
                                     "site",
                                     "title",
                                     "url",
+                                    "iconUrl",
                                     "matchedBy"
                                   ],
                                   "additionalProperties": false
@@ -77573,6 +77615,12 @@
                                       "null"
                                     ]
                                   },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "matchedBy": {
                                     "type": "string",
                                     "enum": [
@@ -77586,6 +77634,7 @@
                                   "site",
                                   "title",
                                   "url",
+                                  "iconUrl",
                                   "matchedBy"
                                 ],
                                 "additionalProperties": false

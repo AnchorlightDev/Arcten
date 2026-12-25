@@ -124,7 +124,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       if (!ref) {
         await sql`
           UPDATE external_server_plugins
-          SET site = NULL, project_id = NULL, matched_by = NULL, installed_version_id = NULL, project_title = NULL, project_url = NULL, latest_version = NULL,
+          SET site = NULL, project_id = NULL, matched_by = NULL, installed_version_id = NULL, project_title = NULL, project_url = NULL, icon_url = NULL, latest_version = NULL,
               latest_version_id = NULL, update_available = false, installable = false, note = NULL, error = NULL
           WHERE binding_id = ${b.id} AND file_name = ${p.file_name}`;
         return;
@@ -136,7 +136,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
         await sql`
           UPDATE external_server_plugins
           SET site = ${ref.site}, project_id = ${ref.projectId}, matched_by = ${by}, installed_version_id = ${installedId},
-              project_title = ${newest?.title ?? null}, project_url = ${newest?.url ?? null}, latest_version = ${newest?.version ?? null}, latest_version_id = ${newest?.versionId ?? null},
+              project_title = ${newest?.title ?? null}, project_url = ${newest?.url ?? null}, icon_url = ${newest?.icon ?? null}, latest_version = ${newest?.version ?? null}, latest_version_id = ${newest?.versionId ?? null},
               update_available = ${update}, installable = ${!!newest?.download}, note = ${newest?.note ?? null},
               error = ${newest ? null : "The page this plugin was matched to is gone."}
           WHERE binding_id = ${b.id} AND file_name = ${p.file_name}`;
@@ -144,7 +144,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
         await sql`
           UPDATE external_server_plugins
           SET site = ${ref.site}, project_id = ${ref.projectId}, matched_by = ${by}, installed_version_id = ${installedId}, error = ${failed(err)},
-              ${moved ? sql`project_title = NULL, project_url = NULL, latest_version = NULL, latest_version_id = NULL, installable = false, note = NULL,` : sql``}
+              ${moved ? sql`project_title = NULL, project_url = NULL, icon_url = NULL, latest_version = NULL, latest_version_id = NULL, installable = false, note = NULL,` : sql``}
               update_available = ${moved ? sql`false` : sql`update_available`}
           WHERE binding_id = ${b.id} AND file_name = ${p.file_name}`;
       }

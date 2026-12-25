@@ -8,6 +8,7 @@ import { externalAddress, externalDetail, externalHref, externalPlayers, Externa
 import { ExternalPlayerActivity } from "@/components/external-player-activity";
 import { ExternalRestarts } from "@/components/external-restarts";
 import { ExternalPlugins } from "@/components/external-plugins";
+import { SoftwareLogo } from "@/components/software-logo";
 import { ExternalSoftware } from "@/components/external-software";
 import { ConsoleRefused, ServerConsole } from "@/components/server-console";
 import { EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
@@ -57,7 +58,7 @@ export default function ExternalServerPage() {
   return (
     <>
       {back}
-      <PageHeader title={s.name}
+      <PageHeader title={s.name} logo={<SoftwareLogo software={s.software} className="h-8 w-8" />}
         description={<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <ExternalStatusBadge status={s.status} />
           <span>{externalDetail(s)}</span>

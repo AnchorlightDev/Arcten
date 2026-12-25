@@ -8,7 +8,7 @@
  */
 import type { Sql } from "./db.js";
 import { ApiError } from "./http.js";
-import { getVersion, identifyByHashes, latestByHashes, pluginDir, projectTitles, supportsPlugins } from "./modrinth.js";
+import { getVersion, identifyByHashes, latestByHashes, pluginDir, projectInfo, supportsPlugins } from "./modrinth.js";
 import { resolveSpigotDownload, spigotFilename, spigotLatestVersion, spigotResource } from "./spiget.js";
 import type { Row } from "./routes/minecraft-common.js";
 
@@ -16,7 +16,7 @@ type RunOp = <T>(r: Row, kind: string, params: Record<string, unknown>, userId: 
 export interface ListedJar { name: string; size: number; modifiedUnixMs: number; sha512?: string }
 
 export interface PluginRow {
-  server_id: string; filename: string; sha512: string | null; source: "modrinth" | "spigot"; project_id: string; project_title: string | null;
+  server_id: string; filename: string; sha512: string | null; source: "modrinth" | "spigot"; project_id: string; project_title: string | null; icon_url: string | null;
   version_id: string; version_number: string | null; latest_version_id: string | null; latest_version_number: string | null;
   auto_update: boolean; applied_at: Date | null; last_error: string | null; checked_at: Date | null;
 }
@@ -39,12 +39,12 @@ export function pluginUpdates(sql: Sql, runOp: RunOp) {
     const auto = p.autoUpdate ?? prev?.auto_update ?? !!r.plugin_auto_update;
     if (p.replaced && p.replaced !== p.filename) await sql`DELETE FROM mc_plugins WHERE server_id = ${r.id} AND filename = ${p.replaced}`;
     await sql`
-      INSERT INTO mc_plugins (server_id, filename, sha512, source, project_id, project_title, version_id, version_number,
+      INSERT INTO mc_plugins (server_id, filename, sha512, source, project_id, project_title, icon_url, version_id, version_number,
                               latest_version_id, latest_version_number, auto_update, applied_at, last_error, checked_at, updated_at)
-      VALUES (${r.id}, ${p.filename}, ${p.sha512}, ${p.source}, ${p.project_id}, ${p.project_title}, ${p.version_id}, ${p.version_number},
+      VALUES (${r.id}, ${p.filename}, ${p.sha512}, ${p.source}, ${p.project_id}, ${p.project_title}, ${p.icon_url}, ${p.version_id}, ${p.version_number},
               ${p.version_id}, ${p.version_number}, ${auto}, ${p.replaced ? new Date() : null}, NULL, now(), now())
       ON CONFLICT (server_id, filename) DO UPDATE SET sha512 = EXCLUDED.sha512, source = EXCLUDED.source, project_id = EXCLUDED.project_id,
-        project_title = EXCLUDED.project_title, version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number,
+        project_title = EXCLUDED.project_title, icon_url = EXCLUDED.icon_url, version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number,
         latest_version_id = EXCLUDED.latest_version_id, latest_version_number = EXCLUDED.latest_version_number,
         auto_update = EXCLUDED.auto_update, applied_at = EXCLUDED.applied_at, last_error = NULL, checked_at = now(), updated_at = now()`;
   }
@@ -66,7 +66,7 @@ export function pluginUpdates(sql: Sql, runOp: RunOp) {
       try {
         const hashes = hashed.map((j) => j.sha512!);
         const [current, latest] = await Promise.all([identifyByHashes(hashes), latestByHashes(hashes, r.software, r.mc_version)]);
-        const titles = await projectTitles(Object.values(current).map((m) => m.projectId)).catch(() => ({} as Record<string, string>));
+        const projects = await projectInfo(Object.values(current).map((m) => m.projectId)).catch(() => ({} as Awaited<ReturnType<typeof projectInfo>>));
         for (const j of hashed) {
           const cur = current[j.sha512!];
           if (!cur) {
@@ -77,13 +77,13 @@ export function pluginUpdates(sql: Sql, runOp: RunOp) {
           const next = latest[j.sha512!];
           const prev = byName.get(j.name);
           await sql`
-            INSERT INTO mc_plugins (server_id, filename, sha512, source, project_id, project_title, version_id, version_number,
+            INSERT INTO mc_plugins (server_id, filename, sha512, source, project_id, project_title, icon_url, version_id, version_number,
                                     latest_version_id, latest_version_number, auto_update, checked_at, last_error)
-            VALUES (${r.id}, ${j.name}, ${j.sha512!}, 'modrinth', ${cur.projectId}, ${titles[cur.projectId] ?? prev?.project_title ?? null},
+            VALUES (${r.id}, ${j.name}, ${j.sha512!}, 'modrinth', ${cur.projectId}, ${projects[cur.projectId]?.title ?? prev?.project_title ?? null}, ${projects[cur.projectId]?.iconUrl ?? prev?.icon_url ?? null},
                     ${cur.version.id}, ${cur.version.versionNumber}, ${next?.version.id ?? cur.version.id}, ${next?.version.versionNumber ?? cur.version.versionNumber},
                     ${prev?.auto_update ?? !!r.plugin_auto_update}, now(), NULL)
             ON CONFLICT (server_id, filename) DO UPDATE SET sha512 = EXCLUDED.sha512, source = 'modrinth', project_id = EXCLUDED.project_id,
-              project_title = EXCLUDED.project_title, version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number,
+              project_title = EXCLUDED.project_title, icon_url = EXCLUDED.icon_url, version_id = EXCLUDED.version_id, version_number = EXCLUDED.version_number,
               latest_version_id = EXCLUDED.latest_version_id, latest_version_number = EXCLUDED.latest_version_number, checked_at = now(), last_error = NULL`;
         }
       } catch (e) {
@@ -95,7 +95,9 @@ export function pluginUpdates(sql: Sql, runOp: RunOp) {
     for (const p of existing.filter((x) => x.source === "spigot" && names.has(x.filename))) {
       try {
         const v = await spigotLatestVersion(Number(p.project_id));
-        await sql`UPDATE mc_plugins SET latest_version_id = ${v.id}, latest_version_number = ${v.name}, checked_at = now(), last_error = NULL
+        // Plugins installed before Arcten kept logos.
+        const icon = p.icon_url ?? await spigotResource(Number(p.project_id)).then((x) => x.iconUrl, () => null);
+        await sql`UPDATE mc_plugins SET icon_url = ${icon}, latest_version_id = ${v.id}, latest_version_number = ${v.name}, checked_at = now(), last_error = NULL
                   WHERE server_id = ${r.id} AND filename = ${p.filename}`;
       } catch (e) {
         const msg = (e as Error).message.slice(0, 500);
@@ -129,7 +131,7 @@ export function pluginUpdates(sql: Sql, runOp: RunOp) {
       if (!v.file) throw new ApiError(409, "no_file", "The newest Modrinth version has no downloadable file with a checksum.");
       await runOp(r, "mc.plugins.install", { dir, url: v.file.url, checksum: `sha512:${v.file.sha512}`, filename: v.file.filename }, userId, { timeoutS: 120 });
       if (v.file.filename !== p.filename) await runOp(r, "mc.plugins.delete", { dir, filename: p.filename }, userId, { timeoutS: 15 });
-      await record(r, { filename: v.file.filename, sha512: v.file.sha512, source: "modrinth", project_id: p.project_id, project_title: p.project_title,
+      await record(r, { filename: v.file.filename, sha512: v.file.sha512, source: "modrinth", project_id: p.project_id, project_title: p.project_title, icon_url: p.icon_url,
         version_id: v.id, version_number: v.versionNumber, replaced: p.filename });
       return { filename: v.file.filename, version: v.versionNumber };
     }
@@ -140,7 +142,7 @@ export function pluginUpdates(sql: Sql, runOp: RunOp) {
     const filename = spigotFilename(res.name, latest.name, id);
     await runOp(r, "mc.plugins.install", { dir, url: dl.url, checksum: `sha512:${dl.sha512}`, filename }, userId, { timeoutS: 120 });
     if (filename !== p.filename) await runOp(r, "mc.plugins.delete", { dir, filename: p.filename }, userId, { timeoutS: 15 });
-    await record(r, { filename, sha512: dl.sha512, source: "spigot", project_id: String(id), project_title: res.name, version_id: latest.id, version_number: latest.name, replaced: p.filename });
+    await record(r, { filename, sha512: dl.sha512, source: "spigot", project_id: String(id), project_title: res.name, icon_url: res.iconUrl, version_id: latest.id, version_number: latest.name, replaced: p.filename });
     return { filename, version: latest.name };
   }
 

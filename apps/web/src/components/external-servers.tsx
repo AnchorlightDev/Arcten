@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, RefreshCw, Square } from "lucide-react";
 import { fmtBytes } from "@/components/charts";
 import { ServerCard } from "@/components/server-card";
+import { SoftwareLogo } from "@/components/software-logo";
 import { Badge, Button, ErrorBanner } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -133,7 +134,7 @@ export function ExternalServerCard({ server: s, power, canPower }: { server: Ext
   const m = power.mutation;
   const mine = m.variables?.server.id === s.id;
   return (
-    <ServerCard name={s.name} href={externalHref(s)} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
+    <ServerCard logo={<SoftwareLogo software={s.software} />} name={s.name} href={externalHref(s)} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
       facts={[
         ["Players", externalPlayers(s)],
         ["Software", s.software && <>{s.software} {s.version ?? ""}<ExternalUpdateBadge server={s} /></>],

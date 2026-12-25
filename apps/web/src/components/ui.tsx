@@ -111,11 +111,11 @@ export function EmptyState({ icon, title, body, action }: { icon: ReactNode; tit
   );
 }
 
-export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, logo, description, actions }: { title: string; /** Shown before the title. */ logo?: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl font-bold leading-tight">{title}</h1>
+        <div className="flex items-center gap-2.5">{logo}<h1 className="min-w-0 font-display text-2xl font-bold leading-tight">{title}</h1></div>
         {description && <p className="mt-1.5 max-w-3xl text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}

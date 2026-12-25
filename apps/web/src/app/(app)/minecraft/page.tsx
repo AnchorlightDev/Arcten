@@ -5,6 +5,7 @@ import { Pickaxe, Plus, Puzzle, Users } from "lucide-react";
 import Link from "next/link";
 import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { ExternalPluginUpdates } from "@/components/external-plugins";
+import { SoftwareLogo } from "@/components/software-logo";
 import { ExternalSoftwareUpdates } from "@/components/external-software";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
@@ -61,7 +62,7 @@ export default function MinecraftServersPage() {
           <>
           <ul className="divide-y divide-line border-t border-line first:border-t-0 md:hidden">
             {list.data.items.map((s) => (
-              <ServerCard key={s.id} name={s.name} href={`/minecraft/${s.id}`} detail={serverDetail(s)}
+              <ServerCard key={s.id} logo={<SoftwareLogo software={s.softwareName} />} name={s.name} href={`/minecraft/${s.id}`} detail={serverDetail(s)}
                 status={<><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn">Restart to apply</Badge>}</>}
                 facts={[
                   ["Software", `${s.softwareName} ${s.version}`],
@@ -89,9 +90,12 @@ export default function MinecraftServersPage() {
               {list.data.items.map((s) => (
                 <tr key={s.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-3">
-                    <Link href={`/minecraft/${s.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent-text">{s.name}</div>
-                      <div className="text-2xs text-subtle">{serverDetail(s)}</div>
+                    <Link href={`/minecraft/${s.id}`} className="flex items-center gap-2.5 after:absolute after:inset-0">
+                      <SoftwareLogo software={s.softwareName} />
+                      <div>
+                        <div className="font-medium group-hover:text-accent-text">{s.name}</div>
+                        <div className="text-2xs text-subtle">{serverDetail(s)}</div>
+                      </div>
                     </Link>
                   </td>
                   <td className="px-4 py-3"><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn" className="ml-1.5">Restart to apply</Badge>}</td>
@@ -109,9 +113,12 @@ export default function MinecraftServersPage() {
               {external.map((s) => (
                 <tr key={s.id} className="group hover:bg-raised/40">
                   <td className="whitespace-nowrap px-4 py-3">
-                    <Link href={externalHref(s)} className="block">
-                      <div className="font-medium group-hover:text-accent-text">{s.name}</div>
-                      <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                    <Link href={externalHref(s)} className="flex items-center gap-2.5">
+                      <SoftwareLogo software={s.software} />
+                      <div>
+                        <div className="font-medium group-hover:text-accent-text">{s.name}</div>
+                        <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                      </div>
                     </Link>
                   </td>
                   <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>

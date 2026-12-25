@@ -79,6 +79,9 @@
   new version up and then removes the old one. A plugin loads when the server
   starts, so choose when it restarts: at its quietest hour, once there are three
   days of player counts, now after a warning, or whenever it next does.
+- **Logos**: servers show the logo of the software they run (Paper, Purpur, Folia,
+  Velocity, Waterfall, Fabric, Forge or NeoForge), and plugins show their logo
+  from Modrinth, Hangar or SpigotMC.
 - **Provider servers live under Minecraft**: a Shockbyte server's page, its files,
   software updates and the plugin install are now part of the Minecraft section,
   beside your other game servers. Providers is only for connecting accounts and

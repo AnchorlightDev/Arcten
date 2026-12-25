@@ -5,6 +5,7 @@ import { Cloud, Key, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
+import { SoftwareLogo } from "@/components/software-logo";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -268,6 +269,7 @@ export default function ProvidersPage() {
                   <tr key={s.id} className="hover:bg-raised/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
+                        <SoftwareLogo software={s.software} className="h-5 w-5" />
                         <Link href={externalHref(s)} className="font-medium hover:text-accent-text">{s.name}</Link>
                         {s.arctenServerId && <Badge tone="ok">Imported</Badge>}
                       </div>

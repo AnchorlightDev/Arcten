@@ -165,6 +165,8 @@ export interface NewestPlugin {
   title: string;
   /** The project's page, for people. */
   url: string;
+  /** The project's logo, or null. */
+  icon: string | null;
   /** The newest finished version for this server, or null when there is none. */
   version: string | null;
   versionId: string | null;
@@ -184,6 +186,8 @@ export interface PluginTarget {
 
 const none = (target: PluginTarget) => (target.platform === "paper" && target.gameVersion ? `It has no finished version for Minecraft ${target.gameVersion} yet.` : "It has no finished version yet.");
 const ownHost = (url: string, host: string) => { try { const u = new URL(url); return u.protocol === "https:" && u.hostname === host; } catch { return false; } };
+/** A logo's address, only when it is on the site's own image host: the panel loads nothing from anywhere else. */
+const iconOn = (url: string | null | undefined, host: string) => (url && url.length <= 500 && ownHost(url, host) ? url : null);
 
 /** The newest finished version of a project that works on a server, or null when the project is gone. Throws PluginSiteError. */
 export async function newestPlugin(ref: PluginRef, target: PluginTarget): Promise<NewestPlugin | null> {
@@ -196,10 +200,10 @@ export async function newestPlugin(ref: PluginRef, target: PluginTarget): Promis
       ...(gameVersion ? { game_versions: JSON.stringify([gameVersion]) } : {}),
     });
     type Version = { id: string; version_number: string; version_type: string; date_published: string; files: { url: string; filename: string; primary: boolean; hashes: { sha512?: string } }[] };
-    const [project, versions] = await Promise.all([ask<{ title?: string; slug?: string }>("modrinth", `/v2/project/${id}`), ask<Version[]>("modrinth", `/v2/project/${id}/version?${query}`)]);
+    const [project, versions] = await Promise.all([ask<{ title?: string; slug?: string; icon_url?: string | null }>("modrinth", `/v2/project/${id}`), ask<Version[]>("modrinth", `/v2/project/${id}/version?${query}`)]);
     if (!project) return null;
     const v = (versions ?? []).filter((x) => x.version_type === "release").sort((a, b) => b.date_published.localeCompare(a.date_published))[0];
-    const about = { title: tidy(project.title, 120) ?? ref.projectId, url: `https://modrinth.com/plugin/${encodeURIComponent(project.slug ?? ref.projectId)}` };
+    const about = { title: tidy(project.title, 120) ?? ref.projectId, url: `https://modrinth.com/plugin/${encodeURIComponent(project.slug ?? ref.projectId)}`, icon: iconOn(project.icon_url, "cdn.modrinth.com") };
     if (!v) return { ...about, version: null, versionId: null, download: null, note: none(target) };
     const jars = v.files.filter((f) => /\.jar$/i.test(f.filename));
     const key = pluginKey(target.currentFile);
@@ -219,13 +223,13 @@ export async function newestPlugin(ref: PluginRef, target: PluginTarget): Promis
     const list = (channel?: string) => ask<Page>("hangar", `/api/v1/projects/${id}/versions?${new URLSearchParams({
       limit: "25", platform, ...(gameVersion ? { platformVersion: gameVersion } : {}), ...(channel ? { channel } : {}),
     })}`);
-    const [project, released] = await Promise.all([ask<{ name?: string; namespace?: { owner?: string; slug?: string } }>("hangar", `/api/v1/projects/${id}`), list("Release")]);
+    const [project, released] = await Promise.all([ask<{ name?: string; avatarUrl?: string | null; namespace?: { owner?: string; slug?: string } }>("hangar", `/api/v1/projects/${id}`), list("Release")]);
     if (!project) return null;
     // Projects can name their channels as they like. Without a "Release" one, anything that isn't marked as unfinished counts.
     const versions = released?.result?.length ? released.result
       : ((await list())?.result ?? []).filter((x) => !unfinished(x.name) && !/snapshot|alpha|beta|dev|nightly|pre|test/i.test(x.channel?.name ?? ""));
     const v = versions.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-    const about = { title: tidy(project.name, 120) ?? ref.projectId, url: `https://hangar.papermc.io/${encodeURIComponent(project.namespace?.owner ?? "")}/${encodeURIComponent(project.namespace?.slug ?? ref.projectId)}` };
+    const about = { title: tidy(project.name, 120) ?? ref.projectId, url: `https://hangar.papermc.io/${encodeURIComponent(project.namespace?.owner ?? "")}/${encodeURIComponent(project.namespace?.slug ?? ref.projectId)}`, icon: iconOn(project.avatarUrl, "hangarcdn.papermc.io") };
     if (!v) return { ...about, version: null, versionId: null, download: null, note: none(target) };
     const file = v.downloads?.[platform];
     const ok = file?.downloadUrl && file.fileInfo?.sha256Hash && file.fileInfo.name && (ownHost(file.downloadUrl, "hangarcdn.papermc.io") || process.env.ARCTEN_HANGAR_API);
@@ -236,12 +240,12 @@ export async function newestPlugin(ref: PluginRef, target: PluginTarget): Promis
     };
   }
 
-  type Resource = { name?: string; premium?: boolean; external?: boolean; file?: { type?: string } };
+  type Resource = { name?: string; premium?: boolean; external?: boolean; file?: { type?: string }; icon?: { url?: string } };
   const [r, v] = await Promise.all([
-    ask<Resource>("spigot", `/v2/resources/${id}?fields=id,name,premium,external,file`), ask<{ id: number; name?: string }>("spigot", `/v2/resources/${id}/versions/latest`),
+    ask<Resource>("spigot", `/v2/resources/${id}?fields=id,name,premium,external,file,icon`), ask<{ id: number; name?: string }>("spigot", `/v2/resources/${id}/versions/latest`),
   ]);
   if (!r) return null;
-  const about = { title: tidy(r.name, 120) ?? ref.projectId, url: `https://www.spigotmc.org/resources/${id}/` };
+  const about = { title: tidy(r.name, 120) ?? ref.projectId, url: `https://www.spigotmc.org/resources/${id}/`, icon: r.icon?.url ? iconOn(`https://www.spigotmc.org/${r.icon.url.replace(/^\/+/, "")}`, "www.spigotmc.org") : null };
   if (!v) return { ...about, version: null, versionId: null, download: null, note: "It has no version yet." };
   const version = tidy(v.name, 100);
   const note = r.premium ? "It is a paid plugin. Download it from SpigotMC while signed in, then use Install a plugin."

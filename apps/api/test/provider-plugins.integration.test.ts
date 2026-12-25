@@ -116,14 +116,14 @@ beforeEach(async () => {
   const viaDownload = { fileInfo: { name: "ViaVersion-5.13.2.jar", sha256Hash: hash("sha256", VIA_NEW) }, downloadUrl: `${origin}/files/ViaVersion-5.13.2.jar`, externalUrl: null };
   site = {
     "/v2/version_files": (q: { hashes: string[] }) => (q.hashes.includes(hash("sha512", ESS_OLD)) ? { [hash("sha512", ESS_OLD)]: version("e0", "2.22.0", "EssentialsX-2.22.0.jar", ESS_OLD) } : {}),
-    "/v2/project/ess": { title: "EssentialsX", slug: "essentialsx" },
+    "/v2/project/ess": { title: "EssentialsX", slug: "essentialsx", icon_url: "https://cdn.modrinth.com/data/ess/icon.webp" },
     "/v2/project/ess/version": [version("e2", "2.23.0-beta", "EssentialsX-2.23.0.jar", ESS_NEW, "beta", "2026-03-01"), version("e1", "2.22.1", "EssentialsX-2.22.1.jar", ESS_NEW, "release", "2026-02-01"), version("e0", "2.22.0", "EssentialsX-2.22.0.jar", ESS_OLD)],
     "/files/EssentialsX-2.22.1.jar": ESS_NEW,
     [`/api/v1/versions/hash/${hash("sha256", VIA_OLD)}`]: { namespace: { owner: "ViaVersion", slug: "ViaVersion" } },
-    "/api/v1/projects/ViaVersion": { name: "ViaVersion", namespace: { owner: "ViaVersion", slug: "ViaVersion" } },
+    "/api/v1/projects/ViaVersion": { name: "ViaVersion", avatarUrl: "https://tracker.example/pixel.png", namespace: { owner: "ViaVersion", slug: "ViaVersion" } },
     "/api/v1/projects/ViaVersion/versions": { result: [{ id: 9, name: "5.13.2", createdAt: "2026-02-01", channel: { name: "Release" }, downloads: { PAPER: viaDownload } }] },
     "/files/ViaVersion-5.13.2.jar": VIA_NEW,
-    "/v2/resources/777": { name: "Chat Thing", premium: false, external: false, file: { type: ".jar" } },
+    "/v2/resources/777": { name: "Chat Thing", icon: { url: "data/resource_icons/0/777.jpg?1" }, premium: false, external: false, file: { type: ".jar" } },
     "/v2/resources/777/versions/latest": { id: 70, name: "1.1" },
     "/v2/resources/777/download": CHAT_NEW,
     "/v2/resources/14404": { name: "PremiumVanish", premium: true, external: false, file: { type: ".jar" } },
@@ -144,6 +144,9 @@ describe("finding plugin updates", () => {
     expect(await one("ChatThing")).toMatchObject({ latestVersion: "1.1", updateAvailable: true, installable: true, source: { site: "spigot", matchedBy: "website" } });
     expect(await one("PremiumVanish")).toMatchObject({ latestVersion: "2.11.0", updateAvailable: true, installable: false, note: expect.stringContaining("paid plugin") });
     expect(await one("CustomThing")).toMatchObject({ source: null, updateAvailable: false, latestVersion: null });
+    // A logo is only taken from the site's own image host.
+    const logos = Object.fromEntries(s.plugins.map((p: { name: string; source: { iconUrl: string | null } | null }) => [p.name, p.source?.iconUrl]));
+    expect(logos).toMatchObject({ Essentials: "https://cdn.modrinth.com/data/ess/icon.webp", ViaVersion: null, ChatThing: "https://www.spigotmc.org/data/resource_icons/0/777.jpg?1" });
     // Only versions for this server's Minecraft version were asked for.
     expect(siteAsked.find((u) => u.startsWith("/v2/project/ess/version?"))).toContain(encodeURIComponent('["1.21.4"]'));
     expect(calls.some((c) => c.startsWith("put") || c.startsWith("del"))).toBe(false);

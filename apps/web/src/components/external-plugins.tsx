@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, RefreshCw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { PluginIcon } from "@/components/plugin-icon";
 import { Button, ErrorBanner, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -176,6 +177,7 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <label className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:flex-1" title={p.file}>
                   {canManage && !busy && ready.includes(p) && <input type="checkbox" checked={!skipped.has(p.file)} disabled={update.isPending} onChange={() => toggle(p.file)} aria-label={`Update ${p.name}`} />}
+                  <PluginIcon url={p.source?.iconUrl ?? null} className="h-6 w-6" />
                   <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
                     <span className="break-words font-medium">{p.name ?? p.file}</span>
                     <span className={`break-all font-mono text-xs ${p.updateAvailable ? "text-accent-text" : "text-muted"}`}>{p.version}{p.updateAvailable && ` to ${p.latestVersion}`}</span>
@@ -328,6 +330,7 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
                     <li key={p.file} className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                       <label className="flex min-w-0 items-center gap-2">
                         {canManage && !s.busy && p.installable && <input type="checkbox" checked={!skipped.has(k)} disabled={update.isPending} onChange={(e) => toggle([k], e.target.checked)} aria-label={`${p.name} on ${s.name}`} />}
+                        <PluginIcon url={p.source?.iconUrl ?? null} className="h-5 w-5" />
                         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                           <span className="break-words">{p.name}</span>
                           <span className="break-all font-mono text-muted">{p.version} to {p.latestVersion}</span>

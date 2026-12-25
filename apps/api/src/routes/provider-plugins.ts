@@ -22,7 +22,7 @@ const PluginOut = z.object({
   version: z.string().nullable(),
   /** The page the plugin comes from, or null when Arcten doesn't know. */
   source: z.object({
-    site: z.enum(PLUGIN_SITES), title: z.string().nullable(), url: z.string().nullable(),
+    site: z.enum(PLUGIN_SITES), title: z.string().nullable(), url: z.string().nullable(), iconUrl: z.string().nullable(),
     /** "checksum": the site knows this exact file. "website": the jar names this page. "link": a person linked it. */
     matchedBy: z.enum(["checksum", "website", "link"]),
   }).nullable(),
@@ -70,13 +70,13 @@ const ServerPluginsOut = z.object({
 interface Binding { id: string; organization_id: string; external_server_id: string; external_name: string; external_software: string | null; game_version: string | null }
 interface Row {
   binding_id: string; file_name: string; plugin_name: string | null; version: string | null; site: (typeof PLUGIN_SITES)[number] | null; project_id: string | null;
-  matched_by: "checksum" | "website" | "link" | null; project_title: string | null; project_url: string | null; latest_version: string | null; latest_version_id: string | null;
+  matched_by: "checksum" | "website" | "link" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
   update_available: boolean; installable: boolean; note: string | null; error: string | null;
 }
 
 const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({
   file: p.file_name, name: p.plugin_name, version: p.version,
-  source: p.site && p.matched_by ? { site: p.site, title: p.project_title, url: p.project_url, matchedBy: p.matched_by } : null,
+  source: p.site && p.matched_by ? { site: p.site, title: p.project_title, url: p.project_url, iconUrl: p.icon_url, matchedBy: p.matched_by } : null,
   latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, installable: p.installable, note: p.note, error: p.error,
 });
 

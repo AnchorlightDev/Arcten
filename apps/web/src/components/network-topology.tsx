@@ -3,6 +3,7 @@
 import { Globe, Lock, Users } from "lucide-react";
 import Link from "next/link";
 import { McStatusBadge, type McStatus } from "./mc-status";
+import { SoftwareLogo } from "./software-logo";
 import { cx } from "./ui";
 
 interface Member {
@@ -57,7 +58,7 @@ function Box({ m, label, privateNet }: { m: Member; label: string; privateNet?: 
       </div>
       <div className="mt-1 truncate text-[13px] font-medium">{privateNet ? <span className="font-mono">{m.network?.backendName}</span> : m.name}</div>
       <div className="mt-0.5 flex items-center justify-between gap-2 text-2xs text-subtle">
-        <span className="truncate">{m.softwareName} {m.version}</span>
+        <span className="flex min-w-0 items-center gap-1.5"><SoftwareLogo software={m.softwareName} className="h-4 w-4" /><span className="truncate">{m.softwareName} {m.version}</span></span>
         {m.status === "running" && m.playersOnline != null && <span className="inline-flex shrink-0 items-center gap-1"><Users className="h-3 w-3" aria-hidden />{m.playersOnline}/{m.playersMax}</span>}
       </div>
     </Link>

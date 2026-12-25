@@ -5,6 +5,7 @@ import { ArrowUpCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { externalHref, useExternalServers } from "@/components/external-servers";
+import { SoftwareLogo } from "@/components/software-logo";
 import { Button, ErrorBanner, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -211,6 +212,7 @@ export function ExternalSoftwareUpdates({ canManage }: { canManage: boolean }) {
             <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
               <label className="flex min-w-0 flex-1 items-center gap-2.5">
                 {canManage && <input type="checkbox" checked={!skipped.has(s.id) && !r?.started} disabled={update.isPending || r?.started} onChange={() => toggle(s.id)} aria-label={`Update ${s.name}`} />}
+                <SoftwareLogo software={s.software} className="h-5 w-5" />
                 <Link href={externalHref(s)} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
               </label>
               <span className="text-xs text-muted">

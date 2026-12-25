@@ -4,7 +4,7 @@ import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import type { Sql } from "../db.js";
 import { ApiError, ErrorBody, forbidden, noContent, orgSubject, requireAuth, type AuthContext } from "../http.js";
-import { getVersion, latestSparkMod, listProjectVersions, pluginDir, projectTitles, searchPlugins, supportsPlugins } from "../modrinth.js";
+import { getVersion, latestSparkMod, listProjectVersions, pluginDir, projectInfo, searchPlugins, supportsPlugins } from "../modrinth.js";
 import { hasUpdate, pluginUpdates, type PluginRow } from "../plugin-updates.js";
 import { resolveSpigotDownload, searchSpigot, spigotFilename, spigotLatestVersion, spigotResource, supportsSpigot } from "../spiget.js";
 import { mcHelpers } from "./minecraft-common.js";
@@ -24,15 +24,15 @@ const PluginFile = /^[\w.\-+ ()]{1,120}\.jar$/i;
 
 const PluginOut = z.object({
   name: z.string(), size: z.number(), modifiedUnixMs: z.number(),
-  source: z.enum(["modrinth", "spigot"]).nullable(), projectId: z.string().nullable(), title: z.string().nullable(), pageUrl: z.string().nullable(),
+  source: z.enum(["modrinth", "spigot"]).nullable(), projectId: z.string().nullable(), title: z.string().nullable(), iconUrl: z.string().nullable(), pageUrl: z.string().nullable(),
   version: z.string().nullable(), latestVersion: z.string().nullable(), updateAvailable: z.boolean(), autoUpdate: z.boolean(),
   restartToApply: z.boolean(), lastError: z.string().nullable(),
 });
 
 function pluginOut(p: PluginRow | undefined, startedAt: Date | null) {
-  if (!p) return { source: null, projectId: null, title: null, pageUrl: null, version: null, latestVersion: null, updateAvailable: false, autoUpdate: false, restartToApply: false, lastError: null };
+  if (!p) return { source: null, projectId: null, title: null, iconUrl: null, pageUrl: null, version: null, latestVersion: null, updateAvailable: false, autoUpdate: false, restartToApply: false, lastError: null };
   return {
-    source: p.source, projectId: p.project_id, title: p.project_title,
+    source: p.source, projectId: p.project_id, title: p.project_title, iconUrl: p.icon_url,
     pageUrl: p.source === "spigot" ? `https://www.spigotmc.org/resources/${p.project_id}/` : `https://modrinth.com/project/${p.project_id}`,
     version: p.version_number, latestVersion: p.latest_version_number, updateAvailable: hasUpdate(p), autoUpdate: p.auto_update,
     restartToApply: !!p.applied_at && (!startedAt || new Date(p.applied_at) > new Date(startedAt)), lastError: p.last_error,
@@ -175,8 +175,8 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const res = await runOp<{ filename: string; size: number }>(
         r, "mc.plugins.install", { dir, url: v.file.url, checksum: `sha512:${v.file.sha512}`, filename: v.file.filename }, auth.userId, { timeoutS: 120 },
       );
-      const titles = await projectTitles([v.projectId]).catch(() => ({} as Record<string, string>));
-      await updates.record(r, { filename: res.filename, sha512: v.file.sha512, source: "modrinth", project_id: v.projectId, project_title: titles[v.projectId] ?? null, version_id: v.id, version_number: v.versionNumber });
+      const projects = await projectInfo([v.projectId]).catch(() => ({} as Awaited<ReturnType<typeof projectInfo>>));
+      await updates.record(r, { filename: res.filename, sha512: v.file.sha512, source: "modrinth", project_id: v.projectId, project_title: projects[v.projectId]?.title ?? null, icon_url: projects[v.projectId]?.iconUrl ?? null, version_id: v.id, version_number: v.versionNumber });
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: res.filename, versionId: req.body.versionId, dir } });
       return res;
     },
@@ -389,7 +389,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const dl = await resolveSpigotDownload(id);
       const filename = spigotFilename(res.name, latest.name, id);
       const out = await runOp<{ filename: string; size: number }>(r, "mc.plugins.install", { dir: pluginDir(r.software), url: dl.url, checksum: `sha512:${dl.sha512}`, filename }, auth.userId, { timeoutS: 120 });
-      await updates.record(r, { filename, sha512: dl.sha512, source: "spigot", project_id: String(id), project_title: res.name, version_id: latest.id, version_number: latest.name });
+      await updates.record(r, { filename, sha512: dl.sha512, source: "spigot", project_id: String(id), project_title: res.name, icon_url: res.iconUrl, version_id: latest.id, version_number: latest.name });
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename, source: "spigot", resourceId: id, version: latest.name } });
       return { ...out, version: latest.name };
     },

@@ -21583,6 +21583,7 @@ export interface paths {
                                 source: ("modrinth" | "spigot") | null;
                                 projectId: string | null;
                                 title: string | null;
+                                iconUrl: string | null;
                                 pageUrl: string | null;
                                 version: string | null;
                                 latestVersion: string | null;
@@ -32489,6 +32490,7 @@ export interface paths {
                                     site: "modrinth" | "hangar" | "spigot";
                                     title: string | null;
                                     url: string | null;
+                                    iconUrl: string | null;
                                     /** @enum {string} */
                                     matchedBy: "checksum" | "website" | "link";
                                 } | null;
@@ -32610,6 +32612,7 @@ export interface paths {
                                     site: "modrinth" | "hangar" | "spigot";
                                     title: string | null;
                                     url: string | null;
+                                    iconUrl: string | null;
                                     /** @enum {string} */
                                     matchedBy: "checksum" | "website" | "link";
                                 } | null;
@@ -32735,6 +32738,7 @@ export interface paths {
                                     site: "modrinth" | "hangar" | "spigot";
                                     title: string | null;
                                     url: string | null;
+                                    iconUrl: string | null;
                                     /** @enum {string} */
                                     matchedBy: "checksum" | "website" | "link";
                                 } | null;
@@ -32890,6 +32894,7 @@ export interface paths {
                                     site: "modrinth" | "hangar" | "spigot";
                                     title: string | null;
                                     url: string | null;
+                                    iconUrl: string | null;
                                     /** @enum {string} */
                                     matchedBy: "checksum" | "website" | "link";
                                 } | null;
@@ -33023,6 +33028,7 @@ export interface paths {
                                     site: "modrinth" | "hangar" | "spigot";
                                     title: string | null;
                                     url: string | null;
+                                    iconUrl: string | null;
                                     /** @enum {string} */
                                     matchedBy: "checksum" | "website" | "link";
                                 } | null;
@@ -33186,6 +33192,7 @@ export interface paths {
                                     site: "modrinth" | "hangar" | "spigot";
                                     title: string | null;
                                     url: string | null;
+                                    iconUrl: string | null;
                                     /** @enum {string} */
                                     matchedBy: "checksum" | "website" | "link";
                                 } | null;

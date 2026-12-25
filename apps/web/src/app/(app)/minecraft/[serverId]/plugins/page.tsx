@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowUpCircle, Download, ExternalLink, Package, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
+import { PluginIcon } from "@/components/plugin-icon";
 import { Badge, Button, EmptyState, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -220,7 +221,7 @@ export default function PluginsPage() {
           : <div className="card divide-y divide-line">
               {installed.data.plugins.map((p) => (
                 <div key={p.name} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-[13px]">
-                  <Package className="h-4 w-4 shrink-0 text-subtle" />
+                  <PluginIcon url={p.iconUrl} className="h-7 w-7" />
                   <div className="min-w-0 flex-1 basis-48">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       {p.title
@@ -251,12 +252,4 @@ export default function PluginsPage() {
       </section>
     </div>
   );
-}
-
-/** The project's icon, or a package glyph when there's none or it doesn't load. */
-function PluginIcon({ url }: { url: string | null }) {
-  const [failed, setFailed] = useState(false);
-  if (!url || failed) return <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-raised text-subtle"><Package className="h-4 w-4" /></span>;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-8 w-8 shrink-0 rounded object-cover" />;
 }

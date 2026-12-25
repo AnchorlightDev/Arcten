@@ -8,6 +8,7 @@ import { jarNameProblem, jarsToReplace, pluginFolder } from "@arcten/core/plugin
 import { fmtBytes } from "./charts";
 import { sendFile } from "./external-files";
 import { externalHref, ExternalStatusBadge, useExternalServers, type ExternalServer } from "./external-servers";
+import { SoftwareLogo } from "./software-logo";
 import { Button, ErrorBanner, Skeleton } from "./ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -197,6 +198,7 @@ export function ExternalPluginInstall() {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <label className="flex min-w-0 flex-1 items-center gap-2.5 text-sm">
                     <input type="checkbox" checked={ticked} disabled={busy} onChange={() => toggle(s.id)} />
+                    <SoftwareLogo software={s.software} className="h-5 w-5" />
                     <span className="truncate font-medium">{s.name}</span>
                     <ExternalStatusBadge status={s.status} />
                     <span className="hidden truncate text-xs text-subtle sm:inline">{s.software} {s.version}</span>
