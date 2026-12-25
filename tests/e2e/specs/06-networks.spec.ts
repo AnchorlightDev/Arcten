@@ -170,7 +170,8 @@ test("checks catch a misconfigured backend and Apply fixes it", async ({ page })
   await page.getByRole("button", { name: "server.properties", exact: true }).click();
   const editor = page.getByLabel("Contents of server.properties");
   await editor.fill((await editor.inputValue()).replace("online-mode=false", "online-mode=true"));
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Review changes" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save file" }).click();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
 
   await page.goto(netUrl);

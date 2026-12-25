@@ -85,12 +85,13 @@ export default function ActivityPage() {
             <input
               className="input pl-9 text-xs"
               placeholder="Search by actor, action, or target..."
+              aria-label="Search activity"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { setSearch(searchInput.trim()); setOffset(0); } }}
             />
             {search && (
-              <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-subtle hover:text-fg" onClick={() => { setSearch(""); setSearchInput(""); setOffset(0); }} aria-label="Clear search">
+              <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-subtle hover:text-fg" aria-label="Clear search" onClick={() => { setSearch(""); setSearchInput(""); setOffset(0); }} aria-label="Clear search">
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
@@ -101,14 +102,14 @@ export default function ActivityPage() {
         {/* Filter row */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Category dropdown */}
-          <select className="input h-8 w-auto min-w-[140px] text-xs" value={action} onChange={(e) => { setAction(e.target.value); setOffset(0); }}>
+          <select aria-label="Category" className="input h-8 w-auto min-w-[140px] text-xs" value={action} onChange={(e) => { setAction(e.target.value); setOffset(0); }}>
             {ACTION_CATEGORIES.map(([v, label]) => (
               <option key={v || "all"} value={v}>{label}</option>
             ))}
           </select>
 
           {/* Outcome dropdown */}
-          <select className="input h-8 w-auto min-w-[120px] text-xs" value={outcome} onChange={(e) => { setOutcome(e.target.value as typeof outcome); setOffset(0); }}>
+          <select aria-label="Outcome" className="input h-8 w-auto min-w-[120px] text-xs" value={outcome} onChange={(e) => { setOutcome(e.target.value as typeof outcome); setOffset(0); }}>
             {OUTCOMES.map(([v, label]) => (
               <option key={v || "any"} value={v}>{label}</option>
             ))}
@@ -117,9 +118,9 @@ export default function ActivityPage() {
           {/* Date range */}
           <div className="flex items-center gap-1 text-xs text-muted">
             <span>From</span>
-            <input type="date" className="input h-8 w-auto text-xs" value={since} max={until || dateInputValue(new Date())} onChange={(e) => { setSince(e.target.value); setOffset(0); }} />
+            <input type="date" aria-label="From date" className="input h-8 w-auto text-xs" value={since} max={until || dateInputValue(new Date())} onChange={(e) => { setSince(e.target.value); setOffset(0); }} />
             <span>to</span>
-            <input type="date" className="input h-8 w-auto text-xs" value={until} min={since} max={dateInputValue(new Date())} onChange={(e) => { setUntil(e.target.value); setOffset(0); }} />
+            <input type="date" aria-label="To date" className="input h-8 w-auto text-xs" value={until} min={since} max={dateInputValue(new Date())} onChange={(e) => { setUntil(e.target.value); setOffset(0); }} />
           </div>
 
           {hasFilters && (

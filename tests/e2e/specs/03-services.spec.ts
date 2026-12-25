@@ -52,6 +52,21 @@ async function waitForDeployment(page: Page, label: RegExp) {
   await expect(page.getByText(label).first()).toBeVisible({ timeout: 180_000 });
 }
 
+/** The first project is a production one, so deploying asks to confirm. */
+async function deployLatest(page: Page) {
+  await page.getByRole("button", { name: "Deploy latest" }).click();
+  await page.getByRole("dialog", { name: "Confirm action" }).getByRole("button", { name: "Deploy", exact: true }).click();
+  await page.waitForURL(/deployments\/[0-9a-f-]{36}$/);
+}
+
+/** Saves edits on the Environment tab through the review dialog. */
+async function saveVariables(page: Page) {
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirm and save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Unsaved changes" })).toHaveCount(0);
+}
+
 /** Link of the newest entry on the Deployments tab. */
 async function newestDeployment(page: Page) {
   return (await page.locator('a[href*="/deployments/"]').first().getAttribute("href"))!;
@@ -99,6 +114,7 @@ test("create a web service from Git and it goes live on its domain", async ({ pa
   await page.getByLabel("Name").first().fill(SERVICE);
   await page.getByRole("radio", { name: "Public Git URL" }).click();
   await page.getByLabel("Repository URL").fill(`file://${repo}`);
+  await page.getByRole("radio", { name: /^Dockerfile/ }).click();
   await page.getByLabel("Port the app listens on").fill("3000");
   await page.getByLabel("Health check path").fill("/healthz");
   await page.getByLabel("CPU (vCPU)").fill("0.25");
@@ -114,14 +130,25 @@ test("create a web service from Git and it goes live on its domain", async ({ pa
   await page.getByRole("button", { name: "Create and deploy" }).click();
   await page.waitForURL(/\/services\/[0-9a-f-]{36}\/deployments$/);
   serviceUrl = page.url();
-  // BASE_IMAGE must be a build-time variable: flip it on the Environment tab, then redeploy from scratch.
+  // Let the first deployment finish. The scanner may refuse it: official base images often have known
+  // vulnerabilities. What's in the base image isn't what this spec tests, so report findings without blocking.
+  const orgId = (await (await page.request.get("/api/v1/auth/me")).json()).organizations[0].id;
+  const service = `/api/v1/organizations/${orgId}/services/${serviceUrl.split("/services/")[1]!.split("/")[0]}`;
+  const newest = async () => (await (await page.request.get(`${service}/deployments`)).json()).items[0] as { number: number; status: string };
+  await expect.poll(async () => (await newest()).status, { timeout: 240_000, intervals: [2_000] }).not.toMatch(/queued|building|deploying/);
+  const before = await (await page.request.get(service)).json();
+  const patched = await page.request.patch(service, { headers: { "x-arcten-csrf": "1" }, data: { resourceVersion: before.resourceVersion, imageScanPolicy: "warn" } });
+  expect(patched.status()).toBe(200);
+
+  // BASE_IMAGE must be a build-time variable: flip it on the Environment tab, then deploy from scratch.
   await page.goto(serviceUrl.replace(/\/deployments$/, "/environment"));
   const row = page.locator("div.grid").filter({ has: page.locator('input[value="BASE_IMAGE"]') });
   await row.getByRole("button", { name: "Build-time" }).click();
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
-  await page.getByRole("button", { name: "Deploy latest" }).click();
-  await page.waitForURL(/deployments\/[0-9a-f-]{36}$/);
+  const last = (await newest()).number;
+  await saveVariables(page);
+  // If something is already live, saving redeploys it by itself; let that finish before the fresh build.
+  if (before.currentRevision) await expect.poll(async () => { const d = await newest(); return d.number > last && d.status; }, { timeout: 180_000, intervals: [2_000] }).toBe("succeeded");
+  await deployLatest(page);
   await waitForDeployment(page, /went live/);
   await expect.poll(async () => (await viaEdge()).body, { timeout: 30_000 }).toContain("Kia ora from hello-web");
   await expectAccessible(page);
@@ -152,8 +179,7 @@ test("an update rolls out without dropping requests", async ({ page }) => {
     }
   })();
   await page.goto(serviceUrl.replace(/\/deployments$/, ""));
-  await page.getByRole("button", { name: "Deploy latest" }).click();
-  await page.waitForURL(/deployments\/[0-9a-f-]{36}$/);
+  await deployLatest(page);
   await waitForDeployment(page, /went live/);
   await expect.poll(async () => (await viaEdge()).body, { timeout: 20_000 }).toContain("update 2");
   stop = true;
@@ -171,8 +197,7 @@ test("a failing update keeps the previous revision serving; rollback works", asy
   await page.getByRole("button", { name: "Add variable" }).click();
   await page.getByLabel("Variable name").last().fill("CRASH_ON_START");
   await page.getByLabel(/Value for/).last().fill("1");
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await saveVariables(page);
 
   // Saving a variable redeploys by itself: wait for a deployment newer than the last one.
   await expect.poll(async () => { await page.goto(serviceUrl); return newestDeployment(page); }, { timeout: 30_000, intervals: [2_000] }).not.toBe(newestBefore);
@@ -184,7 +209,8 @@ test("a failing update keeps the previous revision serving; rollback works", asy
   // Roll back to the first revision: exact image + its original environment.
   await page.goto(serviceUrl);
   await page.getByRole("button", { name: "Roll back" }).last().click();
-  await page.getByRole("dialog").getByRole("button", { name: "Roll back" }).click();
+  await page.getByRole("dialog", { name: /^Roll back to revision/ }).getByRole("button", { name: "Roll back" }).click();
+  await page.getByRole("dialog", { name: "Confirm action" }).getByRole("button", { name: "Roll back" }).click();
   await page.waitForURL(/deployments\/[0-9a-f-]{36}$/);
   await waitForDeployment(page, /went live/);
   await expect.poll(async () => (await viaEdge()).body, { timeout: 20_000 }).toMatch(/Kia ora from hello-web dev/);

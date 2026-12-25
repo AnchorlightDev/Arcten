@@ -21,7 +21,7 @@ apt-get update -qq
 apt-get install -y -qq xfsprogs jq >/dev/null
 
 # Docker's data and the agent's state share one XFS disk image with project quotas.
-truncate -s 40G /srv/arcten-ci.img
+truncate -s 200G /srv/arcten-ci.img
 mkfs.xfs -q /srv/arcten-ci.img
 mkdir -p "$ROOT"
 mount -o loop,prjquota /srv/arcten-ci.img "$ROOT"

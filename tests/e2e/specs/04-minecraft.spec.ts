@@ -173,7 +173,8 @@ test("files: browse, create a folder, upload, edit and save", async ({ page }) =
   const editor = page.getByLabel("Contents of plugins/notes.txt");
   await expect(editor).toHaveValue("first line\n");
   await editor.fill("first line\nsecond line\n");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Review changes" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save file" }).click();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
   await page.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "notes.txt", exact: true }).click();
@@ -198,6 +199,7 @@ test("back up live, break the world, restore it", async ({ page }) => {
 
   await page.goto(serverUrl.replace(/\/console$/, "/backups"));
   await page.getByRole("button", { name: "Restore" }).first().click();
+  await page.getByRole("dialog").getByRole("checkbox", { name: /I have stopped applications and players/ }).check();
   await page.getByRole("dialog").getByRole("button", { name: "Restore" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Restored (just now|.* ago)/ })).toBeVisible({ timeout: 120_000 });
   await expect.poll(async () => (await ping())?.motd, { timeout: 120_000, intervals: [1000] }).toBe("Updated by Arcten");

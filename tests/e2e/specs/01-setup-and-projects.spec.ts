@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { bootstrapToken, DEV, expectAccessible, OWNER, signIn } from "./helpers";
+import { bootstrapToken, DEV, expectAccessible, OWNER, setTheme, signIn } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -9,9 +9,10 @@ test("first-run setup rejects a bad token, then creates the owner", async ({ pag
   await expectAccessible(page);
 
   await page.getByLabel("Setup token").fill("lsb_not-the-real-token");
+  await page.getByLabel("Organisation name").fill("Anchorlight");
   await page.getByLabel("Your name").fill(OWNER.name);
   await page.getByLabel("Email").fill(OWNER.email);
-  await page.getByLabel("Password").fill(OWNER.password);
+  await page.getByLabel("Password", { exact: true }).fill(OWNER.password);
   await page.getByRole("button", { name: "Create owner account" }).click();
   await expect(page.locator("form [role=alert]")).toContainText("invalid or expired");
 
@@ -19,7 +20,7 @@ test("first-run setup rejects a bad token, then creates the owner", async ({ pag
   await page.getByRole("button", { name: "Create owner account" }).click();
   await page.waitForURL("**/overview");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Ben");
-  await expect(page.getByText("Not available yet").first()).toBeVisible(); // nodes/services not faked
+  await expect(page.getByText("No nodes yet").first()).toBeVisible(); // nodes/services not faked
 });
 
 test("setup cannot be repeated", async ({ page }) => {
@@ -125,7 +126,7 @@ test("audit log records what happened", async ({ page }) => {
   for (const text of ["created project", "archived project", "invited", "joined the organisation", "set up Arcten"]) {
     await expect(page.getByText(text).first()).toBeVisible();
   }
-  await page.getByRole("button", { name: "Sign-ins" }).click();
+  await page.getByLabel("Category").selectOption({ label: "Authentication" });
   await expect(page.getByText("signed in").first()).toBeVisible();
   await expectAccessible(page);
 });
@@ -133,7 +134,7 @@ test("audit log records what happened", async ({ page }) => {
 test("wrong password shows a generic error; sign out revokes the session", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Email").fill(OWNER.email);
-  await page.getByLabel("Password").fill("definitely not it");
+  await page.getByLabel("Password", { exact: true }).fill("definitely not it");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator("form [role=alert]")).toHaveText("Email or password is incorrect.");
   await expectAccessible(page);
@@ -148,10 +149,12 @@ test("wrong password shows a generic error; sign out revokes the session", async
 
 test("overview and settings pass accessibility checks in dark and light", async ({ page }) => {
   await signIn(page);
+  await setTheme(page, "Dark");
   await expectAccessible(page);
-  await page.getByRole("button", { name: /Switch to light mode/ }).click();
+  await setTheme(page, "Light");
   await expectAccessible(page);
   await page.goto("/settings");
   await expectAccessible(page);
-  await page.getByRole("button", { name: /Switch to dark mode/ }).click();
+  await setTheme(page, "Dark");
+  await expectAccessible(page);
 });

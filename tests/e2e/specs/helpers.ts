@@ -18,7 +18,7 @@ export function bootstrapToken(): string {
 export async function signIn(page: Page, who = OWNER) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(who.email);
-  await page.getByLabel("Password").fill(who.password);
+  await page.getByLabel("Password", { exact: true }).fill(who.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL("**/overview");
 }
@@ -34,6 +34,12 @@ export function agentStateDir(prefix: string): string {
   // Playwright also loads every spec once just to list the tests; only empty it when really running.
   if (process.env.TEST_WORKER_INDEX !== undefined) for (const f of readdirSync(shared)) rmSync(path.join(shared, f), { recursive: true, force: true });
   return shared;
+}
+
+export async function setTheme(page: Page, theme: "Light" | "Dark") {
+  await page.getByRole("button", { name: /^Theme:/ }).click();
+  await page.getByRole("menuitemradio", { name: theme }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme.toLowerCase());
 }
 
 /** Fails on serious/critical WCAG 2.1 AA violations. */

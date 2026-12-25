@@ -124,7 +124,13 @@ jobs:
           (cd apps/web/.next/standalone && PORT=3000 node apps/web/server.js > /tmp/web.log 2>&1 &)
           npx --yes wait-on -t 60000 http://localhost:3000/login http://localhost:8080/api/v1/health
       - run: pnpm test:e2e
+      - name: Show what was on the page and in the logs
+        if: failure()
+        run: |
+          for f in tests/e2e/test-results/*/error-context.md; do echo "::group::$f"; head -c 14000 "$f"; echo; echo "::endgroup::"; done
+          for f in api worker web; do echo "::group::$f.log"; grep -vE '"level":(10|20|30),' /tmp/$f.log | tail -40 | cut -c1-600; echo "::endgroup::"; done
       - if: failure()
+        continue-on-error: true # the pages above are enough when GitHub's artifact storage is full
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
