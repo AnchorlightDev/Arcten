@@ -89,6 +89,7 @@ jobs:
       E2E_EDGE_PORT: "8088"
       E2E_JAVA_IMAGE: eclipse-temurin:21-jre
       E2E_AGENT_STATE_DIR: /srv/arcten-ci/state
+      ARCTEN_AGENT_DISK_PATH: /srv/arcten-ci # report the space workloads really use
       ARCTEN_ALLOW_HTTP_DOWNLOADS: "1"  # the M3 spec serves its test jar over local http
     steps:
       - uses: actions/checkout@v4

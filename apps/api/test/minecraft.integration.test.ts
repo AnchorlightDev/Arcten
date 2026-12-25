@@ -122,6 +122,19 @@ describe("software catalogue", () => {
   });
 });
 
+describe("platform settings", () => {
+  it("accepts and returns Java images for only some versions", async () => {
+    const before = (await owner.get("/api/v1/settings/minecraft")).body;
+    const some = { ...before, javaImages: { "21": before.javaImages["21"] } };
+    expect((await owner.put("/api/v1/settings/minecraft", some)).status).toBe(200);
+    const read = await owner.get("/api/v1/settings/minecraft"); // also how an install saved before Java 25 looks
+    expect(read.status).toBe(200);
+    expect(read.body.javaImages).toEqual(some.javaImages);
+    expect((await owner.put("/api/v1/settings/minecraft", { ...before, javaImages: { "9": "x:9" } })).status).toBe(400);
+    expect((await owner.put("/api/v1/settings/minecraft", before)).status).toBe(200);
+  });
+});
+
 describe("creating a server", () => {
   it("requires accepting the Minecraft EULA", async () => {
     const r = await owner.post(`${base()}/projects/${projectId}/minecraft/servers`, body({ acceptEula: false }));

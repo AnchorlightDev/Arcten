@@ -83,7 +83,7 @@ test.beforeAll(async ({ browser }) => {
   const page = await ctx.newPage();
   await signIn(page);
   const headers = { "x-arcten-csrf": "1" };
-  const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: 443, acmeEmail: null, acmeStaging: false } });
+  const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: 443, acmeEmail: null, acmeStaging: false, rateLimitAverage: 1000, rateLimitBurst: 2000 } });
   expect(edge.status()).toBe(200);
   const tok = await (await page.request.post("/api/v1/nodes/enrollment-tokens", { headers, data: { name: NODE, roles: ["web"], publicIp: "127.0.0.1" } })).json();
   execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", stateDir]);

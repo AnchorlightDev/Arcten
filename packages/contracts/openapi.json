@@ -34501,14 +34501,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "pattern": "^[\\w.\\-/:@]+$"
-                      },
-                      "required": [
-                        "8",
-                        "11",
-                        "17",
-                        "21",
-                        "25"
-                      ]
+                      }
                     },
                     "portRangeStart": {
                       "type": "integer",
@@ -34560,14 +34553,7 @@
                     "additionalProperties": {
                       "type": "string",
                       "pattern": "^[\\w.\\-/:@]+$"
-                    },
-                    "required": [
-                      "8",
-                      "11",
-                      "17",
-                      "21",
-                      "25"
-                    ]
+                    }
                   },
                   "portRangeStart": {
                     "type": "integer",
@@ -34612,14 +34598,7 @@
                       "additionalProperties": {
                         "type": "string",
                         "pattern": "^[\\w.\\-/:@]+$"
-                      },
-                      "required": [
-                        "8",
-                        "11",
-                        "17",
-                        "21",
-                        "25"
-                      ]
+                      }
                     },
                     "portRangeStart": {
                       "type": "integer",

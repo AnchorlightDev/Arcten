@@ -998,7 +998,8 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
   // ── Platform settings ───────────────────────────────────────────────────────
 
   const McSettings = z.object({
-    javaImages: z.record(z.enum(["8", "11", "17", "21", "25"]), z.string().regex(/^[\w.\-/:@]+$/, "An image reference such as eclipse-temurin:21-jre")),
+    // Partial: a Java version without an image is simply not offered.
+    javaImages: z.partialRecord(z.enum(["8", "11", "17", "21", "25"]), z.string().regex(/^[\w.\-/:@]+$/, "An image reference such as eclipse-temurin:21-jre")),
     portRangeStart: z.number().int().min(1024).max(65535), portRangeEnd: z.number().int().min(1024).max(65535),
   }).refine((s) => s.portRangeEnd >= s.portRangeStart, "The range end must be after the start.");
 
