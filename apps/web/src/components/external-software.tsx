@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { externalHref, useExternalServers } from "@/components/external-servers";
+import { serverHref, useUpkeep } from "@/components/external-servers";
 import { SoftwareLogo } from "@/components/software-logo";
 import { Button, ErrorBanner, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -14,15 +14,15 @@ import { useOrg } from "@/lib/org";
 const DELAYS = [0, 1, 2, 5, 10, 15, 30];
 
 /**
- * The software a server at a hosting provider runs (Paper, Purpur or Velocity), whether a newer build
+ * The software a server runs (Paper, Purpur or Velocity), whether a newer build
  * is out, and a button to update to it. Arcten's worker looks for updates every few hours. An update
- * is applied by the provider, which restarts the server, so it goes through the same countdown as a
+ * is applied by restarting the server, so it goes through the same countdown as a
  * restart and shows up in the Restarts card until it happens.
  */
 export function ExternalSoftware({ bindingId, provider, running, canManage }: {
   bindingId: string;
-  /** The provider's name, such as "Shockbyte". */
-  provider: string;
+  /** The provider's name, such as "Shockbyte". Null for one of Arcten's own servers. */
+  provider: string | null;
   /** Whether the server is running. A stopped server has nobody to warn. */
   running: boolean;
   canManage: boolean;
@@ -42,6 +42,7 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
     // An update starts a countdown, which the Restarts card and the server lists show.
     void qc.invalidateQueries({ queryKey: ["provider-server-restart", org.id, bindingId] });
     void qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
+    void qc.invalidateQueries({ queryKey: ["provider-upkeep", org.id] });
   };
 
   const [delay, setDelay] = useState(5);
@@ -98,7 +99,7 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
       ) : waiting ? (
         // The old build is still on file until the server has restarted, so the update isn't offered again yet.
         <p role="status" className="mt-3 rounded-lg border border-line px-3 py-2.5 text-sm">
-          {provider} accepted the update. Waiting for the server to come back on the new build, which can take a few minutes.
+          {provider ? `${provider} accepted the update.` : "The new build is in place."} Waiting for the server to come back on the new build, which can take a few minutes.
         </p>
       ) : s.updateAvailable ? (
         <div className="mt-3 rounded-lg border border-accent/40 bg-accent-soft/40 px-3 py-2.5">
@@ -108,8 +109,8 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
           </div>
           <p className="mt-1 text-xs text-muted">
             {running
-              ? `${provider} restarts the server to apply an update, which disconnects players. They are warned first, the same way as for a restart.`
-              : `The server is stopped, so the update is saved at ${provider} now and applies when the server next starts.`}
+              ? `${provider ?? "Arcten"} restarts the server to apply an update, which disconnects players. They are warned first, the same way as for a restart.`
+              : `The server is stopped, so the update is saved${provider ? ` at ${provider}` : ""} now and applies when the server next starts.`}
           </p>
           {canUpdate && (
             <div className="mt-2 flex flex-wrap items-end gap-2">
@@ -133,7 +134,7 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
       {s.newerVersion && !s.pending && !waiting && (s.canUpdateVersion ? (
         <div className="mt-3 rounded-lg border border-line px-3 py-2.5">
           <p className="text-sm">{s.name} {s.newerVersion} is out. New builds are only made for the newest version.</p>
-          <p className="mt-1 text-xs text-muted">A new version can need newer plugins, so check yours support it first. {provider} picks the newest version it offers, which can be a little behind.</p>
+          <p className="mt-1 text-xs text-muted">A new version can need newer plugins, so check yours support it first. {provider && `${provider} picks the newest version it offers, which can be a little behind.`}</p>
           {canUpdate && (
             <div className="mt-2 flex flex-wrap items-end gap-2">
               {!s.updateAvailable && warning}
@@ -145,15 +146,15 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
         </div>
       ) : (
         <p className="mt-3 text-xs text-muted">
-          {s.name} for Minecraft {s.newerVersion} is also out. Arcten doesn&apos;t change a server&apos;s Minecraft version, because the world is converted and can&apos;t go back.
-          To move to it, take a backup and change the version in {provider}&apos;s panel.
+          {s.name} for Minecraft {s.newerVersion} is also out. It isn&apos;t installed from here, because the world is converted and can&apos;t go back.
+          To move to it, take a backup and change the version in {provider ? `${provider}'s panel` : "Settings"}.
         </p>
       ))}
 
       {s.lastUpdate?.outcome === "unchanged" && !s.pending && (
         <p className="mt-3 text-xs text-danger">
-          {provider} accepted the last update, but the server still runs build {s.lastUpdate.fromBuild}. If it has been started since, its build may be fixed in {provider}&apos;s
-          panel: check the server&apos;s version settings there.
+          {provider ? `${provider} accepted the last update` : "The last update was installed"}, but the server still runs build {s.lastUpdate.fromBuild}.
+          {provider ? ` If it has been started since, its build may be fixed in ${provider}'s panel: check the server's version settings there.` : " Its console may say why."}
         </p>
       )}
       {s.error && <p className="mt-3 text-xs text-danger">{s.error}</p>}
@@ -164,14 +165,14 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
 }
 
 /**
- * Every server at a hosting provider with a newer build out, with one button to update them together.
+ * Every server with a newer build out, with one button to update them together.
  * Each server gets its own countdown and its own line in the audit log, and its result is shown beside
  * it, so one server that can't be updated doesn't hold up the rest. Shows nothing when all are up to date.
  */
 export function ExternalSoftwareUpdates({ canManage }: { canManage: boolean }) {
   const { org } = useOrg();
   const qc = useQueryClient();
-  const servers = useExternalServers();
+  const servers = useUpkeep();
   /** Servers someone unticked. Everything with an update starts ticked. */
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [delay, setDelay] = useState(5);
@@ -181,12 +182,13 @@ export function ExternalSoftwareUpdates({ canManage }: { canManage: boolean }) {
     })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
+    void qc.invalidateQueries({ queryKey: ["provider-upkeep", org.id] });
       void qc.invalidateQueries({ queryKey: ["provider-server-restart", org.id] });
       void qc.invalidateQueries({ queryKey: ["provider-server-software", org.id] });
     },
   });
 
-  const due = (servers.data ?? []).filter((s) => s.updateAvailable);
+  const due = (servers.data ?? []).filter((s) => s.updateAvailable).map((s) => ({ ...s, id: s.bindingId }));
   if (due.length === 0) return null;
   const results = new Map((update.data?.results ?? []).map((r) => [r.bindingId, r]));
   // A server whose update has started keeps its old build until it has restarted, so it stays in this list for a while.
@@ -202,7 +204,7 @@ export function ExternalSoftwareUpdates({ canManage }: { canManage: boolean }) {
       <div className="border-b border-line px-4 py-3">
         <h2 id="updates-title" className="text-sm font-medium">Software updates</h2>
         <p className="mt-0.5 text-xs text-muted">
-          {due.length === 1 ? "A newer build is out for one server." : `Newer builds are out for ${due.length} servers.`} The provider restarts a server to apply an update, after players are warned.
+          {due.length === 1 ? "A newer build is out for one server." : `Newer builds are out for ${due.length} servers.`} A server restarts to apply an update, after players are warned.
         </p>
       </div>
       <ul className="divide-y divide-line">
@@ -213,10 +215,10 @@ export function ExternalSoftwareUpdates({ canManage }: { canManage: boolean }) {
               <label className="flex min-w-0 flex-1 items-center gap-2.5">
                 {canManage && <input type="checkbox" checked={!skipped.has(s.id) && !r?.started} disabled={update.isPending || r?.started} onChange={() => toggle(s.id)} aria-label={`Update ${s.name}`} />}
                 <SoftwareLogo software={s.software} className="h-5 w-5" />
-                <Link href={externalHref(s)} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
+                <Link href={serverHref(s)} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
               </label>
               <span className="text-xs text-muted">
-                {s.software} {s.version}{s.softwareBuild !== null && s.latestBuild !== null && <>, <span className="font-mono">build {s.softwareBuild} to {s.latestBuild}</span></>}
+                <span className="capitalize">{s.software}</span> {s.version}{s.softwareBuild !== null && s.latestBuild !== null && <>, <span className="font-mono">build {s.softwareBuild} to {s.latestBuild}</span></>}
               </span>
               {r?.started && <span role="status" className="w-full text-xs text-muted sm:w-auto">Update started</span>}
               {r && !r.started && <span className="w-full text-xs text-danger">{r.error}</span>}

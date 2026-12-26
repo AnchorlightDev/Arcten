@@ -33,6 +33,7 @@ import { providerCompanionWorker } from "./provider-companions.js";
 import { providerRestartWorker } from "./provider-restarts.js";
 import { providerPluginChecker, providerPluginInstaller } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
+import { ownServerSampler } from "./own-servers.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
 import { captureException } from "@arcten/observability/sentry";
@@ -45,6 +46,8 @@ if (!DATABASE_URL) {
 const sql = postgres(DATABASE_URL, { max: 4, onnotice: () => {} });
 const redis = new Redis(process.env.ARCTEN_REDIS_URL ?? "redis://localhost:6379/0", { lazyConnect: true, maxRetriesPerRequest: 1 });
 redis.on("error", () => {});
+/** Tells the API process that holds a node's connection to send it its queued work. */
+const dispatch = (nodeId: string) => redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {});
 const workerId = `worker-${randomUUID().slice(0, 8)}`;
 const sentryDsn = process.env.ARCTEN_SENTRY_DSN || null;
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
@@ -214,37 +217,44 @@ const JOBS: Job[] = [
     run: providerSyncWorker(sql),
   },
   {
+    // Player counts of servers at a provider are kept by the job above.
+    name: "sample-minecraft-players",
+    everyMs: 60_000,
+    timeoutMs: 20_000,
+    run: ownServerSampler(sql),
+  },
+  {
     // Countdowns warn players at set moments, the last one ten seconds before the restart.
     name: "restart-provider-servers",
     everyMs: 5_000,
     timeoutMs: 120_000,
-    run: providerRestartWorker(sql),
+    run: providerRestartWorker(sql, undefined, dispatch),
   },
   {
     // Quick when nothing is due, so "Check now" in the panel is answered within a few seconds.
     name: "check-provider-software",
     everyMs: 10_000,
     timeoutMs: 180_000,
-    run: providerSoftwareWorker(sql),
+    run: providerSoftwareWorker(sql, undefined, dispatch),
   },
   {
     // The first check of a server downloads all its plugins, which takes some seconds. Later ones are quick.
     name: "check-provider-plugins",
     everyMs: 10_000,
     timeoutMs: 300_000,
-    run: providerPluginChecker(sql),
+    run: providerPluginChecker(sql, undefined, dispatch),
   },
   {
     name: "install-provider-plugins",
     everyMs: 5_000,
     timeoutMs: 600_000,
-    run: providerPluginInstaller(sql),
+    run: providerPluginInstaller(sql, undefined, dispatch),
   },
   {
     name: "read-provider-companions",
     everyMs: 20_000,
     timeoutMs: 120_000,
-    run: providerCompanionWorker(sql),
+    run: providerCompanionWorker(sql, undefined, dispatch),
   },
   {
     name: "process-migrations",

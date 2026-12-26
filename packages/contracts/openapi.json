@@ -70345,6 +70345,162 @@
         }
       }
     },
+    "/api/v1/organizations/{orgId}/providers/upkeep": {
+      "get": {
+        "summary": "Software updates and the next restart of every Minecraft server you can see: Arcten's own, whose bindingId is the server's id, and those at a hosting provider",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bindingId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "own": {
+                        "type": "boolean"
+                      },
+                      "software": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "version": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "updateAvailable": {
+                        "type": "boolean"
+                      },
+                      "softwareBuild": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "latestBuild": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "nextRestart": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "countdown",
+                                  "updates",
+                                  "daily"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "bindingId",
+                      "name",
+                      "own",
+                      "software",
+                      "version",
+                      "status",
+                      "updateAvailable",
+                      "softwareBuild",
+                      "latestBuild",
+                      "nextRestart"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{orgId}/providers/servers": {
       "get": {
         "summary": "List all discovered external servers",
@@ -71100,7 +71256,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/activity": {
       "get": {
-        "summary": "When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes",
+        "summary": "When a server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes",
         "tags": [
           "Hosting Providers"
         ],
@@ -71286,7 +71442,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart": {
       "get": {
-        "summary": "The restart countdown running on an external server, if any, and its daily restart settings",
+        "summary": "The restart countdown running on a server, if any, and its daily restart settings",
         "tags": [
           "Hosting Providers"
         ],
@@ -71579,7 +71735,7 @@
         }
       },
       "post": {
-        "summary": "Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar)",
+        "summary": "Restart a server after a countdown that warns players (chat messages and, on Java Edition, a boss bar)",
         "tags": [
           "Hosting Providers"
         ],
@@ -71934,7 +72090,7 @@
         }
       },
       "delete": {
-        "summary": "Cancel the restart countdown on an external server. Players are told it was cancelled.",
+        "summary": "Cancel the restart countdown on a server. Players are told it was cancelled.",
         "tags": [
           "Hosting Providers"
         ],
@@ -72229,7 +72385,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart/schedule": {
       "put": {
-        "summary": "Set the daily restart of an external server: at its quietest hour, or at a fixed time",
+        "summary": "Set the daily restart of a server: at its quietest hour, or at a fixed time",
         "tags": [
           "Hosting Providers"
         ],
@@ -72561,7 +72717,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software": {
       "get": {
-        "summary": "Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out",
+        "summary": "Which Paper, Purpur or Velocity build a server runs, and whether a newer one is out",
         "tags": [
           "Hosting Providers"
         ],
@@ -73161,7 +73317,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software/update": {
       "post": {
-        "summary": "Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited.",
+        "summary": "Update a server to the newest build of its version, or a proxy to the newest version. The server restarts to apply it, after a countdown that warns players. Audited.",
         "tags": [
           "Hosting Providers"
         ],
@@ -73526,7 +73682,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/software/update": {
       "post": {
-        "summary": "Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server.",
+        "summary": "Update several servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server.",
         "tags": [
           "Hosting Providers"
         ],
@@ -75789,7 +75945,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins": {
       "get": {
-        "summary": "The plugins on an external server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version",
+        "summary": "The plugins on a server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version",
         "tags": [
           "Hosting Providers"
         ],
@@ -75915,6 +76071,9 @@
                           "updateAvailable": {
                             "type": "boolean"
                           },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
                           "installable": {
                             "type": "boolean"
                           },
@@ -75939,12 +76098,16 @@
                           "latestVersion",
                           "latestVersionId",
                           "updateAvailable",
+                          "autoUpdate",
                           "installable",
                           "note",
                           "error"
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
                     },
                     "checkedAt": {
                       "type": [
@@ -76103,6 +76266,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "autoUpdateDefault",
                     "checkedAt",
                     "checking",
                     "error",
@@ -76319,6 +76483,9 @@
                           "updateAvailable": {
                             "type": "boolean"
                           },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
                           "installable": {
                             "type": "boolean"
                           },
@@ -76343,12 +76510,16 @@
                           "latestVersion",
                           "latestVersionId",
                           "updateAvailable",
+                          "autoUpdate",
                           "installable",
                           "note",
                           "error"
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
                     },
                     "checkedAt": {
                       "type": [
@@ -76507,6 +76678,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "autoUpdateDefault",
                     "checkedAt",
                     "checking",
                     "error",
@@ -76597,7 +76769,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link": {
       "put": {
-        "summary": "Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every external server of the organisation. Audited.",
+        "summary": "Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
         "tags": [
           "Hosting Providers"
         ],
@@ -76749,6 +76921,9 @@
                           "updateAvailable": {
                             "type": "boolean"
                           },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
                           "installable": {
                             "type": "boolean"
                           },
@@ -76773,12 +76948,16 @@
                           "latestVersion",
                           "latestVersionId",
                           "updateAvailable",
+                          "autoUpdate",
                           "installable",
                           "note",
                           "error"
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
                     },
                     "checkedAt": {
                       "type": [
@@ -76937,6 +77116,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "autoUpdateDefault",
                     "checkedAt",
                     "checking",
                     "error",
@@ -77136,7 +77316,7 @@
         }
       },
       "delete": {
-        "summary": "Remove the page a person linked a plugin to, on every external server of the organisation. Audited.",
+        "summary": "Remove the page a person linked a plugin to, on every server of the organisation. Audited.",
         "tags": [
           "Hosting Providers"
         ],
@@ -77273,6 +77453,9 @@
                           "updateAvailable": {
                             "type": "boolean"
                           },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
                           "installable": {
                             "type": "boolean"
                           },
@@ -77297,12 +77480,16 @@
                           "latestVersion",
                           "latestVersionId",
                           "updateAvailable",
+                          "autoUpdate",
                           "installable",
                           "note",
                           "error"
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
                     },
                     "checkedAt": {
                       "type": [
@@ -77461,6 +77648,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "autoUpdateDefault",
                     "checkedAt",
                     "checking",
                     "error",
@@ -77586,9 +77774,445 @@
         }
       }
     },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/auto-update": {
+      "put": {
+        "summary": "Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later. New versions are installed when Arcten finds them and load at the next restart. Audited.",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 255,
+                    "pattern": "^[^/\\\\]+\\.jar$"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "supported": {
+                      "type": "boolean"
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "source": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "site": {
+                                    "type": "string",
+                                    "enum": [
+                                      "modrinth",
+                                      "hangar",
+                                      "spigot"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "url": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "matchedBy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "checksum",
+                                      "website",
+                                      "link"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "site",
+                                  "title",
+                                  "url",
+                                  "iconUrl",
+                                  "matchedBy"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "latestVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "latestVersionId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "updateAvailable": {
+                            "type": "boolean"
+                          },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
+                          "installable": {
+                            "type": "boolean"
+                          },
+                          "note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "name",
+                          "version",
+                          "source",
+                          "latestVersion",
+                          "latestVersionId",
+                          "updateAvailable",
+                          "autoUpdate",
+                          "installable",
+                          "note",
+                          "error"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checking": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "update": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "queued",
+                                "installing",
+                                "waiting",
+                                "done",
+                                "failed",
+                                "cancelled"
+                              ]
+                            },
+                            "restart": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "now",
+                                "quiet"
+                              ]
+                            },
+                            "restartAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "requestedAt": {
+                              "type": "string"
+                            },
+                            "requestedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "file": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "from": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "to": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "waiting",
+                                      "done",
+                                      "failed"
+                                    ]
+                                  },
+                                  "newFile": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "error": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "file",
+                                  "name",
+                                  "from",
+                                  "to",
+                                  "status",
+                                  "newFile",
+                                  "error"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "restart",
+                            "restartAt",
+                            "requestedAt",
+                            "requestedBy",
+                            "note",
+                            "items"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quietTime": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "type": "string"
+                            },
+                            "averagePlayers": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "at",
+                            "averagePlayers"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "supported",
+                    "plugins",
+                    "autoUpdateDefault",
+                    "checkedAt",
+                    "checking",
+                    "error",
+                    "update",
+                    "quietTime"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{orgId}/providers/plugins/updates": {
       "get": {
-        "summary": "Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after.",
+        "summary": "Every server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after.",
         "tags": [
           "Hosting Providers"
         ],
@@ -77621,6 +78245,9 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "own": {
+                        "type": "boolean"
                       },
                       "plugins": {
                         "type": "array",
@@ -77711,6 +78338,9 @@
                             "updateAvailable": {
                               "type": "boolean"
                             },
+                            "autoUpdate": {
+                              "type": "boolean"
+                            },
                             "installable": {
                               "type": "boolean"
                             },
@@ -77735,6 +78365,7 @@
                             "latestVersion",
                             "latestVersionId",
                             "updateAvailable",
+                            "autoUpdate",
                             "installable",
                             "note",
                             "error"
@@ -77887,6 +78518,7 @@
                     "required": [
                       "bindingId",
                       "name",
+                      "own",
                       "plugins",
                       "quietTime",
                       "busy",
@@ -77940,7 +78572,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/plugins/update": {
       "post": {
-        "summary": "Approve plugin updates on one or several external servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed.",
+        "summary": "Approve plugin updates on one or several servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed.",
         "tags": [
           "Hosting Providers"
         ],
@@ -78250,6 +78882,9 @@
                           "updateAvailable": {
                             "type": "boolean"
                           },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
                           "installable": {
                             "type": "boolean"
                           },
@@ -78274,12 +78909,16 @@
                           "latestVersion",
                           "latestVersionId",
                           "updateAvailable",
+                          "autoUpdate",
                           "installable",
                           "note",
                           "error"
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
                     },
                     "checkedAt": {
                       "type": [
@@ -78438,6 +79077,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "autoUpdateDefault",
                     "checkedAt",
                     "checking",
                     "error",
@@ -78528,7 +79168,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/companions": {
       "get": {
-        "summary": "The Arcten plugin and spark on each external server: where they are kept installed, whether the plugin is running, and what it reports",
+        "summary": "The Arcten plugin and spark on each server: where they are kept installed, whether the plugin is running, and what it reports",
         "tags": [
           "Hosting Providers"
         ],
@@ -78561,6 +79201,9 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "own": {
+                        "type": "boolean"
                       },
                       "software": {
                         "type": [
@@ -78657,6 +79300,7 @@
                     "required": [
                       "bindingId",
                       "name",
+                      "own",
                       "software",
                       "unsupported",
                       "enabled",
@@ -78718,7 +79362,7 @@
         }
       },
       "post": {
-        "summary": "Install the Arcten plugin on one or several external servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server.",
+        "summary": "Install the Arcten plugin on one or several servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server.",
         "tags": [
           "Hosting Providers"
         ],
@@ -78868,7 +79512,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/lag-reports": {
       "get": {
-        "summary": "Lag noticed on an external server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there.",
+        "summary": "Lag noticed on a server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there.",
         "tags": [
           "Hosting Providers"
         ],
@@ -79336,7 +79980,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/companion": {
       "delete": {
-        "summary": "Take the Arcten plugin off an external server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited.",
+        "summary": "Take the Arcten plugin off a server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited.",
         "tags": [
           "Hosting Providers"
         ],

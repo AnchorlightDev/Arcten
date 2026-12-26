@@ -30279,6 +30279,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/upkeep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Software updates and the next restart of every Minecraft server you can see: Arcten's own, whose bindingId is the server's id, and those at a hosting provider */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bindingId: string;
+                            name: string;
+                            own: boolean;
+                            software: string | null;
+                            version: string | null;
+                            status: string;
+                            updateAvailable: boolean;
+                            softwareBuild: number | null;
+                            latestBuild: number | null;
+                            nextRestart: {
+                                at: string;
+                                /** @enum {string} */
+                                kind: "countdown" | "updates" | "daily";
+                            } | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers": {
         parameters: {
             query?: never;
@@ -30619,7 +30689,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes */
+        /** When a server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes */
         get: {
             parameters: {
                 query?: {
@@ -30704,7 +30774,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The restart countdown running on an external server, if any, and its daily restart settings */
+        /** The restart countdown running on a server, if any, and its daily restart settings */
         get: {
             parameters: {
                 query?: never;
@@ -30796,7 +30866,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar) */
+        /** Restart a server after a countdown that warns players (chat messages and, on Java Edition, a boss bar) */
         post: {
             parameters: {
                 query?: never;
@@ -30911,7 +30981,7 @@ export interface paths {
                 };
             };
         };
-        /** Cancel the restart countdown on an external server. Players are told it was cancelled. */
+        /** Cancel the restart countdown on a server. Players are told it was cancelled. */
         delete: {
             parameters: {
                 query?: never;
@@ -31015,7 +31085,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set the daily restart of an external server: at its quietest hour, or at a fixed time */
+        /** Set the daily restart of a server: at its quietest hour, or at a fixed time */
         put: {
             parameters: {
                 query?: never;
@@ -31130,7 +31200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out */
+        /** Which Paper, Purpur or Velocity build a server runs, and whether a newer one is out */
         get: {
             parameters: {
                 query?: never;
@@ -31334,7 +31404,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited. */
+        /** Update a server to the newest build of its version, or a proxy to the newest version. The server restarts to apply it, after a countdown that warns players. Audited. */
         post: {
             parameters: {
                 query?: never;
@@ -31462,7 +31532,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server. */
+        /** Update several servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server. */
         post: {
             parameters: {
                 query?: never;
@@ -32622,7 +32692,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plugins on an external server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version */
+        /** The plugins on a server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version */
         get: {
             parameters: {
                 query?: never;
@@ -32659,10 +32729,12 @@ export interface paths {
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -32781,10 +32853,12 @@ export interface paths {
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -32863,7 +32937,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every external server of the organisation. Audited. */
+        /** Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every server of the organisation. Audited. */
         put: {
             parameters: {
                 query?: never;
@@ -32907,10 +32981,12 @@ export interface paths {
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -33024,7 +33100,7 @@ export interface paths {
             };
         };
         post?: never;
-        /** Remove the page a person linked a plugin to, on every external server of the organisation. Audited. */
+        /** Remove the page a person linked a plugin to, on every server of the organisation. Audited. */
         delete: {
             parameters: {
                 query: {
@@ -33063,10 +33139,12 @@ export interface paths {
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -33152,6 +33230,135 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/auto-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later. New versions are installed when Arcten finds them and load at the next restart. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        file?: string;
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            autoUpdateDefault: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/plugins/updates": {
         parameters: {
             query?: never;
@@ -33159,7 +33366,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after. */
+        /** Every server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after. */
         get: {
             parameters: {
                 query?: never;
@@ -33181,6 +33388,7 @@ export interface paths {
                             /** Format: uuid */
                             bindingId: string;
                             name: string;
+                            own: boolean;
                             plugins: {
                                 file: string;
                                 name: string | null;
@@ -33197,6 +33405,7 @@ export interface paths {
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
@@ -33264,7 +33473,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve plugin updates on one or several external servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed. */
+        /** Approve plugin updates on one or several servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed. */
         post: {
             parameters: {
                 query?: never;
@@ -33381,10 +33590,12 @@ export interface paths {
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -33461,7 +33672,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The Arcten plugin and spark on each external server: where they are kept installed, whether the plugin is running, and what it reports */
+        /** The Arcten plugin and spark on each server: where they are kept installed, whether the plugin is running, and what it reports */
         get: {
             parameters: {
                 query?: never;
@@ -33483,6 +33694,7 @@ export interface paths {
                             /** Format: uuid */
                             bindingId: string;
                             name: string;
+                            own: boolean;
                             software: string | null;
                             unsupported: string | null;
                             enabled: boolean;
@@ -33523,7 +33735,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Install the Arcten plugin on one or several external servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server. */
+        /** Install the Arcten plugin on one or several servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server. */
         post: {
             parameters: {
                 query?: never;
@@ -33593,7 +33805,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lag noticed on an external server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there. */
+        /** Lag noticed on a server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there. */
         get: {
             parameters: {
                 query?: never;
@@ -33785,7 +33997,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take the Arcten plugin off an external server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited. */
+        /** Take the Arcten plugin off a server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited. */
         delete: {
             parameters: {
                 query?: never;

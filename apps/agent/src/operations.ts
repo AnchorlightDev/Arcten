@@ -421,6 +421,7 @@ export class Executor {
     const id = String(p.serverId ?? "");
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid server ID.");
     const str = (k: string) => String(p[k] ?? "");
+    const size = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined);
     switch (kind) {
       case "mc.provision": return { message: "Server set up", data: await mc.provision(p as never, log) };
       case "mc.start": return { message: "Started", data: await mc.start(id, log) };
@@ -430,7 +431,7 @@ export class Executor {
       case "mc.command": return { message: "Command sent", data: await mc.command(id, str("command")) };
       case "mc.remove": return { message: "Removed from node", data: await mc.remove(id, p.deleteData === true, log) };
       case "mc.files.list": return { message: "Listed", data: mc.listFiles(id, str("path")) };
-      case "mc.files.read": return { message: "Read", data: mc.readFile(id, str("path"), p.base64 === true) };
+      case "mc.files.read": return { message: "Read", data: mc.readFile(id, str("path"), p.base64 === true, { maxBytes: size(p.maxBytes), head: size(p.head) }) };
       case "mc.files.write": return { message: "Saved", data: mc.writeFile(id, str("path"), { text: p.text as string | undefined, base64: p.base64 as string | undefined }, p.expectedModifiedUnixMs as number | undefined) };
       case "mc.files.mkdir": return { message: "Created", data: mc.mkdir(id, str("path")) };
       case "mc.files.delete": return { message: "Deleted", data: mc.deletePath(id, str("path")) };

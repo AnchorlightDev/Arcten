@@ -4,6 +4,7 @@
  * longer true. Idempotent: running it repeatedly converges.
  */
 import type postgres from "postgres";
+import { RESTART_WHILE_STOPPED } from "./provider-restarts.js";
 
 type S = postgres.Sql;
 
@@ -558,11 +559,66 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
-  // Lag on servers at a hosting provider. It counts as over when nothing new was reported for half an hour.
+  // The rest is the same for Arcten's own Minecraft servers and those at a hosting provider. Both have a row
+  // in external_server_bindings; one of Arcten's own has no connection there.
+  const target = sql`CASE WHEN b.connection_id IS NULL THEN 'minecraft_server' ELSE 'external_server' END, b.id, b.external_name`;
+
+  // Arcten's own servers were done above, with minecraft_down.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'minecraft_down', 'critical', ${target},
+           b.external_name || ' has crashed.', 'minecraft_down:' || b.id, now()
+    FROM external_server_bindings b
+    WHERE b.connection_id IS NOT NULL AND b.external_status = 'crashed' AND b.last_seen_at > now() - interval '10 minutes'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // A restart that failed, until a later one works, the server starts some other way, or a day has passed.
+  // One that found the server already stopped isn't news.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'server_restart_failed', 'warning', ${target},
+           CASE WHEN r.action <> 'restart' THEN 'The software update of ' WHEN r.source = 'daily' THEN 'The daily restart of ' ELSE 'The restart of ' END
+             || b.external_name || ' failed. ' || coalesce(r.error, ''),
+           'server_restart_failed:' || b.id, now()
+    FROM external_server_bindings b
+    JOIN LATERAL (SELECT * FROM external_server_restarts x WHERE x.binding_id = b.id AND x.status IN ('done', 'failed') ORDER BY x.finished_at DESC LIMIT 1) r ON true
+    LEFT JOIN minecraft_servers m ON m.id = b.id
+    WHERE r.status = 'failed' AND r.finished_at > now() - interval '24 hours' AND r.error IS DISTINCT FROM ${RESTART_WHILE_STOPPED}
+      AND NOT coalesce(m.started_at > r.finished_at, false)
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // A software update that was carried out, but the server came back on the build it had.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'server_update_failed', 'warning', ${target},
+           b.external_name || ' was updated, but it still runs build ' || s.build || '.', 'server_update_failed:' || b.id, now()
+    FROM external_server_software s JOIN external_server_bindings b ON b.id = s.binding_id
+    WHERE s.update_requested_at BETWEEN now() - interval '24 hours' AND now() - interval '15 minutes' AND s.checked_at > s.update_requested_at + interval '10 minutes'
+      AND s.build = s.update_from_build AND s.version = s.update_from_version AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // Plugins that couldn't be updated the last time it was tried.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'plugin_update_failed', 'warning', ${target},
+           CASE WHEN f.names IS NULL THEN 'A plugin update on ' || b.external_name || ' was cut off. ' || coalesce(u.note, '')
+                ELSE 'Not updated on ' || b.external_name || ': ' || f.names || '. Its plugins page says why.' END,
+           'plugin_update_failed:' || b.id, now()
+    FROM external_server_bindings b
+    JOIN LATERAL (SELECT * FROM external_plugin_updates x WHERE x.binding_id = b.id AND x.status IN ('waiting', 'done', 'failed') ORDER BY x.created_at DESC LIMIT 1) u ON true
+    CROSS JOIN LATERAL (SELECT string_agg(i->>'name', ', ') AS names FROM jsonb_array_elements(u.items) i WHERE i->>'status' = 'failed') f
+    WHERE (f.names IS NOT NULL OR u.status = 'failed') AND coalesce(u.installed_at, u.started_at, u.created_at) > now() - interval '24 hours'
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // Lag. It counts as over when nothing new was reported for half an hour.
   // Players and places are left out: alerts also go to email and chat.
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
-    SELECT DISTINCT ON (b.id) gen_random_uuid(), b.organization_id, 'server_lag', 'warning', 'external_server', b.id, b.external_name,
+    SELECT DISTINCT ON (b.id) gen_random_uuid(), b.organization_id, 'server_lag', 'warning', ${target},
            b.external_name || CASE r.kind WHEN 'freeze' THEN ' froze for ' || round((r.worst_ms / 1000)::numeric, 1)::text || ' seconds. ' ELSE ' is running slowly. ' END || r.headline || '.',
            'server_lag:' || b.id, now()
     FROM external_lag_reports r JOIN external_server_bindings b ON b.id = r.binding_id
@@ -570,6 +626,20 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ORDER BY b.id, r.happened_at DESC
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
+  // Without its provider, Arcten can't see or restart a server. A short interruption isn't worth a message.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), c.organization_id, CASE WHEN c.status = 'authentication_required' THEN 'provider_signed_out' ELSE 'provider_unreachable' END, 'critical',
+           'provider_connection', c.id, c.label,
+           CASE WHEN c.status = 'authentication_required' THEN 'Arcten is signed out of ' || c.label || '. Sign in again under Providers: until then its servers aren''t watched or restarted.'
+                ELSE 'Arcten hasn''t been able to reach ' || c.label || ' for ' || (extract(epoch FROM now() - c.last_sync_at) / 60)::int || ' minutes. ' || coalesce(c.last_sync_error, '') END,
+           'provider_connection:' || c.id, now()
+    FROM hosting_provider_connections c
+    WHERE EXISTS (SELECT 1 FROM external_server_bindings b WHERE b.connection_id = c.id)
+      AND (c.status = 'authentication_required' OR (c.status = 'connected' AND c.last_sync_at < now() - interval '15 minutes'))
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), kind = EXCLUDED.kind, message = EXCLUDED.message`;
 
   // Anything not re-seen this pass has recovered.
   const resolved = await sql`

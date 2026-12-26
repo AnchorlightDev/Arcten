@@ -1,11 +1,12 @@
 /**
- * Plugin updates for servers at a hosting provider.
+ * Plugin updates for Minecraft servers: Arcten's own and those at a hosting provider.
  *
  * providerPluginChecker looks at each server a few times a day. It lists the plugins folder, reads the jars
  * that are new or have changed, works out where each one comes from (see @arcten/core/plugin-sites), and
- * asks that site for the newest version. It never changes anything on a server.
+ * asks that site for the newest version. It never changes anything on a server itself. For plugins set to
+ * update by themselves it queues the new version, which then loads at the next restart.
  *
- * providerPluginInstaller carries out updates a person approved. The new jar goes up before the old one is
+ * providerPluginInstaller carries out queued updates, most of them approved by a person. The new jar goes up before the old one is
  * removed, so a failure never leaves a server without the plugin. A server loads plugins when it starts, so
  * the update can end in a restart: after a warning now, or at the server's quiet time.
  *
@@ -15,6 +16,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { COMPANION_FILE, COMPANION_VERSION, companionItems, companionJar, companionUnsupported, fetchSpark, isCompanionJar, isSparkJar } from "@arcten/core/companion";
+import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError, type RunnerFileEntry } from "@arcten/core/provider-runner";
 import {
   fetchPlugin, hangarByChecksum, isPluginUpdate, MAX_PLUGIN_JAR_BYTES, modrinthByChecksum, newestPlugin, newJarName, pluginPlatform, pluginRefFromUrl,
@@ -45,19 +47,22 @@ interface PluginRow {
   file_name: string; file_size: number | string | null; file_modified: string | null; sha512: string | null; sha256: string | null;
   plugin_name: string | null; version: string | null; website: string | null;
   site: PluginRef["site"] | null; project_id: string | null; installed_version_id: string | null; matched_by: "checksum" | "website" | "link" | null;
+  auto_update: boolean;
 }
 
-async function readJar(runner: ProviderRunnerClient, connectionId: string, serverId: string, name: string): Promise<Buffer> {
-  const { stream } = await runner.downloadFile(connectionId, serverId, `${FOLDER}/${name}`, MAX_PLUGIN_JAR_BYTES);
+async function readJar(servers: ServerControl, connectionId: string | null, serverId: string, name: string): Promise<Buffer> {
+  const { stream } = await servers.downloadFile(connectionId, serverId, `${FOLDER}/${name}`, MAX_PLUGIN_JAR_BYTES);
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks);
 }
 
-export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
+export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+  const servers = new ServerControl(sql, runner, publish);
+
   /** Bring the list of plugins in line with the server's folder. Returns why some jars couldn't be read, if any. */
   async function readFolder(b: Due, platform: PluginPlatform): Promise<string | null> {
-    const jars = (await runner.listFiles(b.connection_id, b.external_server_id, FOLDER)).filter(isJar);
+    const jars = (await servers.listFiles(b.connection_id, b.external_server_id, FOLDER)).filter(isJar);
     const known = new Map((await sql<PluginRow[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id}`).map((p) => [p.file_name, p]));
     const names = jars.map((j) => j.name);
     await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND NOT (file_name = ANY(${names}))`;
@@ -72,7 +77,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       let jar: Buffer | null = null;
       if ((j.size ?? 0) <= MAX_PLUGIN_JAR_BYTES) {
         try {
-          jar = await readJar(runner, b.connection_id, b.external_server_id, j.name);
+          jar = await readJar(servers, b.connection_id, b.external_server_id, j.name);
         } catch (err) {
           problem = `${j.name} couldn't be read. ${err instanceof RunnerError ? err.message.slice(0, 200) : ""}`.trim();
         }
@@ -86,9 +91,10 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       // A jar that changed is looked at afresh: what was known was about another file.
       await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
       await sql`
-        INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, error)
+        INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, error, auto_update)
         VALUES (${b.id}, ${j.name}, ${j.size}, ${j.modifiedAt}, ${sha512}, ${jar && sum("sha256", jar)}, ${info?.name ?? null}, ${info?.version ?? null}, ${info?.website ?? null},
-                ${jar ? null : (j.size ?? 0) > MAX_PLUGIN_JAR_BYTES ? "This jar is over 100 MB, so Arcten doesn't read it." : "This jar couldn't be read."})
+                ${jar ? null : (j.size ?? 0) > MAX_PLUGIN_JAR_BYTES ? "This jar is over 100 MB, so Arcten doesn't read it." : "This jar couldn't be read."},
+                ${old?.auto_update ?? b.plugin_auto_update})
         ON CONFLICT DO NOTHING`;
     });
     return problem;
@@ -96,10 +102,12 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
 
   /** Match each plugin to its page and look up the newest version there. */
   async function lookUp(b: Due, platform: PluginPlatform): Promise<string | null> {
-    const plugins = await sql<(PluginRow & { link_site: PluginRef["site"] | null; link_project: string | null })[]>`
-      SELECT p.*, l.site AS link_site, l.project_id AS link_project
+    const plugins = await sql<(PluginRow & { link_site: PluginRef["site"] | null; link_project: string | null; spigot_id: string | null; spigot_version: string | null })[]>`
+      SELECT p.*, l.site AS link_site, l.project_id AS link_project, i.project_id AS spigot_id, i.version_id AS spigot_version
       FROM external_server_plugins p
       LEFT JOIN external_plugin_links l ON l.organization_id = ${b.organization_id} AND l.plugin_name = lower(p.plugin_name)
+      -- Arcten installed this very file from SpigotMC on one of its own servers. SpigotMC has no checksums to find that out by.
+      LEFT JOIN mc_plugins i ON i.server_id = p.binding_id AND i.filename = p.file_name AND i.source = 'spigot' AND i.sha512 = p.sha512
       WHERE p.binding_id = ${b.id} AND p.plugin_name IS NOT NULL ORDER BY p.file_name`;
     let problem: string | null = null;
     const failed = (err: unknown) => {
@@ -115,6 +123,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       const found = p.sha512 ? onModrinth?.get(p.sha512) : undefined;
       if (p.link_site && p.link_project) { ref = { site: p.link_site, projectId: p.link_project }; by = "link"; }
       else if (found) { ref = found; by = "checksum"; }
+      else if (p.spigot_id) { ref = { site: "spigot", projectId: p.spigot_id }; by = "checksum"; }
       else if (onModrinth) {
         try {
           ref = p.sha256 ? await hangarByChecksum(p.sha256) : null;
@@ -127,6 +136,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       if (found && ref?.site === "modrinth") installedId = found.versionId;
       const moved = ref?.site !== p.site || ref?.projectId !== p.project_id;
       if (moved && !(found && ref?.site === "modrinth")) installedId = null;
+      if (p.spigot_id && ref?.site === "spigot" && ref.projectId === p.spigot_id) installedId = p.spigot_version;
       if (!ref) {
         await sql`
           UPDATE external_server_plugins
@@ -174,17 +184,37 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       ON CONFLICT DO NOTHING`;
   }
 
-  interface Due { companion: boolean; id: string; organization_id: string; connection_id: string; external_server_id: string; external_software: string; game_version: string | null }
+  /**
+   * Queue the new versions of plugins that are set to update by themselves. They load at the server's next
+   * restart. A version that failed or was cancelled is left for a person, so it isn't tried over and over.
+   */
+  async function queueAutomatic(b: Due): Promise<void> {
+    const plugins = await sql<{ file_name: string; plugin_name: string; version: string | null; latest_version: string; latest_version_id: string; site: PluginRef["site"]; project_id: string }[]>`
+      SELECT file_name, plugin_name, version, latest_version, latest_version_id, site, project_id FROM external_server_plugins p
+      WHERE binding_id = ${b.id} AND auto_update AND update_available AND installable AND plugin_name IS NOT NULL AND site IS NOT NULL AND latest_version_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = p.binding_id
+                          AND u.items @> jsonb_build_array(jsonb_build_object('name', p.plugin_name, 'versionId', p.latest_version_id)))
+      ORDER BY file_name`;
+    if (!plugins.length) return;
+    const items: UpdateItem[] = plugins.map((p) => ({
+      file: p.file_name, name: p.plugin_name, from: p.version, to: p.latest_version, versionId: p.latest_version_id, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null,
+    }));
+    await sql`
+      INSERT INTO external_plugin_updates (binding_id, organization_id, items, restart) VALUES (${b.id}, ${b.organization_id}, ${sql.json(items as never)}, 'none')
+      ON CONFLICT DO NOTHING`;
+  }
+
+  interface Due { companion: boolean; plugin_auto_update: boolean; id: string; organization_id: string; connection_id: string | null; external_server_id: string; external_software: string; game_version: string | null }
 
   return async function checkProviderPlugins(): Promise<Record<string, number>> {
     const due = await sql<Due[]>`
       SELECT b.id, b.organization_id, b.connection_id, b.external_server_id, b.external_software, coalesce(s.version, b.external_version) AS game_version,
-             EXISTS (SELECT 1 FROM external_server_companions a WHERE a.binding_id = b.id) AS companion
+             b.plugin_auto_update, EXISTS (SELECT 1 FROM external_server_companions a WHERE a.binding_id = b.id) AS companion
       FROM external_server_bindings b
-      JOIN hosting_provider_connections c ON c.id = b.connection_id
+      LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id
       LEFT JOIN external_server_plugin_checks k ON k.binding_id = b.id
       LEFT JOIN external_server_software s ON s.binding_id = b.id
-      WHERE c.status = 'connected' AND b.last_seen_at > now() - interval '10 minutes'
+      WHERE (b.connection_id IS NULL OR c.status = 'connected') AND b.last_seen_at > now() - interval '10 minutes'
         AND b.external_software ~* 'paper|purpur|spigot|bukkit|folia|velocity'
         AND (k.binding_id IS NULL OR k.check_after <= now())
         AND NOT EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = b.id AND u.status = 'installing')
@@ -199,6 +229,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
           const unread = await readFolder(b, platform);
           await keepCompanion(b);
           error = (await lookUp(b, platform)) ?? unread;
+          await queueAutomatic(b);
         }
       } catch (err) {
         error = err instanceof RunnerError ? (err.code === "not_found" ? "This server has no plugins folder yet. It is made the first time the server starts." : err.message.slice(0, 300)) : "The check failed.";
@@ -223,10 +254,12 @@ export interface UpdateItem {
 
 interface OpenUpdate {
   id: string; binding_id: string; organization_id: string; requested_by: string | null; items: UpdateItem[]; restart: "none" | "now" | "quiet"; countdown_seconds: number;
-  connection_id: string; external_server_id: string; external_name: string; external_software: string | null; external_status: string | null; game_version: string | null;
+  connection_id: string | null; external_server_id: string; external_name: string; external_software: string | null; external_status: string | null; game_version: string | null;
 }
 
-export function providerPluginInstaller(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
+export function providerPluginInstaller(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+  const servers = new ServerControl(sql, runner, publish);
+
   /** Put the new version of one plugin on the server and take the old one off. Returns the new file's name, or throws with the reason it wasn't done. */
   async function install(u: OpenUpdate, item: UpdateItem, platform: PluginPlatform, jars: Set<string>): Promise<string> {
     if (item.site === "arcten" || item.site === "spark") return installOwn(u, item, platform, jars);
@@ -273,7 +306,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       if (old[0]) jars.delete(old.shift()!);
     }
     for (const name of old) {
-      await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`);
+      await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`);
       jars.delete(name);
     }
     return COMPANION_FILE;
@@ -281,12 +314,12 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
 
   /** The new jar is already there, put up by hand or by an update that was cut short. When it is the very same file, only the old one still has to go. */
   async function finish(u: OpenUpdate, there: string, jar: Buffer, item: UpdateItem): Promise<void> {
-    const same = sum("sha512", await readJar(runner, u.connection_id, u.external_server_id, there)) === sum("sha512", jar);
+    const same = sum("sha512", await readJar(servers, u.connection_id, u.external_server_id, there)) === sum("sha512", jar);
     if (!same) throw new PluginSiteError(`${there} is already on the server beside ${item.file}, but it isn't the file the site offers. Remove the one you don't want in Files first.`);
     try {
-      await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${item.file}`);
+      await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${item.file}`);
     } catch (err) {
-      const left = await runner.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      const left = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
       if (!left || left.some((e) => e.name === item.file)) throw new PluginSiteError(`${there} is in place, but the old ${item.file} couldn't be removed. Remove it in Files before the server restarts. ${err instanceof RunnerError ? err.message.slice(0, 200) : ""}`.trim());
     }
   }
@@ -294,12 +327,12 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
   /** Put a jar on the server, then take the one it replaces off. Undone when the old one won't go. */
   async function swap(u: OpenUpdate, name: string, jar: Buffer, old: string | null): Promise<void> {
     try {
-      await runner.uploadFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`, jar, jar.length);
+      await servers.uploadFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`, jar);
     } catch (err) {
       // It may have arrived, whole or in part. Left there, the server would load both versions.
-      const left = await runner.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      const left = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
       const gone = left !== null && (!left.some((e) => e.name === name)
-        || await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`).then(() => true, () => false));
+        || await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`).then(() => true, () => false));
       if (gone) throw err;
       const why = err instanceof RunnerError ? err.message.slice(0, 200) : "";
       throw new PluginSiteError((old
@@ -308,13 +341,13 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     }
     if (!old) return;
     try {
-      await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${old}`);
+      await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${old}`);
     } catch (err) {
       const why = err instanceof RunnerError ? err.message.slice(0, 200) : "";
       // The delete may have worked although its answer was lost. Only the folder can tell.
-      const left = await runner.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      const left = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
       if (!left || left.some((e) => e.name === old)) {
-        const undone = left !== null && await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`).then(() => true, () => false);
+        const undone = left !== null && await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`).then(() => true, () => false);
         throw new PluginSiteError(undone
           ? `The old jar couldn't be removed, so the new one was taken off again. ${why}`.trim()
           : `Both ${name} and ${old} may be on the server now. Remove one in Files before it restarts. ${why}`.trim());
@@ -344,7 +377,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     const platform = pluginPlatform(u.external_software);
     let jars: Set<string> | null = null, problem = "This server's software doesn't use plugins.";
     if (platform) {
-      try { jars = new Set((await runner.listFiles(u.connection_id, u.external_server_id, FOLDER)).filter(isJar).map((e) => e.name)); }
+      try { jars = new Set((await servers.listFiles(u.connection_id, u.external_server_id, FOLDER)).filter(isJar).map((e) => e.name)); }
       catch (err) { problem = err instanceof RunnerError ? err.message.slice(0, 300) : "The plugins folder couldn't be read."; }
     }
     for (const item of items) {
@@ -357,9 +390,10 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
         item.error = err instanceof PluginSiteError || err instanceof RunnerError ? err.message.slice(0, 400) : "The update failed.";
       }
       const going = await save();
+      const { action, targetType } = serverAudit(u.connection_id, "provider.plugin.update");
       await sql`
         INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-        VALUES (${randomUUID()}, ${u.organization_id}, 'Arcten worker', 'provider.plugin.update', 'external_server_binding', ${u.binding_id}, ${item.status === "done" ? "success" : "failure"},
+        VALUES (${randomUUID()}, ${u.organization_id}, 'Arcten worker', ${action}, ${targetType}, ${u.binding_id}, ${item.status === "done" ? "success" : "failure"},
                 ${sql.json({ externalServerId: u.external_server_id, name: u.external_name, plugin: item.name, site: item.site, from: item.from, to: item.to, oldFile: item.file, newFile: item.newFile, error: item.error })})`;
       if (!going) return;
     }
@@ -388,6 +422,10 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     const restarted = await sql`
       UPDATE external_plugin_updates u SET status = 'done', note = 'The server restarted before its quiet time, which loaded the new versions.'
       WHERE u.status = 'waiting' AND EXISTS (SELECT 1 FROM external_server_restarts r WHERE r.binding_id = u.binding_id AND r.status = 'done' AND r.finished_at > u.installed_at)`;
+    // Arcten sees its own servers start, whoever or whatever started them.
+    await sql`
+      UPDATE external_plugin_updates u SET status = 'done', note = 'The server restarted before its quiet time, which loaded the new versions.'
+      FROM minecraft_servers m WHERE m.id = u.binding_id AND u.status = 'waiting' AND m.started_at > u.installed_at`;
     // The worker was off at the quiet time: wait for the next one, a day later.
     await sql`
       UPDATE external_plugin_updates SET restart_at = restart_at + make_interval(days => ceil(extract(epoch FROM now() - restart_at) / 86400)::int)

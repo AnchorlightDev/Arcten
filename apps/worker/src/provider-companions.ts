@@ -1,6 +1,6 @@
 /**
  * Reads what the Arcten plugin says about its server, every few minutes. The plugin writes it to a file,
- * which Arcten fetches through the provider. This is also how Arcten knows the plugin is running, and so
+ * which Arcten fetches through the node or the provider the server runs on. This is also how Arcten knows the plugin is running, and so
  * can be trusted with a restart countdown (see provider-restarts.ts). When the status names a new lag
  * report, that is fetched too and its cause worked out (see packages/core/src/lag-report.ts).
  */
@@ -8,6 +8,7 @@ import type postgres from "postgres";
 import { COMPANION_STATUS_FILE, parseCompanionStatus } from "@arcten/core/companion";
 import { diagnoseLag, LAG_FOLDER, lagReportIds, MAX_LAG_PROFILE_BYTES, MAX_LAG_SCENE_BYTES, parseLagScene, type LagDiagnosis, type LagScene } from "@arcten/core/lag-report";
 import { readSparkProfile, type SparkProfile } from "@arcten/core/spark-profile";
+import { ServerControl } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
 
 /** Servers read per run. The provider's service only runs four commands at a time, and countdowns need some of them. */
@@ -19,10 +20,11 @@ const MAX_BYTES = 16 * 1024;
 /** Reports older than this aren't news. */
 const LAG_REPORT_AGE_MS = 7 * 86_400_000;
 
-export function providerCompanionWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
-  type Server = { id: string; organization_id: string; connection_id: string; external_server_id: string };
+export function providerCompanionWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+  const servers = new ServerControl(sql, runner, publish);
+  type Server = { id: string; organization_id: string; connection_id: string | null; external_server_id: string };
   const fetchFile = async (b: Server, path: string, max: number) => {
-    const { stream } = await runner.downloadFile(b.connection_id, b.external_server_id, path, max);
+    const { stream } = await servers.downloadFile(b.connection_id, b.external_server_id, path, max);
     const chunks: Buffer[] = [];
     try {
       for await (const chunk of stream) chunks.push(chunk as Buffer);
@@ -64,8 +66,8 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
       SELECT b.id, b.organization_id, b.connection_id, b.external_server_id
       FROM external_server_companions k
       JOIN external_server_bindings b ON b.id = k.binding_id
-      JOIN hosting_provider_connections c ON c.id = b.connection_id
-      WHERE k.poll_after <= now() AND c.status = 'connected' AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes'
+      LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id
+      WHERE k.poll_after <= now() AND (b.connection_id IS NULL OR c.status = 'connected') AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes'
       ORDER BY k.poll_after LIMIT ${BATCH}`;
     let running = 0, lagReports = 0;
     await Promise.all(due.map(async (b) => {

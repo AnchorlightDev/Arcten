@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pickaxe, Plus, Puzzle, Users } from "lucide-react";
 import Link from "next/link";
-import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalNextRestart, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalNextRestart, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers, useUpkeep } from "@/components/external-servers";
 import { ExternalCompanionSetup } from "@/components/external-companion";
 import { ExternalPluginUpdates } from "@/components/external-plugins";
 import { SoftwareLogo } from "@/components/software-logo";
@@ -15,6 +15,7 @@ import { ServerCard } from "@/components/server-card";
 import { Badge, Button, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
+import { useResourceAccess } from "@/lib/resource-access";
 
 /** Project, node and network, shown under the server's name. */
 function serverDetail(s: { projectName: string; kind: string; node: { name: string } | null; network: { name: string; backendName: string | null } | null }) {
@@ -33,6 +34,9 @@ export default function MinecraftServersPage() {
   const showExternal = can("providers.view");
   const found = useExternalServers(null, showExternal);
   const external = found.data?.filter((s) => s.gameType.includes("minecraft") && !s.arctenServerId) ?? [];
+  // What they may do on every one of Arcten's own servers. Someone with access to a single server uses its own page.
+  const everywhere = useResourceAccess("organization", org.id);
+  const upkeep = new Map(useUpkeep().data?.map((s) => [s.bindingId, s]));
   const power = useExternalPower();
   const canPower = can("providers.manage") && external.length > 0;
   const create = can("service.deploy") && <Link href="/minecraft/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New server</Button></Link>;
@@ -50,9 +54,9 @@ export default function MinecraftServersPage() {
       <MinecraftTabs />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       {found.isError && <div className="mb-3"><ErrorBanner message={`Couldn't load servers from your hosting providers. ${errorMessage(found.error)}`} onRetry={() => found.refetch()} /></div>}
-      {showExternal && <ExternalSoftwareUpdates canManage={can("providers.manage")} />}
-      {showExternal && <ExternalCompanionSetup canManage={can("providers.manage")} />}
-      {showExternal && <ExternalPluginUpdates canManage={can("providers.manage")} />}
+      <ExternalSoftwareUpdates canManage={can("providers.manage") || everywhere.has("service.deploy")} />
+      <ExternalCompanionSetup canManage={can("providers.manage") || everywhere.has("mc.plugins.manage")} />
+      <ExternalPluginUpdates canManage={can("providers.manage") || everywhere.has("mc.plugins.manage")} />
       <div className="card">
         <ExternalServerNotes servers={external} power={power} />
         {!list.data || (showExternal && found.isLoading) ? (
@@ -67,10 +71,11 @@ export default function MinecraftServersPage() {
               <ServerCard key={s.id} logo={<SoftwareLogo software={s.softwareName} />} name={s.name} href={`/minecraft/${s.id}`} detail={serverDetail(s)}
                 status={<><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn">Restart to apply</Badge>}</>}
                 facts={[
-                  ["Software", `${s.softwareName} ${s.version}`],
+                  ["Software", <span key="s">{s.softwareName} {s.version}{upkeep.has(s.id) && <ExternalUpdateBadge server={upkeep.get(s.id)!} />}</span>],
                   ["Address", <span key="a" className="font-mono">{s.address ?? (s.network ? "via proxy" : `port ${s.port}`)}</span>],
                   ["Memory", fmtBytes(s.memoryBytes)],
                   ["Players", s.status === "running" && s.playersOnline != null && `${s.playersOnline} / ${s.playersMax}`],
+                  ["Restart", upkeep.has(s.id) && <ExternalNextRestart key="r" server={upkeep.get(s.id)!} />],
                 ]} />
             ))}
             {external.map((s) => <ExternalServerCard key={s.id} server={s} power={power} canPower={canPower} />)}
@@ -97,6 +102,7 @@ export default function MinecraftServersPage() {
                       <div>
                         <div className="font-medium group-hover:text-accent-text">{s.name}</div>
                         <div className="text-2xs text-subtle">{serverDetail(s)}</div>
+                        {upkeep.get(s.id)?.nextRestart && <div className="mt-0.5 text-2xs text-muted"><ExternalNextRestart server={upkeep.get(s.id)!} /></div>}
                       </div>
                     </Link>
                   </td>
@@ -106,7 +112,7 @@ export default function MinecraftServersPage() {
                       ? <span className="inline-flex items-center gap-1"><Users className="h-3 w-3 text-subtle" />{s.playersOnline} / {s.playersMax}</span>
                       : <span className="text-subtle">—</span>}
                   </td>
-                  <td className="px-4 py-3 text-xs">{s.softwareName} <span className="font-mono text-subtle">{s.version}{s.build ? ` #${s.build}` : ""}</span></td>
+                  <td className="px-4 py-3 text-xs">{s.softwareName} <span className="font-mono text-subtle">{s.version}{s.build ? ` #${s.build}` : ""}</span>{upkeep.has(s.id) && <ExternalUpdateBadge server={upkeep.get(s.id)!} />}</td>
                   <td className="px-4 py-3 font-mono text-xs text-muted">{s.address ?? (s.network ? "via proxy" : `port ${s.port}`)}</td>
                   <td className="px-4 py-3 text-right font-mono text-xs text-muted">{fmtBytes(s.memoryBytes)}</td>
                   {canPower && <td />}

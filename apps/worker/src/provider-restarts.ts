@@ -1,11 +1,12 @@
 /**
- * Restarts servers at a hosting provider after warning the players. A countdown can also end in a
- * software update, which the provider applies by restarting the server.
+ * Restarts Minecraft servers after warning the players: Arcten's own and those at a hosting provider. A
+ * countdown can also end in a software update, which is applied by restarting the server.
  *
- * Each run does three things:
+ * Each run does four things:
  *   1. starts a countdown for every daily restart that is now due,
  *   2. tells players about countdowns that were cancelled,
- *   3. moves each running countdown along: the next warning, or the restart itself.
+ *   3. notes restarts that a node reported as failed,
+ *   4. moves each running countdown along: the next warning, or the restart itself.
  *
  * Warnings are console commands (see @arcten/core/provider-restarts). A warning that can't be sent
  * never stops the restart: the countdown is a courtesy, the restart is what was asked for.
@@ -13,13 +14,15 @@
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
+import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import {
   dueRestartWarning, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour, restartCancelCommands, restartNowCommands,
   restartWarningCommands, restartWarningKind, type RestartWarningKind,
 } from "@arcten/core/provider-restarts";
 
 interface OpenRestart {
-  id: string; binding_id: string; organization_id: string; connection_id: string; external_server_id: string; external_name: string;
+  id: string; binding_id: string; organization_id: string; /** Null for one of Arcten's own servers. */
+  connection_id: string | null; external_server_id: string; external_name: string;
   source: "manual" | "daily"; action: "restart" | "update_build" | "update_version"; reason: string; countdown_seconds: number; status: "pending" | "cancelling";
   warned_at_seconds: number | null; remaining: number;
   external_status: string | null; external_edition: string | null; external_software: string | null; game_type: string | null;
@@ -32,16 +35,21 @@ interface OpenRestart {
 /** How late the first warning may be and still name the full countdown. The job runs every five seconds. */
 const FIRST_WARNING_SLACK_S = 20;
 
+/** Why a restart did nothing when its server had been stopped in the meantime. Nobody needs an alert about that (see alerts.ts). */
+export const RESTART_WHILE_STOPPED = "The server was stopped, so it wasn't restarted.";
+
 /** A restart the worker took on but never finished (it was stopped part way) is given up on after this long. */
 const STUCK_AFTER = "5 minutes";
 /** A restart the worker only gets to this long after its time (it was off) is skipped: by then it would come as a surprise. */
 const TOO_LATE_S = 5 * 60;
 
-export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
+export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+  const servers = new ServerControl(sql, runner, publish);
+
   /** Send console commands one after another. Stops at the first that fails and returns its message. */
   async function send(r: OpenRestart, commands: string[]): Promise<string | null> {
     try {
-      for (const command of commands) await runner.consoleSend(r.connection_id, r.external_server_id, command);
+      for (const command of commands) await servers.consoleSend(r.connection_id, r.external_server_id, command);
       return null;
     } catch (err) {
       return err instanceof RunnerError ? err.message.slice(0, 300) : "The warning could not be sent.";
@@ -52,10 +60,11 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
     r.warning_kind ?? restartWarningKind({ gameType: r.game_type ?? "minecraft", edition: r.external_edition ?? "unknown", software: r.external_software, companion: r.companion });
 
   async function audit(r: OpenRestart, outcome: "success" | "failure", error: string | null) {
+    const { action, targetType } = serverAudit(r.connection_id, r.action === "restart" ? "provider.server.restart" : "provider.server.software.update");
     await sql`
       INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
-      VALUES (${randomUUID()}, ${r.organization_id}, 'Arcten worker', ${r.action === "restart" ? "provider.server.restart" : "provider.server.software.update"},
-              'external_server_binding', ${r.binding_id}, ${outcome},
+      VALUES (${randomUUID()}, ${r.organization_id}, 'Arcten worker', ${action},
+              ${targetType}, ${r.binding_id}, ${outcome},
               ${sql.json({ externalServerId: r.external_server_id, name: r.external_name, source: r.source, action: r.action, reason: r.reason, error })})`;
   }
 
@@ -65,8 +74,8 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       SELECT s.binding_id, b.organization_id, s.use_quietest, s.restart_time, s.time_zone, s.countdown_seconds
       FROM external_server_restart_schedules s
       JOIN external_server_bindings b ON b.id = s.binding_id
-      JOIN hosting_provider_connections c ON c.id = b.connection_id
-      WHERE s.enabled AND c.status = 'connected'
+      LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id
+      WHERE s.enabled AND (b.connection_id IS NULL OR c.status = 'connected')
         -- A stopped server is left stopped, and one Arcten has lost sight of is left alone.
         AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes'
         AND (s.last_scheduled_at IS NULL OR s.last_scheduled_at < now() - interval '12 hours')
@@ -129,10 +138,11 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
     const update = r.action !== "restart";
     // A plain restart leaves a stopped server stopped. An update is still saved, ready for its next start.
     if (!update && (r.external_status === "offline" || r.external_status === "stopping")) {
-      await finish(r, "failed", "The server was stopped, so it wasn't restarted.");
+      await finish(r, "failed", RESTART_WHILE_STOPPED);
       return;
     }
     if (r.warned_at_seconds !== null) await send(r, restartNowCommands(kindOf(r)));
+    let operation: string | null = null;
     try {
       if (update) {
         // Recorded first, with what the server runs now, so a later check can tell whether the update took.
@@ -140,15 +150,16 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
           UPDATE external_server_software
           SET update_requested_at = now(), update_from_version = version, update_from_build = build, check_after = now() + interval '2 minutes'
           WHERE binding_id = ${r.binding_id}`;
-        await runner.updateSoftware(r.connection_id, r.external_server_id, r.action === "update_version" ? "version" : "build");
+        operation = await servers.updateSoftware(r.connection_id, r.external_server_id, r.action === "update_version" ? "version" : "build");
       } else {
-        await runner.power(r.connection_id, r.external_server_id, "restart");
+        operation = await servers.restart(r.connection_id, r.external_server_id);
       }
       // The Arcten plugin may be loaded for the first time now.
       await sql`UPDATE external_server_companions SET running = false, poll_after = now() + interval '2 minutes' WHERE binding_id = ${r.binding_id}`;
-      // Shown straight away. The next sync, within a minute, records what really happened.
-      if (r.external_status !== "offline") await sql`UPDATE external_server_bindings SET external_status = 'restarting', updated_at = now() WHERE id = ${r.binding_id}`;
+      // Shown straight away. The next sync, within a minute, records what really happened. An own server's state is already right.
+      if (r.connection_id && r.external_status !== "offline") await sql`UPDATE external_server_bindings SET external_status = 'restarting', updated_at = now() WHERE id = ${r.binding_id}`;
       await finish(r, "done", null);
+      if (operation) await sql`UPDATE external_server_restarts SET operation_id = ${operation} WHERE id = ${r.id}`;
       await audit(r, "success", null);
     } catch (err) {
       if (update) await sql`UPDATE external_server_software SET update_requested_at = NULL, check_after = now() WHERE binding_id = ${r.binding_id}`;
@@ -177,6 +188,13 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       UPDATE external_server_restarts SET status = 'failed', error = 'Arcten stopped part way through this restart. Check the server.', finished_at = now()
       WHERE status = 'restarting' AND restart_at < now() - ${STUCK_AFTER}::interval`;
 
+    // A node says how it went when it is done, which can be minutes later.
+    const failed = await sql`
+      UPDATE external_server_restarts r
+      SET status = 'failed', operation_id = NULL,
+          error = CASE WHEN o.status = 'timed_out' THEN 'The node didn''t report back in time.' ELSE left(coalesce(o.error, 'The node couldn''t restart this server.'), 300) END
+      FROM operations o WHERE o.id = r.operation_id AND r.status = 'done' AND o.status IN ('failed', 'timed_out', 'cancelled')`;
+
     const open = await sql<OpenRestart[]>`
       SELECT r.id, r.binding_id, r.organization_id, r.source, r.action, r.reason, r.countdown_seconds, r.status, r.warned_at_seconds, r.warning_kind,
              extract(epoch FROM r.restart_at - now())::float8 AS remaining,
@@ -199,6 +217,6 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       const due = justBegun ? r.countdown_seconds : dueRestartWarning(r.remaining, r.warned_at_seconds);
       if (due !== null) { await warn(r, due); warned++; }
     }));
-    return { scheduled, warned, restarted, cancelled, stuck: stuck.count };
+    return { scheduled, warned, restarted, cancelled, stuck: stuck.count, failed: failed.count };
   };
 }

@@ -186,12 +186,16 @@ describe("OAuth sign-in for MCP clients", () => {
     const api = client(t.app), base = `/api/v1/organizations/${orgId}/providers`, server = `${base}/servers/${randomUUID()}`;
     // Connecting the same app again ends its first connection, so one level at a time.
     const read = bearer((await connect("read")).access_token);
-    // The server doesn't exist, so 404 means the permission was there.
+    // `server` doesn't exist, so 404 means the permission was there.
     const run: [string, object][] = [
       ["power", { action: "start" }], ["console/send", { command: "list" }], ["restart", { delayMinutes: 5 }], ["software/check", {}],
       ["software/update", { delayMinutes: 5 }], ["plugins/check", {}], ["lag-reports", {}],
     ];
-    for (const [path, body] of run) expect([path, (await api.post(`${server}/${path}`, body, read)).status]).toEqual([path, 403]);
+    const connection = randomUUID(), real = randomUUID();
+    await t.sql`INSERT INTO hosting_provider_connections (id, organization_id, provider_type, label, status) VALUES (${connection}, ${orgId}, 'shockbyte', 'Theirs', 'connected')`;
+    await t.sql`INSERT INTO external_server_bindings (id, organization_id, connection_id, external_server_id, external_name, external_software) VALUES (${real}, ${orgId}, ${connection}, 's1', 'Real', 'Paper')`;
+    for (const [path, body] of run) expect([path, (await api.post(`${base}/servers/${real}/${path}`, body, read)).status]).toEqual([path, 403]);
+    await t.sql`DELETE FROM hosting_provider_connections WHERE id = ${connection}`;
     const manage = bearer((await connect("manage")).access_token);
     for (const [path, body] of run) expect([path, (await api.post(`${server}/${path}`, body, manage)).status]).toEqual([path, 404]);
     for (const path of ["files/read?path=/server.properties", "files/download?path=/server.properties"]) expect((await api.get(`${server}/${path}`, manage)).status).toBe(403);

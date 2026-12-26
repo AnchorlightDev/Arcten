@@ -13,25 +13,12 @@
  * The node downloads the zip itself and refuses it unless the checksum matches.
  * Bedrock has no Java runtime; it runs in a small Linux image.
  */
+import { DEFAULT_BEDROCK, type BedrockSettings } from "@arcten/core/minecraft-nodes";
 import { ApiError } from "./http.js";
 
 export const BEDROCK_VERSION = /^[0-9][0-9A-Za-z.\-_]{0,30}$/;
 
-export interface BedrockSettings {
-  /** Linux image that can run the Bedrock binary (it needs a recent glibc). */
-  image: string;
-  /** Catalogue of known downloads, keyed by version. */
-  versions: Record<string, { url: string; sha256: string }>;
-  portRangeStart: number;
-  portRangeEnd: number;
-}
-
-export const DEFAULT_BEDROCK: BedrockSettings = {
-  image: "ubuntu:24.04",
-  versions: {},
-  portRangeStart: 19132,
-  portRangeEnd: 19232,
-};
+export { DEFAULT_BEDROCK, type BedrockSettings };
 
 export interface ResolvedBedrock {
   version: string;

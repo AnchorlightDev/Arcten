@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, LoaderCircle, RefreshCw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { serverHref } from "@/components/external-servers";
 import { PluginIcon } from "@/components/plugin-icon";
 import { Button, ErrorBanner, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -87,11 +88,16 @@ function Source({ plugin: p }: { plugin: Plugin }) {
 }
 
 /**
- * The plugins on a server at a hosting provider and the updates there are for them on Modrinth, Hangar and
- * SpigotMC. Nothing is installed until someone ticks it and presses the button. A plugin Arcten can't place,
+ * The plugins on a server and the updates there are for them on Modrinth, Hangar and SpigotMC. Nothing is
+ * installed until someone ticks it and presses the button, or has set the plugin to update automatically. A plugin Arcten can't place,
  * because no site knows its file, can be linked to its page by hand.
  */
-export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; canManage: boolean }) {
+export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onRemove }: {
+  bindingId: string; canManage: boolean;
+  /** Linking a plugin to its page counts for every server, so it can need more than managing this one. */
+  canLink?: boolean;
+  onRemove?: (file: string) => void;
+}) {
   const { org } = useOrg();
   const qc = useQueryClient();
   const refresh = useRefresh();
@@ -113,6 +119,9 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
   });
   const unlink = useMutation({
     mutationFn: (file: string) => unwrap(api.DELETE("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link", { params: { path, query: { file } } })), onSuccess: show,
+  });
+  const auto = useMutation({
+    mutationFn: (body: { file?: string; enabled: boolean }) => unwrap(api.PUT("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/auto-update", { params: { path }, body })), onSuccess: show,
   });
   const cancel = useMutation({
     mutationFn: () => unwrap(api.DELETE("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/update", { params: { path } })), onSuccess: show,
@@ -151,7 +160,7 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
     if (!next.delete(file)) next.add(file);
     return next;
   });
-  const failure = check.error ?? unlink.error ?? cancel.error ?? update.error;
+  const failure = check.error ?? unlink.error ?? auto.error ?? cancel.error ?? update.error;
 
   return (
     <section className="card mt-4" aria-labelledby="plugins-title">
@@ -186,11 +195,17 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
                 </label>
                 <span className="flex items-center gap-3 text-xs text-muted">
                   <Source plugin={p} />
-                  {canManage && p.name && p.source?.matchedBy === "link" && <button type="button" className="hover:text-fg hover:underline" disabled={unlink.isPending} onClick={() => unlink.mutate(p.file)}>Unlink</button>}
+                  {canLink && p.name && p.source?.matchedBy === "link" && <button type="button" className="hover:text-fg hover:underline" disabled={unlink.isPending} onClick={() => unlink.mutate(p.file)}>Unlink</button>}
                   {/^Arcten-\d/.test(p.file) && <span>Kept up to date by Arcten</span>}
-                  {canManage && p.name && !p.source && !/^Arcten-\d/.test(p.file) && linking !== p.file && (
+                  {canLink && p.name && !p.source && !/^Arcten-\d/.test(p.file) && linking !== p.file && (
                     <button type="button" className="inline-flex items-center gap-1 hover:text-fg hover:underline" onClick={() => setLinking(p.file)}><Link2 className="h-3 w-3" aria-hidden /> Link to its page</button>
                   )}
+                  {canManage && p.source && !/^Arcten-\d/.test(p.file) && (
+                    <label className="flex items-center gap-1.5" title="Install new versions when Arcten finds them. They load at the next restart.">
+                      <input type="checkbox" checked={p.autoUpdate} disabled={auto.isPending} onChange={(e) => auto.mutate({ file: p.file, enabled: e.target.checked })} aria-label={`Update ${p.name ?? p.file} automatically`} /> Auto
+                    </label>
+                  )}
+                  {canManage && onRemove && !/^Arcten-\d/.test(p.file) && <button type="button" className="hover:text-fg hover:underline" disabled={busy} onClick={() => onRemove(p.file)}>Remove</button>}
                 </span>
               </div>
               {linking === p.file && <LinkForm bindingId={bindingId} plugin={p} onDone={(data) => { if (data) show(data); setLinking(null); }} />}
@@ -213,6 +228,13 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
             {!s.quietTime && " Arcten can suggest a quiet time once it has three days of player counts for this server."}
           </p>
         </div>
+      )}
+      {canManage && s.plugins.length > 0 && (
+        <label className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-line px-4 py-3 text-xs">
+          <input type="checkbox" checked={s.autoUpdateDefault} disabled={auto.isPending} onChange={(e) => auto.mutate({ enabled: e.target.checked })} />
+          Update every plugin automatically
+          <span className="w-full text-subtle">Also plugins added later. New versions load at the next restart, so a daily restart keeps the server current. You can turn single plugins on or off above.</span>
+        </label>
       )}
       {s.error && <p className="border-t border-line px-4 py-3 text-xs text-danger">{s.error}</p>}
       {failure && <div className="px-4 pb-3 pt-1"><ErrorBanner message={errorMessage(failure)} /></div>}
@@ -302,13 +324,13 @@ function LinkForm({ bindingId, plugin, onDone }: { bindingId: string; plugin: Pl
       </div>
       <Button type="submit" variant="primary" loading={link.isPending} disabled={!url.trim()}>Link</Button>
       <Button type="button" variant="ghost" onClick={() => onDone(null)}>Close</Button>
-      <p className="w-full text-xs text-subtle">{known && "This is its usual page. "}Counts for {plugin.name} on all your provider servers. A file is only installed if it says it is {plugin.name}.</p>
+      <p className="w-full text-xs text-subtle">{known && "This is its usual page. "}Counts for {plugin.name} on all your servers. A file is only installed if it says it is {plugin.name}.</p>
       {link.isError && <p className="w-full text-xs text-danger">{errorMessage(link.error)}</p>}
     </form>
   );
 }
 
-/** Plugin updates across every server at a hosting provider, approved together. Shows nothing when there are none. */
+/** Plugin updates across every server, approved together. Shows nothing when there are none. */
 export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
   const { org } = useOrg();
   const refresh = useRefresh();
@@ -350,7 +372,7 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
     <section className="card mb-4" aria-labelledby="plugin-updates-title">
       <div className="border-b border-line px-4 py-3">
         <h2 id="plugin-updates-title" className="text-sm font-medium">Plugin updates</h2>
-        <p className="mt-0.5 text-xs text-muted">{withUpdates > 0 ? `Newer versions on Modrinth, Hangar and SpigotMC for ${withUpdates === 1 ? "one server" : `${withUpdates} servers`}. Nothing is installed until you approve it here.` : "The updates you approved."}</p>
+        <p className="mt-0.5 text-xs text-muted">{withUpdates > 0 ? `Newer versions on Modrinth, Hangar and SpigotMC for ${withUpdates === 1 ? "one server" : `${withUpdates} servers`}. Nothing is installed until you approve it here, except plugins set to update automatically.` : "The updates you approved."}</p>
       </div>
       <ul className="divide-y divide-line">
         {servers.map((s) => {
@@ -367,7 +389,7 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
             <li key={s.bindingId} className="px-4 py-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                 {canManage && !s.busy && keys.length > 0 && <input type="checkbox" checked={keys.every((k) => !skipped.has(k))} disabled={update.isPending} onChange={(e) => toggle(keys, e.target.checked)} aria-label={`Every update on ${s.name}`} />}
-                <Link href={`/minecraft/external/${s.bindingId}`} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
+                <Link href={serverHref(s)} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
                 {progress && <span role="status" className="text-xs text-muted">{progress}</span>}
               </div>
               {u && (s.busy || plugins.length === 0) && <UpdateItems update={u} className="mt-1.5 pl-6" />}

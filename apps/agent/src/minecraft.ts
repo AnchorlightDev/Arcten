@@ -12,7 +12,7 @@
  */
 import { createHash } from "node:crypto";
 import { request as httpsRequest } from "node:https";
-import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -140,6 +140,19 @@ export interface MinecraftStatus {
   networkTelemetryAvailable: boolean;
   networkRxBytesPerSecond: number;
   networkTxBytesPerSecond: number;
+}
+
+/** The first `length` bytes of a file, or all of it when it has become shorter. */
+function readStart(file: string, length: number): Buffer {
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(length);
+    let at = 0;
+    for (let n = 1; at < length && n > 0; at += n) n = readSync(fd, buf, at, length - at, at);
+    return buf.subarray(0, at);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export interface FileEntry { name: string; type: "file" | "dir"; size: number; modifiedUnixMs: number }
@@ -1117,13 +1130,17 @@ export class Minecraft {
     return { path: rel.replace(/^\/+|\/+$/g, ""), entries: entries.slice(0, 2000) };
   }
 
-  readFile(serverId: string, rel: string, asBase64: boolean) {
+  /** `maxBytes` refuses a bigger file. With `head`, only that much of the file's start is read. */
+  readFile(serverId: string, rel: string, asBase64: boolean, opts: { maxBytes?: number; head?: number } = {}) {
     const f = this.resolve(serverId, rel, { mustExist: true });
     const st = statSync(f);
     if (!st.isFile()) throw new Error("Not a file.");
-    const limit = asBase64 ? MAX_FILE_WRITE : MAX_FILE_READ;
-    if (st.size > limit) throw new Error(`File is larger than ${Math.round(limit / 1024 / 1024)} MiB.`);
-    const buf = readFileSync(f);
+    const most = asBase64 ? MAX_FILE_WRITE : MAX_FILE_READ;
+    const wanted = opts.head === undefined ? st.size : Math.min(st.size, opts.head);
+    // Only what is sent has to fit in one message. The file itself may be bigger when just its start is asked for.
+    const limit = opts.maxBytes ?? (opts.head === undefined ? most : Infinity);
+    if (st.size > limit || wanted > most) throw new Error(`File is larger than ${Math.max(1, Math.round(Math.min(limit, most) / 1024 / 1024))} MiB.`);
+    const buf = opts.head === undefined ? readFileSync(f) : readStart(f, wanted);
     if (asBase64) return { size: st.size, base64: buf.toString("base64") };
     const binary = buf.subarray(0, 8000).includes(0);
     return { size: st.size, binary, text: binary ? null : buf.toString("utf8"), modifiedUnixMs: st.mtimeMs };

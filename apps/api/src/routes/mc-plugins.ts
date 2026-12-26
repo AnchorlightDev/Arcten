@@ -44,7 +44,18 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   const { load, runOp, select } = mcHelpers(app);
   const updates = pluginUpdates(sql, runOp);
 
-  // Background check: each server's plugins every 6 hours, applying updates marked automatic.
+  // Plugins of Paper, Purpur and Velocity servers are checked and updated by the worker, together with those of
+  // servers at a hosting provider (see provider-plugins.ts there). Mods stay here.
+  const SHARED = new Set(["paper", "purpur", "velocity"]);
+  /** Something in the plugins folder changed: have the worker read it again. */
+  async function recheck(r: { id: string; software: string }) {
+    if (!SHARED.has(r.software)) return;
+    await sql`
+      INSERT INTO external_server_plugin_checks (binding_id, check_after) VALUES (${r.id}, now())
+      ON CONFLICT (binding_id) DO UPDATE SET check_after = now()`;
+  }
+
+  // Background check: each server's mods every 6 hours, applying updates marked automatic.
   // Claiming via plugins_checked_at keeps several API processes from checking the same server.
   let timer: NodeJS.Timeout | null = null;
   let running = false;
@@ -56,7 +67,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
         UPDATE minecraft_servers m SET plugins_checked_at = now()
         WHERE m.id IN (
           SELECT m2.id FROM minecraft_servers m2 JOIN nodes n ON n.id = m2.node_id
-          WHERE m2.deleted_at IS NULL AND m2.edition = 'java' AND m2.software <> 'vanilla' AND n.connection_state = 'connected'
+          WHERE m2.deleted_at IS NULL AND m2.edition = 'java' AND m2.software NOT IN ('vanilla', 'paper', 'purpur', 'velocity') AND n.connection_state = 'connected'
             AND (m2.plugins_checked_at IS NULL OR m2.plugins_checked_at < now() - interval '6 hours')
           ORDER BY m2.plugins_checked_at NULLS FIRST LIMIT 10)
         RETURNING m.id`;
@@ -148,6 +159,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const result = await runOp<{ filename: string; size: number }>(r, "mc.plugins.install", {
         dir: "mods", url: version.file.url, checksum: `sha512:${version.file.sha512}`, filename: version.file.filename,
       }, auth.userId, { timeoutS: 120 });
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.spark.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: result.filename, version: version.versionNumber, minecraftVersion: r.mc_version, software: r.software } });
       return { ...result, version: version.versionNumber };
     },
@@ -177,6 +189,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       );
       const projects = await projectInfo([v.projectId]).catch(() => ({} as Awaited<ReturnType<typeof projectInfo>>));
       await updates.record(r, { filename: res.filename, sha512: v.file.sha512, source: "modrinth", project_id: v.projectId, project_title: projects[v.projectId]?.title ?? null, icon_url: projects[v.projectId]?.iconUrl ?? null, version_id: v.id, version_number: v.versionNumber });
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: res.filename, versionId: req.body.versionId, dir } });
       return res;
     },
@@ -200,6 +213,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!supportsPlugins(r.software)) throw new ApiError(400, "no_plugins", "This server software doesn't support plugins or mods.");
       const dir = pluginDir(r.software);
       await runOp(r, "mc.files.write", { path: `${dir}/${req.body.filename}`, base64: req.body.base64 }, auth.userId, { scrub: true, timeoutS: 60 });
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.upload", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: req.body.filename, dir } });
       return { filename: req.body.filename };
     },
@@ -222,6 +236,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const dir = pluginDir(r.software);
       await runOp(r, "mc.plugins.delete", { dir, filename: req.params.filename }, auth.userId, { timeoutS: 15 });
       await sql`DELETE FROM mc_plugins WHERE server_id = ${r.id} AND filename = ${req.params.filename}`;
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.remove", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: req.params.filename, dir } });
       return noContent(reply);
     },
@@ -302,6 +317,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const [p] = await sql<PluginRow[]>`SELECT * FROM mc_plugins WHERE server_id = ${r.id} AND filename = ${req.params.filename}`;
       if (!p) throw new ApiError(404, "not_tracked", "Arcten doesn't know where this jar came from, so it can't update it. Check for updates first, or reinstall it from Modrinth or SpigotMC.");
       const res = await updates.update(r, p, auth.userId);
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.update", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { from: p.filename, to: res.filename, version: res.version, source: p.source } });
       return res;
     },
@@ -322,6 +338,10 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireManage(sql, auth, req.params.orgId, req.params.serverId);
       const r = await load(req.params.orgId, req.params.serverId);
       const done = await sql`UPDATE mc_plugins SET auto_update = ${req.body.enabled}, updated_at = now() WHERE server_id = ${r.id} AND filename = ${req.params.filename} RETURNING 1`;
+      if (SHARED.has(r.software)) {
+        const same = await sql`UPDATE external_server_plugins SET auto_update = ${req.body.enabled} WHERE binding_id = ${r.id} AND file_name = ${req.params.filename} RETURNING 1`;
+        if (same.length) return noContent(reply);
+      }
       if (!done.length) throw new ApiError(404, "not_tracked", "Arcten doesn't know where this jar came from, so it can't update it automatically.");
       return noContent(reply);
     },
@@ -342,7 +362,9 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireManage(sql, auth, req.params.orgId, req.params.serverId);
       const r = await load(req.params.orgId, req.params.serverId);
       await sql`UPDATE minecraft_servers SET plugin_auto_update = ${req.body.enabled} WHERE id = ${r.id}`;
+      if (req.body.applyToAll) await sql`UPDATE external_server_plugins SET auto_update = ${req.body.enabled} WHERE binding_id = ${r.id}`;
       if (req.body.applyToAll) await sql`UPDATE mc_plugins SET auto_update = ${req.body.enabled}, updated_at = now() WHERE server_id = ${r.id}`;
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.auto_update_setting", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { enabled: req.body.enabled, applyToAll: req.body.applyToAll } });
       return noContent(reply);
     },
@@ -390,6 +412,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const filename = spigotFilename(res.name, latest.name, id);
       const out = await runOp<{ filename: string; size: number }>(r, "mc.plugins.install", { dir: pluginDir(r.software), url: dl.url, checksum: `sha512:${dl.sha512}`, filename }, auth.userId, { timeoutS: 120 });
       await updates.record(r, { filename, sha512: dl.sha512, source: "spigot", project_id: String(id), project_title: res.name, icon_url: res.iconUrl, version_id: latest.id, version_number: latest.name });
+      await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.install", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename, source: "spigot", resourceId: id, version: latest.name } });
       return { ...out, version: latest.name };
     },

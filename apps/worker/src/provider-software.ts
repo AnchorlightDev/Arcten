@@ -1,14 +1,16 @@
 /**
- * Looks for software updates for servers at a hosting provider.
+ * Looks for software updates for Minecraft servers: Arcten's own and those at a hosting provider.
  *
  * A few servers are checked on each run: the ones never checked, the ones someone asked to check now,
  * and the ones last checked more than six hours ago. A check reads the server's own files to see which
  * build it runs, then asks the project's website (PaperMC or Purpur) for the newest build. When that is
- * newer, the provider is asked what it offers: it can be some days behind, and an update installs its newest.
+ * newer, a provider is asked what it offers: it can be some days behind, and an update installs its newest.
+ * Arcten's own servers get the build from the project itself.
  */
 import type postgres from "postgres";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
-import { detectRunningSoftware, latestSoftware, softwareProject, SoftwareUnknown, UpstreamUnavailable, type LatestSoftware, type RunningSoftware } from "@arcten/core/provider-software";
+import { ServerControl } from "@arcten/core/server-control";
+import { detectRunningSoftware, latestSoftware, softwareProject, SoftwareUnknown, UpstreamUnavailable, type LatestSoftware, type RunningSoftware, type SoftwareProject } from "@arcten/core/provider-software";
 
 /** Each check runs the provider's CLI once or twice, so only a few are done per run. */
 const BATCH = 3;
@@ -19,12 +21,26 @@ const RETRY = "30 minutes";
 const AFTER_UPDATE = "2 minutes";
 
 interface Due {
-  id: string; connection_id: string; external_server_id: string; external_software: string | null;
+  id: string; connection_id: string | null; external_server_id: string; external_software: string | null;
+  /** One of Arcten's own servers: the version and build its jar was downloaded as, once that jar is in use. */
+  own_version: string | null; own_build: string | null;
   /** An update was asked for in the last 15 minutes, and this is what the server ran before it. */
   updating: boolean | null; update_from_version: string | null; update_from_build: number | null;
 }
 
-export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
+export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+  const servers = new ServerControl(sql, runner, publish);
+
+  /** The build a server runs. Its own files say so best. Arcten also knows which jar it gave its own servers. */
+  async function runningOn(b: Due, project: SoftwareProject): Promise<RunningSoftware> {
+    try {
+      return await detectRunningSoftware(servers, b.connection_id, b.external_server_id, project);
+    } catch (err) {
+      if (err instanceof SoftwareUnknown && b.own_version && /^\d{1,6}$/.test(b.own_build ?? "")) return { version: b.own_version, build: Number(b.own_build) };
+      throw err;
+    }
+  }
+
   async function check(b: Due): Promise<"checked" | "failed"> {
     const project = softwareProject(b.external_software);
     if (!project) return "failed";
@@ -33,11 +49,11 @@ export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderR
     let projectBuild: number | null = null;
     let error: string | null = null;
     try {
-      running = await detectRunningSoftware(runner, b.connection_id, b.external_server_id, project);
+      running = await runningOn(b, project);
       const released = await latestSoftware(project, running.version);
       projectBuild = released.latestBuild;
       let latestBuild = released.latestBuild;
-      if (latestBuild !== null && latestBuild > running.build) {
+      if (b.connection_id && latestBuild !== null && latestBuild > running.build) {
         const offered = await runner.newestOfferedBuild(b.connection_id, b.external_server_id);
         if (offered === null) throw new SoftwareUnknown("A newer build is out, but the provider didn't say whether it offers it.");
         latestBuild = Math.min(latestBuild, offered);
@@ -69,11 +85,13 @@ export function providerSoftwareWorker(sql: postgres.Sql, runner = new ProviderR
   return async function checkProviderSoftware(): Promise<Record<string, number>> {
     const due = await sql<Due[]>`
       SELECT b.id, b.connection_id, b.external_server_id, b.external_software,
+             m.mc_version AS own_version, m.build AS own_build,
              s.update_requested_at > now() - interval '15 minutes' AS updating, s.update_from_version, s.update_from_build
       FROM external_server_bindings b
-      JOIN hosting_provider_connections c ON c.id = b.connection_id
+      LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id
+      LEFT JOIN minecraft_servers m ON m.id = b.id AND m.applied_at IS NOT NULL AND (m.config_changed_at IS NULL OR m.config_changed_at <= m.applied_at)
       LEFT JOIN external_server_software s ON s.binding_id = b.id
-      WHERE c.status = 'connected' AND b.last_seen_at > now() - interval '10 minutes'
+      WHERE (b.connection_id IS NULL OR c.status = 'connected') AND b.last_seen_at > now() - interval '10 minutes'
         AND b.external_software ~* 'paper|purpur|velocity'
         -- Never checked, due, or checked while the server ran other software (it was Paper and is Velocity now).
         AND (s.binding_id IS NULL OR s.check_after <= now() OR NOT coalesce(b.external_software ~* s.project, true))

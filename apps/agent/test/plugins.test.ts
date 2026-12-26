@@ -46,3 +46,15 @@ describe("plugin file operations", () => {
     expect(() => mc.deletePlugin(SERVER, "plugins", "notajar.txt")).toThrow(/filename/i);
   });
 });
+
+describe("reading a server's files", () => {
+  it("sends only the start of a big file when asked, and refuses one over the caller's limit", () => {
+    const { mc, pluginsDir } = makeMc();
+    writeFileSync(path.join(pluginsDir, "big.log"), "0123456789".repeat(100));
+    const read = (opts: { maxBytes?: number; head?: number }) => mc.readFile(SERVER, "plugins/big.log", true, opts) as { size: number; base64: string };
+    expect(Buffer.from(read({ head: 12 }).base64, "base64").toString()).toBe("012345678901");
+    expect(Buffer.from(read({ head: 5000 }).base64, "base64")).toHaveLength(1000);
+    expect(read({ maxBytes: 1000 }).size).toBe(1000);
+    expect(() => read({ maxBytes: 999, head: 12 })).toThrow(/larger than/);
+  });
+});

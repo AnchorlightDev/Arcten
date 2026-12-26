@@ -41,7 +41,7 @@ export function ExternalLag({ bindingId, canManage }: { bindingId: string; canMa
   });
   const download = useMutation({
     mutationFn: async (path: string) => {
-      const res = await fetch(`/api/v1/organizations/${org.id}/providers/servers/${bindingId}/files/download?${new URLSearchParams({ path })}`, { credentials: "include" });
+      const res = await fetch(`/api/v1/organizations/${org.id}/${server?.own ? "minecraft" : "providers"}/servers/${bindingId}/files/download?${new URLSearchParams({ path })}`, { credentials: "include" });
       if (!res.ok) throw new Error("spark's file is no longer on the server. Only the last five are kept.");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(await res.blob());

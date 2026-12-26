@@ -11,6 +11,7 @@
  * Upstream base URLs are configurable (mirrors, tests).
  */
 import { createHash } from "node:crypto";
+import { resolveBuild, UpstreamUnavailable } from "@arcten/core/provider-software";
 import { ApiError } from "./http.js";
 
 export const SOFTWARE = ["paper", "purpur", "vanilla", "velocity", "fabric", "forge", "neoforge", "custom"] as const;
@@ -171,23 +172,17 @@ export async function resolve(software: Software, version: string, custom?: { ur
     const checksum = await calculateSha256(url, "NeoForge");
     return { software, version, build: neoVersion, url, checksum: `sha256:${checksum}`, javaVersion: javaFor(version) };
   }
-  if (software === "paper" || software === "velocity") {
-    const builds = await getJson<{ id: number; channel: string; downloads: Record<string, { url: string; checksums: { sha256: string } }> }[]>(
-      `${b.paper}/v3/projects/${software}/versions/${encodeURIComponent(version)}/builds`,
-    );
-    const list = [...builds].sort((x, y) => y.id - x.id);
-    const pick = list.find((x) => x.channel === "STABLE") ?? list[0];
-    const dl = pick?.downloads?.["server:default"];
-    if (!pick || !dl?.url || !/^[0-9a-f]{64}$/.test(dl.checksums?.sha256 ?? "")) throw new ApiError(502, "upstream_error", `PaperMC has no downloadable ${software === "velocity" ? "Velocity" : "Paper"} build for ${version}.`);
-    return { software, version, build: String(pick.id), url: dl.url, checksum: `sha256:${dl.checksums.sha256}`, javaVersion: software === "velocity" ? 21 : javaFor(version) };
-  }
-  if (software === "purpur") {
-    const v = await getJson<{ builds: { latest: string } }>(`${b.purpur}/v2/purpur/${encodeURIComponent(version)}`);
-    const build = v.builds?.latest;
-    if (!build || !/^\d+$/.test(build)) throw new ApiError(502, "upstream_error", `Purpur has no build for ${version}.`);
-    const info = await getJson<{ md5: string }>(`${b.purpur}/v2/purpur/${encodeURIComponent(version)}/${build}`);
-    if (!/^[0-9a-f]{32}$/.test(info.md5 ?? "")) throw new ApiError(502, "upstream_error", "Purpur didn't publish a checksum for that build.");
-    return { software, version, build, url: `${b.purpur}/v2/purpur/${encodeURIComponent(version)}/${build}/download`, checksum: `md5:${info.md5}`, javaVersion: javaFor(version) };
+  if (software === "paper" || software === "velocity" || software === "purpur") {
+    const name = SOFTWARE_INFO[software].name;
+    let jar;
+    try {
+      jar = await resolveBuild(software, version);
+    } catch (e) {
+      if (e instanceof UpstreamUnavailable) throw new ApiError(502, "upstream_unreachable", e.message);
+      throw e;
+    }
+    if (!jar) throw new ApiError(404, "version_not_found", `There is no downloadable ${name} build for ${version}.`);
+    return { software, version, build: String(jar.build), url: jar.url, checksum: jar.checksum, javaVersion: software === "velocity" ? 21 : javaFor(version) };
   }
   // vanilla
   const m = await getJson<{ versions: { id: string; url: string }[] }>(b.mojang);

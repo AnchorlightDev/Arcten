@@ -63,7 +63,7 @@ export function ExternalStatusBadge({ status }: { status: string }) {
 }
 
 /** Shown beside a server's software when a newer build is out. Its page has the details and the update button. */
-export function ExternalUpdateBadge({ server: s }: { server: ExternalServer }) {
+export function ExternalUpdateBadge({ server: s }: { server: Pick<ExternalServer, "updateAvailable"> }) {
   return s.updateAvailable ? <Badge tone="accent" className="ml-1.5 align-middle">Update available</Badge> : null;
 }
 
@@ -80,7 +80,7 @@ export const externalPlayers = (s: ExternalServer) =>
 const RESTART_KINDS = { countdown: "counting down", updates: "loads plugin updates", daily: "daily" } as const;
 
 /** When the server next restarts and why, or that nothing is planned. The time is in the reader's own time zone. */
-export function ExternalNextRestart({ server: s }: { server: ExternalServer }) {
+export function ExternalNextRestart({ server: s }: { server: Pick<ExternalServer, "nextRestart"> }) {
   const r = s.nextRestart;
   if (!r) return <span className="text-subtle">None planned</span>;
   const at = new Date(r.at), now = new Date();
@@ -96,6 +96,19 @@ export function ExternalNextRestart({ server: s }: { server: ExternalServer }) {
       </span>
     </span>
   );
+}
+
+/** A server's page, for lists that hold both Arcten's own servers and those at a hosting provider. */
+export const serverHref = (s: { bindingId: string; own: boolean }) => (s.own ? `/minecraft/${s.bindingId}` : `/minecraft/external/${s.bindingId}`);
+
+/** Software updates and the next restart of every server, Arcten's own and those at a hosting provider. */
+export function useUpkeep() {
+  const { org } = useOrg();
+  return useQuery({
+    queryKey: ["provider-upkeep", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/providers/upkeep", { params: { path: { orgId: org.id } } })),
+    refetchInterval: 30_000,
+  });
 }
 
 /** Discovered servers, for one connection or (without an ID) the whole organisation. */

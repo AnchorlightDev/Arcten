@@ -3,6 +3,32 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## Unreleased
+
+### Added
+- **One system for all your Minecraft servers**: what Arcten does for Shockbyte
+  servers now also works on the servers on your own nodes. Each one has a new
+  "Restarts and updates" tab with restarts that warn players first, a daily restart
+  at its quietest hour, player activity, new Paper, Purpur and Velocity builds, the
+  Arcten plugin and lag reports. The Minecraft list shows each server's next restart,
+  and updates for both kinds of server are approved together.
+- **Automatic plugin updates on Shockbyte servers**: choose which plugins update by
+  themselves, or all of them. New versions load at the next restart. Your own servers
+  keep the choices you made before.
+- **More alerts, for both kinds of server**: a restart or software update that failed,
+  a plugin that couldn't be updated, a Shockbyte server that crashed, and Arcten being
+  signed out of Shockbyte or unable to reach it for 15 minutes.
+- **MCP**: `list_server_upkeep` and `provider_plugin_auto_update`, and the restart,
+  update and plugin tools also take your own servers.
+
+### Changed
+- Plugins on your own Paper, Purpur and Velocity servers are now found on Hangar too,
+  and updates are approved in the same list as for Shockbyte. Mods are unchanged.
+
+### Fixed
+- Alerts about Shockbyte servers, such as lag, were sent as notifications but never
+  shown in the alert list or counted in the overview.
+
 ## 1.3.0 (2026-12-26)
 
 ### Added

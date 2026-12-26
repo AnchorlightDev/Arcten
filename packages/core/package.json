@@ -65,6 +65,14 @@
     "./plugin-sites": {
       "types": "./dist/plugin-sites.d.ts",
       "default": "./dist/plugin-sites.js"
+    },
+    "./minecraft-nodes": {
+      "types": "./dist/minecraft-nodes.d.ts",
+      "default": "./dist/minecraft-nodes.js"
+    },
+    "./server-control": {
+      "types": "./dist/server-control.d.ts",
+      "default": "./dist/server-control.js"
     }
   },
   "scripts": {
@@ -73,6 +81,7 @@
   },
   "devDependencies": {
     "@types/node": "22",
+    "postgres": "3",
     "typescript": "5.8"
   }
 }
