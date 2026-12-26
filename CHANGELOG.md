@@ -144,6 +144,9 @@
   appears under Needs attention, and one the provider hasn't reported on for
   ten minutes counts as degraded. The summary line says how many are at a
   provider, so "workloads on 1 node" stays true.
+- **Files and dialogs on phones**: in a server's files, names and their buttons now
+  fit on the screen together. Dialogs no longer run off the right edge on pages
+  with a wide table.
 - **Provider service stopped after an update**: an Alpine update shifted the user
   number Arcten's containers run as, so the provider service could no longer
   write to its own folder and every Shockbyte server showed "unknown". The number

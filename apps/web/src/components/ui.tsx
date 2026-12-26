@@ -144,15 +144,15 @@ export function Modal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-nav-bg/50 backdrop-blur-[2px]" />
-        <Dialog.Content className={cx("fixed left-1/2 top-[12vh] z-50 w-[calc(100vw-2rem)] -translate-x-1/2 animate-in rounded-xl border border-line bg-surface shadow-pop focus:outline-none",
+        <Dialog.Content className={cx("fixed inset-x-0 top-[12vh] z-50 mx-auto w-[calc(100vw-2rem)] animate-in rounded-xl border border-line bg-surface shadow-pop focus:outline-none",
           size === "xl" ? "max-w-4xl" : size === "lg" ? "max-w-2xl" : "max-w-md",
         )}>
           <div className="flex items-start justify-between border-b border-line px-5 py-4">
-            <div>
+            <div className="min-w-0 break-words">
               <Dialog.Title className="font-display text-base font-semibold">{title}</Dialog.Title>
               {description && <Dialog.Description className="mt-1 text-[13px] text-muted">{description}</Dialog.Description>}
             </div>
-            <Dialog.Close className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg" aria-label="Close">
+            <Dialog.Close className="shrink-0 rounded-md p-1 text-subtle hover:bg-hover hover:text-fg" aria-label="Close">
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>

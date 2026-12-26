@@ -180,12 +180,12 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
           : !entries ? <div className="space-y-px">{[0, 1, 2, 3].map((i) => <div key={i} className="px-4 py-3"><Skeleton className="h-4" /></div>)}</div>
           : entries.length === 0 ? <p className="px-4 py-10 text-center text-[13px] text-muted">This folder is empty.</p>
           : (
-            <table className="w-full min-w-[520px] text-[13px]">
+            <table className="w-full sm:min-w-[520px] text-[13px]">
               <thead className="border-b border-line bg-bg/40 text-left text-xs text-subtle">
                 <tr>
-                  <th className="px-4 py-2 font-medium">Name</th><th className="px-4 py-2 text-right font-medium">Size</th>
-                  {showModified && <th className="px-4 py-2 text-right font-medium">Modified</th>}
-                  <th className="w-28 px-2 py-2"><span className="sr-only">Actions</span></th>
+                  <th className="px-4 py-2 font-medium">Name</th><th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Size</th>
+                  {showModified && <th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Modified</th>}
+                  <th className="px-2 py-2 sm:w-28"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -195,15 +195,16 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
                     <tr key={e.name} className="group hover:bg-raised/40">
                       <td className="px-4 py-2">
                         {e.isDirectory ? (
-                          <button type="button" onClick={() => { setError(null); setDir(e.path); }} className="inline-flex items-center gap-2 hover:text-accent-text"><Folder className="h-4 w-4 text-accent-text" />{e.name}</button>
+                          <button type="button" onClick={() => { setError(null); setDir(e.path); }} className="inline-flex items-center gap-2 text-left hover:text-accent-text"><Folder className="h-4 w-4 shrink-0 text-accent-text" /><span className="break-all">{e.name}</span></button>
                         ) : editable ? (
-                          <button type="button" onClick={() => void open(e.path)} disabled={busy === `open:${e.path}`} className="inline-flex items-center gap-2 hover:text-accent-text"><FileText className="h-4 w-4 text-subtle" />{e.name}</button>
+                          <button type="button" onClick={() => void open(e.path)} disabled={busy === `open:${e.path}`} className="inline-flex items-center gap-2 text-left hover:text-accent-text"><FileText className="h-4 w-4 shrink-0 text-subtle" /><span className="break-all">{e.name}</span></button>
                         ) : (
-                          <span className="inline-flex items-center gap-2"><File className="h-4 w-4 text-subtle" />{e.name}</span>
+                          <span className="inline-flex items-center gap-2"><File className="h-4 w-4 shrink-0 text-subtle" /><span className="break-all">{e.name}</span></span>
                         )}
+                        {!e.isDirectory && e.size !== null && <div className="pl-6 font-mono text-2xs text-subtle sm:hidden">{fmtBytes(e.size)}</div>}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono text-xs text-muted">{e.isDirectory || e.size === null ? "" : fmtBytes(e.size)}</td>
-                      {showModified && <td className="px-4 py-2 text-right text-xs text-subtle">{e.modifiedAt ? timeAgo(e.modifiedAt) : ""}</td>}
+                      <td className="hidden px-4 py-2 text-right font-mono text-xs text-muted sm:table-cell">{e.isDirectory || e.size === null ? "" : fmtBytes(e.size)}</td>
+                      {showModified && <td className="hidden px-4 py-2 text-right text-xs text-subtle sm:table-cell">{e.modifiedAt ? timeAgo(e.modifiedAt) : ""}</td>}
                       <td className="px-2 py-1">
                         {canManage && <div className="flex justify-end gap-0.5">
                           {!e.isDirectory && <IconBtn label={`Download ${e.name}`} busy={busy === `dl:${e.path}`} onClick={() => void download(e.path)}><Download className="h-3.5 w-3.5" /></IconBtn>}
@@ -234,7 +235,7 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
         <form id="provider-file-dialog" onSubmit={submitDialog}>
           {dialog?.kind !== "delete" ? (
             <Field label="Name" htmlFor="pf-name"><input id="pf-name" className="input font-mono text-xs" value={nameInput} onChange={(e) => setNameInput(e.target.value)} maxLength={255} autoFocus /></Field>
-          ) : <p className="font-mono text-xs text-muted">{dialog.path}</p>}
+          ) : <p className="break-all font-mono text-xs text-muted">{dialog.path}</p>}
           {error && dialog && <div className="mt-3"><ErrorBanner message={error} /></div>}
         </form>
       </Modal>
@@ -266,6 +267,6 @@ export function sendFile(url: string, file: File, onProgress: (fraction: number)
 function IconBtn({ label, onClick, children, danger, busy }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean; busy?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={busy}
-      className={`grid h-7 w-7 place-items-center rounded text-subtle hover:bg-raised ${danger ? "hover:text-danger" : "hover:text-fg"} ${busy ? "animate-pulse" : ""}`}>{children}</button>
+      className={`grid h-9 w-9 place-items-center sm:h-7 sm:w-7 rounded text-subtle hover:bg-raised ${danger ? "hover:text-danger" : "hover:text-fg"} ${busy ? "animate-pulse" : ""}`}>{children}</button>
   );
 }

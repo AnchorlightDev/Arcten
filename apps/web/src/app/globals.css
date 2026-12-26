@@ -259,12 +259,13 @@ body {
 /* Dialogs lock scrolling by putting overflow: hidden on body (react-remove-scroll, via Radix). Because
    html sets its own overflow above, that would turn body into a scroll container, and the sticky
    sidebar would jump to the top of the page and stop short of the bottom while a dialog is open.
-   Lock the viewport (html) instead and leave body alone. */
+   Lock the viewport (html) instead and leave body alone. Body keeps clipping sideways: html no longer
+   does while it is locked, and phones would lay the dialog out on a page as wide as its widest element. */
 html:has(> body[data-scroll-locked]) {
   overflow: hidden;
 }
 html body[data-scroll-locked] {
-  overflow: visible !important;
+  overflow: clip visible !important;
 }
 
 /* Brand lockup: colour variant on light surfaces, white variant on dark ones.
@@ -364,6 +365,9 @@ a { text-underline-offset: 2px; }
    whole page on phones. Let them shrink; any min-w-* utility still overrides this. */
 @layer base {
   .grid > * { min-width: 0; }
+  /* A hidden label (sr-only) is placed absolutely, so it only scrolls with its table when the scroller is
+     positioned. Otherwise it widens the whole page on phones, and dialogs are centred on that wider page. */
+  .overflow-x-auto, .overflow-auto { position: relative; }
 }
 
 @layer utilities {
