@@ -596,6 +596,22 @@ export class AgentGateway {
           await sql`UPDATE database_servers SET bind_ip = ${bindIp}::inet, updated_at = now()
                     WHERE id = ${serverId} AND node_id = ${s.nodeId} AND mode = 'shared'`;
         }
+      } else if (completed?.kind === "db.shared.resize" && r.success) {
+        // The request that asked for this may have stopped waiting and put the old limits back in the
+        // records. The node has applied the new ones, so the records follow the node.
+        const serverId = String(completed.params.serverId ?? "");
+        const cpuMillis = Number(completed.params.cpuMillis);
+        const memoryBytes = Number(completed.params.memoryBytes);
+        if (/^[0-9a-f-]{36}$/.test(serverId) && Number.isSafeInteger(cpuMillis) && Number.isSafeInteger(memoryBytes)) {
+          await sql.begin(async (tx) => {
+            const changed = await tx`UPDATE database_servers SET cpu_millis = ${cpuMillis}, memory_bytes = ${memoryBytes}, updated_at = now()
+              WHERE id = ${serverId} AND node_id = ${s.nodeId} AND mode = 'shared' AND deleted_at IS NULL
+                AND (cpu_millis <> ${cpuMillis} OR memory_bytes <> ${memoryBytes}) RETURNING id`;
+            if (!changed.length) return;
+            await tx`UPDATE resource_reservations SET cpu_millis = ${cpuMillis}, memory_bytes = ${memoryBytes} WHERE owner_type = 'database_server' AND owner_id = ${serverId}`;
+            await tx`UPDATE managed_databases SET cpu_millis = ${cpuMillis}, memory_bytes = ${memoryBytes}, updated_at = now() WHERE server_id = ${serverId} AND deleted_at IS NULL`;
+          });
+        }
       } else if (completed?.kind === "db.provision" && r.success) {
         const data = result && typeof result === "object" ? (result as { data?: { bindIp?: unknown } }).data : undefined;
         const bindIp = typeof data?.bindIp === "string" ? data.bindIp : "";

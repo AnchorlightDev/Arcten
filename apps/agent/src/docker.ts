@@ -51,6 +51,8 @@ export interface ContainerInspect {
   networks: Record<string, string>;
   /** Linux capabilities added back after CapDrop ALL. */
   capAdd?: string[];
+  /** The memory limit, or 0 when there is none. */
+  memoryLimitBytes?: number;
 }
 
 export interface CreateSpec {
@@ -108,6 +110,8 @@ export interface Runtime {
   /** One-shot resource usage. */
   stats(id: string): Promise<{ cpuPercent: number; memoryUsedBytes: number; netRxBytes?: number; netTxBytes?: number } | null>;
   setRestartPolicy(id: string, policy: "unless-stopped" | "no"): Promise<void>;
+  /** Changes a container's CPU and memory limits in place. The container keeps running. */
+  updateResources(id: string, limits: { cpuMillis: number; memoryBytes: number }): Promise<void>;
   /** Waits for the container to stop; resolves false on timeout. */
   waitStopped(id: string, timeoutMs: number): Promise<boolean>;
   /**
@@ -349,7 +353,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           Id: string; Name: string; Image: string; RestartCount: number;
           State: { Status: string; Running: boolean; ExitCode: number; StartedAt: string; Health?: { Status: string } };
           Config: { Labels: Record<string, string> | null };
-          HostConfig?: { PortBindings?: Record<string, { HostPort: string; HostIp?: string }[] | null> | null; CapAdd?: string[] | null };
+          HostConfig?: { PortBindings?: Record<string, { HostPort: string; HostIp?: string }[] | null> | null; CapAdd?: string[] | null; Memory?: number };
           NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
         }>("GET", `/containers/${encodeURIComponent(id)}/json`, 10_000);
         const nets = Object.values(c.NetworkSettings.Networks ?? {});
@@ -363,6 +367,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
           networks: Object.fromEntries(Object.entries(c.NetworkSettings.Networks ?? {}).map(([k, v]) => [k, v.IPAddress])),
           hostPorts: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, Number(v?.[0]?.HostPort ?? 0)])),
           capAdd: c.HostConfig?.CapAdd ?? [],
+          memoryLimitBytes: c.HostConfig?.Memory ?? 0,
           hostPortBindings: Object.fromEntries(Object.entries(c.HostConfig?.PortBindings ?? {}).map(([k, v]) => [k, (v ?? []).map((binding) => ({ hostPort: Number(binding.HostPort), hostIp: binding.HostIp ?? "0.0.0.0" }))])),
         };
       } catch (e) {
@@ -601,6 +606,12 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     },
     async setRestartPolicy(id, policy) {
       await send("POST", `/containers/${encodeURIComponent(id)}/update`, { RestartPolicy: { Name: policy } });
+    },
+    async updateResources(id, limits) {
+      // Swap is sent with memory so the pair stays valid whether the limit grows or shrinks.
+      await send("POST", `/containers/${encodeURIComponent(id)}/update`, {
+        NanoCpus: limits.cpuMillis * 1_000_000, Memory: limits.memoryBytes, MemorySwap: limits.memoryBytes,
+      });
     },
     async waitStopped(id, timeoutMs) {
       const end = Date.now() + timeoutMs;

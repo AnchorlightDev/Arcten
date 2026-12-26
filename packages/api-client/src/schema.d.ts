@@ -24025,6 +24025,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/databases/{dbId}/server-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the CPU and memory limits of the shared server a database runs on (applied without a restart) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    dbId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        cpuMillis: number;
+                        memoryBytes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            name: string;
+                            slug: string;
+                            /** @enum {string} */
+                            engine: "postgres" | "mysql" | "mariadb" | "redis";
+                            engineName: string;
+                            version: string;
+                            /** @enum {string} */
+                            serverMode: "shared" | "dedicated";
+                            /** @enum {string} */
+                            status: "provisioning" | "running" | "starting" | "stopping" | "stopped" | "failed" | "node_offline" | "unknown";
+                            /** @enum {string} */
+                            desiredState: "running" | "stopped";
+                            pendingAction: string | null;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            } | null;
+                            port: number;
+                            address: string | null;
+                            dbName: string;
+                            username: string;
+                            keyPrefix: string | null;
+                            cpuMillis: number;
+                            memoryBytes: number;
+                            diskBytes: number;
+                            /** @enum {string} */
+                            storageQuotaState: "enforced" | "pending" | "unavailable";
+                            storageQuotaError: string | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/databases/{dbId}/connection": {
         parameters: {
             query?: never;

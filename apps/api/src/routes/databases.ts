@@ -4,7 +4,7 @@ import { z } from "zod";
 import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
-import { diskSafetyReserveBytes, place } from "../scheduler.js";
+import { allocatable, diskSafetyReserveBytes, place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
@@ -704,6 +704,90 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       await bus().publish(r.node_id, { type: "dispatch" });
       emitDatabaseUpdate(app.deps.eventBus, req.params.orgId, r.id, { action: a, desiredState: a === "stop" ? "stopped" : "running" });
       return reply.code(202).send({ operationId: opId });
+    },
+  );
+
+  // A shared server holds the databases of every project on its node, so one busy app can use up the whole
+  // limit. Docker applies new limits to the running container, so nothing is restarted or disconnected.
+  app.put(
+    "/organizations/:orgId/databases/:dbId/server-limits",
+    {
+      schema: {
+        tags: ["Databases"],
+        summary: "Change the CPU and memory limits of the shared server a database runs on (applied without a restart)",
+        params: DbParams,
+        body: z.object({
+          cpuMillis: z.number().int().min(100).max(32000),
+          memoryBytes: z.number().int().min(64 * MiB).max(64 * 1024 * MiB),
+        }),
+        response: { 200: DatabaseOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 504: ErrorBody },
+      },
+    },
+    async (req) => {
+      const auth = requireAuth(req);
+      const r = await load(req.params.orgId, req.params.dbId);
+      await requireDatabaseAccess(auth, req.params.orgId, r, "service.deploy");
+      // The limits affect other projects' databases and the node's capacity, so they are a platform setting.
+      if (auth.platformRole === "none") throw forbidden("node.manage");
+      if (r.server_mode !== "shared" || !r.server_id) throw new ApiError(409, "not_shared_server", "Only a shared database server's limits can be changed here.");
+      if (!r.node_id) throw new ApiError(409, "not_placed", "This database isn't placed on a node.");
+      if (!r.node_connected) throw new ApiError(409, "node_offline", `${r.node_name ?? "The node"} is offline. Try again when it reconnects.`);
+      const serverId = r.server_id;
+      const nodeId = r.node_id;
+      const next = { cpu: req.body.cpuMillis, memory: req.body.memoryBytes };
+      let previous = next;
+      const record = async (tx: typeof sql, limits: typeof next, expected?: typeof next) => {
+        const changed = await tx`
+          UPDATE database_servers SET cpu_millis = ${limits.cpu}, memory_bytes = ${limits.memory}, updated_at = now()
+          WHERE id = ${serverId} AND deleted_at IS NULL
+            AND (${expected?.cpu ?? null}::integer IS NULL OR (cpu_millis = ${expected?.cpu ?? null} AND memory_bytes = ${expected?.memory ?? null}))
+          RETURNING id`;
+        if (!changed.length) return;
+        await tx`UPDATE resource_reservations SET cpu_millis = ${limits.cpu}, memory_bytes = ${limits.memory} WHERE owner_type = 'database_server' AND owner_id = ${serverId}`;
+        await tx`UPDATE managed_databases SET cpu_millis = ${limits.cpu}, memory_bytes = ${limits.memory}, updated_at = now() WHERE server_id = ${serverId} AND deleted_at IS NULL`;
+      };
+      await sql.begin(async (tx) => {
+        // The same lock as creating a database, so two changes can't both count the same spare capacity.
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-server:${nodeId}`}))`;
+        const [server] = await tx<{ cpu_millis: number; memory_bytes: string }[]>`
+          SELECT cpu_millis, memory_bytes FROM database_servers WHERE id = ${serverId} AND mode = 'shared' AND deleted_at IS NULL FOR UPDATE`;
+        if (!server) throw notFound("Database server");
+        previous = { cpu: server.cpu_millis, memory: Number(server.memory_bytes) };
+        // Only a limit that is being raised has to fit. Lowering one is always allowed.
+        if (next.cpu > previous.cpu || next.memory > previous.memory) {
+          const [n] = await tx`
+            SELECT n.*, host(n.public_ip) AS public_ip,
+              coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${serverId}), 0) AS reserved_cpu,
+              coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${serverId}), 0) AS reserved_mem,
+              0 AS reserved_disk, null AS ports
+            FROM nodes n WHERE n.id = ${nodeId}`;
+          const capacity = toCapacity(n as never);
+          const free = allocatable(capacity);
+          if (!free) throw new ApiError(409, "no_capacity", "The node has not reported its capacity yet.");
+          // CPU is a cap, not a reservation: only a limit the node physically cannot run is refused.
+          if (next.cpu > previous.cpu && capacity.cpuCores != null && next.cpu > capacity.cpuCores * 1000) {
+            throw new ApiError(409, "no_capacity", `The node has ${capacity.cpuCores} vCPU, so the limit can't be ${next.cpu / 1000} vCPU.`);
+          }
+          if (next.memory > previous.memory && next.memory > free.memoryBytes) {
+            throw new ApiError(409, "no_capacity", `The node can give this server up to ${Math.max(0, Math.floor(free.memoryBytes / MiB))} MiB of memory.`);
+          }
+        }
+        await record(tx as unknown as typeof sql, next);
+      });
+      try {
+        await runOp(r, "db.shared.resize", { serverId, cpuMillis: next.cpu, memoryBytes: next.memory }, auth.userId, 30);
+      } catch (err) {
+        // The container kept its old limits, so the records go back to match it. If the node applies the
+        // change after this wait has ended, the gateway records the new limits when its answer arrives.
+        await sql.begin(async (tx) => { await record(tx as unknown as typeof sql, previous, next); });
+        if (err instanceof ApiError && /Unsupported operation/i.test(err.message)) {
+          throw new ApiError(409, "agent_update_required", `Update the node agent on ${r.node_name ?? "this node"} before changing shared database limits.`);
+        }
+        throw err;
+      }
+      await audit(sql, req, { organizationId: req.params.orgId, action: "database.server.resize", targetType: "managed_database", targetId: r.id, outcome: "success",
+        metadata: { serverId, node: r.node_name, cpuMillis: next.cpu, memoryBytes: next.memory, previousCpuMillis: previous.cpu, previousMemoryBytes: previous.memory } });
+      return toOut(await load(req.params.orgId, r.id));
     },
   );
 

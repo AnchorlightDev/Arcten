@@ -3,7 +3,7 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
-## 1.3.0 (unreleased)
+## 1.3.0 (2026-12-26)
 
 ### Added
 - **Connect Claude by URL**: the MCP server now also runs on your Arcten server, at
@@ -125,6 +125,12 @@
   permission, "Run provider servers", covers it without giving access to files or
   the provider account. Apps that are already connected have to be disconnected
   and connected again to get it.
+- **Change a shared database server's limits**: platform administrators get a
+  Change limits button on the page of any database that runs on a shared server.
+  It sets the CPU and memory for the whole server and takes effect straight away,
+  without a restart. It is refused when the node cannot give that much, or when
+  the new memory limit is too close to what the server is using now. The node
+  needs the updated agent before the change can be applied.
 
 ### Changed
 - **MCP tools say what they do**: each tool is marked as read-only or as able to
@@ -166,13 +172,6 @@
   write to its own folder and every Shockbyte server showed "unknown". The number
   is now fixed, and updating repairs folders that belong to the old one,
   including the one the worker keeps domain routing in.
-
-### Added
-- **Change a shared database server's limits**: platform administrators get a
-  Change limits button on the page of any database that runs on a shared server.
-  It sets the CPU and memory for the whole server, takes effect straight away
-  without a restart, and is refused when the node cannot give that much. The
-  node needs the updated agent before the change can be applied.
 
 ## 1.2.0 (2026-12-25)
 
