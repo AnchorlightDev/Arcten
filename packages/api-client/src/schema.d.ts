@@ -30079,6 +30079,11 @@ export interface paths {
                             updateAvailable: boolean;
                             softwareBuild: number | null;
                             latestBuild: number | null;
+                            nextRestart: {
+                                at: string;
+                                /** @enum {string} */
+                                kind: "countdown" | "updates" | "daily";
+                            } | null;
                         }[];
                     };
                 };
@@ -30177,6 +30182,11 @@ export interface paths {
                             updateAvailable: boolean;
                             softwareBuild: number | null;
                             latestBuild: number | null;
+                            nextRestart: {
+                                at: string;
+                                /** @enum {string} */
+                                kind: "countdown" | "updates" | "daily";
+                            } | null;
                         }[];
                     };
                 };

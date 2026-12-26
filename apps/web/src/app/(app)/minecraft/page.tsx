@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Pickaxe, Plus, Puzzle, Users } from "lucide-react";
 import Link from "next/link";
-import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalNextRestart, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { ExternalCompanionSetup } from "@/components/external-companion";
 import { ExternalPluginUpdates } from "@/components/external-plugins";
 import { SoftwareLogo } from "@/components/software-logo";
@@ -120,6 +120,7 @@ export default function MinecraftServersPage() {
                       <div>
                         <div className="font-medium group-hover:text-accent-text">{s.name}</div>
                         <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                        {s.nextRestart && <div className="mt-0.5 text-2xs text-muted"><ExternalNextRestart server={s} /></div>}
                       </div>
                     </Link>
                   </td>

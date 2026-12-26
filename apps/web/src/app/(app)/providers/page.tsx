@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, Key, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalNextRestart, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
 import { SoftwareLogo } from "@/components/software-logo";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
@@ -274,6 +274,7 @@ export default function ProvidersPage() {
                         {s.arctenServerId && <Badge tone="ok">Imported</Badge>}
                       </div>
                       <div className="whitespace-nowrap text-2xs text-subtle">{externalDetail(s)}</div>
+                      {s.nextRestart && <div className="mt-0.5 whitespace-nowrap text-2xs text-muted"><ExternalNextRestart server={s} /></div>}
                     </td>
                     <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs">{externalPlayers(s) ?? <span className="text-subtle">-</span>}</td>

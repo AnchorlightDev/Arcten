@@ -69798,6 +69798,34 @@
                           "number",
                           "null"
                         ]
+                      },
+                      "nextRestart": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "countdown",
+                                  "updates",
+                                  "daily"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -69822,7 +69850,8 @@
                       "lastSeenAt",
                       "updateAvailable",
                       "softwareBuild",
-                      "latestBuild"
+                      "latestBuild",
+                      "nextRestart"
                     ],
                     "additionalProperties": false
                   }
@@ -70075,6 +70104,34 @@
                           "number",
                           "null"
                         ]
+                      },
+                      "nextRestart": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "countdown",
+                                  "updates",
+                                  "daily"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -70099,7 +70156,8 @@
                       "lastSeenAt",
                       "updateAvailable",
                       "softwareBuild",
-                      "latestBuild"
+                      "latestBuild",
+                      "nextRestart"
                     ],
                     "additionalProperties": false
                   }

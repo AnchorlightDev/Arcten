@@ -79,6 +79,9 @@
   new version up and then removes the old one. A plugin loads when the server
   starts, so choose when it restarts: at its quietest hour, once there are three
   days of player counts, now after a warning, or whenever it next does.
+- **Next restart in the server list**: each Shockbyte server in the Minecraft list
+  shows when it next restarts and why: a countdown, plugin updates at the quiet
+  time, or its daily restart.
 - **Follow plugin updates in the list**: the Plugin updates list on the Minecraft
   page says what each server is doing: waiting its turn, installing 2 of 3, or
   installed and when it restarts. It ticks off each plugin, and says why one

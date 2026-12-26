@@ -71,6 +71,8 @@ const ExternalServerOut = z.object({
   /** The build the server runs and the newest build of its version, when Arcten has worked them out. */
   softwareBuild: z.number().nullable(),
   latestBuild: z.number().nullable(),
+  /** The next restart Arcten has planned: a countdown that is running, one that loads plugin updates at the quiet time, or the daily one. Null when there is none. */
+  nextRestart: z.object({ at: z.string(), kind: z.enum(["countdown", "updates", "daily"]) }).nullable(),
 });
 
 function isoOrNull(d: Date | null | undefined): string | null {
@@ -444,6 +446,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         updateAvailable: false,
         softwareBuild: null,
         latestBuild: null,
+        nextRestart: null,
       });
     }
 
@@ -462,6 +465,21 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   // --- External server bindings ---
+
+  /** From when the daily restart can fall again: the worker starts at most one in twelve hours, also when that one was cancelled. */
+  const dailyFrom = (last: Date | null | undefined) => new Date(Math.max(Date.now(), last ? last.getTime() + 12 * 3600_000 : 0));
+
+  /** The quietest hour (UTC) of each server that has enough player history to tell. */
+  async function quietHours(ids: string[]): Promise<Map<string, number | null>> {
+    if (!ids.length) return new Map();
+    const rows = await sql<{ binding_id: string; hour: number; average: number; first: Date }[]>`
+      SELECT binding_id, extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
+      FROM external_server_player_samples WHERE binding_id = ANY(${ids}) AND sampled_at > now() - interval '14 days' GROUP BY 1, 2`;
+    return new Map(ids.map((id) => {
+      const hours = rows.filter((r) => r.binding_id === id);
+      return [id, quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null)];
+    }));
+  }
 
   app.get("/organizations/:orgId/providers/servers", {
     schema: {
@@ -486,12 +504,27 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
              -- Only what was found about the software the server runs now counts.
              coalesce(sw.latest_build > sw.build AND b.external_software ~* sw.project, false) AS update_available,
              CASE WHEN b.external_software ~* sw.project THEN sw.build END AS software_build,
-             CASE WHEN b.external_software ~* sw.project THEN sw.latest_build END AS latest_build
+             CASE WHEN b.external_software ~* sw.project THEN sw.latest_build END AS latest_build,
+             (SELECT r.restart_at FROM external_server_restarts r WHERE r.binding_id = b.id AND r.status IN ('pending', 'restarting')) AS countdown_at,
+             (SELECT u.restart_at FROM external_plugin_updates u WHERE u.binding_id = b.id AND u.status = 'waiting') AS updates_at,
+             d.use_quietest, d.restart_time, d.time_zone, d.last_scheduled_at,
+             -- The daily restart leaves a stopped server alone, and one Arcten has lost sight of.
+             coalesce(d.enabled AND c.status = 'connected' AND b.last_seen_at > now() - interval '10 minutes' AND b.external_status NOT IN ('offline', 'crashed', 'unknown'), false) AS daily
       FROM external_server_bindings b JOIN hosting_provider_connections c ON c.id = b.connection_id
       LEFT JOIN external_server_software sw ON sw.binding_id = b.id
+      LEFT JOIN external_server_restart_schedules d ON d.binding_id = b.id
       WHERE b.organization_id = ${req.params.orgId}
         ${filter ? sql`AND b.connection_id = ${filter}` : sql``}
       ORDER BY b.external_name`;
+    const quiet = await quietHours(rows.filter((r) => r.daily && r.use_quietest).map((r) => r.id));
+    const nextRestart = (r: any): z.infer<typeof ExternalServerOut>["nextRestart"] => {
+      const planned: { at: Date; kind: "countdown" | "updates" | "daily" }[] = [];
+      if (r.countdown_at) planned.push({ at: r.countdown_at, kind: "countdown" });
+      if (r.updates_at) planned.push({ at: r.updates_at, kind: "updates" });
+      if (r.daily) planned.push({ at: nextDailyRestart(dailyFrom(r.last_scheduled_at), { useQuietest: r.use_quietest, quietestHourUtc: quiet.get(r.id) ?? null, time: r.restart_time, timeZone: r.time_zone }), kind: "daily" });
+      const [first] = planned.sort((a, b) => a.at.getTime() - b.at.getTime());
+      return first ? { at: first.at.toISOString(), kind: first.kind } : null;
+    };
     const MiB = 1024 * 1024;
     return rows.map((r) => ({
       id: r.id,
@@ -517,6 +550,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       updateAvailable: r.update_available,
       softwareBuild: r.software_build,
       latestBuild: r.latest_build,
+      nextRestart: nextRestart(r),
     }));
   });
 
@@ -762,12 +796,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const [last] = await sql<any[]>`
       SELECT source, action, status, finished_at, error FROM external_server_restarts
       WHERE binding_id = ${b.id} AND status IN ('cancelled', 'done', 'failed') ORDER BY finished_at DESC NULLS LAST LIMIT 1`;
-    const [s] = await sql<{ enabled: boolean; use_quietest: boolean; restart_time: string; time_zone: string; countdown_seconds: number }[]>`
-      SELECT enabled, use_quietest, restart_time, time_zone, countdown_seconds FROM external_server_restart_schedules WHERE binding_id = ${b.id}`;
-    const hours = await sql<{ hour: number; average: number; first: Date }[]>`
-      SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
-      FROM external_server_player_samples WHERE binding_id = ${b.id} AND sampled_at > now() - interval '14 days' GROUP BY 1`;
-    const quiet = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
+    const [s] = await sql<{ enabled: boolean; use_quietest: boolean; restart_time: string; time_zone: string; countdown_seconds: number; last_scheduled_at: Date | null }[]>`
+      SELECT enabled, use_quietest, restart_time, time_zone, countdown_seconds, last_scheduled_at FROM external_server_restart_schedules WHERE binding_id = ${b.id}`;
+    const quiet = (await quietHours([b.id])).get(b.id) ?? null;
     const schedule = { enabled: s?.enabled ?? false, useQuietest: s?.use_quietest ?? true, time: s?.restart_time ?? "04:00", timeZone: s?.time_zone ?? "UTC" };
     return {
       warnings: restartWarningKind({ gameType: b.game_type ?? "minecraft", edition: b.external_edition ?? "unknown", software: b.external_software, companion: b.companion }),
@@ -780,7 +811,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         ...schedule,
         countdownMinutes: Math.round((s?.countdown_seconds ?? 300) / 60),
         quietestHour: quiet,
-        next: schedule.enabled ? nextDailyRestart(new Date(), { ...schedule, quietestHourUtc: quiet }).toISOString() : null,
+        next: schedule.enabled ? nextDailyRestart(dailyFrom(s?.last_scheduled_at), { ...schedule, quietestHourUtc: quiet }).toISOString() : null,
       },
     };
   }

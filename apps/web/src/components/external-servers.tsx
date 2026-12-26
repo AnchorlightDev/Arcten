@@ -35,6 +35,8 @@ export type ExternalServer = {
   /** The build it runs and the newest build of its version, once Arcten has worked them out. */
   softwareBuild: number | null;
   latestBuild: number | null;
+  /** The next restart Arcten has planned, or null. */
+  nextRestart: { at: string; kind: "countdown" | "updates" | "daily" } | null;
 };
 
 class PowerRefused extends Error {}
@@ -74,6 +76,27 @@ export const isExternalProxy = (s: ExternalServer) => /velocity|bungee|waterfall
 /** For example "3 / 100", or null when the server isn't running or didn't say. */
 export const externalPlayers = (s: ExternalServer) =>
   s.status === "online" && s.playersOnline != null ? `${s.playersOnline}${s.playersMax != null ? ` / ${s.playersMax}` : ""}` : null;
+
+const RESTART_KINDS = { countdown: "counting down", updates: "loads plugin updates", daily: "daily" } as const;
+
+/** When the server next restarts and why, or that nothing is planned. The time is in the reader's own time zone. */
+export function ExternalNextRestart({ server: s }: { server: ExternalServer }) {
+  const r = s.nextRestart;
+  if (!r) return <span className="text-subtle">None planned</span>;
+  const at = new Date(r.at), now = new Date();
+  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const today = at.toDateString() === now.toDateString();
+  return (
+    <span className="inline-flex items-start gap-1.5" title={at.toLocaleString()}>
+      <RefreshCw className="mt-0.5 h-3 w-3 shrink-0 text-subtle" aria-hidden />
+      <span>
+        <span className="sr-only">Next restart: </span>
+        {r.kind === "countdown" && at <= now ? "Restarting now"
+          : <><time dateTime={r.at}>{today ? time : `${at.toLocaleDateString(undefined, { weekday: "short" })} ${time}`}</time> <span className="text-subtle">{RESTART_KINDS[r.kind]}</span></>}
+      </span>
+    </span>
+  );
+}
 
 /** Discovered servers, for one connection or (without an ID) the whole organisation. */
 export function useExternalServers(connectionId?: string | null, enabled = true) {
@@ -161,6 +184,7 @@ export function ExternalServerCard({ server: s, power, canPower }: { server: Ext
         ["Software", s.software && <>{s.software} {s.version ?? ""}<ExternalUpdateBadge server={s} /></>],
         ["Address", externalAddress(s) && <span className="font-mono">{externalAddress(s)}</span>],
         ["Memory", s.allocatedMemoryMb && fmtBytes(s.allocatedMemoryMb * 1024 * 1024)],
+        ["Restart", <ExternalNextRestart key="restart" server={s} />],
       ]}>
       {/* Above the card's link, which covers the whole card. */}
       {canPower && <div className="relative mt-3"><ExternalPowerButtons server={s} power={power} fill /></div>}

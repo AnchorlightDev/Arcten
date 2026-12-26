@@ -727,7 +727,16 @@ describe("Shockbyte connections", () => {
 
       // Twelve hours away: nothing to do yet.
       const clock = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString().slice(11, 16);
+      const next = async () => (await owner.get(`${base}/providers/servers`)).body[0].nextRestart;
+      expect(await next()).toBeNull();
       const far = (await schedule({ time: clock(12 * 3_600_000) })).body.schedule;
+      expect(await next()).toEqual({ at: far.next, kind: "daily" });
+      // A restart that loads plugin updates at the quiet time comes first when it is sooner.
+      const [u] = await t.sql`
+        INSERT INTO external_plugin_updates (binding_id, organization_id, items, status, restart, restart_at)
+        SELECT id, organization_id, '[]', 'waiting', 'quiet', now() + interval '2 hours' FROM external_server_bindings WHERE id = ${bindingId} RETURNING id, restart_at`;
+      expect(await next()).toEqual({ at: u!.restart_at.toISOString(), kind: "updates" });
+      await t.sql`DELETE FROM external_plugin_updates WHERE id = ${u!.id}`;
       expect(far).toMatchObject({ enabled: true, useQuietest: false, countdownMinutes: 5 });
       expect(new Date(far.next).getTime() - Date.now()).toBeGreaterThan(11 * 3_600_000);
       expect(await run()).toMatchObject({ scheduled: 0 });
@@ -737,6 +746,7 @@ describe("Shockbyte connections", () => {
       expect(await run()).toMatchObject({ scheduled: 1, warned: 1 });
       const open = (await owner.get(url)).body.open;
       expect(open).toMatchObject({ source: "daily", reason: "daily restart", requestedBy: null });
+      expect(await next()).toEqual({ at: open.restartAt, kind: "countdown" });
       expect(open.countdownSeconds).toBeGreaterThanOrEqual(120);
       expect(open.countdownSeconds).toBeLessThanOrEqual(180);
       expect(sent()[0]).toMatch(/^say Server restarting in [23] minutes\. Reason: daily restart$/);
@@ -745,9 +755,13 @@ describe("Shockbyte connections", () => {
       await owner.del(url);
       await run();
       expect(await run()).toMatchObject({ scheduled: 0 });
+      // So the next one is tomorrow's, also on the server's own page.
+      expect(new Date((await next()).at).getTime() - Date.now()).toBeGreaterThan(20 * 3_600_000);
+      expect((await owner.get(url)).body.schedule.next).toBe((await next()).at);
       await t.sql`UPDATE external_server_restart_schedules SET last_scheduled_at = NULL`;
       await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${bindingId}`;
       expect(await run()).toMatchObject({ scheduled: 0 });
+      expect(await next()).toBeNull();
       await schedule({ enabled: false });
       expect((await owner.get(url)).body.schedule).toMatchObject({ enabled: false, next: null });
     });
