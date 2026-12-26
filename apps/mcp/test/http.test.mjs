@@ -28,6 +28,17 @@ before(async () => {
     }
     if (req.url === "/api/v1/organizations/org-1/minecraft/servers/mc-1/console" && req.method === "POST") return reply(202, { sent: true });
     if (req.url === "/api/v1/organizations/org-1/minecraft/servers/missing") return reply(404, { error: { message: "Minecraft server not found" } });
+    const provider = req.url.replace("/api/v1/organizations/org-1/providers", "");
+    if (provider === "/servers/s-1/software" || provider === "/servers/s-1/restart" && req.method === "GET") return reply(200, { from: provider });
+    if (provider === "/servers/s-1/details") return reply(502, { error: { message: "The provider is busy" } });
+    if (provider === "/servers/s-1/console/history") return reply(200, { lines: ["a", "b", "c"].map((text, seq) => ({ seq, at: null, stream: "stdout", text })), nextSeq: 3 });
+    if (provider === "/servers/s-1/console/send") return reply(200, { success: false, output: null, error: "The server is stopped" });
+    if (provider === "/servers/s-1/lag-reports" && req.method === "POST") { res.writeHead(204); return res.end(); }
+    if (provider === "/servers/s-1/restart/schedule" && req.method === "PUT") return reply(200, { schedule: { next: null } });
+    if (provider === "/software/update") {
+      const line = (bindingId) => (bindingId === "s-1" ? { bindingId, name: "Hub", started: true, to: "Paper build 9", error: null } : { bindingId, name: null, started: false, to: null, error: "External server not found" });
+      return reply(200, { results: JSON.parse(body).bindingIds.map(line) });
+    }
     reply(404, { error: { message: "Not found" } });
   });
   const apiOrigin = await listen(api);
@@ -123,6 +134,38 @@ test("an API error comes back as a tool error, not a crash", async () => {
   const result = await callTool("get_minecraft_server", { serverId: "missing" });
   assert.equal(result.isError, true);
   assert.equal(result.content[0].text, "Minecraft server not found");
+});
+
+test("shows an external server even when the provider can't be asked", async () => {
+  const shown = JSON.parse((await callTool("get_provider_server", { bindingId: "s-1" })).content[0].text);
+  assert.deepEqual(shown, { live: { error: "The provider is busy" }, software: { from: "/servers/s-1/software" }, restart: { from: "/servers/s-1/restart" } });
+});
+
+test("reads an external server's console and passes on a refused command", async () => {
+  assert.equal((await callTool("provider_console", { bindingId: "s-1", limit: 2 })).content[0].text, "b\nc\n\nnextSeq: 3");
+  const refused = await callTool("provider_send_command", { bindingId: "s-1", command: "list" });
+  assert.deepEqual([refused.isError, refused.content[0].text], [true, "The server is stopped"]);
+});
+
+test("updates several external servers and says what happened on each", async () => {
+  seen.length = 0;
+  const some = await callTool("provider_update_software", { bindingIds: ["s-1", "s-2"] });
+  assert.equal(some.isError, undefined);
+  assert.equal(some.content[0].text, "Hub: updating to Paper build 9\ns-2: not started. External server not found");
+  assert.deepEqual(JSON.parse(seen.at(-1).body), { bindingIds: ["s-1", "s-2"], delayMinutes: 5 });
+  assert.equal((await callTool("provider_update_software", { bindingIds: ["s-2"] })).isError, true);
+});
+
+test("handles answers without a body, and sends settings with PUT", async () => {
+  assert.match((await callTool("provider_make_lag_report", { bindingId: "s-1" })).content[0].text, /Making a lag report/);
+  assert.equal((await callTool("provider_daily_restart", { bindingId: "s-1", enabled: false })).content[0].text, "Daily restart is off.");
+  assert.equal(seen.at(-1).method, "PUT");
+});
+
+test("offers no way to open or change files", async () => {
+  const { result } = await (await rpc("tools/list", {})).json();
+  assert.deepEqual(result.tools.map((tool) => tool.name).filter((name) => /file/.test(name)), ["list_provider_files"]);
+  for (const name of ["provider_send_command", "provider_update_plugins", "provider_update_software"]) assert.equal(result.tools.find((tool) => tool.name === name).annotations.destructiveHint, true);
 });
 
 test("only POST is allowed on /mcp, and other paths don't exist", async () => {

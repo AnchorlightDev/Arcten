@@ -105,6 +105,13 @@
 - **More MCP tools**: Claude can now work with Minecraft servers (status, console,
   commands, metrics, backups, networks), servers at external hosting providers,
   deployments and their logs, and off-node backups.
+- **Shockbyte in Claude**: ask Claude to read a Shockbyte server's console, run a
+  command, restart it with a warning, set its daily restart, update Paper, Purpur,
+  Velocity or plugins, or say what caused its lag. Claude can list files but not
+  open them. Connections with **Read and manage** can now do this: a new
+  permission, "Run provider servers", covers it without giving access to files or
+  the provider account. Apps that are already connected have to be disconnected
+  and connected again to get it.
 
 ### Changed
 - **MCP tools say what they do**: each tool is marked as read-only or as able to

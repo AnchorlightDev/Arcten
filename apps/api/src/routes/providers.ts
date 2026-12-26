@@ -537,7 +537,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
 
     const [binding] = await sql<{ id: string; connection_id: string; external_server_id: string }[]>`
       SELECT b.id, b.connection_id, b.external_server_id
@@ -594,7 +594,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
 
     const [binding] = await sql<{ id: string; connection_id: string; external_server_id: string }[]>`
       SELECT b.id, b.connection_id, b.external_server_id
@@ -813,7 +813,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req, reply) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
     if (b.status === "offline") throw new ApiError(409, "server_not_running", "This server is stopped. Start it instead.");
 
@@ -841,7 +841,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
     // Only one that hasn't reached the restart itself: that can't be taken back.
     const [cancelled] = await sql<{ source: string }[]>`
@@ -872,7 +872,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
     const s = req.body;
     await sql`
@@ -995,7 +995,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
     await sql`
       INSERT INTO external_server_software (binding_id, check_after) VALUES (${b.id}, now())
@@ -1018,7 +1018,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req, reply) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
     await startSoftwareUpdate(req, auth.userId, b, req.body.target, req.body.delayMinutes);
     return reply.code(201).send(await softwareState(b));
@@ -1081,7 +1081,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.manage");
+    demand(subject, "providers.operate");
     const results = [];
     // One at a time, in the order asked for. A server that can't be updated doesn't stop the others.
     for (const bindingId of new Set(req.body.bindingIds)) {

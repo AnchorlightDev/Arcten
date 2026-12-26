@@ -48,10 +48,10 @@ const READ_SCOPES = [
 ];
 /**
  * What a "manage" connection may do on top of reading: start, stop, restart, deploy, run console
- * commands and take backups. Deleting, restoring backups, editing files, secrets and member
+ * commands, take backups, and restart and update servers at a hosting provider. Deleting, restoring backups, editing files, secrets and member
  * management are left out on purpose. Those stay in the panel.
  */
-const MANAGE_SCOPES = [...READ_SCOPES, "service.start", "service.stop", "service.restart", "service.console", "service.deploy", "service.operate", "backups.manage"];
+const MANAGE_SCOPES = [...READ_SCOPES, "service.start", "service.stop", "service.restart", "service.console", "service.deploy", "service.operate", "backups.manage", "providers.operate"];
 
 export const OAUTH_SCOPES: Record<OAuthAccess, { name: string; permissions: string[] }> = {
   read: { name: "arcten:read", permissions: READ_SCOPES },

@@ -118,7 +118,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const { orgId } = req.params;
-    demand(await orgSubject(sql, auth, orgId), "providers.manage");
+    demand(await orgSubject(sql, auth, orgId), "providers.operate");
     const results = [];
     for (const bindingId of new Set(req.body.bindingIds)) {
       let name: string | null = null;
@@ -180,7 +180,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
       params: z.object({ orgId: Id, bindingId: Id }), response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
   }, async (req, reply) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.manage");
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.operate");
     const [r] = await load(req.params.orgId, req.params.bindingId);
     if (!r) throw notFound("External server");
     if (!r.enabled || !r.running || /velocity/i.test(r.software ?? "")) throw new ApiError(409, "plugin_not_running", "Lag reports need the Arcten plugin running on a Paper or Purpur server.");

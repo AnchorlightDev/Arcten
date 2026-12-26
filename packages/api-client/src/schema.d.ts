@@ -960,7 +960,7 @@ export interface paths {
                                 slug: string;
                                 name: string;
                                 role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                                permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                                permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                                 brandColor: string | null;
                                 logoUrl: string | null;
                                 /** Format: date-time */
@@ -2724,7 +2724,7 @@ export interface paths {
                             slug: string;
                             name: string;
                             role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -2787,7 +2787,7 @@ export interface paths {
                             slug: string;
                             name: string;
                             role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -2850,7 +2850,7 @@ export interface paths {
                             slug: string;
                             name: string;
                             role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */

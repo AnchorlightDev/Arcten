@@ -23,7 +23,7 @@ type Access = "read" | "manage";
 
 const ACCESS_LEVELS: { value: Access; icon: typeof Eye; title: string; body: string }[] = [
   { value: "read", icon: Eye, title: "Read only", body: "See services, Minecraft servers, databases, logs, metrics, backups and the audit log. It can't change anything." },
-  { value: "manage", icon: Pencil, title: "Read and manage", body: "Everything above, plus start, stop, restart and deploy, run console commands and take backups. It can't delete, restore or edit files." },
+  { value: "manage", icon: Pencil, title: "Read and manage", body: "Everything above, plus start, stop, restart and deploy, run console commands, take backups, and update the software and plugins of servers at a hosting provider. It can't delete, restore or edit files." },
 ];
 
 function readRequest(search: string): AuthorizeRequest | null {

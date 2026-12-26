@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { redirectUriAllowed, validRedirectUri } from "../src/routes/oauth.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
@@ -180,6 +180,28 @@ describe("OAuth sign-in for MCP clients", () => {
     // A connected app can't mint tokens or connect further apps.
     expect((await api.get("/api/v1/auth/api-tokens", bearer(tokens.access_token))).status).toBe(403);
     expect((await api.get("/api/v1/auth/oauth-grants", bearer(tokens.access_token))).status).toBe(403);
+  });
+
+  it("lets a manage connection run provider servers, but not open their files or the provider account", async () => {
+    const api = client(t.app), base = `/api/v1/organizations/${orgId}/providers`, server = `${base}/servers/${randomUUID()}`;
+    // Connecting the same app again ends its first connection, so one level at a time.
+    const read = bearer((await connect("read")).access_token);
+    // The server doesn't exist, so 404 means the permission was there.
+    const run: [string, object][] = [
+      ["power", { action: "start" }], ["console/send", { command: "list" }], ["restart", { delayMinutes: 5 }], ["software/check", {}],
+      ["software/update", { delayMinutes: 5 }], ["plugins/check", {}], ["lag-reports", {}],
+    ];
+    for (const [path, body] of run) expect([path, (await api.post(`${server}/${path}`, body, read)).status]).toEqual([path, 403]);
+    const manage = bearer((await connect("manage")).access_token);
+    for (const [path, body] of run) expect([path, (await api.post(`${server}/${path}`, body, manage)).status]).toEqual([path, 404]);
+    for (const path of ["files/read?path=/server.properties", "files/download?path=/server.properties"]) expect((await api.get(`${server}/${path}`, manage)).status).toBe(403);
+    expect((await api.post(`${server}/files/mkdir`, { path: "/x" }, manage)).status).toBe(403);
+    expect((await api.post(`${base}/connections`, { providerType: "shockbyte", label: "Mine" }, manage)).status).toBe(403);
+    // An API token made before this permission existed.
+    const old = await owner.post("/api/v1/auth/api-tokens", { organizationId: orgId, name: "old", scopes: ["org.read", "providers.view", "providers.manage"], password: OWNER.password });
+    expect(old.status).toBe(201);
+    expect((await api.post(`${server}/power`, { action: "start" }, bearer(old.body.token))).status).toBe(404);
+    await t.sql`DELETE FROM api_tokens WHERE name = 'old'`;
   });
 
   it("refreshes: each refresh token works once and retires the old access token", async () => {

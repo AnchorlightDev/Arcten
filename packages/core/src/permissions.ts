@@ -66,6 +66,7 @@ export const ACCESS_PERMISSIONS: readonly PermissionDef[] = [
 
   // External Hosting Providers
   { key: "providers.view", group: "Hosting Providers", label: "View hosting providers" },
+  { key: "providers.operate", group: "Hosting Providers", label: "Run provider servers (power, console, restarts, updates)" },
   { key: "providers.manage", group: "Hosting Providers", label: "Connect and manage providers" },
   { key: "providers.import", group: "Hosting Providers", label: "Import external servers" },
 
@@ -117,6 +118,7 @@ export const ORG_PERMISSIONS = [
   "database.delete",
   "node.manage",
   "providers.view",
+  "providers.operate",
   "providers.manage",
   "providers.import",
   "migrations.view",

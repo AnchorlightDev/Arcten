@@ -135,7 +135,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.manage");
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.operate");
     const b = await findBinding(req.params.orgId, req.params.bindingId);
     await sql`INSERT INTO external_server_plugin_checks (binding_id) VALUES (${b.id}) ON CONFLICT (binding_id) DO UPDATE SET check_after = now()`;
     return state(b);
@@ -254,7 +254,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    demand(await orgSubject(sql, auth, req.params.orgId), "providers.manage");
+    demand(await orgSubject(sql, auth, req.params.orgId), "providers.operate");
     const results = [];
     for (const wanted of req.body.servers) {
       let name: string | null = null;
@@ -299,7 +299,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.manage");
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.operate");
     const b = await findBinding(req.params.orgId, req.params.bindingId);
     const [u] = await sql<{ installed: boolean }[]>`
       UPDATE external_plugin_updates

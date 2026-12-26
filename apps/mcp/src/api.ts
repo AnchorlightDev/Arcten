@@ -67,7 +67,7 @@ export function createApiClient(ctx: ApiContext): ApiClient {
   return { baseUrl: ctx.baseUrl, json, text, organization };
 }
 
-/** Send a JSON body with a POST. */
-export function post(body: unknown = {}): RequestInit {
-  return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+/** Send a JSON body, with a POST unless another method is named. */
+export function post(body: unknown = {}, method: "POST" | "PUT" = "POST"): RequestInit {
+  return { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
 }

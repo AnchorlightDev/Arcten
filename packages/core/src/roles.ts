@@ -17,7 +17,7 @@ const ORG_ROLE_PERMS: Record<OrgRole, readonly OrgPermission[]> = {
   org_admin: [
     "org.read", "org.members.manage", "org.audit.read", "project.read", "project.create",
     "project.update", "project.delete", "service.deploy", "service.operate", "secret.reveal",
-    "backups.manage", "database.delete", "providers.view", "providers.manage", "providers.import",
+    "backups.manage", "database.delete", "providers.view", "providers.operate", "providers.manage", "providers.import",
     "migrations.view", "migrations.manage", "migrations.cutover",
   ],
   operator: [
@@ -44,8 +44,11 @@ export interface Subject {
   tokenScopes?: readonly string[];
 }
 
+/** Managing providers includes running their servers, so a token made before providers.operate existed keeps working. */
+const tokenAllows = (scopes: readonly string[], p: OrgPermission) => scopes.includes(p) || (p === "providers.operate" && scopes.includes("providers.manage"));
+
 export function can(s: Subject, p: OrgPermission): boolean {
-  if (s.tokenScopes?.length && !s.tokenScopes.includes(p)) return false;
+  if (s.tokenScopes?.length && !tokenAllows(s.tokenScopes, p)) return false;
   if (s.platformRole === "owner" || s.platformRole === "admin") return true;
   if (p === "node.manage") return false;
   return s.orgRole ? ORG_ROLE_PERMS[s.orgRole].includes(p) : false;
