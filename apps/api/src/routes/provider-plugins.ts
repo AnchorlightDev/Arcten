@@ -52,6 +52,14 @@ const UpdateOut = z.object({
   })),
 });
 
+interface UpdateRow {
+  status: z.infer<typeof UpdateOut>["status"]; restart: (typeof RESTART)[number]; restart_at: Date | null; created_at: Date; display_name: string | null;
+  note: string | null; items: z.infer<typeof UpdateOut>["items"];
+}
+const toUpdate = (u: UpdateRow): z.infer<typeof UpdateOut> => ({
+  status: u.status, restart: u.restart, restartAt: u.restart_at?.toISOString() ?? null, requestedAt: u.created_at.toISOString(), requestedBy: u.display_name ?? null, note: u.note, items: u.items,
+});
+
 /** The server's next quiet hour, from the player counts Arcten keeps. */
 export const QuietOut = z.object({ at: z.string(), averagePlayers: z.number() }).nullable();
 
@@ -108,14 +116,14 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     const [plugins, [check], [u], quiet] = await Promise.all([
       sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} ORDER BY lower(coalesce(plugin_name, file_name))`,
       sql<{ checked_at: Date | null; due: boolean; error: string | null }[]>`SELECT checked_at, check_after <= now() AS due, error FROM external_server_plugin_checks WHERE binding_id = ${b.id}`,
-      sql<any[]>`
+      sql<UpdateRow[]>`
         SELECT u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name FROM external_plugin_updates u
         LEFT JOIN users who ON who.id = u.requested_by WHERE u.binding_id = ${b.id} ORDER BY u.created_at DESC LIMIT 1`,
       quietTime(sql, b.id),
     ]);
     return {
       supported: true, plugins: plugins.map(toPlugin), checkedAt: check?.checked_at?.toISOString() ?? null, checking: !check || check.due, error: check?.error ?? null, quietTime: quiet,
-      update: u ? { status: u.status, restart: u.restart, restartAt: u.restart_at?.toISOString() ?? null, requestedAt: u.created_at.toISOString(), requestedBy: u.display_name ?? null, note: u.note, items: u.items } : null,
+      update: u ? toUpdate(u) : null,
     };
   }
 
@@ -212,30 +220,44 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/providers/plugins/updates", {
     schema: {
-      tags: ["Hosting Providers"], summary: "Every external server with plugin updates, and which plugins have one",
+      tags: ["Hosting Providers"], summary: "Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after.",
       params: z.object({ orgId: Id }),
       response: {
         200: z.array(z.object({
           bindingId: Id, name: z.string(), plugins: z.array(PluginOut), quietTime: QuietOut,
           /** An update is being installed, or is in place and waiting for its restart. */
           busy: z.boolean(),
+          /** The update approved most recently, with what happened to each plugin. */
+          update: UpdateOut.nullable(),
         })),
         403: ErrorBody,
       },
     },
   }, async (req) => {
     demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.view");
-    const rows = await sql<(Row & { external_name: string; busy: boolean })[]>`
-      SELECT p.*, b.external_name, EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = b.id AND u.status IN ('queued', 'installing', 'waiting')) AS busy
-      FROM external_server_plugins p JOIN external_server_bindings b ON b.id = p.binding_id
-      WHERE b.organization_id = ${req.params.orgId} AND p.update_available ORDER BY lower(b.external_name), b.id, lower(p.plugin_name)`;
-    const servers = new Map<string, { bindingId: string; name: string; busy: boolean; plugins: z.infer<typeof PluginOut>[] }>();
-    for (const r of rows) {
-      const s = servers.get(r.binding_id) ?? { bindingId: r.binding_id, name: r.external_name, busy: r.busy, plugins: [] };
-      s.plugins.push(toPlugin(r));
-      servers.set(r.binding_id, s);
-    }
-    return Promise.all([...servers.values()].map(async (s) => ({ ...s, quietTime: await quietTime(sql, s.bindingId) })));
+    const bindings = await sql<{ id: string; external_name: string }[]>`
+      SELECT b.id, b.external_name FROM external_server_bindings b
+      WHERE b.organization_id = ${req.params.orgId} AND (
+        EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = b.id AND p.update_available)
+        OR EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = b.id
+                   AND (u.status IN ('queued', 'installing', 'waiting') OR u.installed_at > now() - interval '10 minutes')))
+      ORDER BY lower(b.external_name), b.id`;
+    const ids = bindings.map((b) => b.id);
+    if (!ids.length) return [];
+    const [plugins, updates] = await Promise.all([
+      sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ANY(${ids}) AND update_available ORDER BY lower(plugin_name)`,
+      sql<(UpdateRow & { binding_id: string })[]>`
+        SELECT DISTINCT ON (u.binding_id) u.binding_id, u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name
+        FROM external_plugin_updates u LEFT JOIN users who ON who.id = u.requested_by
+        WHERE u.binding_id = ANY(${ids}) ORDER BY u.binding_id, u.created_at DESC`,
+    ]);
+    return Promise.all(bindings.map(async (b) => {
+      const u = updates.find((x) => x.binding_id === b.id);
+      return {
+        bindingId: b.id, name: b.external_name, plugins: plugins.filter((p) => p.binding_id === b.id).map(toPlugin),
+        busy: !!u && ["queued", "installing", "waiting"].includes(u.status), update: u ? toUpdate(u) : null, quietTime: await quietTime(sql, b.id),
+      };
+    }));
   });
 
   app.post("/organizations/:orgId/providers/plugins/update", {

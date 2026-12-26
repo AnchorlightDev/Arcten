@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, RefreshCw, XCircle } from "lucide-react";
+import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, LoaderCircle, RefreshCw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { PluginIcon } from "@/components/plugin-icon";
@@ -32,6 +32,7 @@ const KNOWN_PAGES: Record<string, string> = {
 type ServerPlugins = NonNullable<Awaited<ReturnType<typeof getPlugins>>>;
 type Plugin = ServerPlugins["plugins"][number];
 type Quiet = ServerPlugins["quietTime"];
+type Update = NonNullable<ServerPlugins["update"]>;
 export type Restart = "none" | "now" | "quiet";
 
 const getPlugins = (orgId: string, bindingId: string) =>
@@ -220,7 +221,7 @@ export function ExternalPlugins({ bindingId, canManage }: { bindingId: string; c
 }
 
 /** What happened to the updates approved last. */
-function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: NonNullable<ServerPlugins["update"]>; canManage: boolean; cancelling: boolean; onCancel: () => void }) {
+function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: Update; canManage: boolean; cancelling: boolean; onCancel: () => void }) {
   const open = ["queued", "installing", "waiting"].includes(u.status);
   // A finished update is news for a day. After that the audit log has it.
   if (!open && Date.now() - new Date(u.requestedAt).getTime() > 24 * 3600_000) return null;
@@ -243,16 +244,46 @@ function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: No
         {canManage && (u.status === "queued" || u.status === "waiting") && <Button size="sm" loading={cancelling} onClick={onCancel}>{u.status === "waiting" ? "Cancel the restart" : "Cancel"}</Button>}
       </div>
       {u.note && <p className="mt-1 text-xs text-muted">{u.note}</p>}
-      <ul className="mt-2 space-y-1 text-xs">
-        {u.items.map((i) => (
-          <li key={i.file} className="flex items-start gap-1.5">
-            {i.status === "done" ? <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-ok" aria-hidden /> : i.status === "failed" ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-danger" aria-hidden /> : <span className="w-3.5 shrink-0" />}
-            <span>{i.name} {i.from ? `${i.from} to ${i.to}` : i.to}{i.status === "failed" && <span className="text-danger">: {i.error}</span>}{i.status === "waiting" && u.status === "installing" && <span className="text-muted">: waiting</span>}</span>
-          </li>
-        ))}
-      </ul>
+      <UpdateItems update={u} className="mt-2" />
     </div>
   );
+}
+
+/** Each plugin in an approved update: installed, failed and why, being installed now, or still to come. They are installed in this order. */
+function UpdateItems({ update: u, className = "" }: { update: Update; className?: string }) {
+  const current = u.status === "installing" ? u.items.findIndex((i) => i.status === "waiting") : -1;
+  return (
+    <ul className={`space-y-1 text-xs ${className}`}>
+      {u.items.map((i, n) => (
+        <li key={i.file} className="flex items-start gap-1.5">
+          {i.status === "done" ? <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-ok" aria-hidden />
+            : i.status === "failed" ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-danger" aria-hidden />
+            : n === current ? <LoaderCircle className="mt-px h-3.5 w-3.5 shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden />
+            : <span className="w-3.5 shrink-0" />}
+          <span className="min-w-0 break-words">
+            {i.name} {i.from ? `${i.from} to ${i.to}` : i.to}
+            {i.status === "failed" ? <span className="text-danger">: {i.error}</span>
+              : i.status === "done" ? <span className="text-muted">: installed</span>
+              : u.status === "installing" && <span className="text-muted">: {n === current ? "installing now" : "next in line"}</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How far an approved update is, in a few words. Null when there is nothing left to say about it. */
+function progressText(u: Update): string | null {
+  const total = u.items.length, done = u.items.filter((i) => i.status === "done").length, failed = u.items.filter((i) => i.status === "failed").length;
+  const installed = failed ? `${done} of ${total} installed` : "Installed";
+  switch (u.status) {
+    case "queued": return "Waiting its turn";
+    case "installing": return `Installing ${Math.min(done + failed + 1, total)} of ${total}`;
+    case "waiting": return `${installed}, restarts ${u.restartAt ? clock(u.restartAt) : "at its quiet time"}`;
+    case "failed": return "Not installed";
+    case "done": return u.note ? installed : `${installed}, ${u.restart === "none" ? "loads at the next restart" : "restart started"}`;
+    case "cancelled": return null;
+  }
 }
 
 function LinkForm({ bindingId, plugin, onDone }: { bindingId: string; plugin: Plugin; onDone: (data: ServerPlugins | null) => void }) {
@@ -298,6 +329,8 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
 
   const servers = list.data ?? [];
   if (servers.length === 0) return null;
+  const withUpdates = servers.filter((s) => s.plugins.length > 0).length;
+  const canInstall = servers.some((s) => !s.busy && s.plugins.some((p) => p.installable));
   const id = (bindingId: string, file: string) => `${bindingId}/${file}`;
   const chosen = servers.filter((s) => !s.busy)
     .map((s) => ({ bindingId: s.bindingId, quiet: s.quietTime, plugins: s.plugins.filter((p) => p.installable && p.latestVersionId && !skipped.has(id(s.bindingId, p.file))).map((p) => ({ file: p.file, versionId: p.latestVersionId! })) }))
@@ -317,21 +350,30 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
     <section className="card mb-4" aria-labelledby="plugin-updates-title">
       <div className="border-b border-line px-4 py-3">
         <h2 id="plugin-updates-title" className="text-sm font-medium">Plugin updates</h2>
-        <p className="mt-0.5 text-xs text-muted">Newer versions on Modrinth, Hangar and SpigotMC for {servers.length === 1 ? "one server" : `${servers.length} servers`}. Nothing is installed until you approve it here.</p>
+        <p className="mt-0.5 text-xs text-muted">{withUpdates > 0 ? `Newer versions on Modrinth, Hangar and SpigotMC for ${withUpdates === 1 ? "one server" : `${withUpdates} servers`}. Nothing is installed until you approve it here.` : "The updates you approved."}</p>
       </div>
       <ul className="divide-y divide-line">
         {servers.map((s) => {
           const keys = s.plugins.filter((p) => p.installable).map((p) => id(s.bindingId, p.file));
           const error = results.get(s.bindingId)?.error;
+          // How a finished update went is news for an hour, and why a plugin failed for a day. The server's page and the audit log keep both.
+          const age = s.update ? Date.now() - new Date(s.update.requestedAt).getTime() : 0;
+          const u = s.busy || age < 24 * 3600_000 ? s.update : null;
+          const progress = u && (s.busy || age < 3600_000 || s.plugins.length === 0) ? progressText(u) : null;
+          // Plugins in the update are listed with how they went. Once it is over, one that failed is back among the updates, with the reason.
+          const plugins = s.busy && u ? s.plugins.filter((p) => !u.items.some((i) => i.file === p.file)) : s.plugins;
+          const failure = (file: string) => (s.busy ? null : u?.items.find((i) => i.file === file && i.status === "failed")?.error);
           return (
             <li key={s.bindingId} className="px-4 py-2.5 text-sm">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                 {canManage && !s.busy && keys.length > 0 && <input type="checkbox" checked={keys.every((k) => !skipped.has(k))} disabled={update.isPending} onChange={(e) => toggle(keys, e.target.checked)} aria-label={`Every update on ${s.name}`} />}
                 <Link href={`/minecraft/external/${s.bindingId}`} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
-                {s.busy && <span role="status" className="text-xs text-muted">Update under way</span>}
+                {progress && <span role="status" className="text-xs text-muted">{progress}</span>}
               </div>
-              <ul className="mt-1.5 space-y-1.5 pl-6 text-xs">
-                {s.plugins.map((p) => {
+              {u && (s.busy || plugins.length === 0) && <UpdateItems update={u} className="mt-1.5 pl-6" />}
+              {progress && u?.note && <p className="mt-1.5 pl-6 text-xs text-muted">{u.note}</p>}
+              {plugins.length > 0 && <ul className="mt-1.5 space-y-1.5 pl-6 text-xs">
+                {plugins.map((p) => {
                   const k = id(s.bindingId, p.file);
                   return (
                     <li key={p.file} className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -344,17 +386,19 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
                         </span>
                       </label>
                       <Source plugin={p} />
+                      {s.busy && <span className="text-muted">Not in this update</span>}
                       {!p.installable && p.note && <span className="w-full text-muted">{p.note}</span>}
+                      {failure(p.file) && <span className="w-full text-danger">Last try failed: {failure(p.file)}</span>}
                     </li>
                   );
                 })}
-              </ul>
+              </ul>}
               {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
             </li>
           );
         })}
       </ul>
-      {canManage && (
+      {canManage && canInstall && (
         <div className="flex flex-wrap items-end gap-2 border-t border-line px-4 py-3">
           <RestartChoice id="plugin-updates" value={when} onChange={setRestart} delay={delay} onDelay={setDelay} disabled={update.isPending} quiet={quiet ? "At each server's quiet time" : null} />
           <Button variant="primary" icon={<ArrowUpCircle className="h-4 w-4" />} loading={update.isPending} disabled={count === 0}

@@ -79,6 +79,11 @@
   new version up and then removes the old one. A plugin loads when the server
   starts, so choose when it restarts: at its quietest hour, once there are three
   days of player counts, now after a warning, or whenever it next does.
+- **Follow plugin updates in the list**: the Plugin updates list on the Minecraft
+  page says what each server is doing: waiting its turn, installing 2 of 3, or
+  installed and when it restarts. It ticks off each plugin, and says why one
+  failed. When the new version is already on the server beside the old one,
+  installing the update again checks that file and removes the old one.
 - **The Arcten plugin and spark on Shockbyte servers**: choose the servers on the
   Minecraft page, and Arcten installs its own plugin on them, plus spark where the
   server doesn't include it (Paper and Purpur have it since Minecraft 1.21).

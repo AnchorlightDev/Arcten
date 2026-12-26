@@ -45,14 +45,14 @@ interface PluginRow {
   site: PluginRef["site"] | null; project_id: string | null; installed_version_id: string | null; matched_by: "checksum" | "website" | "link" | null;
 }
 
-export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
-  async function readJar(connectionId: string, serverId: string, name: string): Promise<Buffer> {
-    const { stream } = await runner.downloadFile(connectionId, serverId, `${FOLDER}/${name}`, MAX_PLUGIN_JAR_BYTES);
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(chunk as Buffer);
-    return Buffer.concat(chunks);
-  }
+async function readJar(runner: ProviderRunnerClient, connectionId: string, serverId: string, name: string): Promise<Buffer> {
+  const { stream } = await runner.downloadFile(connectionId, serverId, `${FOLDER}/${name}`, MAX_PLUGIN_JAR_BYTES);
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
 
+export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
   /** Bring the list of plugins in line with the server's folder. Returns why some jars couldn't be read, if any. */
   async function readFolder(b: Due, platform: PluginPlatform): Promise<string | null> {
     const jars = (await runner.listFiles(b.connection_id, b.external_server_id, FOLDER)).filter(isJar);
@@ -70,7 +70,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       let jar: Buffer | null = null;
       if ((j.size ?? 0) <= MAX_PLUGIN_JAR_BYTES) {
         try {
-          jar = await readJar(b.connection_id, b.external_server_id, j.name);
+          jar = await readJar(runner, b.connection_id, b.external_server_id, j.name);
         } catch (err) {
           problem = `${j.name} couldn't be read. ${err instanceof RunnerError ? err.message.slice(0, 200) : ""}`.trim();
         }
@@ -234,10 +234,10 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     if (newest?.versionId !== item.versionId) throw new PluginSiteError(`${newest?.version ?? "Another version"} has replaced ${item.to} since this was approved. Approve it again to install that one.`);
     if (!newest.download) throw new PluginSiteError(newest.note ?? "Arcten can't download this plugin.");
     const { jar, info } = await fetchPlugin(item.site, newest.download, platform, item.name);
-    const name = newJarName(newest.download.fileName, item.file, item.to);
-    if ([...jars].some((j) => j.toLowerCase() === name.toLowerCase())) throw new PluginSiteError(`${name} is already on the server beside ${item.file}. Remove one of them in Files first.`);
-
-    await swap(u, name, jar, item.file);
+    const wanted = newJarName(newest.download.fileName, item.file, item.to);
+    const there = [...jars].find((j) => j.toLowerCase() === wanted.toLowerCase()), name = there ?? wanted;
+    if (there) await finish(u, there, jar, item);
+    else await swap(u, name, jar, item.file);
     jars.delete(item.file);
     jars.add(name);
     await sql`DELETE FROM external_server_plugins WHERE binding_id = ${u.binding_id} AND file_name = ${name}`;
@@ -275,6 +275,18 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       jars.delete(name);
     }
     return COMPANION_FILE;
+  }
+
+  /** The new jar is already there, put up by hand or by an update that was cut short. When it is the very same file, only the old one still has to go. */
+  async function finish(u: OpenUpdate, there: string, jar: Buffer, item: UpdateItem): Promise<void> {
+    const same = sum("sha512", await readJar(runner, u.connection_id, u.external_server_id, there)) === sum("sha512", jar);
+    if (!same) throw new PluginSiteError(`${there} is already on the server beside ${item.file}, but it isn't the file the site offers. Remove the one you don't want in Files first.`);
+    try {
+      await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${item.file}`);
+    } catch (err) {
+      const left = await runner.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      if (!left || left.some((e) => e.name === item.file)) throw new PluginSiteError(`${there} is in place, but the old ${item.file} couldn't be removed. Remove it in Files before the server restarts. ${err instanceof RunnerError ? err.message.slice(0, 200) : ""}`.trim());
+    }
   }
 
   /** Put a jar on the server, then take the one it replaces off. Undone when the old one won't go. */

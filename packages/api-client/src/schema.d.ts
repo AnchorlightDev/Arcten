@@ -32997,7 +32997,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every external server with plugin updates, and which plugins have one */
+        /** Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after. */
         get: {
             parameters: {
                 query?: never;
@@ -33044,6 +33044,26 @@ export interface paths {
                                 averagePlayers: number;
                             } | null;
                             busy: boolean;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
                         }[];
                     };
                 };

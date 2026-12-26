@@ -366,7 +366,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
   tool("list_provider_plugins", "read", "List the plugins on an external server: version, where each comes from, whether there is an update, and how the last update went",
     { org, bindingId }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/plugins`));
 
-  tool("list_provider_plugin_updates", "read", "List every external server that has plugin updates. Gives the `file` and `latestVersionId` that provider_update_plugins needs.",
+  tool("list_provider_plugin_updates", "read", "List every external server that has plugin updates, and how far an approved update is. Gives the `file` and `latestVersionId` that provider_update_plugins needs.",
     { org }, async ({ org }) => api.json(`${await orgPath(org)}/providers/plugins/updates`));
 
   tool("provider_check_updates", "write", "Have Arcten look for software and plugin updates on an external server now. It changes nothing on the server. Read the results about half a minute later.",

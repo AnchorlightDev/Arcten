@@ -232,6 +232,26 @@ describe("installing approved updates", () => {
     expect(audits.filter((a) => a.action === "provider.plugin.update" && a.outcome === "success")).toHaveLength(3);
   });
 
+  it("says in the list how far an update is, and for a while how it went", async () => {
+    const listed = async () => (await owner.get(`${base}/providers/plugins/updates`)).body;
+    expect((await listed())[0]).toMatchObject({ busy: false, update: null });
+    await approve(["Essentials", "ViaVersion"]);
+    expect((await listed())[0]).toMatchObject({ busy: true, update: { status: "queued", items: [{ name: "Essentials", status: "waiting" }, { name: "ViaVersion", status: "waiting" }] } });
+    broken.add("put ViaVersion-5.13.2.jar");
+    await install();
+    const [s] = await listed();
+    expect(s).toMatchObject({ busy: false, update: { status: "done", items: [{ name: "Essentials", status: "done" }, { name: "ViaVersion", status: "failed", error: expect.any(String) }] } });
+    expect(s.plugins.map((p: { name: string }) => p.name)).toEqual(["ChatThing", "PremiumVanish", "ViaVersion"]);
+
+    // With nothing left to update, the server stays listed for ten minutes, or for as long as a restart is to come.
+    await t.sql`UPDATE external_server_plugins SET update_available = false`;
+    expect(await listed()).toMatchObject([{ bindingId, plugins: [], update: { status: "done" } }]);
+    await t.sql`UPDATE external_plugin_updates SET installed_at = now() - interval '11 minutes'`;
+    expect(await listed()).toEqual([]);
+    await t.sql`UPDATE external_plugin_updates SET status = 'waiting', restart = 'quiet', restart_at = now() + interval '3 hours'`;
+    expect(await listed()).toMatchObject([{ busy: true, plugins: [], update: { status: "waiting", restartAt: expect.any(String) } }]);
+  });
+
   it("doesn't offer an update again when the plugin's own version number wasn't raised", async () => {
     site["/v2/resources/777/download"] = plugin("ChatThing", "1.0");
     await approve(["ChatThing"]);
@@ -267,6 +287,29 @@ describe("installing approved updates", () => {
     expect(files.has("EssentialsX-2.22.0.jar") && files.has("ViaVersion-5.12.3.jar")).toBe(true);
     expect(files.has("ViaVersion-5.13.2.jar")).toBe(false);
     expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0); // nothing to load
+  });
+
+  it("finishes an update whose new jar is already there, but only when it is the very same file", async () => {
+    files.set("EssentialsX-2.22.1.jar", ESS_NEW);
+    files.set("ViaVersion-5.13.2.jar", plugin("ViaVersion", "5.13.2-custom"));
+    await approve(["Essentials", "ViaVersion"]);
+    broken.add("del EssentialsX-2.22.0.jar");
+    await install();
+    let u = (await state()).update;
+    expect(u.items[0].error).toContain("EssentialsX-2.22.1.jar is in place, but the old EssentialsX-2.22.0.jar couldn't be removed");
+    expect(u.items[1].error).toContain("isn't the file the site offers");
+    // Nothing was taken away while either was in doubt.
+    expect(["EssentialsX-2.22.0.jar", "EssentialsX-2.22.1.jar", "ViaVersion-5.12.3.jar", "ViaVersion-5.13.2.jar"].every((f) => files.has(f))).toBe(true);
+
+    broken.clear();
+    await approve(["Essentials"]);
+    calls = [];
+    await install();
+    u = (await state()).update;
+    expect(u).toMatchObject({ status: "done", items: [{ status: "done", newFile: "EssentialsX-2.22.1.jar" }] });
+    expect(calls.filter((c) => /^(put|del)/.test(c))).toEqual(["del EssentialsX-2.22.0.jar"]);
+    const { plugins } = await state();
+    expect(plugins.filter((p: { name: string }) => p.name === "Essentials")).toMatchObject([{ file: "EssentialsX-2.22.1.jar", updateAvailable: false }]);
   });
 
   it("installs only the version that was approved", async () => {

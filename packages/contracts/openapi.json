@@ -77121,7 +77121,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/plugins/updates": {
       "get": {
-        "summary": "Every external server with plugin updates, and which plugins have one",
+        "summary": "Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after.",
         "tags": [
           "Hosting Providers"
         ],
@@ -77300,6 +77300,121 @@
                       },
                       "busy": {
                         "type": "boolean"
+                      },
+                      "update": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "queued",
+                                  "installing",
+                                  "waiting",
+                                  "done",
+                                  "failed",
+                                  "cancelled"
+                                ]
+                              },
+                              "restart": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "now",
+                                  "quiet"
+                                ]
+                              },
+                              "restartAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "requestedAt": {
+                                "type": "string"
+                              },
+                              "requestedBy": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "note": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "file": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "from": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "to": {
+                                      "type": "string"
+                                    },
+                                    "status": {
+                                      "type": "string",
+                                      "enum": [
+                                        "waiting",
+                                        "done",
+                                        "failed"
+                                      ]
+                                    },
+                                    "newFile": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "error": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "file",
+                                    "name",
+                                    "from",
+                                    "to",
+                                    "status",
+                                    "newFile",
+                                    "error"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "status",
+                              "restart",
+                              "restartAt",
+                              "requestedAt",
+                              "requestedBy",
+                              "note",
+                              "items"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -77307,7 +77422,8 @@
                       "name",
                       "plugins",
                       "quietTime",
-                      "busy"
+                      "busy",
+                      "update"
                     ],
                     "additionalProperties": false
                   }
