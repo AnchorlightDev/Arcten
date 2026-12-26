@@ -112,7 +112,18 @@ if [[ "$health" != "healthy" ]]; then
   exit 1
 fi
 
+# Images built before the arcten user had fixed numbers left volumes that belong to another number, which the
+# service can't write to. Hand such a folder back; one that is already right is left alone.
+repair_owner() {
+  local service="$1" dir="$2"
+  "${compose[@]}" run --rm --no-deps -T --user root --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint sh "$service" -c '
+    [ -z "$(find "$1" \( ! -user arcten -o ! -group arcten \) | head -n 1)" ] && exit 0
+    chown -R arcten:arcten "$1" && echo "Gave $1 back to the arcten user."' sh "$dir" </dev/null \
+    || echo "Couldn't check who owns $dir in $service. If $service reports EACCES, see docs/updating.md." >&2
+}
+
 echo "API is healthy. Updating worker..."
+repair_owner worker /var/lib/arcten/ingress
 start_service worker
 
 wait_ready() {
@@ -159,6 +170,7 @@ wait_ready web
 
 # Only external hosting providers depend on this one, so a problem here doesn't fail the upgrade.
 echo "Web is ready. Updating provider-runner..."
+repair_owner provider-runner /data
 { start_service provider-runner && wait_ready provider-runner; } || echo "provider-runner isn't ready: external hosting providers are unavailable until it is. Everything else is updated." >&2
 
 # Only connecting Claude by URL depends on this one, so a problem here doesn't fail the upgrade either.

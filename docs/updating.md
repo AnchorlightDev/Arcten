@@ -61,6 +61,14 @@ sudo docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env u
 A panel update carries on when only this service fails, so look for "provider-runner isn't ready" in the update's
 log under **Platform updates**. The service needs to reach the npm registry on its first start.
 
+If its messages say `EACCES: permission denied`, its data folder belongs to the user number of an older image.
+Updates repair this by themselves. To repair it by hand, without losing the saved sign-in:
+
+```bash
+sudo docker run --rm --user root --network none --volumes-from arcten-provider-runner-1 --entrypoint sh ghcr.io/anchorlightdev/arcten-provider-runner:0.1.0 -c 'chown -R arcten:arcten /data /run/arcten-providers'
+sudo docker restart arcten-provider-runner-1
+```
+
 ## Storage prerequisites for nodes
 
 Minecraft servers, persistent volumes and Docker disk limits require `/var/lib/docker` and `/var/lib/arcten-agent` on XFS mounted with `prjquota`, Docker using the `overlay2` driver (`"features": { "containerd-snapshotter": false }` on Docker 29+), and the Docker Buildx plugin. After moving these directories, restart `arcten-volume-quota` and then `arcten-agent` so the node reports its new capabilities. Add `RequiresMountsFor=` drop-ins for `docker`, `arcten-agent` and `arcten-volume-quota` so they wait for the mounts at boot. See [Storage quotas](storage-quotas.md).

@@ -136,6 +136,11 @@
   appears under Needs attention, and one the provider hasn't reported on for
   ten minutes counts as degraded. The summary line says how many are at a
   provider, so "workloads on 1 node" stays true.
+- **Provider service stopped after an update**: an Alpine update shifted the user
+  number Arcten's containers run as, so the provider service could no longer
+  write to its own folder and every Shockbyte server showed "unknown". The number
+  is now fixed, and updating repairs folders that belong to the old one,
+  including the one the worker keeps domain routing in.
 
 ### Added
 - **Change a shared database server's limits**: platform administrators get a

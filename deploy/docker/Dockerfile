@@ -93,10 +93,12 @@ RUN if [ -n "$ARCTEN_AGENT_VERSION" ]; then node -e ' \
 
 # What the finished images start from. They only run node, so the package managers that come with the
 # Node image are removed, along with their vulnerabilities.
+# The arcten user comes first and has fixed numbers: files saved in volumes belong to a number, not a name,
+# and an Alpine package that adds its own user would otherwise shift it and lock Arcten out of them.
 FROM node:22-alpine AS runtime
-RUN apk upgrade --no-cache && apk add --no-cache tini \
-    && rm -rf /usr/local/lib/node_modules /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
-    && addgroup -S arcten && adduser -S -G arcten arcten
+RUN addgroup -S -g 102 arcten && adduser -S -u 101 -G arcten arcten \
+    && apk upgrade --no-cache && apk add --no-cache tini \
+    && rm -rf /usr/local/lib/node_modules /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 FROM runtime AS api
 # Shared with the provider runner through a volume, so it needs the same owner in every image.
