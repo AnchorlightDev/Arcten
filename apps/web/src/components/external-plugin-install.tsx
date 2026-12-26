@@ -70,6 +70,8 @@ export function ExternalPluginInstall() {
     })),
   });
   const folderOf = (s: ExternalServer) => folders[targets.findIndex((t) => t.id === s.id)];
+  /** Until every folder is read, Arcten can't tell which jar to replace, and both versions would stay. */
+  const reading = !!file && folders.some((f) => f.isFetching);
   const jarsOn = (s: ExternalServer) => (folderOf(s)?.data ?? []).filter((e) => !e.isDirectory && /\.jar$/i.test(e.name)).map((e) => e.name);
   /** The jar that will be replaced on a server: what someone chose, or the one that is plainly the same plugin. */
   function replaces(s: ExternalServer): string {
@@ -239,11 +241,12 @@ export function ExternalPluginInstall() {
               {DELAYS.map((m) => <option key={m} value={m}>Restart after a {m} minute warning</option>)}
             </select>
           </div>
-          <Button variant="primary" icon={<Upload className="h-4 w-4" />} loading={busy} disabled={!file || targets.length === 0} onClick={() => void install()}>
+          <Button variant="primary" icon={<Upload className="h-4 w-4" />} loading={busy} disabled={!file || targets.length === 0 || reading} onClick={() => void install()}>
             {targets.length > 1 ? `Install on ${targets.length} servers` : "Install"}
           </Button>
         </div>
         {!file && <p className="mt-2 text-xs text-subtle">Choose a jar first.</p>}
+        {!busy && targets.length > 0 && reading && <p role="status" className="mt-2 text-xs text-subtle">Reading the plugins on each server.</p>}
         {file && targets.length === 0 && <p className="mt-2 text-xs text-subtle">Tick the servers to put it on.</p>}
         {finished && <p role="status" className="mt-3 text-xs text-muted">Finished. Each server&apos;s result is shown beside it above.</p>}
       </section>

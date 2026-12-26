@@ -220,7 +220,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
       }
     } catch (err) {
       if (!(err instanceof RunnerError)) throw err;
-      throw new ApiError(502, "provider_error", `The plugin couldn't be removed, so nothing was changed. ${err.message}`);
+      throw new ApiError(502, "provider_error", `The plugin couldn't be removed. ${err.message}`);
     }
     await sql`DELETE FROM external_server_companions WHERE binding_id = ${r.id}`;
     await sql`UPDATE external_server_plugin_checks SET check_after = now() WHERE binding_id = ${r.id}`;

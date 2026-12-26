@@ -25,8 +25,10 @@ const FOLDER = "/plugins";
 /** Servers looked at per run, and jars read or looked up at once. The provider's service only runs four commands at a time, and countdowns need some of them. */
 const BATCH = 2, AT_ONCE = 2;
 const NEXT_CHECK = "6 hours", RETRY = "30 minutes";
-/** An install that has run this long was cut off, by the worker being stopped for instance. */
+/** An install that has got no further for this long was cut off, by the worker being stopped for instance. */
 const STUCK_AFTER = "15 minutes";
+/** A quiet time missed by more than this (the worker was off) isn't quiet any more. */
+const QUIET_FOR = "1 hour";
 
 const isJar = (e: RunnerFileEntry) => !e.isDirectory && /\.jar$/i.test(e.name);
 const sum = (algorithm: "sha512" | "sha256", jar: Buffer) => createHash(algorithm).update(jar).digest("hex");
@@ -291,7 +293,19 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
 
   /** Put a jar on the server, then take the one it replaces off. Undone when the old one won't go. */
   async function swap(u: OpenUpdate, name: string, jar: Buffer, old: string | null): Promise<void> {
-    await runner.uploadFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`, jar, jar.length);
+    try {
+      await runner.uploadFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`, jar, jar.length);
+    } catch (err) {
+      // It may have arrived, whole or in part. Left there, the server would load both versions.
+      const left = await runner.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      const gone = left !== null && (!left.some((e) => e.name === name)
+        || await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`).then(() => true, () => false));
+      if (gone) throw err;
+      const why = err instanceof RunnerError ? err.message.slice(0, 200) : "";
+      throw new PluginSiteError((old
+        ? `The upload failed. Both ${name} and ${old} may be on the server now. Remove one in Files before it restarts. ${why}`
+        : `The upload failed, but part of ${name} may be on the server. Remove it in Files before it restarts. ${why}`).trim());
+    }
     if (!old) return;
     try {
       await runner.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${old}`);
@@ -310,7 +324,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
 
   /** Start the countdown that ends in the restart. Returns what to tell people when there is nothing to start. */
   async function startRestart(u: OpenUpdate): Promise<string | null> {
-    if (u.external_status === "offline") return "The server is stopped, so the new versions load when it next starts.";
+    if (u.external_status === "offline" || u.external_status === "stopping") return "The server is stopped, so the new versions load when it next starts.";
     const added = await sql`
       INSERT INTO external_server_restarts (binding_id, organization_id, source, requested_by, reason, countdown_seconds, restart_at)
       VALUES (${u.binding_id}, ${u.organization_id}, 'manual', ${u.requested_by}, 'plugin updates', ${u.countdown_seconds}, now() + make_interval(secs => ${u.countdown_seconds}))
@@ -322,7 +336,11 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     const [mine] = await sql`UPDATE external_plugin_updates SET status = 'installing', started_at = now() WHERE id = ${u.id} AND status = 'queued' RETURNING id`;
     if (!mine) return;
     const items = u.items;
-    const save = () => sql`UPDATE external_plugin_updates SET items = ${sql.json(items as never)} WHERE id = ${u.id}`;
+    /** Record how far it is, which also shows that it is still going. False when it has been given up on in the meantime. */
+    const save = async () => {
+      const [saved] = await sql<{ status: string }[]>`UPDATE external_plugin_updates SET items = ${sql.json(items as never)}, started_at = now() WHERE id = ${u.id} RETURNING status`;
+      return saved?.status === "installing";
+    };
     const platform = pluginPlatform(u.external_software);
     let jars: Set<string> | null = null, problem = "This server's software doesn't use plugins.";
     if (platform) {
@@ -338,17 +356,18 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
         item.status = "failed";
         item.error = err instanceof PluginSiteError || err instanceof RunnerError ? err.message.slice(0, 400) : "The update failed.";
       }
-      await save();
+      const going = await save();
       await sql`
         INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
         VALUES (${randomUUID()}, ${u.organization_id}, 'Arcten worker', 'provider.plugin.update', 'external_server_binding', ${u.binding_id}, ${item.status === "done" ? "success" : "failure"},
                 ${sql.json({ externalServerId: u.external_server_id, name: u.external_name, plugin: item.name, site: item.site, from: item.from, to: item.to, oldFile: item.file, newFile: item.newFile, error: item.error })})`;
+      if (!going) return;
     }
     const done = items.some((i) => i.status === "done");
     const note = done && u.restart === "now" ? await startRestart(u) : null;
     await sql`
       UPDATE external_plugin_updates SET status = ${!done ? "failed" : u.restart === "quiet" ? "waiting" : "done"}, installed_at = ${done ? sql`now()` : null}, note = ${note}
-      WHERE id = ${u.id}`;
+      WHERE id = ${u.id} AND status = 'installing'`;
     await sql`UPDATE external_server_plugin_checks SET check_after = now() WHERE binding_id = ${u.binding_id}`;
   }
 
@@ -369,6 +388,10 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     const restarted = await sql`
       UPDATE external_plugin_updates u SET status = 'done', note = 'The server restarted before its quiet time, which loaded the new versions.'
       WHERE u.status = 'waiting' AND EXISTS (SELECT 1 FROM external_server_restarts r WHERE r.binding_id = u.binding_id AND r.status = 'done' AND r.finished_at > u.installed_at)`;
+    // The worker was off at the quiet time: wait for the next one, a day later.
+    await sql`
+      UPDATE external_plugin_updates SET restart_at = restart_at + make_interval(days => ceil(extract(epoch FROM now() - restart_at) / 86400)::int)
+      WHERE status = 'waiting' AND restart_at < now() - ${QUIET_FOR}::interval`;
     const waiting = await open(sql`u.status = 'waiting' AND u.restart_at - make_interval(secs => u.countdown_seconds) <= now()`);
     for (const u of waiting) {
       const [mine] = await sql`UPDATE external_plugin_updates SET status = 'done' WHERE id = ${u.id} AND status = 'waiting' RETURNING id`;

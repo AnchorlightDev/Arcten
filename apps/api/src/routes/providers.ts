@@ -409,7 +409,11 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const results = [];
     for (const s of servers) {
       // One statement, so two people discovering at once can't both try to add the same server.
-      const [saved] = await sql<{ id: string; minecraft_server_id: string | null; imported_at: Date | null }[]>`
+      // A server whose details couldn't be read this time keeps what was known: the list alone doesn't say what it runs.
+      const [saved] = await sql<{
+        id: string; minecraft_server_id: string | null; imported_at: Date | null; external_edition: typeof s.edition; external_software: string | null; external_version: string | null;
+        external_metadata: { gameType?: string; location?: string; allocatedMemoryBytes?: number };
+      }[]>`
         INSERT INTO external_server_bindings (id, organization_id, connection_id, external_server_id,
           external_name, external_status, external_address, external_port, external_edition,
           external_software, external_version, external_metadata, last_seen_at)
@@ -419,25 +423,29 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         ON CONFLICT (connection_id, external_server_id) DO UPDATE
         SET external_name = excluded.external_name, external_status = excluded.external_status,
             external_address = excluded.external_address, external_port = excluded.external_port,
-            external_edition = excluded.external_edition, external_software = excluded.external_software,
-            external_version = excluded.external_version, external_metadata = excluded.external_metadata,
+            external_edition = CASE WHEN excluded.external_edition = 'unknown' THEN external_server_bindings.external_edition ELSE excluded.external_edition END,
+            external_software = coalesce(excluded.external_software, external_server_bindings.external_software),
+            external_version = coalesce(excluded.external_version, external_server_bindings.external_version),
+            external_metadata = external_server_bindings.external_metadata || jsonb_strip_nulls(excluded.external_metadata)
+              || jsonb_build_object('playersOnline', excluded.external_metadata->'playersOnline'),
             last_seen_at = now(), updated_at = now()
-        RETURNING id, minecraft_server_id, imported_at`;
+        RETURNING id, minecraft_server_id, imported_at, external_edition, external_software, external_version, external_metadata`;
+      const known = saved!.external_metadata;
       results.push({
         id: saved!.id,
         connectionId: conn.id,
         providerType: conn.provider_type,
         externalId: s.externalId,
         name: s.name,
-        gameType: s.gameType,
-        edition: s.edition,
-        software: s.software,
-        version: s.version,
+        gameType: known.gameType ?? s.gameType,
+        edition: saved!.external_edition ?? s.edition,
+        software: saved!.external_software,
+        version: saved!.external_version,
         status: s.status,
         address: s.address,
         port: s.port,
-        location: s.location,
-        allocatedMemoryMb: s.allocatedMemoryBytes ? Math.round(s.allocatedMemoryBytes / MiB) : null,
+        location: known.location ?? null,
+        allocatedMemoryMb: known.allocatedMemoryBytes ? Math.round(known.allocatedMemoryBytes / MiB) : null,
         playersOnline: s.playersOnline,
         playersMax: s.playersMax,
         arctenServerId: saved!.minecraft_server_id,
@@ -573,8 +581,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, req.params.orgId);
     demand(subject, "providers.operate");
 
-    const [binding] = await sql<{ id: string; connection_id: string; external_server_id: string }[]>`
-      SELECT b.id, b.connection_id, b.external_server_id
+    const [binding] = await sql<{ id: string; connection_id: string; external_server_id: string; external_status: string | null }[]>`
+      SELECT b.id, b.connection_id, b.external_server_id, b.external_status
       FROM external_server_bindings b
       WHERE b.id = ${req.params.bindingId} AND b.organization_id = ${req.params.orgId}`;
     if (!binding) throw notFound("External server");
@@ -593,6 +601,12 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       // Show it straight away. The next sync, within a minute, records what really happened.
       const status = { start: "starting", stop: "stopping", restart: "restarting" }[action];
       await sql`UPDATE external_server_bindings SET external_status = ${status}, updated_at = now() WHERE id = ${binding.id}`;
+      // Plugin updates that were waiting for a quiet time are loaded now, so that restart is no longer needed.
+      // Starting a server that already runs does nothing, so that doesn't count.
+      if (action === "restart" || (action === "start" && ["offline", "stopping", "crashed"].includes(binding.external_status ?? ""))) {
+        await sql`UPDATE external_plugin_updates SET status = 'done', note = 'The server restarted before its quiet time, which loaded the new versions.'
+                  WHERE binding_id = ${binding.id} AND status = 'waiting'`;
+      }
     }
 
     await audit(sql, req, {
@@ -846,7 +860,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, req.params.orgId);
     demand(subject, "providers.operate");
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
-    if (b.status === "offline") throw new ApiError(409, "server_not_running", "This server is stopped. Start it instead.");
+    if (b.status === "offline" || b.status === "stopping") throw new ApiError(409, "server_not_running", `This server is ${b.status === "offline" ? "stopped" : "being stopped"}. Start it instead.`);
 
     const seconds = req.body.delayMinutes * 60;
     const reason = cleanRestartReason(req.body.reason);

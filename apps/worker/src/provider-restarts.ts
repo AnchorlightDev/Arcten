@@ -34,6 +34,8 @@ const FIRST_WARNING_SLACK_S = 20;
 
 /** A restart the worker took on but never finished (it was stopped part way) is given up on after this long. */
 const STUCK_AFTER = "5 minutes";
+/** A restart the worker only gets to this long after its time (it was off) is skipped: by then it would come as a surprise. */
+const TOO_LATE_S = 5 * 60;
 
 export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET)) {
   /** Send console commands one after another. Stops at the first that fails and returns its message. */
@@ -116,9 +118,17 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
   async function restart(r: OpenRestart) {
     const [mine] = await sql`UPDATE external_server_restarts SET status = 'restarting' WHERE id = ${r.id} AND status = 'pending' RETURNING id`;
     if (!mine) return;
+    if (r.remaining < -TOO_LATE_S) {
+      const error = "Arcten wasn't running when this restart was due, so it was skipped.";
+      await finish(r, "failed", error);
+      await audit(r, "failure", error);
+      // Players may still be looking at the countdown.
+      if (r.warned_at_seconds !== null) await send(r, restartCancelCommands(kindOf(r)));
+      return;
+    }
     const update = r.action !== "restart";
     // A plain restart leaves a stopped server stopped. An update is still saved, ready for its next start.
-    if (!update && r.external_status === "offline") {
+    if (!update && (r.external_status === "offline" || r.external_status === "stopping")) {
       await finish(r, "failed", "The server was stopped, so it wasn't restarted.");
       return;
     }

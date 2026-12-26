@@ -148,7 +148,9 @@ async function getJson<T>(url: string): Promise<T | null> {
   return value;
 }
 
-/** Positive when `a` is the newer version. "1.21.10" is newer than "1.21.9", and "3.5.0-SNAPSHOT" than "3.4.0-SNAPSHOT". */
+const UNFINISHED = /pre|rc|snapshot/i;
+
+/** Positive when `a` is the newer version. "1.21.10" is newer than "1.21.9", and "3.5.0-SNAPSHOT" than "3.4.0-SNAPSHOT". A finished version is newer than its own snapshots. */
 export function compareVersions(a: string, b: string): number {
   const parts = (v: string) => v.split(/[.-]/).map((x) => Number(x) || 0);
   const pa = parts(a), pb = parts(b);
@@ -156,14 +158,15 @@ export function compareVersions(a: string, b: string): number {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d) return d;
   }
-  return 0;
+  const unfinished = (v: string) => Number(UNFINISHED.test(v));
+  return unfinished(b) - unfinished(a);
 }
 
 const VERSION = /^[0-9][0-9A-Za-z.\-_]{0,30}$/;
 /** The newest finished version. Snapshots and pre-releases only count when asked for. */
 const newest = (versions: string[], snapshots = false) =>
   versions
-    .filter((v) => typeof v === "string" && VERSION.test(v) && (snapshots || !/pre|rc|snapshot/i.test(v)))
+    .filter((v) => typeof v === "string" && VERSION.test(v) && (snapshots || !UNFINISHED.test(v)))
     .sort((a, b) => compareVersions(b, a))[0] ?? null;
 
 /** The newest build of `version`, and the newest version of the project. Throws UpstreamUnavailable. */

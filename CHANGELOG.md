@@ -147,6 +147,20 @@
 - **Files and dialogs on phones**: in a server's files, names and their buttons now
   fit on the screen together. Dialogs no longer run off the right edge on pages
   with a wide table.
+- **Two versions of a plugin after a failed update**: when an upload to a Shockbyte
+  server failed part way, the new jar could stay beside the old one. Arcten now
+  takes it off again, or says that both may be there. On "Install a plugin", the
+  Install button waits until Arcten has read each server's plugins, so the old
+  version is always found.
+- **Late restarts**: a Shockbyte restart that came due while Arcten was off no
+  longer happens as soon as Arcten is back. It is skipped, and plugin updates
+  waiting for a quiet time wait for the next one. A server that is being stopped
+  isn't restarted, and restarting one by hand settles updates that were waiting.
+- **Files in another encoding**: opening and saving a file that isn't UTF-8 on a
+  Shockbyte server damaged its special characters. The editor now refuses such a
+  file and offers the download.
+- **Slow uploads to Shockbyte**: an upload that took over five minutes was cut off.
+  It now has fifteen.
 - **Provider service stopped after an update**: an Alpine update shifted the user
   number Arcten's containers run as, so the provider service could no longer
   write to its own folder and every Shockbyte server showed "unknown". The number

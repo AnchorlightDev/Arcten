@@ -75,7 +75,7 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT id, external_name AS name, updated_at,
              CASE WHEN last_seen_at > now() - interval '10 minutes' THEN coalesce(external_status, 'unknown') ELSE 'unknown' END AS status
       FROM external_server_bindings
-      WHERE organization_id = ${org} AND minecraft_server_id IS NULL AND external_metadata->>'gameType' ILIKE '%minecraft%'` : [];
+      WHERE organization_id = ${org} AND minecraft_server_id IS NULL AND coalesce(external_metadata->>'gameType', 'minecraft') ILIKE '%minecraft%'` : [];
     const serviceIds = services.map((r) => r.id);
     const databaseIds = databases.map((r) => r.id);
     const ids = { service: new Set(serviceIds), minecraft_server: new Set(servers.map((r) => r.id)), database: new Set(databaseIds) };

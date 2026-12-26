@@ -24,7 +24,11 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
   const fetchFile = async (b: Server, path: string, max: number) => {
     const { stream } = await runner.downloadFile(b.connection_id, b.external_server_id, path, max);
     const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    try {
+      for await (const chunk of stream) chunks.push(chunk as Buffer);
+    } catch {
+      throw new RunnerError("provider_error", "The download was cut short.");
+    }
     return Buffer.concat(chunks);
   };
 

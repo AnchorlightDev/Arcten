@@ -112,6 +112,21 @@ describe("Shockbyte connections", () => {
     expect(list.body[0]).toMatchObject({ name: "Lobby", providerType: "shockbyte", gameType: "minecraft", software: "Paper", version: "1.21", edition: "java", location: "Melbourne", allocatedMemoryMb: 1024, address: "192.0.2.10", port: 20879, status: "online", playersOnline: 11, playersMax: 500 });
   });
 
+  it("keeps what it knew about a server whose details can't be read this time", async () => {
+    const known = (await owner.get(`${base}/providers/servers?connectionId=${connectionId}`)).body[0];
+    // What the runner answers when only the list could be read.
+    const bare = { ...server, game: null, software: null, version: null, edition: "unknown", region: null, memoryMb: null, cpuCores: null, status: "offline", playersOnline: null };
+    answers["GET /shockbyte/:c/servers?details=1"] = [200, { servers: [bare] }];
+    try {
+      const kept = { software: "Paper", version: "1.21", edition: "java", location: "Melbourne", allocatedMemoryMb: 1024, gameType: "minecraft", status: "offline", playersOnline: null };
+      expect((await owner.post(`${base}/providers/connections/${connectionId}/discover`)).body[0]).toMatchObject(kept);
+      expect((await owner.get(`${base}/providers/servers?connectionId=${connectionId}`)).body[0]).toMatchObject({ id: known.id, ...kept });
+    } finally {
+      answers["GET /shockbyte/:c/servers?details=1"] = [200, { servers: [server] }];
+      await owner.post(`${base}/providers/connections/${connectionId}/discover`);
+    }
+  });
+
   it("two people discovering a new server at once both succeed", async () => {
     await t.sql`DELETE FROM external_server_bindings WHERE connection_id = ${connectionId}`;
     // Hold back both inserts until both requests have checked whether the server is known.
@@ -236,6 +251,48 @@ describe("Shockbyte connections", () => {
     ["del", `${server}/files?path=/a`], ["post", `${server}/files/mkdir`, { path: "/a" }],
     ["post", `${server}/files/rename`, { oldPath: "/a", newPath: "/b" }],
   ] as const;
+
+  it("settles plugin updates that wait for a restart when someone starts or restarts the server", async () => {
+    const power = (action: string) => owner.post(`${base}/providers/servers/${bindingId}/power`, { action });
+    const waiting = async () => {
+      await t.sql`DELETE FROM external_plugin_updates WHERE binding_id = ${bindingId}`;
+      await t.sql`INSERT INTO external_plugin_updates (binding_id, organization_id, items, status, restart, restart_at, installed_at)
+                  SELECT id, organization_id, '[]', 'waiting', 'quiet', now() + interval '2 hours', now() FROM external_server_bindings WHERE id = ${bindingId}`;
+    };
+    const status = async () => (await t.sql`SELECT status FROM external_plugin_updates WHERE binding_id = ${bindingId}`)[0]!.status;
+    await waiting();
+    answers["POST /shockbyte/:c/servers/:s/stop"] = [200, { ok: true }];
+    await power("stop");
+    expect(await status()).toBe("waiting");
+    answers["POST /shockbyte/:c/servers/:s/start"] = error("provider_error", "Server is locked");
+    await power("start");
+    expect(await status()).toBe("waiting");
+    answers["POST /shockbyte/:c/servers/:s/start"] = [200, { ok: true }];
+    await power("start");
+    expect(await status()).toBe("done");
+    // Starting a server that is already on doesn't load anything.
+    await waiting();
+    await t.sql`UPDATE external_server_bindings SET external_status = 'online' WHERE id = ${bindingId}`;
+    await power("start");
+    expect(await status()).toBe("waiting");
+    await waiting();
+    await power("restart");
+    expect(await status()).toBe("done");
+    await t.sql`DELETE FROM external_plugin_updates WHERE binding_id = ${bindingId}`;
+    delete answers["POST /shockbyte/:c/servers/:s/start"];
+    delete answers["POST /shockbyte/:c/servers/:s/stop"];
+  });
+
+  it("won't open a file in another encoding, since saving it would damage it", async () => {
+    const key = "GET /shockbyte/:c/servers/:s/files/content?path=%2Fold.yml&max=2097152";
+    const read = () => owner.get(`${base}/providers/servers/${bindingId}/files/read?path=/old.yml`);
+    answers[key] = [200, Buffer.from("name: caf\u00e9", "latin1")];
+    const refused = await read();
+    expect(refused.status).toBe(415);
+    answers[key] = [200, Buffer.from("name: caf\u00e9", "utf8")];
+    expect((await read()).body).toEqual({ content: "name: caf\u00e9" });
+    delete answers[key];
+  });
 
   it("says plainly which features aren't available yet", async () => {
     const url = `${base}/providers/servers/${bindingId}`;
@@ -717,6 +774,34 @@ describe("Shockbyte connections", () => {
       await run();
       expect(asked).toEqual([]);
       expect((await owner.get(url)).body.last).toMatchObject({ status: "failed", error: "The server was stopped, so it wasn't restarted." });
+    });
+
+    it("leaves a server alone that someone is stopping", async () => {
+      const set = (status: string) => t.sql`UPDATE external_server_bindings SET external_status = ${status} WHERE id = ${bindingId}`;
+      await set("stopping");
+      expect((await owner.post(url, { delayMinutes: 5 })).body.error?.code).toBe("server_not_running");
+      await set("online");
+      await owner.post(url, { delayMinutes: 5 });
+      await set("stopping");
+      await leave("-1 second");
+      await run();
+      expect(asked).toEqual([]);
+      expect((await owner.get(url)).body.last).toMatchObject({ status: "failed", error: "The server was stopped, so it wasn't restarted." });
+    });
+
+    it("skips a restart that is long overdue, and tells players who were warned of it", async () => {
+      await owner.post(url, { delayMinutes: 10 });
+      await run();
+      await leave("-2 hours");
+      await run();
+      expect(asked.some((k) => k.endsWith("/restart"))).toBe(false);
+      expect(sent()).toEqual(["bossbar remove arcten:restart", "say The restart was cancelled."]);
+      expect((await owner.get(url)).body).toMatchObject({ open: null, last: { status: "failed", error: expect.stringContaining("wasn't running when this restart was due") } });
+      // A few seconds late is normal.
+      await owner.post(url, { delayMinutes: 10 });
+      await leave("-1 minute");
+      expect(await run()).toMatchObject({ restarted: 1 });
+      expect(asked.at(-1)).toBe("POST /shockbyte/:c/servers/:s/restart");
     });
 
     it("starts the daily restart's countdown in time, once a day", async () => {

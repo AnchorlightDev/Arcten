@@ -49,12 +49,15 @@ describe("on servers", () => {
   /** Files of each pretend server, by its id at the provider, then by path. */
   let disks: Map<string, Map<string, Buffer>>;
   let sent: string[];
+  /** Files whose download breaks off part way. */
+  let cut: Set<string>;
   const disk = (id: string) => disks.get(id)!;
   const runner = {
     async listFiles(_c: string, s: string) { return [...disk(s)].filter(([p]) => /^\/plugins\/[^/]+$/.test(p)).map(([p, b]) => ({ name: p.slice(9), isDirectory: false, size: b.length, modifiedAt: null })); },
     async downloadFile(_c: string, s: string, path: string) {
       const b = disk(s).get(path);
       if (!b) throw new RunnerError("not_found", "No such file");
+      if (cut.has(path)) return { size: b.length, stream: Readable.from((async function* () { yield b.subarray(0, 10); throw new Error("aborted"); })()) };
       return { size: b.length, stream: Readable.from([b]) };
     },
     async uploadFile(_c: string, s: string, path: string, body: Buffer) { disk(s).set(path, body); return { ok: true as const, bytes: body.length }; },
@@ -99,7 +102,7 @@ describe("on servers", () => {
     for (const table of ["external_lag_reports", "external_server_companions", "external_server_plugins", "external_server_plugin_checks", "external_plugin_updates", "external_server_restarts"]) await t.sql`DELETE FROM ${t.sql(table)}`;
     await t.sql`UPDATE external_server_bindings SET external_status = 'online', last_seen_at = now()`;
     disks = new Map(["lobby", "proxy", "old"].map((n) => [n, new Map([["/plugins/Other.jar", makeJar({ "plugin.yml": "name: Other\nversion: 1\n" })]])]));
-    sent = []; sparkJar = SPARK;
+    sent = []; cut = new Set(); sparkJar = SPARK;
     spark = { velocity: { fileName: "spark-1.10.203-velocity.jar", url: `${process.env.ARCTEN_SPARK_API}/spark.jar`, sha1: sha1(SPARK) } };
   });
 
@@ -229,6 +232,10 @@ describe("on servers", () => {
     const url = `${base}/providers/servers/${paper}/lag-reports`;
     expect((await owner.post(url, {})).status).toBe(409); // not running yet
     report("lobby", { lag: [id, "1700000000000"] });
+    // A download that breaks off is tried again. The report isn't kept without its profile.
+    cut.add(`/plugins/Arcten/lag/${id}.sparkprofile`);
+    await due(); expect((await read()).lagReports).toBe(0);
+    cut.clear();
     await due(); expect((await read()).lagReports).toBe(1);
     await due(); expect((await read()).lagReports).toBe(0);
     const { body } = await owner.get(url);

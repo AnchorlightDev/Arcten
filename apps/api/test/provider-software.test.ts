@@ -45,6 +45,10 @@ describe("which software a server runs", () => {
     expect(compareVersions("3.5.0-SNAPSHOT", "3.4.0-SNAPSHOT")).toBeGreaterThan(0);
     expect(compareVersions("26.1", "1.21.11")).toBeGreaterThan(0);
     expect(compareVersions("1.21.4", "1.21.4")).toBe(0);
+    // The finished version comes after its own snapshots, and before the next one's.
+    expect(compareVersions("3.4.0", "3.4.0-SNAPSHOT")).toBeGreaterThan(0);
+    expect(compareVersions("3.4.0-SNAPSHOT", "3.4.0")).toBeLessThan(0);
+    expect(compareVersions("3.4.0", "3.5.0-SNAPSHOT")).toBeLessThan(0);
   });
 
   it("says what is newer", () => {

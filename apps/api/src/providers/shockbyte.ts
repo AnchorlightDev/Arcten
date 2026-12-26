@@ -9,6 +9,7 @@ import {
   type ProviderCapabilities,
   type ProviderMetadata,
 } from "@arcten/core";
+import { isUtf8 } from "node:buffer";
 import type { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { RunnerError, type ProviderRunnerClient, type RunnerPowerAction, type RunnerServer } from "@arcten/core/provider-runner";
@@ -151,6 +152,8 @@ export class ShockbyteAdapter implements ProviderAdapter {
     const bytes = await buffer(stream);
     // A zero byte doesn't appear in text. It is how the provider's own CLI tells the two apart.
     if (bytes.includes(0)) throw new ProviderError("PROVIDER_NOT_TEXT", "This file isn't text, so it can't be shown. Download it instead.");
+    // Read as UTF-8, characters in another encoding are lost, and saving the file would lose them on the server too.
+    if (!isUtf8(bytes)) throw new ProviderError("PROVIDER_NOT_TEXT", "This file isn't saved as UTF-8, so editing it here would damage it. Download it instead.");
     return bytes.toString("utf8");
   }
 
@@ -203,6 +206,6 @@ function toDiscovered(s: RunnerServer): DiscoveredServer {
     allocatedCpuMillis: s.cpuCores === null ? null : Math.round(s.cpuCores * 1000),
     playersOnline: s.playersOnline,
     playersMax: s.maxPlayers,
-    metadata: { gameType, location: s.region, allocatedMemoryBytes, playersOnline: s.playersOnline, maxPlayers: s.maxPlayers },
+    metadata: { gameType: s.game?.toLowerCase() ?? null, location: s.region, allocatedMemoryBytes, playersOnline: s.playersOnline, maxPlayers: s.maxPlayers },
   };
 }

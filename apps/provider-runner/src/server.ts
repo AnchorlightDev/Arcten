@@ -23,6 +23,9 @@ const HTTP_STATUS: Record<RunnerErrorCode, number> = {
   too_large: 413,
 };
 
+/** Node gives a request five minutes to arrive. An upload over a slow connection may take as long as the caller waits for it. */
+const REQUEST_TIMEOUT_MS = 15 * 60_000;
+
 type Log = (entry: Record<string, unknown>) => void;
 
 /** What a request is answered with: JSON, or for a download the file itself. */
@@ -110,7 +113,7 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
     }
   }
 
-  return createServer((req, res) => {
+  return createServer({ requestTimeout: REQUEST_TIMEOUT_MS }, (req, res) => {
     const started = Date.now();
     // Only an upload has a body worth reading, and its route reads it. Anything else is thrown away.
     const upload = req.method === "PUT";
@@ -129,8 +132,14 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
     route(method, url, req).then(
       (answer) => {
         const { action } = answer;
+        if (action !== "health" && action !== "login.state") log({ msg: "done", action, ms: Date.now() - started });
         if ("file" in answer) {
           // A download: send the file, then delete the runner's copy whether or not it all arrived.
+          if (res.closed) {
+            // Whoever asked has gone, and "close" won't come again.
+            void answer.done();
+            return;
+          }
           res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": answer.size });
           if (answer.size === 0) {
             res.end();
@@ -145,7 +154,6 @@ export function createRunnerServer(shockbyte: Shockbyte, cliReady: () => boolean
         } else {
           reply(200, answer.body);
         }
-        if (action !== "health" && action !== "login.state") log({ msg: "done", action, ms: Date.now() - started });
       },
       (err: unknown) => {
         // An upload that was refused before its body was read: drop what is still arriving.

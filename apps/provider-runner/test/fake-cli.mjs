@@ -77,6 +77,7 @@ if (positional[0] === "file") {
       done({ path: a, bytes: 400 * 1024 * 1024, binary: true });
     }
     if (!existsSync(remote(a))) missing();
+    if (a === "/slow.bin") await new Promise((r) => setTimeout(r, 600));
     copyFileSync(remote(a), output);
     done({ path: a, bytes: statSync(output).size, binary: true });
   }

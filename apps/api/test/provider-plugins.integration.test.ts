@@ -32,6 +32,10 @@ let files: Map<string, Buffer>;
 let calls: string[];
 /** Calls that fail, as "verb name". */
 let broken: Set<string>;
+/** Uploads that arrive although their answer is lost. */
+let answerLost: Set<string>;
+/** Runs while a jar is being uploaded. */
+let duringUpload: ((name: string) => Promise<unknown>) | null;
 const runner = {
   async listFiles() {
     calls.push("list");
@@ -48,7 +52,9 @@ const runner = {
     const name = path.replace("/plugins/", "");
     calls.push(`put ${name}`);
     if (broken.has(`put ${name}`)) throw new RunnerError("provider_error", "Disk is full");
+    await duringUpload?.(name);
     files.set(name, body);
+    if (answerLost.has(name)) throw new RunnerError("runner_unavailable", "Arcten's provider service isn't running.");
     return { ok: true as const, bytes: body.length };
   },
   async deleteFile(_c: string, _s: string, path: string) {
@@ -112,7 +118,7 @@ beforeEach(async () => {
   for (const table of ["external_server_plugins", "external_server_plugin_checks", "external_plugin_links", "external_plugin_updates", "external_server_restarts", "external_server_player_samples"]) await t.sql`DELETE FROM ${t.sql(table)}`;
   await t.sql`UPDATE external_server_bindings SET external_status = 'online', external_software = 'Paper', last_seen_at = now()`;
   files = new Map([["EssentialsX-2.22.0.jar", ESS_OLD], ["ViaVersion-5.12.3.jar", VIA_OLD], ["ChatThing.jar", CHAT_OLD], ["PremiumVanish.jar", VANISH], ["custom.jar", CUSTOM]]);
-  calls = []; siteAsked = []; broken = new Set(); siteStatus = 200;
+  calls = []; siteAsked = []; broken = new Set(); answerLost = new Set(); duringUpload = null; siteStatus = 200;
   const viaDownload = { fileInfo: { name: "ViaVersion-5.13.2.jar", sha256Hash: hash("sha256", VIA_NEW) }, downloadUrl: `${origin}/files/ViaVersion-5.13.2.jar`, externalUrl: null };
   site = {
     "/v2/version_files": (q: { hashes: string[] }) => (q.hashes.includes(hash("sha512", ESS_OLD)) ? { [hash("sha512", ESS_OLD)]: version("e0", "2.22.0", "EssentialsX-2.22.0.jar", ESS_OLD) } : {}),
@@ -289,6 +295,41 @@ describe("installing approved updates", () => {
     expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0); // nothing to load
   });
 
+  it("takes a new jar off again when its upload fails half way, or says that both may be there", async () => {
+    answerLost = new Set(["EssentialsX-2.22.1.jar", "ViaVersion-5.13.2.jar"]);
+    broken.add("del ViaVersion-5.13.2.jar");
+    await approve(["Essentials", "ViaVersion"]);
+    await install();
+    const { items } = (await state()).update;
+    expect(items.map((i: { status: string }) => i.status)).toEqual(["failed", "failed"]);
+    expect(files.has("EssentialsX-2.22.0.jar") && !files.has("EssentialsX-2.22.1.jar")).toBe(true);
+    expect(items[0].error).toBe("Arcten's provider service isn't running.");
+    expect(items[1].error).toContain("Both ViaVersion-5.13.2.jar and ViaVersion-5.12.3.jar may be on the server now");
+  });
+
+  it("doesn't take a long update for one that was cut off, and stops one that was given up on", async () => {
+    const ages: number[] = [];
+    duringUpload = async () => {
+      ages.push((await t.sql`SELECT extract(epoch FROM now() - started_at)::float8 AS age FROM external_plugin_updates WHERE status = 'installing'`)[0]!.age);
+      await t.sql`UPDATE external_plugin_updates SET started_at = now() - interval '14 minutes' WHERE status = 'installing'`;
+    };
+    await approve(["Essentials", "ViaVersion"]);
+    await install();
+    expect(ages).toHaveLength(2);
+    expect(ages[1]).toBeLessThan(60);
+    expect((await state()).update.status).toBe("done");
+
+    await t.sql`DELETE FROM external_plugin_updates`;
+    files = new Map([["EssentialsX-2.22.0.jar", ESS_OLD], ["ViaVersion-5.12.3.jar", VIA_OLD]]);
+    await checkNow();
+    duringUpload = () => t.sql`UPDATE external_plugin_updates SET status = 'failed', note = 'given up on' WHERE status = 'installing'`;
+    await approve(["Essentials", "ViaVersion"], { restart: "now" });
+    await install();
+    expect((await state()).update).toMatchObject({ status: "failed", note: "given up on" });
+    expect(files.has("ViaVersion-5.12.3.jar")).toBe(true);
+    expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0);
+  });
+
   it("finishes an update whose new jar is already there, but only when it is the very same file", async () => {
     files.set("EssentialsX-2.22.1.jar", ESS_NEW);
     files.set("ViaVersion-5.13.2.jar", plugin("ViaVersion", "5.13.2-custom"));
@@ -335,6 +376,22 @@ describe("installing approved updates", () => {
       expect((await approve(["Essentials"], { restart: "quiet" })).body.results[0]).toMatchObject({ started: false, error: expect.stringContaining("three days of player counts") });
     });
 
+    it("waits for the next quiet time when this one passed while Arcten was off", async () => {
+      await history();
+      await approve(["Essentials"], { restart: "quiet" });
+      await install();
+      await t.sql`UPDATE external_plugin_updates SET restart_at = now() - interval '3 hours'`;
+      await install();
+      expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0);
+      const { status, restartAt } = (await state()).update;
+      expect(status).toBe("waiting");
+      expect((new Date(restartAt).getTime() - Date.now()) / 3600_000).toBeCloseTo(21, 1);
+      // A little late still counts as the quiet time.
+      await t.sql`UPDATE external_plugin_updates SET restart_at = now() - interval '10 minutes'`;
+      await install();
+      expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(1);
+    });
+
     it("installs now and restarts then, unless a restart comes first or it is cancelled", async () => {
       await history();
       const { quietTime } = await state();
@@ -377,6 +434,11 @@ describe("installing approved updates", () => {
     expect(calls).toEqual([]);
     await t.sql`UPDATE external_server_bindings SET external_status = 'offline'`;
     await approve(["Essentials"], { restart: "now" });
+    await install();
+    expect((await state()).update).toMatchObject({ status: "done", note: expect.stringContaining("when it next starts") });
+    // The same goes for one that someone is stopping right now.
+    await t.sql`UPDATE external_server_bindings SET external_status = 'stopping'`;
+    await approve(["ViaVersion"], { restart: "now" });
     await install();
     expect((await state()).update).toMatchObject({ status: "done", note: expect.stringContaining("when it next starts") });
     expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0);

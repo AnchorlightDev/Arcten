@@ -266,6 +266,27 @@ test("refuses files that are too big, and stops a download as soon as it grows p
   assert.deepEqual(await transfers(), []);
 });
 
+test("deletes its copy of a file when whoever asked for it has gone by the time it arrives", async () => {
+  await signIn(A, "ann");
+  await remoteFiles({ "slow.bin": Buffer.alloc(5000) });
+  const req = request({ socketPath: socket, method: "GET", path: `/shockbyte/${A}/servers/${SERVER}/files/content?path=/slow.bin` });
+  req.on("error", () => undefined);
+  req.end();
+  for (let i = 0; i < 100 && !(await transfers()).length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await transfers()).length, 1);
+  req.destroy();
+  const arrived = () => logs.some((l) => l.action === "files.download");
+  for (let i = 0; i < 200 && !arrived(); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(arrived());
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(await transfers(), []);
+});
+
+test("gives a slow upload as long to arrive as the caller waits for it", () => {
+  // Node ends a request that takes over five minutes to arrive unless told otherwise. Waiting that long here isn't practical.
+  assert.ok(server.requestTimeout === 0 || server.requestTimeout >= 15 * 60_000, `requests are cut off after ${server.requestTimeout} ms`);
+});
+
 test("makes folders, moves and deletes, but never the server's root", async () => {
   await signIn(A, "ann");
   await remoteFiles({ "server.properties": "motd=Hi\n" });
