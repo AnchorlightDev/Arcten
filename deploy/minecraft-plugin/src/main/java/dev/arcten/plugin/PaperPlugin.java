@@ -13,10 +13,18 @@ import org.bukkit.plugin.java.JavaPlugin;
 /** The plugin on Paper and its forks, such as Purpur. */
 public final class PaperPlugin extends JavaPlugin {
     private Countdown countdown;
+    /** Null on a server that doesn't report its ticks. */
+    private LagWatch lag;
 
     @Override
     public void onEnable() {
         countdown = new Countdown(this::online, System::currentTimeMillis);
+        try {
+            lag = new LagWatch(this);
+            getServer().getPluginManager().registerEvents(lag, this);
+        } catch (LinkageError notPaper) {
+            lag = null;
+        }
         getServer().getScheduler().runTaskTimer(this, countdown::tick, 20L, 20L);
         getServer().getScheduler().runTaskTimer(this, () -> {
             String json = status();
@@ -33,8 +41,13 @@ public final class PaperPlugin extends JavaPlugin {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         // Arcten uses the console. Nobody in the game can start or stop a countdown, operators included.
-        sender.sendMessage(sender instanceof ConsoleCommandSender ? Commands.run(countdown, version(), args) : "This command only works from the console.");
+        sender.sendMessage(sender instanceof ConsoleCommandSender ? answer(args) : "This command only works from the console.");
         return true;
+    }
+
+    private String answer(String[] args) {
+        if (lag != null && args.length == 1 && args[0].equals("report")) return lag.ask();
+        return Commands.run(countdown, version(), args);
     }
 
     private Map<UUID, Audience> online() {
@@ -56,7 +69,7 @@ public final class PaperPlugin extends JavaPlugin {
         } catch (Throwable notPaper) {
             // Arcten shows the rest.
         }
-        return Status.json(version(), getServer().getName() + " " + getServer().getMinecraftVersion(), getServer().getOnlinePlayers().size(), spark(), tps, mspt);
+        return Status.json(version(), getServer().getName() + " " + getServer().getMinecraftVersion(), getServer().getOnlinePlayers().size(), spark(), tps, mspt, LagWatch.reports());
     }
 
     private String spark() {

@@ -9,8 +9,10 @@ import { RunnerError, type ProviderRunnerClient } from "@arcten/core/provider-ru
 import { providerCompanionWorker } from "../../worker/src/provider-companions.js";
 import { providerPluginChecker, providerPluginInstaller } from "../../worker/src/provider-plugins.js";
 import { providerRestartWorker } from "../../worker/src/provider-restarts.js";
+import { evaluateAlerts } from "../../worker/src/alerts.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 import { makeJar } from "./jar.js";
+import { sparkFile } from "./spark-file.js";
 
 const SPARK = makeJar({ "velocity-plugin.json": JSON.stringify({ id: "spark", name: "spark", version: "1.10.203" }), "plugin.yml": "name: spark\nversion: 1.10.203\n" });
 const sha1 = (b: Buffer) => createHash("sha1").update(b).digest("hex");
@@ -87,14 +89,14 @@ describe("on servers", () => {
       VALUES (${org}, ${c!.id}, ${ext}, ${ext}, ${software}, ${version}, 'online', 'java', now()) RETURNING id`)[0]!.id as string;
     paper = await add("lobby", "Paper", "26.3"); proxy = await add("proxy", "Velocity", "3.4.0"); old = await add("old", "Spigot", "1.21");
     check = providerPluginChecker(t.sql, runner); install = providerPluginInstaller(t.sql, runner); read = providerCompanionWorker(t.sql, runner); restarts = providerRestartWorker(t.sql, runner);
-  });
+  }, 30_000);
   afterAll(async () => {
     for (const k of ["MODRINTH", "HANGAR", "SPIGET", "SPARK"]) delete process.env[`ARCTEN_${k}_API`];
     await t.close();
     await new Promise((r) => upstream.close(r));
   });
   beforeEach(async () => {
-    for (const table of ["external_server_companions", "external_server_plugins", "external_server_plugin_checks", "external_plugin_updates", "external_server_restarts"]) await t.sql`DELETE FROM ${t.sql(table)}`;
+    for (const table of ["external_lag_reports", "external_server_companions", "external_server_plugins", "external_server_plugin_checks", "external_plugin_updates", "external_server_restarts"]) await t.sql`DELETE FROM ${t.sql(table)}`;
     await t.sql`UPDATE external_server_bindings SET external_status = 'online', last_seen_at = now()`;
     disks = new Map(["lobby", "proxy", "old"].map((n) => [n, new Map([["/plugins/Other.jar", makeJar({ "plugin.yml": "name: Other\nversion: 1\n" })]])]));
     sent = []; sparkJar = SPARK;
@@ -214,5 +216,36 @@ describe("on servers", () => {
     const across = await owner.post(`/api/v1/organizations/${other}/providers/companions`, { bindingIds: [paper], restart: "none" });
     expect(across.status === 404 || across.body.results?.[0].started === false).toBe(true);
     expect(await t.sql`SELECT 1 FROM external_server_companions`).toHaveLength(0);
+  });
+
+  it("fetches a lag report once, works out the cause, raises an alert and lists it", async () => {
+    await enable([paper]); await install();
+    const now = Date.now(), id = String(now - 5000), start = now - 200_000;
+    const files = {
+      [`/plugins/Arcten/lag/${id}.json`]: Buffer.from(JSON.stringify({ v: 1, id, kind: "freeze", at: now - 9000, end: now - 5000, worstMs: 4000, averageMs: 4000, gcMs: 0, online: 1, entities: 10, chunks: 5, players: [{ name: "Alex", world: "world", x: 1, y: 2, z: 3, speed: 0 }], busiest: [], profile: true, note: null })),
+      [`/plugins/Arcten/lag/${id}.sparkprofile`]: sparkFile([0, 1, 2, 3].map((i) => ({ start: start + i * 60_000, msptMax: i === 3 ? 4000 : 10 })), [{ at: "com.shop.Sync.run", ms: [5, 5, 5, 3900] }], { "com.shop.Sync": "Shop" }),
+    };
+    for (const [path, body] of Object.entries(files)) disk("lobby").set(path, body);
+    const url = `${base}/providers/servers/${paper}/lag-reports`;
+    expect((await owner.post(url, {})).status).toBe(409); // not running yet
+    report("lobby", { lag: [id, "1700000000000"] });
+    await due(); expect((await read()).lagReports).toBe(1);
+    await due(); expect((await read()).lagReports).toBe(0);
+    const { body } = await owner.get(url);
+    expect(body).toHaveLength(1);
+    expect(body[0]).toMatchObject({ kind: "freeze", headline: "Shop caused the lag", worstMs: 4000, profilePath: `/plugins/Arcten/lag/${id}.sparkprofile`, causes: [{ kind: "plugin", name: "Shop", method: "com.shop.Sync.run" }] });
+    await evaluateAlerts(t.sql);
+    const alert = () => t.sql`SELECT message, status FROM alerts WHERE kind = 'server_lag'`;
+    expect(await alert()).toEqual([{ message: "lobby froze for 4.0 seconds. Shop caused the lag.", status: "active" }]);
+    await t.sql`UPDATE external_lag_reports SET happened_at = now() - interval '1 hour'`;
+    await new Promise((r) => setTimeout(r, 5));
+    await evaluateAlerts(t.sql);
+    expect((await alert())[0]!.status).toBe("resolved");
+
+    // It gets as far as the provider's service, which isn't there in tests.
+    expect((await owner.post(url, {})).status).toBe(502);
+    report("lobby", { plugin: "1.0.0" }); await due(); await read();
+    expect((await owner.post(url, {})).body.error.code).toBe("plugin_outdated");
+    expect((await owner.get(`${base}/providers/servers/${crypto.randomUUID()}/lag-reports`)).status).toBe(404);
   });
 });

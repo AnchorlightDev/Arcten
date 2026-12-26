@@ -50,6 +50,14 @@
       "types": "./dist/plugin-jars.d.ts",
       "default": "./dist/plugin-jars.js"
     },
+    "./spark-profile": {
+      "types": "./dist/spark-profile.d.ts",
+      "default": "./dist/spark-profile.js"
+    },
+    "./lag-report": {
+      "types": "./dist/lag-report.d.ts",
+      "default": "./dist/lag-report.js"
+    },
     "./companion": {
       "types": "./dist/companion.d.ts",
       "default": "./dist/companion.js"

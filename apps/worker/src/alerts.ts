@@ -558,6 +558,19 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
+  // Lag on servers at a hosting provider. It counts as over when nothing new was reported for half an hour.
+  // Players and places are left out: alerts also go to email and chat.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT DISTINCT ON (b.id) gen_random_uuid(), b.organization_id, 'server_lag', 'warning', 'external_server', b.id, b.external_name,
+           b.external_name || CASE r.kind WHEN 'freeze' THEN ' froze for ' || round((r.worst_ms / 1000)::numeric, 1)::text || ' seconds. ' ELSE ' is running slowly. ' END || r.headline || '.',
+           'server_lag:' || b.id, now()
+    FROM external_lag_reports r JOIN external_server_bindings b ON b.id = r.binding_id
+    WHERE r.kind <> 'asked' AND r.happened_at > now() - interval '30 minutes'
+    ORDER BY b.id, r.happened_at DESC
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
   // Anything not re-seen this pass has recovered.
   const resolved = await sql`
     UPDATE alerts SET status = 'resolved', resolved_at = now()

@@ -9,9 +9,9 @@ import { Button, ErrorBanner, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
-const WHAT_IT_DOES = "The Arcten plugin shows restart countdowns that tick every second, on Velocity too, and reports how well the server is running.";
+const WHAT_IT_DOES = "The Arcten plugin shows restart countdowns that tick every second, on Velocity too, and reports how well the server is running. On Paper and Purpur it also finds what causes lag.";
 
-function useCompanions() {
+export function useCompanions() {
   const { org } = useOrg();
   return useQuery({
     queryKey: ["provider-companions", org.id],

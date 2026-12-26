@@ -193,6 +193,7 @@ const JOBS: Job[] = [
       // Player history of servers at hosting providers: quiet times are worked out from the last few weeks only.
       await sql`DELETE FROM external_server_player_samples WHERE sampled_at < now() - interval '35 days'`;
       await sql`DELETE FROM external_server_restarts WHERE finished_at < now() - interval '30 days'`;
+      await sql`DELETE FROM external_lag_reports WHERE happened_at < now() - interval '30 days'`;
       const g = await sql`DELETE FROM oauth_grants WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
       return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count, oauthGrants: g.count };
     },

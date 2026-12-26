@@ -7,6 +7,8 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { COMPANION_VERSION, companionItems, companionUnsupported, isCompanionJar, sparkIncluded } from "@arcten/core/companion";
+import { LAG_FOLDER, type LagDiagnosis } from "@arcten/core/lag-report";
+import { comparePluginVersions } from "@arcten/core/plugin-sites";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
 import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S } from "@arcten/core/provider-restarts";
 import { audit } from "../audit.js";
@@ -40,6 +42,26 @@ const CompanionOut = z.object({
   /** Plugins are being installed, or are in place and waiting for a restart. */
   busy: z.boolean(),
   quietTime: QuietOut,
+});
+
+const LagReportOut = z.object({
+  id: Id,
+  /** "freeze": one long pause. "slow": low ticks per second for a while. "asked": someone asked for it. */
+  kind: z.enum(["freeze", "slow", "asked"]),
+  happenedAt: z.string(),
+  worstMs: z.number(), averageMs: z.number(), playersOnline: z.number().int(), entities: z.number().int(),
+  /** What caused it, in a few words. */
+  headline: z.string(), detail: z.string(),
+  /** False when the evidence doesn't point at one thing. */
+  sure: z.boolean(),
+  causes: z.array(z.object({
+    kind: z.enum(["plugin", "game", "memory"]), name: z.string(), /** From 0 to 1. */ share: z.number(), ms: z.number(),
+    method: z.string().nullable(), waiting: z.enum(["database", "web", "disk", "chunks"]).nullable(),
+  })),
+  /** Where in the world to look, with the players who were near. */
+  places: z.array(z.object({ world: z.string(), x: z.number(), z: z.number(), what: z.string(), players: z.array(z.object({ name: z.string(), distance: z.number() })) })),
+  /** spark's own file on the server, for spark's viewer. The plugin keeps the last five. */
+  profilePath: z.string().nullable(),
 });
 
 interface Row {
@@ -131,6 +153,51 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
       }
     }
     return { results };
+  });
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/lag-reports", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Lag noticed on an external server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there.",
+      params: z.object({ orgId: Id, bindingId: Id }), response: { 200: z.array(LagReportOut), 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.view");
+    const [server] = await sql`SELECT 1 FROM external_server_bindings WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
+    if (!server) throw notFound("External server");
+    const rows = await sql<{ id: string; report_key: string; kind: "freeze" | "slow" | "asked"; happened_at: Date; worst_ms: number; average_ms: number; players_online: number; entities: number; has_profile: boolean; diagnosis: LagDiagnosis }[]>`
+      SELECT id, report_key, kind, happened_at, worst_ms, average_ms, players_online, entities, has_profile, diagnosis
+      FROM external_lag_reports WHERE binding_id = ${req.params.bindingId} ORDER BY happened_at DESC LIMIT 20`;
+    return rows.map((r) => ({
+      id: r.id, kind: r.kind, happenedAt: r.happened_at.toISOString(), worstMs: r.worst_ms, averageMs: r.average_ms, playersOnline: r.players_online, entities: r.entities,
+      profilePath: r.has_profile ? `${LAG_FOLDER}/${r.report_key}.sparkprofile` : null, ...r.diagnosis,
+    }));
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/lag-reports", {
+    schema: {
+      tags: ["Hosting Providers"], summary: "Have the Arcten plugin make a lag report of the last few minutes now. It shows in the list a minute or two later. Audited.",
+      params: z.object({ orgId: Id, bindingId: Id }), response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req, reply) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.manage");
+    const [r] = await load(req.params.orgId, req.params.bindingId);
+    if (!r) throw notFound("External server");
+    if (!r.enabled || !r.running || /velocity/i.test(r.software ?? "")) throw new ApiError(409, "plugin_not_running", "Lag reports need the Arcten plugin running on a Paper or Purpur server.");
+    if ((comparePluginVersions(r.reported_version, "1.1.0") ?? -1) < 0) throw new ApiError(409, "plugin_outdated", "The server runs an older Arcten plugin. The new one loads at the next restart.");
+    try {
+      await runner.consoleSend(r.connection_id, r.external_server_id, "arcten report");
+    } catch (err) {
+      if (!(err instanceof RunnerError)) throw err;
+      throw new ApiError(502, "provider_error", err.message);
+    }
+    // The plugin mentions the report in its status file, which it writes every 30 seconds.
+    await sql`UPDATE external_server_companions SET poll_after = now() + interval '45 seconds' WHERE binding_id = ${r.id}`;
+    await audit(sql, req, {
+      organizationId: req.params.orgId, action: "provider.companion.lag_report", targetType: "external_server_binding", targetId: r.id, outcome: "success",
+      metadata: { externalServerId: r.external_server_id, name: r.external_name },
+    });
+    return noContent(reply);
   });
 
   app.delete("/organizations/:orgId/providers/servers/:bindingId/companion", {

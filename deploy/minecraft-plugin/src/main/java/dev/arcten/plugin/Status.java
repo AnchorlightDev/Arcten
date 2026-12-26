@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /** Writes plugins/Arcten/status.json, which Arcten reads now and then. Nothing is sent over the network. */
 final class Status {
@@ -16,8 +18,8 @@ final class Status {
 
     private Status() {}
 
-    /** `spark` is "included" (part of the server), "plugin" or "missing". `tps` and `mspt` are null on a proxy. */
-    static String json(String plugin, String server, int players, String spark, double[] tps, Double mspt) {
+    /** `lag` names the lag reports that are ready, newest first. `spark` is "included" (part of the server), "plugin" or "missing". `tps` and `mspt` are null on a proxy. */
+    static String json(String plugin, String server, int players, String spark, double[] tps, Double mspt, List<String> lag) {
         StringBuilder b = new StringBuilder(256);
         b.append("{\"v\":1,\"at\":").append(System.currentTimeMillis())
                 .append(",\"plugin\":").append(quote(plugin))
@@ -26,6 +28,7 @@ final class Status {
                 .append(",\"spark\":").append(quote(spark));
         if (tps != null && tps.length >= 3) b.append(",\"tps\":[").append(num(tps[0])).append(',').append(num(tps[1])).append(',').append(num(tps[2])).append(']');
         if (mspt != null) b.append(",\"mspt\":").append(num(mspt));
+        b.append(",\"lag\":[").append(lag.stream().map(Status::quote).collect(Collectors.joining(","))).append(']');
         return b.append('}').toString();
     }
 
@@ -53,7 +56,7 @@ final class Status {
         }
     }
 
-    private static String num(double v) {
+    static String num(double v) {
         return Double.isNaN(v) || Double.isInfinite(v) ? "0" : String.format(Locale.ROOT, "%.2f", v);
     }
 

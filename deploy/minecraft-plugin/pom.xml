@@ -4,7 +4,7 @@
   <groupId>dev.arcten</groupId>
   <artifactId>Arcten</artifactId>
   <!-- Raise this with every change to the plugin: Arcten replaces a jar whose version differs. -->
-  <version>1.0.0</version>
+  <version>1.1.0</version>
   <packaging>jar</packaging>
 
   <properties>

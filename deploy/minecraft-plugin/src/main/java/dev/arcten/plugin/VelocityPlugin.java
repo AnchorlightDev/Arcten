@@ -11,6 +11,7 @@ import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -47,7 +48,7 @@ public final class VelocityPlugin {
         });
         proxy.getScheduler().buildTask(this, countdown::tick).repeat(Duration.ofSeconds(1)).schedule();
         proxy.getScheduler().buildTask(this, () -> Status.write(Status.json(version, proxy.getVersion().getName() + " " + proxy.getVersion().getVersion(),
-                proxy.getPlayerCount(), proxy.getPluginManager().isLoaded("spark") ? "plugin" : "missing", null, null)))
+                proxy.getPlayerCount(), proxy.getPluginManager().isLoaded("spark") ? "plugin" : "missing", null, null, Collections.emptyList())))
                 .delay(Duration.ofSeconds(5)).repeat(Duration.ofSeconds(30)).schedule();
     }
 

@@ -87,6 +87,14 @@
   running, restart countdowns tick every second and work on Velocity proxies too,
   and the server's page shows ticks per second. It needs Paper, Purpur (Minecraft
   1.18 or newer) or Velocity, opens no port and sends nothing over the network.
+- **What caused the lag**: when a Paper or Purpur server freezes for a second, or
+  runs below about 16 ticks a second, the Arcten plugin has spark save its profile
+  and notes where players, mobs and hoppers were. Arcten then works out whether a
+  plugin, a part of the game, memory or the machine was behind it, and where in the
+  world to look, with the players nearby. The server's page lists what was found,
+  an alert is raised, and **Check now** makes a report on request. Nothing is
+  uploaded to spark's website. Servers get this with version 1.1.0 of the plugin,
+  which loads at their next restart.
 - **Logos**: servers show the logo of the software they run (Paper, Purpur, Folia,
   Velocity, Waterfall, Fabric, Forge or NeoForge), and plugins show their logo
   from Modrinth, Hangar or SpigotMC.

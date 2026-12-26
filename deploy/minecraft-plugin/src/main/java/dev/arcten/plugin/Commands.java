@@ -2,9 +2,9 @@ package dev.arcten.plugin;
 
 import java.util.Arrays;
 
-/** What Arcten types into the console: arcten restart, now, cancel and status. The same on Paper and Velocity. */
+/** What Arcten types into the console: arcten restart, now, cancel and status. The same on Paper and Velocity. Paper also has report. */
 final class Commands {
-    private static final String USAGE = "Use: arcten status, arcten restart <seconds left> <seconds in all> [reason], arcten now, or arcten cancel.";
+    private static final String USAGE = "Use: arcten status, arcten restart <seconds left> <seconds in all> [reason], arcten now, arcten cancel, or arcten report (Paper only).";
 
     private Commands() {}
 
