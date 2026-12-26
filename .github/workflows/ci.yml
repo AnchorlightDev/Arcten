@@ -46,6 +46,8 @@ jobs:
         run: pnpm --filter @arcten/api test
       - name: Provider runner tests
         run: pnpm --filter @arcten/provider-runner test
+      - name: MCP server tests
+        run: pnpm --filter @arcten/mcp-server test
       - name: Agent unit tests
         run: pnpm --filter @arcten/agent test
       - name: Installer syntax
@@ -150,7 +152,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: Build images
         run: |
-          for t in api worker web provider-runner; do
+          for t in api worker web provider-runner mcp; do
             docker build -f deploy/docker/Dockerfile --target $t -t arcten/$t:ci .
           done
       - name: Scan API image for high and critical vulnerabilities and secrets
@@ -190,6 +192,17 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: arcten/provider-runner:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          scanners: vuln,secret
+          trivy-config: trivy.yaml
+      - name: Scan MCP image for high and critical vulnerabilities and secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: arcten/mcp:ci
           format: table
           exit-code: '1'
           ignore-unfixed: true
@@ -300,6 +313,8 @@ jobs:
             image: arcten-web
           - target: provider-runner
             image: arcten-provider-runner
+          - target: mcp
+            image: arcten-mcp
     permissions:
       contents: read
       packages: write

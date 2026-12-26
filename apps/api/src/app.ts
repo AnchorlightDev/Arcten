@@ -34,6 +34,7 @@ import { jarRoutes } from "./routes/jars.js";
 import { accessRoutes } from "./routes/access.js";
 import { mfaRoutes } from "./routes/mfa.js";
 import { oidcRoutes } from "./routes/oidc.js";
+import { oauthRoutes } from "./routes/oauth.js";
 import { sftpRoutes } from "./routes/sftp.js";
 import { mcPortRoutes } from "./routes/mc-ports.js";
 import { bedrockRoutes } from "./routes/bedrock.js";
@@ -50,6 +51,8 @@ import { logRoutes } from "./routes/logs.js";
 import { eventRoutes } from "./routes/events.js";
 import { uptimeRoutes } from "./routes/uptime.js";
 import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
+import { providerCompanionRoutes } from "./routes/provider-companions.js";
+import { providerPluginRoutes } from "./routes/provider-plugins.js";
 import { providerRoutes } from "./routes/providers.js";
 import { migrationRoutes } from "./routes/migrations.js";
 import type { Bus } from "./bus.js";
@@ -61,7 +64,7 @@ import { PROVIDER_ERROR_STATUS, ProviderError } from "./providers/types.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 
 export interface Deps {
   config: Config;
@@ -276,6 +279,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(authRoutes);
       await v1.register(mfaRoutes);
       await v1.register(oidcRoutes);
+      await v1.register(oauthRoutes);
       await v1.register(orgRoutes);
       await v1.register(projectRoutes);
       await v1.register(memberRoutes);
@@ -306,6 +310,8 @@ export async function buildApp(deps: Deps) {
       await v1.register(uptimeRoutes);
       await v1.register(agentTunnelRoutes);
       await v1.register(providerRoutes);
+      await v1.register(providerPluginRoutes);
+      await v1.register(providerCompanionRoutes);
       await v1.register(migrationRoutes);
     },
     { prefix: "/api/v1" },

@@ -39,6 +39,9 @@ const runtime: Runtime = {
   start: async (id) => void runtimeLog.push(`start ${id.slice(0, 6)}`),
   stop: async (id) => void runtimeLog.push(`stop ${id.slice(0, 6)}`),
   restart: async (id) => void runtimeLog.push(`restart ${id.slice(0, 6)}`),
+  listByLabel: async (label) => (label.startsWith("arcten.db.server=") ? [{ id: MANAGED, state: "exited" }] : []),
+  inspect: async () => ({ state: { running: false }, memoryLimitBytes: 512 * 1024 ** 2 }),
+  updateResources: async (id, limits) => void runtimeLog.push(`limits ${id.slice(0, 6)} ${limits.cpuMillis} ${limits.memoryBytes}`),
 };
 
 async function until<T>(fn: () => Promise<T | undefined | null | false>, ms = 20_000): Promise<T> {
@@ -150,6 +153,25 @@ describe("agent session", () => {
     });
     expect(done.result).toEqual({ containerId: MANAGED.slice(0, 12) });
     expect(runtimeLog).toContain("restart c0ffee");
+  });
+
+  it("records shared server limits the node applied after the request stopped waiting", async () => {
+    const MiB = 1024 ** 2;
+    const serverId = crypto.randomUUID();
+    // The request has given up and put the old limits back; the operation is still on its way to the node.
+    await t.sql`INSERT INTO database_servers (id, node_id, engine, version, image, mode, port, cpu_millis, memory_bytes, admin_username, admin_password_cipher, admin_key_version)
+                VALUES (${serverId}, ${node.nodeId}, 'redis', '7', 'redis:7', 'shared', 15999, 500, ${512 * MiB}, 'default', ${Buffer.from("sealed")}, 1)`;
+    await t.sql`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes)
+                VALUES (${crypto.randomUUID()}, ${node.nodeId}, 'database_server', ${serverId}, 500, ${512 * MiB}, 0)`;
+    await t.sql`INSERT INTO operations (id, node_id, kind, params, deadline_at)
+                VALUES (${crypto.randomUUID()}, ${node.nodeId}, 'db.shared.resize', ${t.sql.json({ databaseId: crypto.randomUUID(), serverId, cpuMillis: 2000, memoryBytes: 1024 * MiB })}, now() + interval '60 seconds')`;
+    await t.bus.publish(node.nodeId, { type: "dispatch" });
+    await until(async () => (await t.sql`SELECT 1 FROM database_servers WHERE id = ${serverId} AND cpu_millis = 2000 AND memory_bytes = ${1024 * MiB}`).length);
+    expect(runtimeLog).toContain(`limits c0ffee 2000 ${1024 * MiB}`);
+    const [held] = await t.sql<{ cpu_millis: number; memory_bytes: string }[]>`SELECT cpu_millis, memory_bytes FROM resource_reservations WHERE owner_id = ${serverId}`;
+    expect([held!.cpu_millis, Number(held!.memory_bytes)]).toEqual([2000, 1024 * MiB]);
+    await t.sql`DELETE FROM resource_reservations WHERE owner_id = ${serverId}`;
+    await t.sql`DELETE FROM database_servers WHERE id = ${serverId}`;
   });
 
   it("is idempotent for repeated submissions", async () => {

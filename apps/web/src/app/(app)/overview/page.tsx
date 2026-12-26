@@ -44,6 +44,8 @@ function CountRow({ label, value, icon, href, detail }: { label: string; value?:
 type Tally = { total: number; failed: number; degraded: number };
 type Health = {
   services: Tally; minecraft: Tally; databases: Tally;
+  /** How many of the game servers are at a hosting provider, not on a node. */
+  externalServers: number;
   nodes: { total: number; offline: number; degraded: number };
   alerts: { active: number; critical: number };
   attention: { id: string; severity: Severity; kind: string; title: string; reason: string; href: string; since: string | null }[];
@@ -138,7 +140,7 @@ export default function OverviewPage() {
     if (!top && workloadCount === 0) {
       return { state: "ok" as const, title: "Nothing running yet", detail: `${ha.nodes.total ? `${ha.nodes.total} node${ha.nodes.total === 1 ? "" : "s"} ready` : "No nodes connected"} · deploy a service, game server or database to get started`, href: undefined };
     }
-    if (!top) return { state: "ok" as const, title: "All systems healthy", detail: `${(ha.services.total + ha.minecraft.total + ha.databases.total)} workloads${ha.nodes.total ? ` on ${ha.nodes.total} node${ha.nodes.total === 1 ? "" : "s"}` : ""} · nothing needs attention`, href: undefined };
+    if (!top) return { state: "ok" as const, title: "All systems healthy", detail: `${workloadCount - ha.externalServers} workload${workloadCount - ha.externalServers === 1 ? "" : "s"}${ha.nodes.total ? ` on ${ha.nodes.total} node${ha.nodes.total === 1 ? "" : "s"}` : ""}${ha.externalServers ? ` · ${ha.externalServers} at a hosting provider` : ""} · nothing needs attention`, href: undefined };
     const more = ha.attention.length - 1;
     return { state: top.severity, title: top.title, detail: <>{top.reason}{more > 0 && <span className="ml-1.5 font-medium text-fg">+{more} more issue{more === 1 ? "" : "s"}</span>}</>, href: top.href };
   })();

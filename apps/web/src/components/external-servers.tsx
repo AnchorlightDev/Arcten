@@ -2,9 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, RefreshCw, Square } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
 import { fmtBytes } from "@/components/charts";
 import { ServerCard } from "@/components/server-card";
-import { Badge, Button, ErrorBanner } from "@/components/ui";
+import { SoftwareLogo } from "@/components/software-logo";
+import { Badge, Button, ErrorBanner, Modal } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -27,6 +30,13 @@ export type ExternalServer = {
   playersOnline: number | null;
   playersMax: number | null;
   arctenServerId: string | null;
+  /** A newer build of its software is out. */
+  updateAvailable: boolean;
+  /** The build it runs and the newest build of its version, once Arcten has worked them out. */
+  softwareBuild: number | null;
+  latestBuild: number | null;
+  /** The next restart Arcten has planned, or null. */
+  nextRestart: { at: string; kind: "countdown" | "updates" | "daily" } | null;
 };
 
 class PowerRefused extends Error {}
@@ -52,12 +62,41 @@ export function ExternalStatusBadge({ status }: { status: string }) {
   return <Badge tone={STATUS_TONE[status] ?? "neutral"}>{status}</Badge>;
 }
 
+/** Shown beside a server's software when a newer build is out. Its page has the details and the update button. */
+export function ExternalUpdateBadge({ server: s }: { server: ExternalServer }) {
+  return s.updateAvailable ? <Badge tone="accent" className="ml-1.5 align-middle">Update available</Badge> : null;
+}
+
+/** The server's own page in Arcten, with its console. It sits with the other game servers, under Minecraft. */
+export const externalHref = (s: ExternalServer) => `/minecraft/external/${s.id}`;
+
 /** Whether this is a proxy that players join to reach other servers. */
 export const isExternalProxy = (s: ExternalServer) => /velocity|bungee|waterfall/i.test(s.software ?? "");
 
 /** For example "3 / 100", or null when the server isn't running or didn't say. */
 export const externalPlayers = (s: ExternalServer) =>
   s.status === "online" && s.playersOnline != null ? `${s.playersOnline}${s.playersMax != null ? ` / ${s.playersMax}` : ""}` : null;
+
+const RESTART_KINDS = { countdown: "counting down", updates: "loads plugin updates", daily: "daily" } as const;
+
+/** When the server next restarts and why, or that nothing is planned. The time is in the reader's own time zone. */
+export function ExternalNextRestart({ server: s }: { server: ExternalServer }) {
+  const r = s.nextRestart;
+  if (!r) return <span className="text-subtle">None planned</span>;
+  const at = new Date(r.at), now = new Date();
+  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const today = at.toDateString() === now.toDateString();
+  return (
+    <span className="inline-flex items-start gap-1.5" title={at.toLocaleString()}>
+      <RefreshCw className="mt-0.5 h-3 w-3 shrink-0 text-subtle" aria-hidden />
+      <span>
+        <span className="sr-only">Next restart: </span>
+        {r.kind === "countdown" && at <= now ? "Restarting now"
+          : <><time dateTime={r.at}>{today ? time : `${at.toLocaleDateString(undefined, { weekday: "short" })} ${time}`}</time> <span className="text-subtle">{RESTART_KINDS[r.kind]}</span></>}
+      </span>
+    </span>
+  );
+}
 
 /** Discovered servers, for one connection or (without an ID) the whole organisation. */
 export function useExternalServers(connectionId?: string | null, enabled = true) {
@@ -88,30 +127,49 @@ export function useExternalPower() {
       qc.invalidateQueries({ queryKey: ["provider-connections", org.id] });
     },
   });
-  const send = (server: ExternalServer, action: PowerAction) => {
-    if (action !== "start" && !confirm(`${action === "stop" ? "Stop" : "Restart"} ${server.name}? Anyone playing on it is disconnected.`)) return;
-    mutation.mutate({ server, action });
-  };
+  const send = (server: ExternalServer, action: PowerAction) => mutation.mutate({ server, action });
   return { mutation, send };
 }
 type Power = ReturnType<typeof useExternalPower>;
 
+const POWER_LABELS: Record<PowerAction, string> = { start: "Start", stop: "Stop", restart: "Restart" };
+
+/** What a power action does to the people on the server, shown before it is sent. */
+function powerEffect(s: ExternalServer, action: PowerAction): string {
+  if (action === "start") return `${providerName(s.providerType)} starts the server. It can take a few minutes before players can join.`;
+  const online = s.status === "online" ? s.playersOnline : null;
+  const who = online === 0 ? "Nobody is playing on it right now." : online ? `${online} ${online === 1 ? "player is" : "players are"} on it and will be disconnected.` : "Anyone playing on it is disconnected.";
+  return `${who} ${action === "stop" ? "It stays off until someone starts it again." : "It restarts straight away, without a warning in the game. To warn players first, use Restarts on the server's page."}`;
+}
+
 export function ExternalPowerButtons({ server: s, power, fill }: { server: ExternalServer; power: Power; /** Share the full width, for phones. */ fill?: boolean }) {
+  // Every action is confirmed in a dialog. The action stays set while the dialog closes, so its text doesn't change.
+  const [asked, setAsked] = useState<PowerAction>("restart");
+  const [open, setOpen] = useState(false);
+  const ask = (action: PowerAction) => { setAsked(action); setOpen(true); };
   const busy = (action: PowerAction) => power.mutation.isPending && power.mutation.variables?.server.id === s.id && power.mutation.variables.action === action;
   return (
     <div className={fill ? "flex gap-2 [&>button]:min-h-11 [&>button]:flex-1" : "flex items-center justify-end gap-1"}>
       {["offline", "crashed", "unknown"].includes(s.status) && (
-        <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} aria-label={`Start ${s.name}`} loading={busy("start")} onClick={() => power.send(s, "start")}>Start</Button>
+        <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} aria-label={`Start ${s.name}`} loading={busy("start")} onClick={() => ask("start")}>Start</Button>
       )}
       {["online", "unknown"].includes(s.status) && (
-        <Button size="sm" icon={<Square className="h-3.5 w-3.5" />} aria-label={`Stop ${s.name}`} loading={busy("stop")} onClick={() => power.send(s, "stop")}>Stop</Button>
+        <Button size="sm" icon={<Square className="h-3.5 w-3.5" />} aria-label={`Stop ${s.name}`} loading={busy("stop")} onClick={() => ask("stop")}>Stop</Button>
       )}
-      <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} aria-label={`Restart ${s.name}`} loading={busy("restart")} onClick={() => power.send(s, "restart")}>Restart</Button>
+      <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} aria-label={`Restart ${s.name}`} loading={busy("restart")} onClick={() => ask("restart")}>Restart</Button>
+      <Modal open={open} onOpenChange={setOpen} title={`${POWER_LABELS[asked]} ${s.name}?`}
+        footer={<>
+          <Button onClick={() => setOpen(false)}>Cancel</Button>
+          <Button variant={asked === "start" ? "primary" : "danger"} onClick={() => { setOpen(false); power.send(s, asked); }}>{POWER_LABELS[asked]}</Button>
+        </>}>
+        <p className="text-sm text-muted">{powerEffect(s, asked)}</p>
+        {s.status === "unknown" && <p className="mt-2 text-sm text-muted">Arcten can&apos;t tell whether this server is running right now.</p>}
+      </Modal>
     </div>
   );
 }
 
-const powerProblem = (m: Power["mutation"]) =>
+export const powerProblem = (m: Power["mutation"]) =>
   // A refusal carries the provider's own explanation; errorMessage() only knows Arcten's errors.
   m.error instanceof PowerRefused ? m.error.message : errorMessage(m.error);
 
@@ -120,17 +178,41 @@ export function ExternalServerCard({ server: s, power, canPower }: { server: Ext
   const m = power.mutation;
   const mine = m.variables?.server.id === s.id;
   return (
-    <ServerCard name={s.name} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
+    <ServerCard logo={<SoftwareLogo software={s.software} />} name={s.name} href={externalHref(s)} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
       facts={[
         ["Players", externalPlayers(s)],
-        ["Software", s.software && `${s.software} ${s.version ?? ""}`],
+        ["Software", s.software && <>{s.software} {s.version ?? ""}<ExternalUpdateBadge server={s} /></>],
         ["Address", externalAddress(s) && <span className="font-mono">{externalAddress(s)}</span>],
         ["Memory", s.allocatedMemoryMb && fmtBytes(s.allocatedMemoryMb * 1024 * 1024)],
+        ["Restart", <ExternalNextRestart key="restart" server={s} />],
       ]}>
-      {canPower && <div className="mt-3"><ExternalPowerButtons server={s} power={power} fill /></div>}
+      {/* Above the card's link, which covers the whole card. */}
+      {canPower && <div className="relative mt-3"><ExternalPowerButtons server={s} power={power} fill /></div>}
       {mine && m.isError && <div className="mt-2"><ErrorBanner message={powerProblem(m)} /></div>}
       {mine && m.isSuccess && <p role="status" className="mt-2 text-xs text-muted">{providerName(s.providerType)} accepted the {m.variables.action} request.</p>}
     </ServerCard>
+  );
+}
+
+/** Why servers have no status, when that is so: the reason their connection's last check failed, if there is one. */
+export function ExternalStatusProblem({ servers }: { servers: ExternalServer[] | undefined }) {
+  const { org } = useOrg();
+  const unknown = servers?.filter((s) => s.status === "unknown") ?? [];
+  const connections = useQuery({
+    queryKey: ["provider-connections", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/providers/connections", { params: { path: { orgId: org.id } } })),
+    enabled: unknown.length > 0,
+    refetchInterval: 30_000,
+  });
+  if (!unknown.length) return null;
+  const mine = connections.data?.filter((c) => unknown.some((s) => s.connectionId === c.id)) ?? [];
+  const reasons = [...new Set(mine.map((c) => (c.status === "authentication_required" ? "The sign-in at the provider has ended. Sign in again under Providers." : c.lastSyncError)).filter(Boolean))];
+  if (!reasons.length) return <p className="text-xs text-subtle">Arcten couldn&apos;t get a recent status for the servers marked unknown. Start, stop and restart may still work.</p>;
+  return (
+    <div className="space-y-2">
+      <ErrorBanner message={`No current server status. ${reasons.join(" ")}`} />
+      <p className="text-xs text-subtle">Until this is fixed, the console, restarts, updates and power buttons may not work either. <Link href="/providers" className="text-accent-text hover:underline">Open Providers</Link></p>
+    </div>
   );
 }
 
@@ -144,7 +226,7 @@ export function ExternalServerNotes({ servers, power }: { servers: ExternalServe
         <p role="status" className="hidden px-4 pt-3 text-xs text-muted md:block">{providerName(m.variables.server.providerType)} accepted the {m.variables.action} request for {m.variables.server.name}.</p>
       )}
       {servers?.some((s) => s.status === "unknown") && (
-        <p className="px-4 py-3 text-xs text-subtle">Arcten couldn&apos;t get a recent status for the servers marked unknown. Start, stop and restart may still work.</p>
+        <div className="px-4 py-3"><ExternalStatusProblem servers={servers} /></div>
       )}
     </>
   );

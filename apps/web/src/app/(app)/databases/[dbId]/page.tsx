@@ -16,7 +16,7 @@ const TONE: Record<string, "ok" | "warn" | "danger" | "accent" | undefined> = {
 
 export default function DatabasePage() {
   const { dbId } = useParams<{ dbId: string }>();
-  const { org } = useOrg();
+  const { org, user } = useOrg();
   const qc = useQueryClient();
   const router = useRouter();
   const path = { orgId: org.id, dbId };
@@ -54,6 +54,11 @@ export default function DatabasePage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [sourceFenced, setSourceFenced] = useState(false);
   const [dataLossAccepted, setDataLossAccepted] = useState(false);
+  const [showLimits, setShowLimits] = useState(false);
+  const [limitCpu, setLimitCpu] = useState("");
+  const [limitMemory, setLimitMemory] = useState("");
+  const [limitsBusy, setLimitsBusy] = useState(false);
+  const [limitsError, setLimitsError] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["database", org.id, dbId] });
   useEffect(() => {
     if (!scheduleLoaded && backups.data) {
@@ -78,6 +83,31 @@ export default function DatabasePage() {
     setBusy(a); setErr(null);
     try { await unwrap(api.POST("/api/v1/organizations/{orgId}/databases/{dbId}/actions/{action}", { params: { path: { ...path, action: a } } })); refresh(); }
     catch (e) { setErr(errorMessage(e)); } finally { setBusy(null); }
+  }
+
+  // A shared server's limits cover every project's databases on the node, so only platform admins change them.
+  const canChangeLimits = d?.serverMode === "shared" && user.platformRole !== "none";
+  const limitCpuMillis = Math.round(Number(limitCpu) * 1000);
+  const limitMemoryMiB = Number(limitMemory);
+  const limitsValid = limitCpu.trim() !== "" && limitMemory.trim() !== "" && limitCpuMillis >= 100 && limitCpuMillis <= 32000
+    && Number.isInteger(limitMemoryMiB) && limitMemoryMiB >= 64 && limitMemoryMiB <= 65536;
+
+  function openLimits() {
+    if (!d) return;
+    setLimitCpu(String(d.cpuMillis / 1000));
+    setLimitMemory(String(Math.round(d.memoryBytes / 1048576)));
+    setLimitsError(null);
+    setShowLimits(true);
+  }
+
+  async function saveLimits() {
+    if (!limitsValid) return;
+    setLimitsBusy(true); setLimitsError(null);
+    try {
+      await unwrap(api.PUT("/api/v1/organizations/{orgId}/databases/{dbId}/server-limits", { params: { path }, body: { cpuMillis: limitCpuMillis, memoryBytes: limitMemoryMiB * 1048576 } }));
+      setShowLimits(false);
+      await refresh();
+    } catch (e) { setLimitsError(errorMessage(e)); } finally { setLimitsBusy(false); }
   }
 
   async function createBackup() {
@@ -270,6 +300,24 @@ export default function DatabasePage() {
           ))}
         </dl>
       )}
+      {canChangeLimits && <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-2xs text-subtle">Memory and CPU are shared by every database on this server.</p>
+        <Button size="sm" variant="secondary" disabled={!d?.node?.connected} onClick={openLimits}>Change limits</Button>
+      </div>}
+      {canChangeLimits && <Modal open={showLimits} onOpenChange={(open) => { setShowLimits(open); if (!open) setLimitsError(null); }} title="Change server limits"
+        description="These limits apply to the whole shared server, so every database on it gets them. They take effect straight away, without a restart."
+        footer={<><Button variant="ghost" onClick={() => setShowLimits(false)}>Cancel</Button><Button loading={limitsBusy} disabled={!limitsValid} onClick={() => void saveLimits()}>Save limits</Button></>}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="CPU (vCPU)" htmlFor="limit-cpu" hint="0.1 to 32">
+            <input id="limit-cpu" className="input" type="number" inputMode="decimal" min={0.1} max={32} step={0.1} value={limitCpu} onChange={(e) => setLimitCpu(e.target.value)} disabled={limitsBusy} />
+          </Field>
+          <Field label="Memory (MiB)" htmlFor="limit-memory" hint="64 to 65536">
+            <input id="limit-memory" className="input" type="number" inputMode="numeric" min={64} max={65536} step={64} value={limitMemory} onChange={(e) => setLimitMemory(e.target.value)} disabled={limitsBusy} />
+          </Field>
+        </div>
+        <p className="mt-3 text-xs text-muted">More memory only helps once the database engine is set to use it. Memory can't be lowered below what the server is using now, plus a little room.</p>
+        {limitsError && <div className="mt-3"><ErrorBanner message={limitsError} /></div>}
+      </Modal>}
       {d?.storageQuotaError && <div className="mt-2 rounded border border-danger/30 bg-danger/[.07] px-3 py-2 text-xs text-danger" role="status">Storage quota: {d.storageQuotaError}</div>}
       {d?.storageQuotaState === "unavailable" && <p className="mt-2 text-2xs text-subtle">Hard database-volume quotas require Docker storage on XFS with project quotas enabled and the updated node installer.</p>}
 

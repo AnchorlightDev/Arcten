@@ -1,6 +1,6 @@
 {
   "name": "@arcten/core",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -37,6 +37,34 @@
     "./provider-runner": {
       "types": "./dist/provider-runner.d.ts",
       "default": "./dist/provider-runner.js"
+    },
+    "./provider-restarts": {
+      "types": "./dist/provider-restarts.d.ts",
+      "default": "./dist/provider-restarts.js"
+    },
+    "./provider-software": {
+      "types": "./dist/provider-software.d.ts",
+      "default": "./dist/provider-software.js"
+    },
+    "./plugin-jars": {
+      "types": "./dist/plugin-jars.d.ts",
+      "default": "./dist/plugin-jars.js"
+    },
+    "./spark-profile": {
+      "types": "./dist/spark-profile.d.ts",
+      "default": "./dist/spark-profile.js"
+    },
+    "./lag-report": {
+      "types": "./dist/lag-report.d.ts",
+      "default": "./dist/lag-report.js"
+    },
+    "./companion": {
+      "types": "./dist/companion.d.ts",
+      "default": "./dist/companion.js"
+    },
+    "./plugin-sites": {
+      "types": "./dist/plugin-sites.d.ts",
+      "default": "./dist/plugin-sites.js"
     }
   },
   "scripts": {

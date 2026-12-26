@@ -92,3 +92,138 @@ describe("managed databases", () => {
     expect(list.body.items.some((x: { id: string }) => x.id === d.body.id)).toBe(false);
   });
 });
+
+describe("shared server limits", () => {
+  const MiB = 1024 ** 2;
+  let dbId: string;
+  let serverId: string;
+  // What the node agent answers to the next resize: "ok", or the error it reports.
+  let agentAnswer = "ok";
+
+  const limits = (body: object, as = owner) => as.put(`${base()}/databases/${dbId}/server-limits`, body);
+  const stored = async () => {
+    const [server] = await t.sql<{ cpu_millis: number; memory_bytes: string }[]>`SELECT cpu_millis, memory_bytes FROM database_servers WHERE id = ${serverId}`;
+    const [held] = await t.sql<{ cpu_millis: number; memory_bytes: string }[]>`SELECT cpu_millis, memory_bytes FROM resource_reservations WHERE owner_type = 'database_server' AND owner_id = ${serverId}`;
+    return { server: [server!.cpu_millis, Number(server!.memory_bytes)], reserved: [held!.cpu_millis, Number(held!.memory_bytes)] };
+  };
+  const resizeOps = async () => (await t.sql<{ params: { serverId: string; cpuMillis: number; memoryBytes: number } }[]>`
+    SELECT params FROM operations WHERE kind = 'db.shared.resize' ORDER BY created_at`).map((op) => op.params);
+
+  beforeAll(async () => {
+    const d = await create({ name: "Limits DB", engine: "mysql" });
+    dbId = d.body.id;
+    const [row] = await t.sql<{ server_id: string; node_id: string }[]>`SELECT server_id, node_id FROM managed_databases WHERE id = ${dbId}`;
+    serverId = row!.server_id;
+    t.bus.subscribe(row!.node_id, () => {
+      void (async () => {
+        const ops = await t.sql<{ id: string }[]>`SELECT id FROM operations WHERE node_id = ${row!.node_id} AND status = 'queued' AND kind = 'db.shared.resize'`;
+        for (const op of ops) {
+          if (agentAnswer === "ok") await t.sql`UPDATE operations SET status = 'succeeded', finished_at = now(), result = '{}' WHERE id = ${op.id}`;
+          else await t.sql`UPDATE operations SET status = 'failed', finished_at = now(), error = ${agentAnswer} WHERE id = ${op.id}`;
+        }
+      })().catch(() => {}); // the database closes when the tests finish
+    });
+  });
+
+  it("starts at the limits the server was created with", async () => {
+    expect(await stored()).toEqual({ server: [500, 512 * MiB], reserved: [500, 512 * MiB] });
+  });
+
+  it("raises the limits on the node and in every record", async () => {
+    const other = await create({ name: "Limits neighbour", engine: "mysql" });
+    const r = await limits({ cpuMillis: 2000, memoryBytes: 1024 * MiB });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ cpuMillis: 2000, memoryBytes: 1024 * MiB, serverMode: "shared" });
+    expect(await stored()).toEqual({ server: [2000, 1024 * MiB], reserved: [2000, 1024 * MiB] });
+    expect((await resizeOps()).at(-1)).toMatchObject({ serverId, cpuMillis: 2000, memoryBytes: 1024 * MiB });
+    // The other database on the same server reports the new limits too.
+    expect((await owner.get(`${base()}/databases/${other.body.id}`)).body).toMatchObject({ cpuMillis: 2000, memoryBytes: 1024 * MiB });
+    const [entry] = await t.sql<{ metadata: { previousCpuMillis: number; cpuMillis: number } }[]>`SELECT metadata FROM audit_events WHERE action = 'database.server.resize' ORDER BY occurred_at DESC LIMIT 1`;
+    expect(entry!.metadata).toMatchObject({ previousCpuMillis: 500, cpuMillis: 2000 });
+  });
+
+  it("lowers the limits again", async () => {
+    const r = await limits({ cpuMillis: 1000, memoryBytes: 768 * MiB });
+    expect(r.status).toBe(200);
+    expect(await stored()).toEqual({ server: [1000, 768 * MiB], reserved: [1000, 768 * MiB] });
+  });
+
+  it("refuses more CPU than the node has, and more memory than it can give", async () => {
+    const before = (await resizeOps()).length;
+    const cpu = await limits({ cpuMillis: 16000, memoryBytes: 768 * MiB }); // the node has 8 vCPU
+    expect(cpu.status).toBe(409);
+    expect(cpu.body.error.code).toBe("no_capacity");
+    const memory = await limits({ cpuMillis: 1000, memoryBytes: 32 * 1024 * MiB }); // the node has 16 GiB
+    expect(memory.status).toBe(409);
+    expect(memory.body.error.code).toBe("no_capacity");
+    expect(await stored()).toEqual({ server: [1000, 768 * MiB], reserved: [1000, 768 * MiB] });
+    expect((await resizeOps()).length).toBe(before); // nothing was sent to the node
+  });
+
+  it("allows lowering one limit while the other is already more than the node can give", async () => {
+    // Memory promised elsewhere on the node now exceeds what it has.
+    const [row] = await t.sql<{ node_id: string }[]>`SELECT node_id FROM managed_databases WHERE id = ${dbId}`;
+    const holdId = crypto.randomUUID();
+    await t.sql`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${holdId}, ${row!.node_id}, 'service', ${crypto.randomUUID()}, 0, ${64 * 1024 * MiB}, 0)`;
+    try {
+      expect((await limits({ cpuMillis: 2000, memoryBytes: 768 * MiB })).status).toBe(200); // more CPU, same memory
+      expect((await limits({ cpuMillis: 2000, memoryBytes: 512 * MiB })).status).toBe(200); // less memory
+      expect((await limits({ cpuMillis: 2000, memoryBytes: 1024 * MiB })).body.error.code).toBe("no_capacity");
+    } finally {
+      await t.sql`DELETE FROM resource_reservations WHERE id = ${holdId}`;
+    }
+    expect(await stored()).toEqual({ server: [2000, 512 * MiB], reserved: [2000, 512 * MiB] });
+  });
+
+  it("puts the records back when the node can't apply the change", async () => {
+    agentAnswer = "Cannot update container: memory limit is below current usage";
+    try {
+      const r = await limits({ cpuMillis: 2000, memoryBytes: 64 * MiB });
+      expect(r.status).toBe(409);
+      expect(r.body.error.code).toBe("operation_failed");
+      expect(r.body.error.message).toContain("below current usage");
+    } finally { agentAnswer = "ok"; }
+    expect(await stored()).toEqual({ server: [2000, 512 * MiB], reserved: [2000, 512 * MiB] });
+    expect((await owner.get(`${base()}/databases/${dbId}`)).body).toMatchObject({ cpuMillis: 2000, memoryBytes: 512 * MiB });
+  });
+
+  it("asks for an agent update when the node's agent is too old", async () => {
+    agentAnswer = 'Unsupported operation "db.shared.resize" for agent 1.1.0';
+    try {
+      const r = await limits({ cpuMillis: 3000, memoryBytes: 512 * MiB });
+      expect(r.status).toBe(409);
+      expect(r.body.error.code).toBe("agent_update_required");
+    } finally { agentAnswer = "ok"; }
+    expect(await stored()).toEqual({ server: [2000, 512 * MiB], reserved: [2000, 512 * MiB] });
+  });
+
+  it("rejects limits outside the allowed range", async () => {
+    expect((await limits({ cpuMillis: 50, memoryBytes: 512 * MiB })).status).toBe(400);
+    expect((await limits({ cpuMillis: 1000, memoryBytes: 32 * MiB })).status).toBe(400);
+    expect((await limits({ cpuMillis: 1000 })).status).toBe(400);
+  });
+
+  it("is for platform administrators only", async () => {
+    const viewer = await addMember("limits-viewer@anchorlight.dev");
+    expect((await limits({ cpuMillis: 4000, memoryBytes: 512 * MiB }, viewer)).status).toBe(403);
+    // An organisation admin runs their own projects, but the server also holds other organisations' databases.
+    const admin = await addMember("limits-admin@anchorlight.dev");
+    await t.sql`UPDATE organization_memberships SET role = 'org_admin' WHERE user_id = (SELECT id FROM users WHERE email = 'limits-admin@anchorlight.dev')`;
+    const refused = await limits({ cpuMillis: 4000, memoryBytes: 512 * MiB }, admin);
+    expect(refused.status).toBe(403);
+    expect(await stored()).toEqual({ server: [2000, 512 * MiB], reserved: [2000, 512 * MiB] });
+  });
+
+  it("refuses while the node is offline", async () => {
+    const [row] = await t.sql<{ node_id: string }[]>`SELECT node_id FROM managed_databases WHERE id = ${dbId}`;
+    await t.sql`UPDATE nodes SET connection_state = 'disconnected' WHERE id = ${row!.node_id}`;
+    try {
+      const r = await limits({ cpuMillis: 1000, memoryBytes: 512 * MiB });
+      expect(r.status).toBe(409);
+      expect(r.body.error.code).toBe("node_offline");
+    } finally {
+      await t.sql`UPDATE nodes SET connection_state = 'connected' WHERE id = ${row!.node_id}`;
+    }
+    expect(await stored()).toEqual({ server: [2000, 512 * MiB], reserved: [2000, 512 * MiB] });
+  });
+});

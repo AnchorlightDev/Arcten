@@ -53,7 +53,7 @@ describe("plugin updates", () => {
       const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
       if (url.endsWith("/v2/version_files")) return json({ [OLD]: version("v540", "LuckPerms-5.4.0.jar", OLD) });
       if (url.endsWith("/v2/version_files/update")) return json({ [OLD]: version("v541", "LuckPerms-5.4.1.jar", NEW) });
-      if (url.includes("/v2/projects?")) return json([{ id: "lp", title: "LuckPerms" }]);
+      if (url.includes("/v2/projects?")) return json([{ id: "lp", title: "LuckPerms", icon_url: "https://cdn.modrinth.com/data/lp/icon.webp" }]);
       if (url.includes("/v2/version/v541")) return json(version("v541", "LuckPerms-5.4.1.jar", NEW));
       return new Response("nope", { status: 404 });
     });
@@ -64,7 +64,7 @@ describe("plugin updates", () => {
       const res = await u.check(r, null);
       expect(res).toMatchObject({ checked: 1, updates: 1, applied: [] });
       const [p] = await u.rows(serverId);
-      expect(p).toMatchObject({ filename: "LuckPerms-5.4.0.jar", source: "modrinth", project_title: "LuckPerms", version_number: "v540", latest_version_number: "v541" });
+      expect(p).toMatchObject({ filename: "LuckPerms-5.4.0.jar", source: "modrinth", project_title: "LuckPerms", icon_url: "https://cdn.modrinth.com/data/lp/icon.webp", version_number: "v540", latest_version_number: "v541" });
 
       await t.sql`UPDATE mc_plugins SET auto_update = true WHERE server_id = ${serverId}`;
       const auto = await u.check(r, null, { applyAuto: true });

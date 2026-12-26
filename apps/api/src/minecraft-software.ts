@@ -48,7 +48,7 @@ const bases = () => ({
   mojang: process.env.ARCTEN_MOJANG_MANIFEST ?? "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
 });
 
-const UA = { "user-agent": "Arcten/1.2.0 (https://anchorlight.dev; self-hosted control plane)" };
+const UA = { "user-agent": "Arcten/1.3.0 (https://anchorlight.dev; self-hosted control plane)" };
 const cache = new Map<string, { at: number; value: unknown }>();
 
 async function getJson<T>(url: string): Promise<T> {

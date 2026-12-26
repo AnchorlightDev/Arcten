@@ -157,7 +157,7 @@ export function defaultCapabilities(): ProviderCapabilities {
   };
 }
 
-/** What Arcten can do with a Shockbyte connection today. The CLI also covers console, files and backups; Arcten doesn't use those yet. */
+/** What Arcten can do with a Shockbyte connection today. The CLI also covers backups; Arcten doesn't use those yet. */
 export function shockbyteVerifiedCapabilities(): ProviderCapabilities {
   const supported: CapabilityInfo = { status: "supported" };
   const unsupported = (reason: string): CapabilityInfo => ({ status: "unsupported", reason });
@@ -167,9 +167,10 @@ export function shockbyteVerifiedCapabilities(): ProviderCapabilities {
     discovery: supported,
     authentication: supported,
     power: { start: supported, stop: supported, restart: supported, kill: noCommand },
-    console: { history: notYet, send: notYet, stream: notYet },
+    // Arcten reads the console by asking again every few seconds, which is why "stream" is not supported.
+    console: { history: supported, send: supported, stream: notYet },
     monitoring: { serverStatus: supported, resources: noCommand, players: supported },
-    files: { list: notYet, read: notYet, write: notYet, upload: notYet, download: notYet, mkdir: notYet, rename: notYet, delete: notYet, search: notYet, zip: notYet, unzip: notYet },
+    files: { list: supported, read: supported, write: supported, upload: supported, download: supported, mkdir: supported, rename: supported, delete: supported, search: notYet, zip: notYet, unzip: notYet },
     sftp: noCommand,
     backups: { list: notYet, create: notYet, restore: notYet, download: notYet, delete: noCommand },
     schedules: noCommand,

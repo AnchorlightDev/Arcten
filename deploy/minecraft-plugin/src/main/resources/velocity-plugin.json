@@ -1,0 +1,8 @@
+{
+  "id": "arcten",
+  "name": "Arcten",
+  "version": "${project.version}",
+  "description": "Restart countdowns and server health for the Arcten panel.",
+  "authors": ["Anchorlight"],
+  "main": "dev.arcten.plugin.VelocityPlugin"
+}

@@ -5,6 +5,7 @@ import { ChevronRight, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { SoftwareLogo } from "@/components/software-logo";
 import { Button, cx, ErrorBanner, Field, PageHeader } from "@/components/ui";
 import { JarPicker } from "@/components/jar-picker";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
@@ -196,8 +197,13 @@ export default function NewMinecraftServerPage() {
             {[...(software.data?.items ?? []).filter((s) => s.id !== "velocity"), ...(software.data ? [{ id: "upload", name: "Uploaded JAR", description: "A jar from your organisation's jar library. Upload one here." }] : [])].map((s) => (
               <button type="button" key={s.id} role="radio" aria-checked={sw === s.id} onClick={() => setSw(s.id as Software)}
                 className={cx("rounded border px-3 py-2.5 text-left", sw === s.id ? "border-accent bg-accent/[.07]" : "border-line-strong hover:border-subtle")}>
-                <div className="text-[13px] font-medium">{s.name}</div>
-                <div className="mt-0.5 text-xs text-muted">{s.description}</div>
+                <div className="flex items-start gap-2.5">
+                  <SoftwareLogo software={s.name} />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium">{s.name}</div>
+                    <div className="mt-0.5 text-xs text-muted">{s.description}</div>
+                  </div>
+                </div>
               </button>
             ))}
           </div>

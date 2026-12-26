@@ -1,15 +1,18 @@
 {
   "name": "@arcten/mcp-server",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "bin": {
-    "arcten-mcp": "./dist/main.js"
+    "arcten-mcp": "./dist/main.js",
+    "arcten-mcp-http": "./dist/http.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "tsx src/main.ts"
+    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
+    "start": "tsx src/main.ts",
+    "start:http": "tsx src/http.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

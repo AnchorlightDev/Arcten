@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dbContainerName, dbVolumeName, engineConfig } from "../src/database.js";
+import { Databases, dbContainerName, dbVolumeName, engineConfig } from "../src/database.js";
+import type { Runtime } from "../src/docker.js";
 
 const creds = { dbName: "app", username: "app", password: "s3cret-pw" };
 
@@ -30,5 +31,76 @@ describe("engineConfig", () => {
     const id = "11111111-2222-3333-4444-555555555555";
     expect(dbContainerName("survivaldb", id)).toBe("ls-db-survivaldb-11111111");
     expect(dbVolumeName(id)).toBe("ls-db-vol-11111111-222");
+  });
+});
+
+describe("resizeSharedServer", () => {
+  const serverId = "11111111-2222-3333-4444-555555555555";
+  const MiB = 1024 ** 2;
+  function setup(containers: { id: string; state: string }[] = [{ id: "abc123", state: "running" }], now: { limit?: number; used?: number | null } = {}) {
+    const calls: unknown[] = [];
+    const runtime = {
+      listByLabel: async (label: string) => { calls.push(["list", label]); return containers; },
+      inspect: async () => ({ state: { running: containers[0]?.state === "running" }, memoryLimitBytes: now.limit ?? 512 * MiB }),
+      stats: async () => (now.used === null ? null : { cpuPercent: 0, memoryUsedBytes: now.used ?? 200 * MiB }),
+      updateResources: async (id: string, limits: object) => { calls.push(["update", id, limits]); },
+      stop: async () => { calls.push(["stop"]); },
+      restart: async () => { calls.push(["restart"]); },
+    } as unknown as Runtime;
+    return { db: new Databases(runtime, "/tmp/arcten-test"), calls, lines: [] as string[] };
+  }
+
+  it("changes the limits of the server's container without stopping it", async () => {
+    const { db, calls, lines } = setup();
+    const result = await db.resizeSharedServer(serverId, 1500, 1024 * MiB, (text) => lines.push(text));
+    expect(result).toEqual({ serverId, cpuMillis: 1500, memoryBytes: 1024 * MiB });
+    expect(calls).toEqual([["list", `arcten.db.server=${serverId}`], ["update", "abc123", { cpuMillis: 1500, memoryBytes: 1024 * MiB }]]);
+    expect(lines.join(" ")).toContain("1.5 vCPU and 1024 MiB");
+  });
+
+  it("refuses limits outside the allowed range before touching Docker", async () => {
+    for (const [cpu, memory] of [[50, 512 * MiB], [64_000, 512 * MiB], [1000, 32 * MiB], [1000.5, 512 * MiB], [NaN, 512 * MiB], [1000, NaN]] as const) {
+      const { db, calls } = setup();
+      await expect(db.resizeSharedServer(serverId, cpu, memory, () => {})).rejects.toThrow("Invalid shared database server limits");
+      expect(calls).toEqual([]);
+    }
+  });
+
+  const updated = (calls: unknown[]) => calls.some((call) => (call as string[])[0] === "update");
+
+  it("refuses to lower memory below what a running server uses, because the kernel would kill it", async () => {
+    const low = setup(undefined, { limit: 1024 * MiB, used: 500 * MiB });
+    await expect(low.db.resizeSharedServer(serverId, 1000, 256 * MiB, () => {})).rejects.toThrow("using 500 MiB of memory, so the limit can't go below 550 MiB");
+    expect(updated(low.calls)).toBe(false);
+    const tight = setup(undefined, { limit: 1024 * MiB, used: 500 * MiB });
+    await expect(tight.db.resizeSharedServer(serverId, 1000, 510 * MiB, () => {})).rejects.toThrow("can't go below");
+    const enough = setup(undefined, { limit: 1024 * MiB, used: 500 * MiB });
+    await enough.db.resizeSharedServer(serverId, 1000, 600 * MiB, () => {});
+    expect(updated(enough.calls)).toBe(true);
+  });
+
+  it("doesn't lower memory when the server's use can't be read", async () => {
+    const { db, calls } = setup(undefined, { limit: 1024 * MiB, used: null });
+    await expect(db.resizeSharedServer(serverId, 1000, 512 * MiB, () => {})).rejects.toThrow("Couldn't read how much memory");
+    expect(updated(calls)).toBe(false);
+  });
+
+  it("can raise the limits of a server that is nearly full, and lower those of a stopped one", async () => {
+    const full = setup(undefined, { limit: 512 * MiB, used: 511 * MiB });
+    await full.db.resizeSharedServer(serverId, 2000, 512 * MiB, () => {}); // more CPU, same memory
+    await full.db.resizeSharedServer(serverId, 2000, 520 * MiB, () => {});
+    expect(full.calls.filter((call) => (call as string[])[0] === "update")).toHaveLength(2);
+    const stopped = setup([{ id: "abc123", state: "exited" }], { limit: 1024 * MiB, used: null });
+    await stopped.db.resizeSharedServer(serverId, 1000, 128 * MiB, () => {});
+    expect(updated(stopped.calls)).toBe(true);
+  });
+
+  it("refuses a malformed server ID and a server with no container", async () => {
+    const bad = setup();
+    await expect(bad.db.resizeSharedServer("../etc", 1000, 512 * MiB, () => {})).rejects.toThrow("Invalid shared database server ID");
+    expect(bad.calls).toEqual([]);
+    const missing = setup([]);
+    await expect(missing.db.resizeSharedServer(serverId, 1000, 512 * MiB, () => {})).rejects.toThrow("was not found");
+    expect(missing.calls.some((call) => (call as string[])[0] === "update")).toBe(false);
   });
 });

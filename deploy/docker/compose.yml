@@ -93,7 +93,7 @@ services:
     networks: [providers]
 
   web:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", ARCTEN_MCP_ORIGIN: "http://mcp:8090", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}" } }
     image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}web:${ARCTEN_VERSION:-0.1.0}
     restart: unless-stopped
     environment:
@@ -108,6 +108,24 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    networks: [internal]
+
+  # MCP server for Claude, reached through the panel at /mcp. It holds no secrets and no login: each
+  # request brings the caller's own API token. It isn't published on a host port.
+  mcp:
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: mcp }
+    image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}mcp:${ARCTEN_VERSION:-0.1.0}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    environment:
+      ARCTEN_API_ORIGIN: http://api:8080
+      # Where clients that sign in with OAuth are sent: the panel's public address.
+      ARCTEN_PUBLIC_URL: ${ARCTEN_PUBLIC_URL:?set ARCTEN_PUBLIC_URL}
+    depends_on: { api: { condition: service_healthy } }
     networks: [internal]
 
   cli:

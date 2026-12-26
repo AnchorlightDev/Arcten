@@ -1,0 +1,337 @@
+/**
+ * Plugin updates for servers at a hosting provider.
+ *
+ * The worker does the work (see apps/worker/src/provider-plugins.ts). These routes show what it found,
+ * ask it to look again, link a plugin to its page, and record the updates a person approves.
+ */
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { newestPlugin, PLUGIN_SITES, pluginPlatform, pluginRefFromUrl, PluginSiteError } from "@arcten/core/plugin-sites";
+import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour } from "@arcten/core/provider-restarts";
+import { audit } from "../audit.js";
+import type { Sql } from "../db.js";
+import { ApiError, demand, ErrorBody, notFound, orgSubject, requireAuth } from "../http.js";
+import { Id } from "../schemas.js";
+
+const BindingParams = z.object({ orgId: Id, bindingId: Id });
+const FileName = z.string().min(5).max(255).regex(/^[^/\\]+\.jar$/i, "Name a .jar file.");
+
+const PluginOut = z.object({
+  file: z.string(),
+  /** What the jar calls itself, or null when it isn't a plugin Arcten can read. */
+  name: z.string().nullable(),
+  version: z.string().nullable(),
+  /** The page the plugin comes from, or null when Arcten doesn't know. */
+  source: z.object({
+    site: z.enum(PLUGIN_SITES), title: z.string().nullable(), url: z.string().nullable(), iconUrl: z.string().nullable(),
+    /** "checksum": the site knows this exact file. "website": the jar names this page. "link": a person linked it. */
+    matchedBy: z.enum(["checksum", "website", "link"]),
+  }).nullable(),
+  /** The newest finished version for this server's Minecraft version. */
+  latestVersion: z.string().nullable(),
+  latestVersionId: z.string().nullable(),
+  updateAvailable: z.boolean(),
+  /** Whether Arcten can install the newest version itself. When it can't, `note` says why. */
+  installable: z.boolean(),
+  note: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
+export const RESTART = ["none", "now", "quiet"] as const;
+const UpdateOut = z.object({
+  /** "waiting": the plugins are in place and the restart is still to come. */
+  status: z.enum(["queued", "installing", "waiting", "done", "failed", "cancelled"]),
+  restart: z.enum(RESTART),
+  /** When the restart at the quiet time falls. */
+  restartAt: z.string().nullable(),
+  requestedAt: z.string(),
+  requestedBy: z.string().nullable(),
+  note: z.string().nullable(),
+  items: z.array(z.object({
+    file: z.string(), name: z.string(), from: z.string().nullable(), to: z.string(), status: z.enum(["waiting", "done", "failed"]), newFile: z.string().nullable(), error: z.string().nullable(),
+  })),
+});
+
+interface UpdateRow {
+  status: z.infer<typeof UpdateOut>["status"]; restart: (typeof RESTART)[number]; restart_at: Date | null; created_at: Date; display_name: string | null;
+  note: string | null; items: z.infer<typeof UpdateOut>["items"];
+}
+const toUpdate = (u: UpdateRow): z.infer<typeof UpdateOut> => ({
+  status: u.status, restart: u.restart, restartAt: u.restart_at?.toISOString() ?? null, requestedAt: u.created_at.toISOString(), requestedBy: u.display_name ?? null, note: u.note, items: u.items,
+});
+
+/** The server's next quiet hour, from the player counts Arcten keeps. */
+export const QuietOut = z.object({ at: z.string(), averagePlayers: z.number() }).nullable();
+
+const ServerPluginsOut = z.object({
+  /** False when this server's software doesn't load plugins from these sites. */
+  supported: z.boolean(),
+  plugins: z.array(PluginOut),
+  checkedAt: z.string().nullable(),
+  /** A check is waiting to run or running now. */
+  checking: z.boolean(),
+  error: z.string().nullable(),
+  /** The update approved most recently. */
+  update: UpdateOut.nullable(),
+  quietTime: QuietOut,
+});
+
+interface Binding { id: string; organization_id: string; external_server_id: string; external_name: string; external_software: string | null; game_version: string | null }
+interface Row {
+  binding_id: string; file_name: string; plugin_name: string | null; version: string | null; site: (typeof PLUGIN_SITES)[number] | null; project_id: string | null;
+  matched_by: "checksum" | "website" | "link" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
+  update_available: boolean; installable: boolean; note: string | null; error: string | null;
+}
+
+const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({
+  file: p.file_name, name: p.plugin_name, version: p.version,
+  source: p.site && p.matched_by ? { site: p.site, title: p.project_title, url: p.project_url, iconUrl: p.icon_url, matchedBy: p.matched_by } : null,
+  latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, installable: p.installable, note: p.note, error: p.error,
+});
+
+export async function quietTime(sql: Sql, bindingId: string): Promise<z.infer<typeof QuietOut>> {
+  const hours = await sql<{ hour: number; average: number; first: Date }[]>`
+    SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average, min(sampled_at) AS first
+    FROM external_server_player_samples WHERE binding_id = ${bindingId} AND sampled_at > now() - interval '14 days' GROUP BY 1`;
+  const hour = quietestHour(hours, hours.length ? new Date(Math.min(...hours.map((h) => h.first.getTime()))) : null);
+  if (hour === null) return null;
+  const at = nextDailyRestart(new Date(), { useQuietest: true, quietestHourUtc: hour, time: "00:00", timeZone: "UTC" });
+  return { at: at.toISOString(), averagePlayers: Math.round(hours.find((h) => h.hour === hour)!.average * 10) / 10 };
+}
+
+export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { sql } = app.deps;
+
+  async function findBinding(orgId: string, bindingId: string): Promise<Binding> {
+    const [b] = await sql<Binding[]>`
+      SELECT b.id, b.organization_id, b.external_server_id, b.external_name, b.external_software, coalesce(s.version, b.external_version) AS game_version
+      FROM external_server_bindings b LEFT JOIN external_server_software s ON s.binding_id = b.id
+      WHERE b.id = ${bindingId} AND b.organization_id = ${orgId}`;
+    if (!b) throw notFound("External server");
+    return b;
+  }
+
+  async function state(b: Binding): Promise<z.infer<typeof ServerPluginsOut>> {
+    if (!pluginPlatform(b.external_software)) return { supported: false, plugins: [], checkedAt: null, checking: false, error: null, update: null, quietTime: null };
+    const [plugins, [check], [u], quiet] = await Promise.all([
+      sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} ORDER BY lower(coalesce(plugin_name, file_name))`,
+      sql<{ checked_at: Date | null; due: boolean; error: string | null }[]>`SELECT checked_at, check_after <= now() AS due, error FROM external_server_plugin_checks WHERE binding_id = ${b.id}`,
+      sql<UpdateRow[]>`
+        SELECT u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name FROM external_plugin_updates u
+        LEFT JOIN users who ON who.id = u.requested_by WHERE u.binding_id = ${b.id} ORDER BY u.created_at DESC LIMIT 1`,
+      quietTime(sql, b.id),
+    ]);
+    return {
+      supported: true, plugins: plugins.map(toPlugin), checkedAt: check?.checked_at?.toISOString() ?? null, checking: !check || check.due, error: check?.error ?? null, quietTime: quiet,
+      update: u ? toUpdate(u) : null,
+    };
+  }
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/plugins", {
+    schema: {
+      tags: ["Hosting Providers"], summary: "The plugins on an external server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version",
+      params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.view");
+    return state(await findBinding(req.params.orgId, req.params.bindingId));
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/plugins/check", {
+    schema: {
+      tags: ["Hosting Providers"], summary: "Look for plugin updates now. The check runs in the background: read the plugins again a few seconds later.",
+      params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.operate");
+    const b = await findBinding(req.params.orgId, req.params.bindingId);
+    await sql`INSERT INTO external_server_plugin_checks (binding_id) VALUES (${b.id}) ON CONFLICT (binding_id) DO UPDATE SET check_after = now()`;
+    return state(b);
+  });
+
+  // --- Linking a plugin to its page ---
+
+  /** Have every server that runs a plugin checked again. */
+  const recheck = (orgId: string, pluginName: string) => sql`
+    UPDATE external_server_plugin_checks SET check_after = now()
+    WHERE binding_id IN (SELECT p.binding_id FROM external_server_plugins p JOIN external_server_bindings b ON b.id = p.binding_id
+                         WHERE b.organization_id = ${orgId} AND lower(p.plugin_name) = ${pluginName.toLowerCase()})`;
+
+  async function findPlugin(b: Binding, file: string): Promise<Row & { plugin_name: string }> {
+    const [p] = await sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
+    if (!p) throw notFound("Plugin");
+    if (!p.plugin_name) throw new ApiError(409, "not_a_plugin", "Arcten can't read what plugin this jar is, so it can't be linked.");
+    return p as Row & { plugin_name: string };
+  }
+
+  app.put("/organizations/:orgId/providers/servers/:bindingId/plugins/link", {
+    schema: {
+      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every external server of the organisation. Audited.",
+      params: BindingParams, body: z.object({ file: FileName, url: z.string().max(500) }),
+      response: { 200: ServerPluginsOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "providers.manage");
+    const b = await findBinding(req.params.orgId, req.params.bindingId);
+    const p = await findPlugin(b, req.body.file);
+    const typed = req.body.url.trim();
+    const ref = pluginRefFromUrl(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`);
+    if (!ref) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the plugin's page on modrinth.com, hangar.papermc.io or spigotmc.org.");
+    let page;
+    try {
+      page = await newestPlugin(ref, { platform: pluginPlatform(b.external_software) ?? "paper", gameVersion: b.game_version, currentFile: p.file_name });
+    } catch (err) {
+      if (err instanceof PluginSiteError) throw new ApiError(502, "upstream_error", err.message);
+      throw err;
+    }
+    if (!page) throw new ApiError(400, "invalid_plugin_page", "There is no plugin at that address.");
+    await sql`
+      INSERT INTO external_plugin_links (organization_id, plugin_name, site, project_id, created_by)
+      VALUES (${b.organization_id}, ${p.plugin_name.toLowerCase()}, ${ref.site}, ${ref.projectId}, ${auth.userId})
+      ON CONFLICT (organization_id, plugin_name) DO UPDATE SET site = excluded.site, project_id = excluded.project_id, created_by = excluded.created_by, created_at = now()`;
+    await recheck(b.organization_id, p.plugin_name);
+    await audit(sql, req, {
+      organizationId: b.organization_id, action: "provider.plugin.link", targetType: "external_server_binding", targetId: b.id, outcome: "success",
+      metadata: { plugin: p.plugin_name, site: ref.site, project: ref.projectId, title: page.title },
+    });
+    return state(b);
+  });
+
+  app.delete("/organizations/:orgId/providers/servers/:bindingId/plugins/link", {
+    schema: {
+      tags: ["Hosting Providers"], summary: "Remove the page a person linked a plugin to, on every external server of the organisation. Audited.",
+      params: BindingParams, querystring: z.object({ file: FileName }), response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.manage");
+    const b = await findBinding(req.params.orgId, req.params.bindingId);
+    const p = await findPlugin(b, req.query.file);
+    const gone = await sql`DELETE FROM external_plugin_links WHERE organization_id = ${b.organization_id} AND plugin_name = ${p.plugin_name.toLowerCase()}`;
+    if (!gone.count) throw notFound("Plugin link");
+    await recheck(b.organization_id, p.plugin_name);
+    await audit(sql, req, {
+      organizationId: b.organization_id, action: "provider.plugin.unlink", targetType: "external_server_binding", targetId: b.id, outcome: "success", metadata: { plugin: p.plugin_name },
+    });
+    return state(b);
+  });
+
+  // --- Updates ---
+
+  app.get("/organizations/:orgId/providers/plugins/updates", {
+    schema: {
+      tags: ["Hosting Providers"], summary: "Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after.",
+      params: z.object({ orgId: Id }),
+      response: {
+        200: z.array(z.object({
+          bindingId: Id, name: z.string(), plugins: z.array(PluginOut), quietTime: QuietOut,
+          /** An update is being installed, or is in place and waiting for its restart. */
+          busy: z.boolean(),
+          /** The update approved most recently, with what happened to each plugin. */
+          update: UpdateOut.nullable(),
+        })),
+        403: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.view");
+    const bindings = await sql<{ id: string; external_name: string }[]>`
+      SELECT b.id, b.external_name FROM external_server_bindings b
+      WHERE b.organization_id = ${req.params.orgId} AND (
+        EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = b.id AND p.update_available)
+        OR EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = b.id
+                   AND (u.status IN ('queued', 'installing', 'waiting') OR u.installed_at > now() - interval '10 minutes')))
+      ORDER BY lower(b.external_name), b.id`;
+    const ids = bindings.map((b) => b.id);
+    if (!ids.length) return [];
+    const [plugins, updates] = await Promise.all([
+      sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ANY(${ids}) AND update_available ORDER BY lower(plugin_name)`,
+      sql<(UpdateRow & { binding_id: string })[]>`
+        SELECT DISTINCT ON (u.binding_id) u.binding_id, u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name
+        FROM external_plugin_updates u LEFT JOIN users who ON who.id = u.requested_by
+        WHERE u.binding_id = ANY(${ids}) ORDER BY u.binding_id, u.created_at DESC`,
+    ]);
+    return Promise.all(bindings.map(async (b) => {
+      const u = updates.find((x) => x.binding_id === b.id);
+      return {
+        bindingId: b.id, name: b.external_name, plugins: plugins.filter((p) => p.binding_id === b.id).map(toPlugin),
+        busy: !!u && ["queued", "installing", "waiting"].includes(u.status), update: u ? toUpdate(u) : null, quietTime: await quietTime(sql, b.id),
+      };
+    }));
+  });
+
+  app.post("/organizations/:orgId/providers/plugins/update", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Approve plugin updates on one or several external servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed.",
+      params: z.object({ orgId: Id }),
+      body: z.object({
+        servers: z.array(z.object({ bindingId: Id, plugins: z.array(z.object({ file: FileName, versionId: z.string().min(1).max(100) })).min(1).max(200) })).min(1).max(50),
+        /** A plugin loads when the server starts. "none": at its next restart, whenever that is. "now": restart after a warning. "quiet": restart at the server's quietest hour. */
+        restart: z.enum(RESTART),
+        /** How long players are warned before the restart. */
+        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(5),
+      }),
+      response: { 200: z.object({ results: z.array(z.object({ bindingId: Id, name: z.string().nullable(), started: z.boolean(), error: z.string().nullable() })) }), 403: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    demand(await orgSubject(sql, auth, req.params.orgId), "providers.operate");
+    const results = [];
+    for (const wanted of req.body.servers) {
+      let name: string | null = null;
+      try {
+        const b = await findBinding(req.params.orgId, wanted.bindingId);
+        name = b.external_name;
+        const rows = new Map((await sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id}`).map((p) => [p.file_name, p]));
+        const items = [...new Map(wanted.plugins.map((w) => [w.file, w])).values()].map((w) => {
+          const p = rows.get(w.file);
+          if (!p?.update_available || !p.site || !p.project_id || !p.latest_version) throw new ApiError(409, "no_update", `There is no update for ${p?.plugin_name ?? w.file} any more.`);
+          if (p.latest_version_id !== w.versionId) throw new ApiError(409, "version_changed", `A newer version of ${p.plugin_name} came out in the meantime. Look at the list again.`);
+          if (!p.installable) throw new ApiError(409, "not_installable", `${p.plugin_name}: ${p.note ?? "Arcten can't download it."}`);
+          return { file: p.file_name, name: p.plugin_name, from: p.version, to: p.latest_version, versionId: w.versionId, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null };
+        });
+        const quiet = req.body.restart === "quiet" ? await quietTime(sql, b.id) : null;
+        if (req.body.restart === "quiet" && !quiet) throw new ApiError(409, "quiet_time_unknown", "Arcten needs three days of player counts to know when this server is quiet. Choose another time to restart.");
+        const added = await sql`
+          INSERT INTO external_plugin_updates (binding_id, organization_id, requested_by, items, restart, countdown_seconds, restart_at)
+          VALUES (${b.id}, ${b.organization_id}, ${auth.userId}, ${sql.json(items as never)}, ${req.body.restart}, ${req.body.delayMinutes * 60}, ${quiet?.at ?? null})
+          ON CONFLICT DO NOTHING`;
+        if (!added.count) throw new ApiError(409, "update_in_progress", "Plugin updates are already under way on this server.");
+        await audit(sql, req, {
+          organizationId: b.organization_id, action: "provider.plugin.update.approve", targetType: "external_server_binding", targetId: b.id, outcome: "success",
+          metadata: {
+            externalServerId: b.external_server_id, name, restart: req.body.restart, restartAt: quiet?.at ?? null,
+            plugins: items.map((i) => `${i.name} ${i.from ?? "?"} to ${i.to} (${i.site})`),
+          },
+        });
+        results.push({ bindingId: wanted.bindingId, name, started: true, error: null });
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err;
+        results.push({ bindingId: wanted.bindingId, name, started: false, error: err.message });
+      }
+    }
+    return { results };
+  });
+
+  app.delete("/organizations/:orgId/providers/servers/:bindingId/plugins/update", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Cancel plugin updates that haven't started, or the restart at the quiet time that would load them. Plugins already installed stay, and load at the next restart. Audited.",
+      params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
+    },
+  }, async (req) => {
+    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.operate");
+    const b = await findBinding(req.params.orgId, req.params.bindingId);
+    const [u] = await sql<{ installed: boolean }[]>`
+      UPDATE external_plugin_updates
+      SET status = 'cancelled', note = CASE WHEN status = 'waiting' THEN 'The restart was cancelled. The new versions are in place and load when the server next restarts.' ELSE 'Cancelled before anything was changed.' END
+      WHERE binding_id = ${b.id} AND status IN ('queued', 'waiting') RETURNING installed_at IS NOT NULL AS installed`;
+    if (!u) throw notFound("Plugin update");
+    await audit(sql, req, {
+      organizationId: b.organization_id, action: "provider.plugin.update.cancel", targetType: "external_server_binding", targetId: b.id, outcome: "success",
+      metadata: { externalServerId: b.external_server_id, name: b.external_name, installed: u.installed },
+    });
+    return state(b);
+  });
+};

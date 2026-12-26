@@ -111,11 +111,11 @@ export function EmptyState({ icon, title, body, action }: { icon: ReactNode; tit
   );
 }
 
-export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, logo, description, actions }: { title: string; /** Shown before the title. */ logo?: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl font-bold leading-tight">{title}</h1>
+        <div className="flex items-center gap-2.5">{logo}<h1 className="min-w-0 font-display text-2xl font-bold leading-tight">{title}</h1></div>
         {description && <p className="mt-1.5 max-w-3xl text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
@@ -144,15 +144,15 @@ export function Modal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-nav-bg/50 backdrop-blur-[2px]" />
-        <Dialog.Content className={cx("fixed left-1/2 top-[12vh] z-50 w-[calc(100vw-2rem)] -translate-x-1/2 animate-in rounded-xl border border-line bg-surface shadow-pop focus:outline-none",
+        <Dialog.Content className={cx("fixed inset-x-0 top-[12vh] z-50 mx-auto w-[calc(100vw-2rem)] animate-in rounded-xl border border-line bg-surface shadow-pop focus:outline-none",
           size === "xl" ? "max-w-4xl" : size === "lg" ? "max-w-2xl" : "max-w-md",
         )}>
           <div className="flex items-start justify-between border-b border-line px-5 py-4">
-            <div>
+            <div className="min-w-0 break-words">
               <Dialog.Title className="font-display text-base font-semibold">{title}</Dialog.Title>
               {description && <Dialog.Description className="mt-1 text-[13px] text-muted">{description}</Dialog.Description>}
             </div>
-            <Dialog.Close className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg" aria-label="Close">
+            <Dialog.Close className="shrink-0 rounded-md p-1 text-subtle hover:bg-hover hover:text-fg" aria-label="Close">
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>

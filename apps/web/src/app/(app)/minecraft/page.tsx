@@ -1,9 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Pickaxe, Plus, Users } from "lucide-react";
+import { Pickaxe, Plus, Puzzle, Users } from "lucide-react";
 import Link from "next/link";
-import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalNextRestart, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { ExternalCompanionSetup } from "@/components/external-companion";
+import { ExternalPluginUpdates } from "@/components/external-plugins";
+import { SoftwareLogo } from "@/components/software-logo";
+import { ExternalSoftwareUpdates } from "@/components/external-software";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
 import { fmtBytes } from "@/components/charts";
 import { MinecraftTabs } from "@/components/minecraft-tabs";
@@ -32,7 +36,13 @@ export default function MinecraftServersPage() {
   const power = useExternalPower();
   const canPower = can("providers.manage") && external.length > 0;
   const create = can("service.deploy") && <Link href="/minecraft/new"><Button variant="primary" icon={<Plus className="h-4 w-4" />}>New server</Button></Link>;
-  const actions = <div className="flex gap-2"><Link href="/minecraft/jars"><Button>Jar library</Button></Link>{create}</div>;
+  const actions = (
+    <div className="flex flex-wrap gap-2">
+      {/* For servers at a hosting provider: one jar onto several of them, replacing the old version. */}
+      {canPower && <Link href="/minecraft/plugins"><Button icon={<Puzzle className="h-4 w-4" />}>Install a plugin</Button></Link>}
+      <Link href="/minecraft/jars"><Button>Jar library</Button></Link>{create}
+    </div>
+  );
 
   return (
     <>
@@ -40,6 +50,9 @@ export default function MinecraftServersPage() {
       <MinecraftTabs />
       {list.isError && <div className="mb-3"><ErrorBanner message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>}
       {found.isError && <div className="mb-3"><ErrorBanner message={`Couldn't load servers from your hosting providers. ${errorMessage(found.error)}`} onRetry={() => found.refetch()} /></div>}
+      {showExternal && <ExternalSoftwareUpdates canManage={can("providers.manage")} />}
+      {showExternal && <ExternalCompanionSetup canManage={can("providers.manage")} />}
+      {showExternal && <ExternalPluginUpdates canManage={can("providers.manage")} />}
       <div className="card">
         <ExternalServerNotes servers={external} power={power} />
         {!list.data || (showExternal && found.isLoading) ? (
@@ -51,7 +64,7 @@ export default function MinecraftServersPage() {
           <>
           <ul className="divide-y divide-line border-t border-line first:border-t-0 md:hidden">
             {list.data.items.map((s) => (
-              <ServerCard key={s.id} name={s.name} href={`/minecraft/${s.id}`} detail={serverDetail(s)}
+              <ServerCard key={s.id} logo={<SoftwareLogo software={s.softwareName} />} name={s.name} href={`/minecraft/${s.id}`} detail={serverDetail(s)}
                 status={<><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn">Restart to apply</Badge>}</>}
                 facts={[
                   ["Software", `${s.softwareName} ${s.version}`],
@@ -79,9 +92,12 @@ export default function MinecraftServersPage() {
               {list.data.items.map((s) => (
                 <tr key={s.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-3">
-                    <Link href={`/minecraft/${s.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent-text">{s.name}</div>
-                      <div className="text-2xs text-subtle">{serverDetail(s)}</div>
+                    <Link href={`/minecraft/${s.id}`} className="flex items-center gap-2.5 after:absolute after:inset-0">
+                      <SoftwareLogo software={s.softwareName} />
+                      <div>
+                        <div className="font-medium group-hover:text-accent-text">{s.name}</div>
+                        <div className="text-2xs text-subtle">{serverDetail(s)}</div>
+                      </div>
                     </Link>
                   </td>
                   <td className="px-4 py-3"><McStatusBadge status={s.status} />{s.restartRequired && <Badge tone="warn" className="ml-1.5">Restart to apply</Badge>}</td>
@@ -97,10 +113,16 @@ export default function MinecraftServersPage() {
                 </tr>
               ))}
               {external.map((s) => (
-                <tr key={s.id} className="hover:bg-raised/40">
+                <tr key={s.id} className="group hover:bg-raised/40">
                   <td className="whitespace-nowrap px-4 py-3">
-                    <div className="font-medium">{s.name}</div>
-                    <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                    <Link href={externalHref(s)} className="flex items-center gap-2.5">
+                      <SoftwareLogo software={s.software} />
+                      <div>
+                        <div className="font-medium group-hover:text-accent-text">{s.name}</div>
+                        <div className="text-2xs text-subtle">{externalDetail(s)}</div>
+                        {s.nextRestart && <div className="mt-0.5 text-2xs text-muted"><ExternalNextRestart server={s} /></div>}
+                      </div>
+                    </Link>
                   </td>
                   <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
                   <td className="px-4 py-3 text-xs">
@@ -108,7 +130,7 @@ export default function MinecraftServersPage() {
                       ? <span className="inline-flex items-center gap-1 whitespace-nowrap"><Users className="h-3 w-3 text-subtle" />{externalPlayers(s)}</span>
                       : <span className="text-subtle">-</span>}
                   </td>
-                  <td className="px-4 py-3 text-xs">{s.software ?? "-"} <span className="font-mono text-subtle">{s.version}</span></td>
+                  <td className="px-4 py-3 text-xs">{s.software ?? "-"} <span className="font-mono text-subtle">{s.version}</span><ExternalUpdateBadge server={s} /></td>
                   <td className="px-4 py-3 font-mono text-xs text-muted">{externalAddress(s) ?? "-"}</td>
                   <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? fmtBytes(s.allocatedMemoryMb * 1024 * 1024) : "-"}</td>
                   {canPower && <td className="px-4 py-3"><ExternalPowerButtons server={s} power={power} /></td>}

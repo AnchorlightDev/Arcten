@@ -1,0 +1,14 @@
+name: Arcten
+version: ${project.version}
+main: dev.arcten.plugin.PaperPlugin
+api-version: '1.18'
+description: Restart countdowns and server health for the Arcten panel.
+commands:
+  arcten:
+    description: Used by the Arcten panel through the console.
+    usage: /arcten status
+    permission: arcten.console
+permissions:
+  arcten.console:
+    description: The command only works from the console, whoever has this.
+    default: op

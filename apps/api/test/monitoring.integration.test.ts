@@ -67,3 +67,28 @@ describe("alert evaluation", () => {
     expect(active.body.items.length).toBe(0);
   });
 });
+
+describe("resource usage", () => {
+  it("adds up what services are using right now, memory included", async () => {
+    const other = crypto.randomUUID();
+    await t.sql`INSERT INTO services (id, project_id, organization_id, node_id, kind, name, slug, source_type, observed_state)
+                VALUES (${other}, ${projectId}, ${orgId}, ${nodeId}, 'web_application', 'Web', 'web', 'git', 'running')`;
+    // Memory is stored as a whole number too big for an ordinary integer column. The page failed as soon as
+    // any service had a recent sample, because that number came back as text.
+    await t.sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes, network_rx_bytes_per_second, network_tx_bytes_per_second)
+                VALUES (${serviceId}, 1, now() - interval '2 minutes', 90, 1, 1, 1), (${serviceId}, 1, now() - interval '10 seconds', 12.5, 6000000000, 1500, 250),
+                       (${other}, 1, now() - interval '20 seconds', 40, 3000000000, NULL, NULL)`;
+    const usage = await owner.get(`${base()}/resource-usage`);
+    expect(usage.status).toBe(200);
+    expect(usage.body).toMatchObject({
+      services: { total: 2, running: 2, stopped: 0 },
+      nodes: { total: 1 },
+      compute: { totalCpuPercent: 52.5, totalMemoryBytes: 9000000000, totalNetworkRxBytesPerSecond: 1500, totalNetworkTxBytesPerSecond: 250 },
+      // The busiest first, each with its newest sample only.
+      topServices: [
+        { id: other, name: "Web", cpuPercent: 40, memoryBytes: 3000000000, networkRxBytesPerSecond: null, networkTxBytesPerSecond: null },
+        { id: serviceId, name: "API", cpuPercent: 12.5, memoryBytes: 6000000000, networkRxBytesPerSecond: 1500, networkTxBytesPerSecond: 250 },
+      ],
+    });
+  });
+});

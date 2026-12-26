@@ -29,6 +29,10 @@ import { databaseBindingRedeployer } from "./database-bindings.js";
 import { envRedeployer } from "./env-redeploy.js";
 import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
+import { providerCompanionWorker } from "./provider-companions.js";
+import { providerRestartWorker } from "./provider-restarts.js";
+import { providerPluginChecker, providerPluginInstaller } from "./provider-plugins.js";
+import { providerSoftwareWorker } from "./provider-software.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
 import { captureException } from "@arcten/observability/sentry";
@@ -184,7 +188,14 @@ const JOBS: Job[] = [
       const i = await sql`DELETE FROM invitations WHERE (accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at < now())
                           AND created_at < now() - interval '30 days'`;
       const t = await sql`DELETE FROM api_tokens WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
-      return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count };
+      // Connected apps (OAuth): codes nobody used, and connections that ended more than a week ago.
+      await sql`DELETE FROM oauth_authorization_codes WHERE expires_at < now()`;
+      // Player history of servers at hosting providers: quiet times are worked out from the last few weeks only.
+      await sql`DELETE FROM external_server_player_samples WHERE sampled_at < now() - interval '35 days'`;
+      await sql`DELETE FROM external_server_restarts WHERE finished_at < now() - interval '30 days'`;
+      await sql`DELETE FROM external_lag_reports WHERE happened_at < now() - interval '30 days'`;
+      const g = await sql`DELETE FROM oauth_grants WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
+      return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count, oauthGrants: g.count };
     },
   },
   {
@@ -201,6 +212,39 @@ const JOBS: Job[] = [
     everyMs: 60_000,
     timeoutMs: 60_000,
     run: providerSyncWorker(sql),
+  },
+  {
+    // Countdowns warn players at set moments, the last one ten seconds before the restart.
+    name: "restart-provider-servers",
+    everyMs: 5_000,
+    timeoutMs: 120_000,
+    run: providerRestartWorker(sql),
+  },
+  {
+    // Quick when nothing is due, so "Check now" in the panel is answered within a few seconds.
+    name: "check-provider-software",
+    everyMs: 10_000,
+    timeoutMs: 180_000,
+    run: providerSoftwareWorker(sql),
+  },
+  {
+    // The first check of a server downloads all its plugins, which takes some seconds. Later ones are quick.
+    name: "check-provider-plugins",
+    everyMs: 10_000,
+    timeoutMs: 300_000,
+    run: providerPluginChecker(sql),
+  },
+  {
+    name: "install-provider-plugins",
+    everyMs: 5_000,
+    timeoutMs: 600_000,
+    run: providerPluginInstaller(sql),
+  },
+  {
+    name: "read-provider-companions",
+    everyMs: 20_000,
+    timeoutMs: 120_000,
+    run: providerCompanionWorker(sql),
   },
   {
     name: "process-migrations",

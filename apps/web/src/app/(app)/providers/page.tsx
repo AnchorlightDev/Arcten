@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, Key, Link2, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { externalAddress, externalDetail, externalPlayers, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalNextRestart, ExternalPowerButtons, ExternalServerCard, ExternalServerNotes, ExternalStatusBadge, ExternalUpdateBadge, useExternalPower, useExternalServers, type ExternalServer } from "@/components/external-servers";
+import { SoftwareLogo } from "@/components/software-logo";
 import { Badge, Button, EmptyState, ErrorBanner, Field, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -135,7 +136,7 @@ export default function ProvidersPage() {
     <>
       <PageHeader
         title="Hosting Providers"
-        description="Connect accounts at other hosting companies to see and control their servers from Arcten."
+        description="Connect accounts at other hosting companies. Their game servers appear under Minecraft, with their console, files, updates and restarts."
         actions={actions}
       />
 
@@ -268,14 +269,16 @@ export default function ProvidersPage() {
                   <tr key={s.id} className="hover:bg-raised/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium">{s.name}</span>
+                        <SoftwareLogo software={s.software} className="h-5 w-5" />
+                        <Link href={externalHref(s)} className="font-medium hover:text-accent-text">{s.name}</Link>
                         {s.arctenServerId && <Badge tone="ok">Imported</Badge>}
                       </div>
                       <div className="whitespace-nowrap text-2xs text-subtle">{externalDetail(s)}</div>
+                      {s.nextRestart && <div className="mt-0.5 whitespace-nowrap text-2xs text-muted"><ExternalNextRestart server={s} /></div>}
                     </td>
                     <td className="px-4 py-3"><ExternalStatusBadge status={s.status} /></td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs">{externalPlayers(s) ?? <span className="text-subtle">-</span>}</td>
-                    <td className="px-4 py-3 text-xs">{s.software ?? "-"} {s.version ?? ""}</td>
+                    <td className="px-4 py-3 text-xs">{s.software ?? "-"} {s.version ?? ""}<ExternalUpdateBadge server={s} /></td>
                     <td className="px-4 py-3 font-mono text-xs text-muted">{externalAddress(s) ?? "-"}</td>
                     <td className="px-4 py-3 text-right font-mono text-xs text-muted">{s.allocatedMemoryMb ? `${s.allocatedMemoryMb} MB` : "-"}</td>
                     <td className="px-4 py-3 text-right">

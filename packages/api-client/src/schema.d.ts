@@ -960,7 +960,7 @@ export interface paths {
                                 slug: string;
                                 name: string;
                                 role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                                permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                                permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                                 brandColor: string | null;
                                 logoUrl: string | null;
                                 /** Format: date-time */
@@ -2101,6 +2101,592 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oauth/authorization-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OAuth authorization server metadata (RFC 8414) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register an OAuth client (RFC 7591). Public clients only. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        client_name?: string;
+                        redirect_uris?: string[];
+                        token_endpoint_auth_method?: string;
+                        grant_types?: string[];
+                        response_types?: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            error_description?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/authorize/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the consent page shows for an authorization request */
+        get: {
+            parameters: {
+                query: {
+                    client_id: string;
+                    redirect_uri: string;
+                    response_type?: string;
+                    code_challenge?: string;
+                    code_challenge_method?: string;
+                    scope?: string;
+                    resource?: string;
+                    state?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            client: {
+                                name: string;
+                                redirectTo: string;
+                            };
+                            organizations: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                slug: string;
+                            }[];
+                            /** @enum {string} */
+                            requestedAccess: "read" | "manage";
+                            mfaRequired: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/authorize/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or refuse an authorization request. Approving needs your password, like creating an API token. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        client_id: string;
+                        redirect_uri: string;
+                        response_type?: string;
+                        code_challenge?: string;
+                        code_challenge_method?: string;
+                        scope?: string;
+                        resource?: string;
+                        state?: string;
+                        approve: boolean;
+                        /** Format: uuid */
+                        organizationId?: string;
+                        /** @enum {string} */
+                        access?: "read" | "manage";
+                        password?: string;
+                        totp?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            redirectTo: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Swap an authorization code or a refresh token for tokens */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        grant_type?: string;
+                        client_id?: string;
+                        code?: string;
+                        redirect_uri?: string;
+                        code_verifier?: string;
+                        refresh_token?: string;
+                        resource?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            access_token: string;
+                            /** @enum {string} */
+                            token_type: "Bearer";
+                            expires_in: number;
+                            refresh_token: string;
+                            scope: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            error_description?: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a connection by handing back its refresh or access token (RFC 7009) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        token?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+                /** @description Default Response */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oauth-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the apps you have connected */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                clientName: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                                organizationName: string;
+                                /** @enum {string} */
+                                access: "read" | "manage";
+                                createdAt: string;
+                                lastUsedAt: string | null;
+                                expiresAt: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oauth-grants/{grantId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect an app. Its tokens stop working straight away. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    grantId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations": {
         parameters: {
             query?: never;
@@ -2138,7 +2724,7 @@ export interface paths {
                             slug: string;
                             name: string;
                             role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -2201,7 +2787,7 @@ export interface paths {
                             slug: string;
                             name: string;
                             role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -2264,7 +2850,7 @@ export interface paths {
                             slug: string;
                             name: string;
                             role: ("org_admin" | "operator" | "developer" | "viewer") | null;
-                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
+                            permissions: ("org.read" | "org.members.manage" | "org.audit.read" | "project.read" | "project.create" | "project.update" | "project.delete" | "service.deploy" | "service.operate" | "secret.reveal" | "backups.manage" | "database.delete" | "node.manage" | "providers.view" | "providers.operate" | "providers.manage" | "providers.import" | "migrations.view" | "migrations.manage" | "migrations.cutover")[];
                             brandColor: string | null;
                             logoUrl: string | null;
                             /** Format: date-time */
@@ -20997,6 +21583,7 @@ export interface paths {
                                 source: ("modrinth" | "spigot") | null;
                                 projectId: string | null;
                                 title: string | null;
+                                iconUrl: string | null;
                                 pageUrl: string | null;
                                 version: string | null;
                                 latestVersion: string | null;
@@ -23438,6 +24025,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/databases/{dbId}/server-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the CPU and memory limits of the shared server a database runs on (applied without a restart) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    dbId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        cpuMillis: number;
+                        memoryBytes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            projectId: string;
+                            projectName: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            name: string;
+                            slug: string;
+                            /** @enum {string} */
+                            engine: "postgres" | "mysql" | "mariadb" | "redis";
+                            engineName: string;
+                            version: string;
+                            /** @enum {string} */
+                            serverMode: "shared" | "dedicated";
+                            /** @enum {string} */
+                            status: "provisioning" | "running" | "starting" | "stopping" | "stopped" | "failed" | "node_offline" | "unknown";
+                            /** @enum {string} */
+                            desiredState: "running" | "stopped";
+                            pendingAction: string | null;
+                            node: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                connected: boolean;
+                                publicIp: string | null;
+                            } | null;
+                            port: number;
+                            address: string | null;
+                            dbName: string;
+                            username: string;
+                            keyPrefix: string | null;
+                            cpuMillis: number;
+                            memoryBytes: number;
+                            diskBytes: number;
+                            /** @enum {string} */
+                            storageQuotaState: "enforced" | "pending" | "unavailable";
+                            storageQuotaError: string | null;
+                            resourceVersion: number;
+                            createdAt: string;
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/databases/{dbId}/connection": {
         parameters: {
             query?: never;
@@ -25443,6 +26182,7 @@ export interface paths {
                                 failed: number;
                                 degraded: number;
                             };
+                            externalServers: number;
                             nodes: {
                                 total: number;
                                 offline: number;
@@ -29488,6 +30228,14 @@ export interface paths {
                             arctenServerId: string | null;
                             importedAt: string | null;
                             lastSeenAt: string | null;
+                            updateAvailable: boolean;
+                            softwareBuild: number | null;
+                            latestBuild: number | null;
+                            nextRestart: {
+                                at: string;
+                                /** @enum {string} */
+                                kind: "countdown" | "updates" | "daily";
+                            } | null;
                         }[];
                     };
                 };
@@ -29583,6 +30331,14 @@ export interface paths {
                             arctenServerId: string | null;
                             importedAt: string | null;
                             lastSeenAt: string | null;
+                            updateAvailable: boolean;
+                            softwareBuild: number | null;
+                            latestBuild: number | null;
+                            nextRestart: {
+                                at: string;
+                                /** @enum {string} */
+                                kind: "countdown" | "updates" | "daily";
+                            } | null;
                         }[];
                     };
                 };
@@ -29702,7 +30458,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send a console command to an external server */
+        /** Send a console command to an external server (audited). Read the console history to see what it printed. */
         post: {
             parameters: {
                 query?: never;
@@ -29781,10 +30537,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get console history for an external server */
+        /** Recent console output of an external server, oldest first. Pass the returned nextSeq as `after` to get only newer lines. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    after?: number;
+                };
                 header?: never;
                 path: {
                     orgId: string;
@@ -29801,8 +30559,14 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            lines: string[];
-                            timestamp: string | null;
+                            lines: {
+                                seq: number;
+                                at: string | null;
+                                /** @enum {string} */
+                                stream: "stdout" | "stderr";
+                                text: string;
+                            }[];
+                            nextSeq: number;
                         };
                     };
                 };
@@ -29848,6 +30612,917 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes */
+        get: {
+            parameters: {
+                query?: {
+                    days?: number;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            days: number;
+                            since: string | null;
+                            samples: number;
+                            enough: boolean;
+                            hours: {
+                                hour: number;
+                                average: number;
+                                peak: number;
+                                samples: number;
+                            }[];
+                            quietestHour: number | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The restart countdown running on an external server, if any, and its daily restart settings */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                update: boolean;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                                update: boolean;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        delayMinutes: number;
+                        /** @default  */
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                update: boolean;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                                update: boolean;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Cancel the restart countdown on an external server. Players are told it was cancelled. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                update: boolean;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                                update: boolean;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the daily restart of an external server: at its quietest hour, or at a fixed time */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        useQuietest: boolean;
+                        time: string;
+                        timeZone: string;
+                        countdownMinutes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            warnings: "plugin" | "bossbar" | "chat" | "alert" | "none";
+                            open: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                reason: string;
+                                restartAt: string;
+                                countdownSeconds: number;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                                requestedBy: string | null;
+                                update: boolean;
+                                warningError: string | null;
+                            } | null;
+                            last: {
+                                /** @enum {string} */
+                                source: "manual" | "daily";
+                                /** @enum {string} */
+                                status: "cancelled" | "done" | "failed";
+                                finishedAt: string | null;
+                                error: string | null;
+                                update: boolean;
+                            } | null;
+                            schedule: {
+                                enabled: boolean;
+                                useQuietest: boolean;
+                                time: string;
+                                timeZone: string;
+                                countdownMinutes: number;
+                                quietestHour: number | null;
+                                next: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            project: ("paper" | "purpur" | "velocity") | null;
+                            name: string | null;
+                            version: string | null;
+                            build: number | null;
+                            latestBuild: number | null;
+                            unofferedBuild: number | null;
+                            latestVersion: string | null;
+                            updateAvailable: boolean;
+                            buildsBehind: number;
+                            newerVersion: string | null;
+                            canUpdateVersion: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            pending: {
+                                /** @enum {string} */
+                                target: "build" | "version";
+                                restartAt: string;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                            } | null;
+                            lastUpdate: {
+                                requestedAt: string;
+                                /** @enum {string} */
+                                outcome: "applied" | "waiting" | "unchanged";
+                                fromBuild: number | null;
+                                fromVersion: string | null;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look for a software update now. The check runs in the background: read the software again a few seconds later. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            project: ("paper" | "purpur" | "velocity") | null;
+                            name: string | null;
+                            version: string | null;
+                            build: number | null;
+                            latestBuild: number | null;
+                            unofferedBuild: number | null;
+                            latestVersion: string | null;
+                            updateAvailable: boolean;
+                            buildsBehind: number;
+                            newerVersion: string | null;
+                            canUpdateVersion: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            pending: {
+                                /** @enum {string} */
+                                target: "build" | "version";
+                                restartAt: string;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                            } | null;
+                            lastUpdate: {
+                                requestedAt: string;
+                                /** @enum {string} */
+                                outcome: "applied" | "waiting" | "unchanged";
+                                fromBuild: number | null;
+                                fromVersion: string | null;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @default build
+                         * @enum {string}
+                         */
+                        target?: "build" | "version";
+                        delayMinutes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            project: ("paper" | "purpur" | "velocity") | null;
+                            name: string | null;
+                            version: string | null;
+                            build: number | null;
+                            latestBuild: number | null;
+                            unofferedBuild: number | null;
+                            latestVersion: string | null;
+                            updateAvailable: boolean;
+                            buildsBehind: number;
+                            newerVersion: string | null;
+                            canUpdateVersion: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            pending: {
+                                /** @enum {string} */
+                                target: "build" | "version";
+                                restartAt: string;
+                                /** @enum {string} */
+                                status: "pending" | "restarting" | "cancelling";
+                            } | null;
+                            lastUpdate: {
+                                requestedAt: string;
+                                /** @enum {string} */
+                                outcome: "applied" | "waiting" | "unchanged";
+                                fromBuild: number | null;
+                                fromVersion: string | null;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/software/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        bindingIds: string[];
+                        delayMinutes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string | null;
+                                started: boolean;
+                                to: string | null;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files": {
         parameters: {
             query?: never;
@@ -29855,7 +31530,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List files on an external server */
+        /** List a folder on an external server: folders first, then files, each by name */
         get: {
             parameters: {
                 query?: {
@@ -29921,7 +31596,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Delete a file on an external server */
+        /** Delete a file on an external server, or a folder with everything in it (audited) */
         delete: {
             parameters: {
                 query: {
@@ -30317,7 +31992,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a file from an external server */
+        /** Read a text file on an external server (up to 2 MiB). Files that aren't text answer 415: download those. */
         get: {
             parameters: {
                 query: {
@@ -30375,6 +32050,38 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Default Response */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -30393,7 +32100,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Write a file on an external server */
+        /** Save a text file on an external server, replacing it if it exists (audited) */
         put: {
             parameters: {
                 query?: never;
@@ -30461,6 +32168,153 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download one file from an external server (up to 256 MiB) */
+        get: {
+            parameters: {
+                query: {
+                    path: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a file to an external server (raw bytes, Content-Type: application/octet-stream, up to 256 MiB). Replaces a file with the same name. Audited. */
+        post: {
+            parameters: {
+                query: {
+                    path: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            path: string;
+                            size: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/files/mkdir": {
         parameters: {
             query?: never;
@@ -30470,7 +32324,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a directory on an external server */
+        /** Create a folder on an external server (audited) */
         post: {
             parameters: {
                 query?: never;
@@ -30545,7 +32399,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename/move a file on an external server */
+        /** Rename or move a file or folder on an external server (audited) */
         post: {
             parameters: {
                 query?: never;
@@ -30756,6 +32610,1267 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plugins on an external server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look for plugin updates now. The check runs in the background: read the plugins again a few seconds later. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every external server of the organisation. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        file: string;
+                        url: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove the page a person linked a plugin to, on every external server of the organisation. Audited. */
+        delete: {
+            parameters: {
+                query: {
+                    file: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/plugins/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bindingId: string;
+                            name: string;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                            busy: boolean;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/plugins/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve plugin updates on one or several external servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        servers: {
+                            /** Format: uuid */
+                            bindingId: string;
+                            plugins: {
+                                file: string;
+                                versionId: string;
+                            }[];
+                        }[];
+                        /** @enum {string} */
+                        restart: "none" | "now" | "quiet";
+                        /** @default 5 */
+                        delayMinutes?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string | null;
+                                started: boolean;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel plugin updates that haven't started, or the restart at the quiet time that would load them. Plugins already installed stay, and load at the next restart. Audited. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/companions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Arcten plugin and spark on each external server: where they are kept installed, whether the plugin is running, and what it reports */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bindingId: string;
+                            name: string;
+                            software: string | null;
+                            unsupported: string | null;
+                            enabled: boolean;
+                            installedVersion: string | null;
+                            latestVersion: string;
+                            running: boolean;
+                            runningVersion: string | null;
+                            /** @enum {string} */
+                            spark: "included" | "installed" | "missing";
+                            tps: number | null;
+                            mspt: number | null;
+                            checkedAt: string | null;
+                            error: string | null;
+                            busy: boolean;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Install the Arcten plugin on one or several external servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        bindingIds: string[];
+                        /** @enum {string} */
+                        restart: "none" | "now" | "quiet";
+                        /** @default 5 */
+                        delayMinutes?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string | null;
+                                started: boolean;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/lag-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lag noticed on an external server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            kind: "freeze" | "slow" | "asked";
+                            happenedAt: string;
+                            worstMs: number;
+                            averageMs: number;
+                            playersOnline: number;
+                            entities: number;
+                            headline: string;
+                            detail: string;
+                            sure: boolean;
+                            causes: {
+                                /** @enum {string} */
+                                kind: "plugin" | "game" | "memory";
+                                name: string;
+                                share: number;
+                                ms: number;
+                                method: string | null;
+                                waiting: ("database" | "web" | "disk" | "chunks") | null;
+                            }[];
+                            places: {
+                                world: string;
+                                x: number;
+                                z: number;
+                                what: string;
+                                players: {
+                                    name: string;
+                                    distance: number;
+                                }[];
+                            }[];
+                            profilePath: string | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Have the Arcten plugin make a lag report of the last few minutes now. It shows in the list a minute or two later. Audited. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/companion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take the Arcten plugin off an external server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;

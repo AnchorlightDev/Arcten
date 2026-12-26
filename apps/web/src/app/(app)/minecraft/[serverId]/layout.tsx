@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
+import { SoftwareLogo } from "@/components/software-logo";
 import { Button, cx, ErrorBanner, Modal, Skeleton } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { McCtx } from "@/lib/minecraft-context";
@@ -97,6 +98,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
         <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
+              <SoftwareLogo software={s.softwareName} className="h-8 w-8" />
               <h1 className="text-xl font-semibold tracking-tight">{s.name}</h1>
               <McStatusBadge status={s.status} />
             </div>

@@ -3,6 +3,176 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## 1.3.0 (2026-12-26)
+
+### Added
+- **Connect Claude by URL**: the MCP server now also runs on your Arcten server, at
+  your panel's address followed by `/mcp`. Nothing needs installing: add the URL
+  as a connector in Claude and sign in with your Arcten account, or use an API
+  token. See [Connecting Claude with MCP](docs/mcp.md).
+- **Sign in to connect an app**: when Claude connects, Arcten asks you which
+  organisation it may see and whether it may only read or also manage, and has you
+  confirm your password. It can never do more than your own role allows.
+- **Connected apps**: Settings > Security lists the apps you have connected. You
+  can disconnect one at any time, and it loses access straight away.
+- **Shockbyte console**: a server at Shockbyte now has its own page in Arcten.
+  Choose its name in the Minecraft list or under Providers to see its recent
+  console output and send commands. Output is refreshed every few seconds.
+  Sending a command needs permission to manage providers, and each command is
+  recorded in the audit log.
+- **Player activity for Shockbyte servers**: Arcten now records how many players
+  are on each Shockbyte server about every five minutes and keeps it for 35 days.
+  The server's page shows the average for each hour of the day and, after three
+  days, names the quietest hour.
+- **Restarts with a warning for Shockbyte servers**: start a countdown from the
+  server's page and Arcten warns players before it restarts the server, with chat
+  messages and, on Java Edition, a boss bar. You can give a reason and cancel at
+  any time. The countdown runs on Arcten's worker, so it carries on when you
+  close the page. Velocity has no console command that reaches players, so a
+  Velocity proxy restarts without an in-game warning.
+- **Daily restarts for Shockbyte servers**: have a server restart every day at its
+  quietest hour, worked out from its player counts, or at a time you choose. A
+  stopped server is left stopped.
+- **Files for Shockbyte servers**: the Files button on a Shockbyte server's page
+  opens its files. Browse folders, open and edit text files with a review of
+  your changes before saving, upload and download files up to 256 MB, make
+  folders, rename and delete. Anyone who can see the server can browse. Opening,
+  downloading and changing files needs permission to manage providers, because
+  server files hold passwords, and every change is recorded in the audit log.
+  Each action is passed on to Shockbyte, so it takes a moment.
+- **Paper, Purpur and Velocity updates for Shockbyte servers**: Arcten now works
+  out which build each Shockbyte server runs, by reading the server's own files,
+  and checks PaperMC and Purpur for a newer one every six hours. Shockbyte can be
+  some days behind, so only builds it offers count as an update; the Software card
+  mentions a newer one it doesn't have yet. A server with a
+  newer build gets an "Update available" badge in the server lists, and its page
+  has a Software card with the builds and an update button. Shockbyte restarts
+  the server to apply an update, so players are warned first with the same
+  countdown as a restart, and you can cancel it. A stopped server is updated
+  straight away. Afterwards Arcten checks that the server came back on the new
+  build and tells you if it didn't. Updating needs permission to manage
+  providers and is recorded in the audit log.
+- **Newer versions**: the Software card also names a newer version when one is
+  out. A Velocity proxy can be moved to it from Arcten. A game server's Minecraft
+  version is not changed from Arcten, because the world is converted and can't go
+  back: take a backup and change it in Shockbyte's panel.
+- **Update several servers at once**: the Minecraft page lists every provider
+  server with a newer build. Tick the ones you want and update them together. Each server
+  gets its own countdown, and the page says for each one whether its update
+  started.
+- **Install a plugin on several servers**: Minecraft > Install a plugin puts one
+  jar on as many Shockbyte servers as you tick. A new version of a plugin
+  usually has a different file name, so Arcten reads each server's plugins
+  folder, works out which jar is the older version, and removes it once the new
+  one is uploaded. You can change what is replaced on each server, and Arcten
+  asks you to choose when it can't tell. A restart with a warning can follow, so
+  the plugin loads.
+- **Plugin updates from Modrinth, Hangar and SpigotMC for Shockbyte servers**:
+  a server's page now lists its plugins and the newer versions there are for its
+  Minecraft version, and the Minecraft page lists the updates on every server.
+  Arcten looks four times a day. A plugin is matched by its file's checksum or by
+  the page it names itself. For any other, choose "Link to its page" and paste
+  the address once: it counts on all your provider servers. Betas aren't offered.
+  Paid plugins and ones hosted elsewhere are listed with a link to download them.
+- **Approve plugin updates, and load them at a quiet time**: nothing is installed
+  until you tick it and press the button. Arcten checks each download, puts the
+  new version up and then removes the old one. A plugin loads when the server
+  starts, so choose when it restarts: at its quietest hour, once there are three
+  days of player counts, now after a warning, or whenever it next does.
+- **Next restart in the server list**: each Shockbyte server in the Minecraft list
+  shows when it next restarts and why: a countdown, plugin updates at the quiet
+  time, or its daily restart.
+- **Follow plugin updates in the list**: the Plugin updates list on the Minecraft
+  page says what each server is doing: waiting its turn, installing 2 of 3, or
+  installed and when it restarts. It ticks off each plugin, and says why one
+  failed. When the new version is already on the server beside the old one,
+  installing the update again checks that file and removes the old one.
+- **The Arcten plugin and spark on Shockbyte servers**: choose the servers on the
+  Minecraft page, and Arcten installs its own plugin on them, plus spark where the
+  server doesn't include it (Paper and Purpur have it since Minecraft 1.21).
+  Nothing is installed until you ask. After that Arcten keeps both there and its
+  own plugin up to date, without restarting a server by itself. With the plugin
+  running, restart countdowns tick every second and work on Velocity proxies too,
+  and the server's page shows ticks per second. It needs Paper, Purpur (Minecraft
+  1.18 or newer) or Velocity, opens no port and sends nothing over the network.
+- **What caused the lag**: when a Paper or Purpur server freezes for a second, or
+  runs below about 16 ticks a second, the Arcten plugin has spark save its profile
+  and notes where players, mobs and hoppers were. Arcten then works out whether a
+  plugin, a part of the game, memory or the machine was behind it, and where in the
+  world to look, with the players nearby. The server's page lists what was found,
+  an alert is raised, and **Check now** makes a report on request. Nothing is
+  uploaded to spark's website. Servers get this with version 1.1.0 of the plugin,
+  which loads at their next restart.
+- **Logos**: servers show the logo of the software they run (Paper, Purpur, Folia,
+  Velocity, Waterfall, Fabric, Forge or NeoForge), and plugins show their logo
+  from Modrinth, Hangar or SpigotMC.
+- **Provider servers live under Minecraft**: a Shockbyte server's page, its files,
+  software updates and the plugin install are now part of the Minecraft section,
+  beside your other game servers. Providers is only for connecting accounts and
+  discovering servers. Old links to a server's page still work.
+- **More MCP tools**: Claude can now work with Minecraft servers (status, console,
+  commands, metrics, backups, networks), servers at external hosting providers,
+  deployments and their logs, and off-node backups.
+- **Confirm before a Shockbyte server starts, stops or restarts**: the buttons now
+  ask first and say what happens to the players on it.
+- **Why a Shockbyte server's status is unknown**: the Minecraft list and the
+  server's page now give the reason, for example that Arcten's provider service
+  isn't running or the Shockbyte sign-in has ended.
+- **Shockbyte in Claude**: ask Claude to read a Shockbyte server's console, run a
+  command, restart it with a warning, set its daily restart, update Paper, Purpur,
+  Velocity or plugins, or say what caused its lag. Claude can list files but not
+  open them. Connections with **Read and manage** can now do this: a new
+  permission, "Run provider servers", covers it without giving access to files or
+  the provider account. Apps that are already connected have to be disconnected
+  and connected again to get it.
+- **Change a shared database server's limits**: platform administrators get a
+  Change limits button on the page of any database that runs on a shared server.
+  It sets the CPU and memory for the whole server and takes effect straight away,
+  without a restart. It is refused when the node cannot give that much, or when
+  the new memory limit is too close to what the server is using now. The node
+  needs the updated agent before the change can be applied.
+
+### Changed
+- **MCP tools say what they do**: each tool is marked as read-only or as able to
+  change things, so Claude can ask before it stops a server or cancels a deployment.
+
+### Fixed
+- **Uploads over 10 MB**: the panel cut any upload at 10 MB on its way to the
+  API, so a larger server jar or file failed to upload. Uploads now pass through
+  whole. The panel also no longer gives up on a request that is quiet for more
+  than 30 seconds, which a large file transfer can be.
+- **Resource usage page**: the page showed "Something went wrong" whenever a
+  service had reported its memory use in the last five minutes. It now loads and
+  adds up memory correctly.
+- **Game servers on the Overview**: the Game servers tile only counted servers on
+  your own nodes. It now includes Minecraft servers at a hosting provider such
+  as Shockbyte, the same ones the Minecraft list shows. One that has crashed
+  appears under Needs attention, and one the provider hasn't reported on for
+  ten minutes counts as degraded. The summary line says how many are at a
+  provider, so "workloads on 1 node" stays true.
+- **Files and dialogs on phones**: in a server's files, names and their buttons now
+  fit on the screen together. Dialogs no longer run off the right edge on pages
+  with a wide table.
+- **Two versions of a plugin after a failed update**: when an upload to a Shockbyte
+  server failed part way, the new jar could stay beside the old one. Arcten now
+  takes it off again, or says that both may be there. On "Install a plugin", the
+  Install button waits until Arcten has read each server's plugins, so the old
+  version is always found.
+- **Late restarts**: a Shockbyte restart that came due while Arcten was off no
+  longer happens as soon as Arcten is back. It is skipped, and plugin updates
+  waiting for a quiet time wait for the next one. A server that is being stopped
+  isn't restarted, and restarting one by hand settles updates that were waiting.
+- **Files in another encoding**: opening and saving a file that isn't UTF-8 on a
+  Shockbyte server damaged its special characters. The editor now refuses such a
+  file and offers the download.
+- **Slow uploads to Shockbyte**: an upload that took over five minutes was cut off.
+  It now has fifteen.
+- **Provider service stopped after an update**: an Alpine update shifted the user
+  number Arcten's containers run as, so the provider service could no longer
+  write to its own folder and every Shockbyte server showed "unknown". The number
+  is now fixed, and updating repairs folders that belong to the old one,
+  including the one the worker keeps domain routing in.
+
 ## 1.2.0 (2026-12-25)
 
 ### Added

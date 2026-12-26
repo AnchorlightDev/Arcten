@@ -160,9 +160,9 @@ export async function latestByHashes(hashes: string[], software: string, gameVer
   return Object.fromEntries(Object.entries(r).map(([h, v]) => [h, { projectId: v.project_id, version: toVersion(v) }]));
 }
 
-/** Project titles by id. */
-export async function projectTitles(ids: string[]): Promise<Record<string, string>> {
+/** Project titles and logos by id. */
+export async function projectInfo(ids: string[]): Promise<Record<string, { title: string; iconUrl: string | null }>> {
   if (!ids.length) return {};
-  const r = await get<{ id: string; title: string }[]>(`/v2/projects?ids=${encodeURIComponent(JSON.stringify([...new Set(ids)]))}`);
-  return Object.fromEntries(r.map((p) => [p.id, p.title]));
+  const r = await get<{ id: string; title: string; icon_url?: string | null }[]>(`/v2/projects?ids=${encodeURIComponent(JSON.stringify([...new Set(ids)]))}`);
+  return Object.fromEntries(r.map((p) => [p.id, { title: p.title, iconUrl: p.icon_url ?? null }]));
 }

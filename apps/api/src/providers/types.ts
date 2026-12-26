@@ -2,6 +2,7 @@
  * Provider adapter interface: the contract every hosting provider adapter must implement.
  * Operations that the provider does not support return null or throw ProviderError.
  */
+import type { Readable } from "node:stream";
 import type {
   ProviderCapabilities,
   ProviderType,
@@ -22,7 +23,10 @@ export class ProviderError extends Error {
 /** HTTP status for each provider error; any other is a 502. */
 export const PROVIDER_ERROR_STATUS: Record<string, number> = {
   PROVIDER_INVALID_REQUEST: 400,
+  PROVIDER_NOT_FOUND: 404,
   PROVIDER_AUTH_REQUIRED: 409,
+  PROVIDER_TOO_LARGE: 413,
+  PROVIDER_NOT_TEXT: 415,
   PROVIDER_BUSY: 429,
   PROVIDER_UNSUPPORTED: 501,
   PROVIDER_UNAVAILABLE: 503,
@@ -55,9 +59,20 @@ export interface ServerDetails extends DiscoveredServer {
   diskUsedBytes: number | null;
 }
 
+/** One console line, in the same shape as the console of a server on an Arcten node. */
+export interface ConsoleLine {
+  /** The provider's number for the line. Later lines have higher numbers. */
+  seq: number;
+  /** When it was written, or null when the provider didn't say. */
+  at: string | null;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
 export interface ConsoleOutput {
-  lines: string[];
-  timestamp: string | null;
+  lines: ConsoleLine[];
+  /** Pass this as `after` next time to get only newer lines. */
+  nextSeq: number;
 }
 
 export interface FileEntry {
@@ -96,7 +111,8 @@ export interface ProviderAdapter {
   restartServer(connectionId: string, externalServerId: string): Promise<{ success: boolean; error: string | null }>;
 
   sendConsoleCommand(connectionId: string, externalServerId: string, command: string): Promise<{ success: boolean; output: string | null; error: string | null }>;
-  getConsoleHistory(connectionId: string, externalServerId: string): Promise<ConsoleOutput>;
+  /** Recent console output, oldest first. With `after`, only lines with a higher number. */
+  getConsoleHistory(connectionId: string, externalServerId: string, after?: number): Promise<ConsoleOutput>;
 
   listFiles(connectionId: string, externalServerId: string, dirPath: string): Promise<FileEntry[]>;
   readFile(connectionId: string, externalServerId: string, filePath: string): Promise<string>;
@@ -104,6 +120,10 @@ export interface ProviderAdapter {
   deleteFile(connectionId: string, externalServerId: string, filePath: string): Promise<void>;
   createDirectory(connectionId: string, externalServerId: string, dirPath: string): Promise<void>;
   renameFile(connectionId: string, externalServerId: string, oldPath: string, newPath: string): Promise<void>;
+  /** Fetch one file as it is. The caller must read the stream or destroy it. */
+  downloadFile(connectionId: string, externalServerId: string, filePath: string): Promise<{ size: number; stream: Readable }>;
+  /** Put a file on the server, replacing one with the same name. Returns its size in bytes. */
+  uploadFile(connectionId: string, externalServerId: string, filePath: string, body: Readable | Buffer, size: number): Promise<number>;
 
   listBackups(connectionId: string, externalServerId: string): Promise<BackupEntry[]>;
   createBackup(connectionId: string, externalServerId: string, name: string): Promise<{ id: string; status: string }>;

@@ -9,6 +9,9 @@ import {
   type ProviderCapabilities,
   type ProviderMetadata,
 } from "@arcten/core";
+import { isUtf8 } from "node:buffer";
+import type { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { RunnerError, type ProviderRunnerClient, type RunnerPowerAction, type RunnerServer } from "@arcten/core/provider-runner";
 import {
   ProviderError,
@@ -26,9 +29,14 @@ const ERROR_CODES: Record<RunnerError["code"], string> = {
   busy: "PROVIDER_BUSY",
   timeout: "PROVIDER_TIMEOUT",
   provider_error: "PROVIDER_ERROR",
+  too_large: "PROVIDER_TOO_LARGE",
+  not_found: "PROVIDER_NOT_FOUND",
   cli_unavailable: "PROVIDER_UNAVAILABLE",
   runner_unavailable: "PROVIDER_UNAVAILABLE",
 };
+
+/** The biggest text file Arcten opens for viewing or editing. */
+export const MAX_PROVIDER_TEXT_BYTES = 2 * 1024 * 1024;
 
 /** Run a request on the runner, turning its errors into provider errors. */
 export async function onRunner<T>(call: Promise<T>): Promise<T> {
@@ -113,14 +121,66 @@ export class ShockbyteAdapter implements ProviderAdapter {
     }
   }
 
-  async sendConsoleCommand(): Promise<{ success: boolean; output: string | null; error: string | null }> { return notYet("The console"); }
-  async getConsoleHistory(): Promise<ConsoleOutput> { return notYet("The console"); }
-  async listFiles(): Promise<FileEntry[]> { return notYet("File management"); }
-  async readFile(): Promise<string> { return notYet("File management"); }
-  async writeFile(): Promise<void> { return notYet("File management"); }
-  async deleteFile(): Promise<void> { return notYet("File management"); }
-  async createDirectory(): Promise<void> { return notYet("File management"); }
-  async renameFile(): Promise<void> { return notYet("File management"); }
+  /** Shockbyte doesn't say what a command printed, so `output` is always null: the console history shows it. */
+  async sendConsoleCommand(connectionId: string, externalServerId: string, command: string) {
+    try {
+      await onRunner(this.runner.consoleSend(connectionId, externalServerId, command));
+      return { success: true, output: null, error: null };
+    } catch (e) {
+      // A refusal from Shockbyte (the server is off, say) is an answer to show, not a failed request.
+      if (e instanceof ProviderError && e.code === "PROVIDER_ERROR") return { success: false, output: null, error: e.message };
+      throw e;
+    }
+  }
+
+  async getConsoleHistory(connectionId: string, externalServerId: string, after?: number): Promise<ConsoleOutput> {
+    const lines = await onRunner(this.runner.consoleHistory(connectionId, externalServerId, after));
+    return {
+      lines: lines.map((l) => ({ seq: l.id, at: l.at, stream: l.stream, text: l.text })),
+      nextSeq: lines.at(-1)?.id ?? after ?? 0,
+    };
+  }
+  async listFiles(connectionId: string, externalServerId: string, dirPath: string): Promise<FileEntry[]> {
+    const entries = await onRunner(this.runner.listFiles(connectionId, externalServerId, dirPath));
+    const dir = dirPath.replace(/\/$/, "");
+    return entries.map((e) => ({ name: e.name, path: `${dir}/${e.name}`, isDirectory: e.isDirectory, size: e.size, modifiedAt: e.modifiedAt }));
+  }
+
+  /** A text file's content. Bigger files, and files that aren't text, are for downloading. */
+  async readFile(connectionId: string, externalServerId: string, filePath: string): Promise<string> {
+    const { stream } = await onRunner(this.runner.downloadFile(connectionId, externalServerId, filePath, MAX_PROVIDER_TEXT_BYTES));
+    const bytes = await buffer(stream);
+    // A zero byte doesn't appear in text. It is how the provider's own CLI tells the two apart.
+    if (bytes.includes(0)) throw new ProviderError("PROVIDER_NOT_TEXT", "This file isn't text, so it can't be shown. Download it instead.");
+    // Read as UTF-8, characters in another encoding are lost, and saving the file would lose them on the server too.
+    if (!isUtf8(bytes)) throw new ProviderError("PROVIDER_NOT_TEXT", "This file isn't saved as UTF-8, so editing it here would damage it. Download it instead.");
+    return bytes.toString("utf8");
+  }
+
+  async writeFile(connectionId: string, externalServerId: string, filePath: string, content: string): Promise<void> {
+    const bytes = Buffer.from(content, "utf8");
+    await onRunner(this.runner.uploadFile(connectionId, externalServerId, filePath, bytes, bytes.length));
+  }
+
+  async deleteFile(connectionId: string, externalServerId: string, filePath: string): Promise<void> {
+    await onRunner(this.runner.deleteFile(connectionId, externalServerId, filePath));
+  }
+
+  async createDirectory(connectionId: string, externalServerId: string, dirPath: string): Promise<void> {
+    await onRunner(this.runner.makeDirectory(connectionId, externalServerId, dirPath));
+  }
+
+  async renameFile(connectionId: string, externalServerId: string, oldPath: string, newPath: string): Promise<void> {
+    await onRunner(this.runner.moveFile(connectionId, externalServerId, oldPath, newPath));
+  }
+
+  downloadFile(connectionId: string, externalServerId: string, filePath: string) {
+    return onRunner(this.runner.downloadFile(connectionId, externalServerId, filePath));
+  }
+
+  async uploadFile(connectionId: string, externalServerId: string, filePath: string, body: Readable | Buffer, size: number): Promise<number> {
+    return (await onRunner(this.runner.uploadFile(connectionId, externalServerId, filePath, body, size))).bytes;
+  }
   async listBackups(): Promise<BackupEntry[]> { return notYet("Backups"); }
   async createBackup(): Promise<{ id: string; status: string }> { return notYet("Backups"); }
   async restoreBackup(): Promise<{ success: boolean; error: string | null }> { return notYet("Backups"); }
@@ -146,6 +206,6 @@ function toDiscovered(s: RunnerServer): DiscoveredServer {
     allocatedCpuMillis: s.cpuCores === null ? null : Math.round(s.cpuCores * 1000),
     playersOnline: s.playersOnline,
     playersMax: s.maxPlayers,
-    metadata: { gameType, location: s.region, allocatedMemoryBytes, playersOnline: s.playersOnline, maxPlayers: s.maxPlayers },
+    metadata: { gameType: s.game?.toLowerCase() ?? null, location: s.region, allocatedMemoryBytes, playersOnline: s.playersOnline, maxPlayers: s.maxPlayers },
   };
 }

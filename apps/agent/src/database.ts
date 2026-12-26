@@ -129,6 +129,9 @@ export interface DbStatus {
   restartCount: number;
 }
 
+/** Room kept above a running server's current memory use when its limit is lowered. */
+const MEMORY_HEADROOM = 1.1;
+
 export class Databases {
   constructor(private runtime: Runtime, private stateDir = process.env.ARCTEN_AGENT_STATE ?? "/var/lib/arcten-agent") {}
 
@@ -317,6 +320,34 @@ export class Databases {
     const ins = await this.runtime.inspect(c.id);
     const usage = c.state === "running" ? await this.runtime.stats(c.id).catch(() => null) : null;
     return { databaseId: serverId, state: c.state, cpuPercent: usage?.cpuPercent ?? 0, memoryUsedBytes: usage?.memoryUsedBytes ?? 0, exitCode: ins?.state.exitCode ?? 0, restartCount: ins?.state.restartCount ?? 0 };
+  }
+
+  /** Changes a shared server's CPU and memory limits without restarting it, so its databases stay online. */
+  async resizeSharedServer(serverId: string, cpuMillis: number, memoryBytes: number, log: Log) {
+    if (!ID.test(serverId)) throw new Error("Invalid shared database server ID.");
+    if (!Number.isSafeInteger(cpuMillis) || cpuMillis < 100 || cpuMillis > 32_000
+      || !Number.isSafeInteger(memoryBytes) || memoryBytes < 64 * 1024 * 1024 || memoryBytes > 64 * 1024 * 1024 * 1024) {
+      throw new Error("Invalid shared database server limits.");
+    }
+    const c = await this.sharedContainer(serverId);
+    if (!c) throw new Error("The shared database server's container was not found on this node.");
+    // Docker accepts a limit below what is in use, and the kernel then kills the server to make it fit.
+    // A limit that isn't being lowered is safe, even on a server that is nearly full.
+    const current = await this.runtime.inspect(c.id);
+    if (!current) throw new Error("The shared database server's container was not found on this node.");
+    const lowering = !current.memoryLimitBytes || memoryBytes < current.memoryLimitBytes;
+    if (current.state.running && lowering) {
+      const usage = await this.runtime.stats(c.id);
+      if (!usage) throw new Error("Couldn't read how much memory the server is using, so its limit was not lowered. Try again.");
+      const needed = Math.ceil(usage.memoryUsedBytes * MEMORY_HEADROOM);
+      if (memoryBytes < needed) {
+        const mib = (bytes: number) => Math.ceil(bytes / (1024 * 1024));
+        throw new Error(`The server is using ${mib(usage.memoryUsedBytes)} MiB of memory, so the limit can't go below ${mib(needed)} MiB without stopping it.`);
+      }
+    }
+    await this.runtime.updateResources(c.id, { cpuMillis, memoryBytes });
+    log(`Shared database server limits set to ${cpuMillis / 1000} vCPU and ${Math.round(memoryBytes / (1024 * 1024))} MiB`, "system");
+    return { serverId, cpuMillis, memoryBytes };
   }
 
   async stopSharedServer(serverId: string) {

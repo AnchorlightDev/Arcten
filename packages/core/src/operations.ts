@@ -82,6 +82,7 @@ export const DATABASE_OPERATIONS = [
   "db.shared.status",
   "db.shared.stop-server",
   "db.shared.start-server",
+  "db.shared.resize",
   "db.shared.size",
   "db.shared.replication.primary-status",
   "db.shared.replication.stop-primary",

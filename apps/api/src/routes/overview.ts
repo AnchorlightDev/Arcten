@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasAccess, type Scope } from "../access.js";
 import { demand, ErrorBody, orgSubject, requireAuth, type AuthContext } from "../http.js";
+import { can } from "../rbac.js";
 import { Id, iso, isoReq } from "../schemas.js";
 
 const OrgParams = z.object({ orgId: Id });
@@ -33,7 +34,10 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
       tags: ["Monitoring"], summary: "Aggregated health, items needing attention and recent deployments", params: OrgParams,
       response: {
         200: z.object({
+          /** `minecraft` counts game servers on your nodes and the ones at hosting providers such as Shockbyte. */
           services: Tally, minecraft: Tally, databases: Tally,
+          /** How many of the game servers are at a hosting provider, not on a node. */
+          externalServers: z.number(),
           nodes: z.object({ total: z.number(), offline: z.number(), degraded: z.number() }),
           alerts: z.object({ active: z.number(), critical: z.number() }),
           attention: z.array(Attention),
@@ -65,6 +69,13 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
       filter(mcRows, (r) => canRead(auth, org, subject, { type: "minecraft_server", id: r.id })),
       filter(dbRows, (r) => canRead(auth, org, subject, { type: "project", id: r.project_id })),
     ]);
+    // Game servers at a hosting provider, for people who can see them. One that was imported is already
+    // counted as an Arcten server, so it is left out, the same as in the Minecraft list.
+    const external = can(subject, "providers.view") ? await sql<{ id: string; name: string | null; status: string; updated_at: Date | null }[]>`
+      SELECT id, external_name AS name, updated_at,
+             CASE WHEN last_seen_at > now() - interval '10 minutes' THEN coalesce(external_status, 'unknown') ELSE 'unknown' END AS status
+      FROM external_server_bindings
+      WHERE organization_id = ${org} AND minecraft_server_id IS NULL AND coalesce(external_metadata->>'gameType', 'minecraft') ILIKE '%minecraft%'` : [];
     const serviceIds = services.map((r) => r.id);
     const databaseIds = databases.map((r) => r.id);
     const ids = { service: new Set(serviceIds), minecraft_server: new Set(servers.map((r) => r.id)), database: new Set(databaseIds) };
@@ -136,6 +147,9 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     for (const s of servers) {
       if (s.observed_state === "crashed" || s.observed_state === "failed") push({ id: `mc-${s.id}`, severity: "critical", kind: "minecraft", title: `${s.name} has ${s.observed_state === "crashed" ? "crashed" : "failed"}`, reason: "The game server is down. Players cannot connect.", href: `/minecraft/${s.id}`, since: sinceOf(s.updated_at) });
     }
+    for (const s of external) {
+      if (s.status === "crashed") push({ id: `ext-${s.id}`, severity: "critical", kind: "minecraft", title: `${s.name ?? "A server"} has crashed`, reason: "The game server at your hosting provider is down. Players cannot join until it is started again.", href: `/minecraft/external/${s.id}`, since: sinceOf(s.updated_at) });
+    }
     for (const d of databases) {
       if (d.observed_state === "failed") push({ id: `db-${d.id}`, severity: "critical", kind: "database", title: `Database ${d.name} has failed`, reason: "Applications using this database may be erroring.", href: `/databases/${d.id}`, since: sinceOf(d.updated_at) });
     }
@@ -176,9 +190,16 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const visibleAlerts = alertRows.filter((a) => a.organization_id === null ? platform : (ids as Record<string, Set<string>>)[a.target_type]?.has(a.target_id));
     const tally = (rows: Wl[], failed: string[], degraded: string[]) => ({ total: rows.length, failed: rows.filter((r) => failed.includes(r.observed_state)).length, degraded: rows.filter((r) => degraded.includes(r.observed_state)).length });
+    const mc = tally(servers, ["crashed", "failed"], ["unknown", "node_offline"]);
     return {
       services: tally(services, ["failed", "unhealthy"], ["unknown", "node_offline"]),
-      minecraft: tally(servers, ["crashed", "failed"], ["unknown", "node_offline"]),
+      minecraft: {
+        total: mc.total + external.length,
+        failed: mc.failed + external.filter((s) => s.status === "crashed").length,
+        // "unknown" is a server the provider hasn't reported on for ten minutes.
+        degraded: mc.degraded + external.filter((s) => s.status === "unknown").length,
+      },
+      externalServers: external.length,
       databases: tally(databases, ["failed"], ["unknown", "node_offline"]),
       nodes: { total: nodeRows.length, offline: nodeRows.filter((n) => n.connection_state === "disconnected").length, degraded: degradedNodes },
       alerts: { active: visibleAlerts.length, critical: visibleAlerts.filter((a) => a.severity === "critical").length },

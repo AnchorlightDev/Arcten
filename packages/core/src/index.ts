@@ -12,3 +12,4 @@ export * from "./service-status.js";
 export * from "./operations.js";
 export * from "./events.js";
 export * from "./providers.js";
+export * from "./provider-restarts.js";
