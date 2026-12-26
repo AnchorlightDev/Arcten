@@ -41,6 +41,26 @@ The control plane runs from a Git checkout (default `/opt/arcten`) owned by the 
 
 After the one-time host setup in [Control-plane updates](platform-updates.md), a platform administrator schedules a commit from **Platform updates**. The host updater pulls it, creates an encrypted backup (set `ARCTEN_AGE_RECIPIENT` in `/etc/arcten/updater.env` so it never waits for a passphrase), rebuilds and switches over after the API passes its health check. The self-updater updates the control plane only; node agents still need step 4 above until signed agent releases are configured.
 
+## Servers at a hosting provider show "unknown"
+
+The Minecraft page says why. If it says Arcten's provider service isn't running, look at that service on the
+control-plane host. The first line shows whether it runs, the second its latest messages:
+
+```bash
+cd /opt/arcten
+sudo docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env ps -a provider-runner
+sudo docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env logs --tail 50 provider-runner
+```
+
+Start it, and see the error if it can't start, with:
+
+```bash
+sudo docker compose -f deploy/docker/compose.yml --env-file deploy/docker/.env up -d --build --no-deps provider-runner
+```
+
+A panel update carries on when only this service fails, so look for "provider-runner isn't ready" in the update's
+log under **Platform updates**. The service needs to reach the npm registry on its first start.
+
 ## Storage prerequisites for nodes
 
 Minecraft servers, persistent volumes and Docker disk limits require `/var/lib/docker` and `/var/lib/arcten-agent` on XFS mounted with `prjquota`, Docker using the `overlay2` driver (`"features": { "containerd-snapshotter": false }` on Docker 29+), and the Docker Buildx plugin. After moving these directories, restart `arcten-volume-quota` and then `arcten-agent` so the node reports its new capabilities. Add `RequiresMountsFor=` drop-ins for `docker`, `arcten-agent` and `arcten-volume-quota` so they wait for the mounts at boot. See [Storage quotas](storage-quotas.md).

@@ -143,6 +143,16 @@ describe("Shockbyte connections", () => {
     }
   });
 
+  it("says why there is no status while the provider service is down, until it is back", async () => {
+    const problem = async () => (await owner.get(`${base}/providers/connections`)).body.find((c: { id: string }) => c.id === connectionId).lastSyncError;
+    await t.sql`UPDATE hosting_provider_connections SET last_sync_at = NULL WHERE id = ${connectionId}`;
+    expect(await providerSyncWorker(t.sql, new ProviderRunnerClient(`${SOCKET}-gone`))()).toEqual({ runnerUnavailable: 1 });
+    expect(await problem()).toBe("Arcten's provider service isn't running.");
+    answers["GET /shockbyte"] = [200, { connections: [] }];
+    await providerSyncWorker(t.sql, new ProviderRunnerClient(SOCKET))();
+    expect(await problem()).toBeNull();
+  });
+
   it("finishes a sign-in that was approved after its page was closed", async () => {
     const run = providerSyncWorker(t.sql, new ProviderRunnerClient(SOCKET));
     const reset = () => t.sql`UPDATE hosting_provider_connections SET status = 'pending', account_name = NULL, last_sync_at = NULL WHERE id = ${connectionId}`;

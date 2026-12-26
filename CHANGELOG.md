@@ -105,6 +105,11 @@
 - **More MCP tools**: Claude can now work with Minecraft servers (status, console,
   commands, metrics, backups, networks), servers at external hosting providers,
   deployments and their logs, and off-node backups.
+- **Confirm before a Shockbyte server starts, stops or restarts**: the buttons now
+  ask first and say what happens to the players on it.
+- **Why a Shockbyte server's status is unknown**: the Minecraft list and the
+  server's page now give the reason, for example that Arcten's provider service
+  isn't running or the Shockbyte sign-in has ended.
 - **Shockbyte in Claude**: ask Claude to read a Shockbyte server's console, run a
   command, restart it with a warning, set its daily restart, update Paper, Purpur,
   Velocity or plugins, or say what caused its lag. Claude can list files but not

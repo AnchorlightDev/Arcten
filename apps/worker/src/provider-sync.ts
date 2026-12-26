@@ -9,8 +9,16 @@ export function providerSyncWorker(sql: postgres.Sql, runner = new ProviderRunne
   return async function syncProviders(): Promise<Record<string, number>> {
     // Covers connections removed while the runner was down, and organisations that were deleted.
     let removed = 0;
-    const saved = await runner.listConnections().catch(() => null);
-    if (saved === null) return { runnerUnavailable: 1 };
+    let down = "";
+    const saved = await runner.listConnections().catch((err) => {
+      down = err instanceof RunnerError ? err.message : "Arcten's provider service isn't answering.";
+      return null;
+    });
+    if (saved === null) {
+      // The panel shows this as the reason why the servers have no status. The next good sync clears it.
+      await sql`UPDATE hosting_provider_connections SET last_sync_error = ${down.slice(0, 500)} WHERE status = 'connected' AND last_sync_error IS DISTINCT FROM ${down.slice(0, 500)}`;
+      return { runnerUnavailable: 1 };
+    }
     if (saved.length) {
       const known = new Set((await sql<{ id: string }[]>`SELECT id FROM hosting_provider_connections WHERE id = ANY(${saved}::uuid[])`).map((r) => r.id));
       for (const id of saved.filter((x) => !known.has(x))) {

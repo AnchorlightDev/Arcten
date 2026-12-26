@@ -4,7 +4,7 @@ import { ArrowLeft, FolderOpen } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback } from "react";
-import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalStatusBadge, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalStatusBadge, ExternalStatusProblem, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { ExternalPlayerActivity } from "@/components/external-player-activity";
 import { ExternalRestarts } from "@/components/external-restarts";
 import { ExternalCompanion } from "@/components/external-companion";
@@ -70,6 +70,7 @@ export default function ExternalServerPage() {
           <Link href={`${externalHref(s)}/files`} className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border border-line-strong bg-surface px-2.5 font-display text-xs font-semibold text-fg shadow-1 transition-colors duration-100 hover:border-accent/60 hover:bg-accent-soft/40 hover:text-accent-text"><FolderOpen className="h-3.5 w-3.5" /> Files</Link>
           {can("providers.manage") && <ExternalPowerButtons server={s} power={power} />}
         </div>} />
+      {s.status === "unknown" && <div className="mb-4"><ExternalStatusProblem servers={[s]} /></div>}
       {m.isError && <div className="mb-4"><ErrorBanner message={powerProblem(m)} /></div>}
       {m.isSuccess && <p role="status" className="mb-4 text-xs text-muted">{provider} accepted the {m.variables.action} request.</p>}
       <ServerConsole load={load} send={send} canSend={can("providers.manage")} live={["online", "starting", "unknown"].includes(s.status)}
