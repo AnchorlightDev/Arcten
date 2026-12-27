@@ -31,7 +31,8 @@ import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerCompanionWorker } from "./provider-companions.js";
 import { providerRestartWorker } from "./provider-restarts.js";
-import { providerPluginChecker, providerPluginInstaller } from "./provider-plugins.js";
+import { commandScheduleWorker } from "./command-schedules.js";
+import { providerPluginChecker, providerPluginInstaller, providerPluginWatcher } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
 import { ownServerSampler } from "./own-servers.js";
 import { providerSyncWorker } from "./provider-sync.js";
@@ -197,6 +198,9 @@ const JOBS: Job[] = [
       await sql`DELETE FROM external_server_player_samples WHERE sampled_at < now() - interval '35 days'`;
       await sql`DELETE FROM external_server_restarts WHERE finished_at < now() - interval '30 days'`;
       await sql`DELETE FROM external_lag_reports WHERE happened_at < now() - interval '30 days'`;
+      await sql`DELETE FROM minecraft_command_runs WHERE ran_at < now() - interval '30 days'`;
+      // Every server they were for is gone.
+      await sql`DELETE FROM minecraft_command_schedules s WHERE NOT EXISTS (SELECT 1 FROM minecraft_command_schedule_servers x WHERE x.schedule_id = s.id)`;
       const g = await sql`DELETE FROM oauth_grants WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
       return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count, oauthGrants: g.count };
     },
@@ -249,6 +253,19 @@ const JOBS: Job[] = [
     everyMs: 5_000,
     timeoutMs: 600_000,
     run: providerPluginInstaller(sql, undefined, dispatch),
+  },
+  {
+    // Whether a server came back with its updated plugins, and whether they all loaded.
+    name: "watch-updated-plugins",
+    everyMs: 60_000,
+    timeoutMs: 300_000,
+    run: providerPluginWatcher(sql, undefined, dispatch),
+  },
+  {
+    name: "run-scheduled-commands",
+    everyMs: 5_000,
+    timeoutMs: 300_000,
+    run: commandScheduleWorker(sql, undefined, dispatch),
   },
   {
     name: "read-provider-companions",

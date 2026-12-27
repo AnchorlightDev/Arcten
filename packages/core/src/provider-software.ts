@@ -79,7 +79,7 @@ export function parseJarNames(project: SoftwareProject, fileNames: string[]): Ru
 
 /** Where a server records its build: the file to read, the most of it to fetch, and how much of its start to look at. */
 const VERSION_HISTORIES = ["/.paper/version_history.json", "/version_history.json"].map((path) => ({ path, maxBytes: 256 * 1024, head: 64 * 1024 }));
-const SERVER_LOG = { path: "/logs/latest.log", maxBytes: 64 * 1024 * 1024, head: 256 * 1024 };
+export const SERVER_LOG = { path: "/logs/latest.log", maxBytes: 64 * 1024 * 1024, head: 256 * 1024 };
 
 /** The part of ServerControl (server-control.ts) that reads a server's files. */
 export interface ServerFiles {

@@ -614,6 +614,32 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
+  // An updated plugin that didn't load, or took the server down with it. Over once it is undone or updated again, or after a day.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'plugin_update_broken', CASE WHEN bool_or(p.checked_at IS NULL) THEN 'critical' ELSE 'warning' END, ${target},
+           CASE WHEN bool_or(p.checked_at IS NULL) THEN b.external_name || ' hasn''t come back since these plugins were updated: ' ELSE 'Not working on ' || b.external_name || ' since the update: ' END
+             || string_agg(coalesce(l.plugin_name, p.plugin_name) || ' ' || coalesce(p.version, ''), ', ' ORDER BY p.plugin_name) || '. You can undo the update on its plugins page.',
+           'plugin_update_broken:' || b.id, now()
+    FROM external_plugin_previous p JOIN external_server_bindings b ON b.id = p.binding_id
+    JOIN external_server_plugins l ON l.binding_id = p.binding_id AND l.file_name = p.file_name
+    WHERE p.problem IS NOT NULL AND coalesce(p.checked_at, now()) > now() - interval '24 hours' AND p.replaced_at > now() - interval '3 days'
+    GROUP BY b.id
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
+  // Scheduled commands that didn't reach a server the last time.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'scheduled_command_failed', 'warning', ${target},
+           'Scheduled commands didn''t reach ' || b.external_name || ': ' || string_agg(s.name, ', ' ORDER BY s.name) || '.', 'scheduled_command_failed:' || b.id, now()
+    FROM minecraft_command_schedule_servers x JOIN minecraft_command_schedules s ON s.id = x.schedule_id JOIN external_server_bindings b ON b.id = x.binding_id
+    JOIN LATERAL (SELECT status, ran_at FROM minecraft_command_runs r WHERE r.schedule_id = x.schedule_id AND r.binding_id = x.binding_id ORDER BY r.ran_at DESC, r.id DESC LIMIT 1) r ON true
+    WHERE s.enabled AND r.status = 'failed' AND r.ran_at > now() - interval '24 hours'
+    GROUP BY b.id
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
+
   // Lag. It counts as over when nothing new was reported for half an hour.
   // Players and places are left out: alerts also go to email and chat.
   await sql`

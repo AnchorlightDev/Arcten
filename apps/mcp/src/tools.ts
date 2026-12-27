@@ -406,6 +406,39 @@ export function createArctenServer(ctx: ApiContext): McpServer {
       return `Automatic updates are ${body.enabled ? "on" : "off"} for ${body.file ?? "every plugin"}.`;
     });
 
+  tool("provider_undo_plugin_update", "write",
+    "Put back the version plugins had before their last update on a Minecraft server. Only plugins that list_provider_plugins shows with `previous` can go back. Only the jar goes back, not settings or data the newer version changed.",
+    { org, bindingId: anyServer, files: z.array(z.string().min(1)).min(1).max(200).describe("The plugins' `file`"), restart: z.enum(["none", "now"]).describe("Whether to restart the server after a countdown to load them"), delayMinutes },
+    async ({ org, bindingId, ...body }) => { await api.json(`${await external(org, bindingId)}/plugins/undo`, post(body)); return "The old version is being put back. list_provider_plugins shows how it goes."; });
+
+  tool("list_minecraft_players", "read", `List the players a Java Minecraft server knows: who joined lately, operators, the allowlist and bans. Who is online now isn't known. ${UNTRUSTED}`,
+    { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/players`));
+
+  tool("manage_minecraft_player", "write",
+    "Kick, ban or unban (pardon) a player, change who is an operator (op, deop) or on the allowlist, or turn the allowlist on or off, on one or several Java servers. An operator can run every command. Turning the allowlist on keeps everyone else out.",
+    {
+      org, bindingIds, action: z.enum(["kick", "ban", "pardon", "op", "deop", "allowlist_add", "allowlist_remove", "allowlist_on", "allowlist_off"]),
+      player: z.string().min(1).max(17).optional().describe("Leave out for allowlist_on and allowlist_off"), reason: z.string().max(100).optional().describe("Shown to the player, for kick and ban"),
+    },
+    async ({ org, bindingIds, ...body }) => api.json(`${await orgPath(org)}/providers/players`, post({ ...body, servers: bindingIds })));
+
+  tool("list_scheduled_commands", "read", "List the console commands Arcten sends to Minecraft servers at set times, when each runs next, and how the last run went on each server",
+    { org }, async ({ org }) => api.json(`${await orgPath(org)}/minecraft/command-schedules`));
+
+  tool("save_scheduled_command", "write",
+    "Create a schedule that sends console commands to Minecraft servers at set times, or change one. Commands run with full operator rights. To change one, give its scheduleId and every field, as they replace what is there.",
+    {
+      org, scheduleId: z.string().optional().describe("From list_scheduled_commands. Leave out for a new one."), name: z.string().min(1).max(80),
+      commands: z.array(z.string().min(1).max(500)).min(1).max(10).describe("Sent in this order, for example `say Hello`"),
+      cron: z.string().describe("Five fields: minute, hour, day of the month, month, day of the week"), timeZone: z.string().describe("For example Australia/Sydney"),
+      bindingIds, onlyWithPlayers: z.boolean().default(true).describe("Skip a server while nobody is on it"), enabled: z.boolean().default(true),
+    },
+    async ({ org, scheduleId, bindingIds, ...body }) =>
+      api.json(`${await orgPath(org)}/minecraft/command-schedules${scheduleId ? `/${enc(scheduleId)}` : ""}`, post({ ...body, servers: bindingIds }, scheduleId ? "PUT" : "POST")));
+
+  tool("run_scheduled_command", "write", "Send a schedule's commands now, whoever is online",
+    { org, scheduleId: z.string() }, async ({ org, scheduleId }) => api.json(`${await orgPath(org)}/minecraft/command-schedules/${enc(scheduleId)}/run`, post({})));
+
   tool("provider_cancel_plugin_update", "write", "Cancel plugin updates that haven't started on a Minecraft server, or the restart at the quiet time that would load them",
     { org, bindingId: anyServer },
     async ({ org, bindingId }) => {

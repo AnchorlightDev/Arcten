@@ -36,6 +36,7 @@ const work = (kind: string, p: Record<string, any>): unknown => {
     }
     case "mc.files.write": disk.set(p.path, Buffer.from(p.base64, "base64")); return {};
     case "mc.files.delete": disk.delete(p.path); return {};
+    case "mc.files.rename": disk.set(p.to, disk.get(p.from)!); disk.delete(p.from); return {};
     default: return {};
   }
 };
@@ -213,6 +214,11 @@ describe("plugins", () => {
     await providerPluginInstaller(t.sql, never)();
     expect([...disk.keys()].filter((f) => f.startsWith("/plugins/"))).toEqual(["/plugins/LuckPerms-5.4.1.jar"]);
     expect(disk.get("/plugins/LuckPerms-5.4.1.jar")!.equals(NEW)).toBe(true);
+    // A new start is noticed, also when the server was never seen to be down.
+    await t.sql`UPDATE minecraft_servers SET started_at = '2030-01-01' WHERE id = ${id}`;
+    expect((await binding()).online_since).toEqual(new Date("2030-01-01"));
+    // The old one is kept beside the plugins folder, for undoing the update.
+    expect([...disk].find(([f]) => /^\/arcten-old-plugins\/[0-9a-f]{8}-LuckPerms-5\.4\.0\.jar$/.test(f))![1].equals(OLD)).toBe(true);
     // It never restarts the server for it, and the new file stays automatic.
     expect(kinds()).toEqual([]);
     await again(); await check();

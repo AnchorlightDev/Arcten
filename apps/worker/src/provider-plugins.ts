@@ -10,6 +10,10 @@
  * removed, so a failure never leaves a server without the plugin. A server loads plugins when it starts, so
  * the update can end in a restart: after a warning now, or at the server's quiet time.
  *
+ * The jar an update replaced is moved aside on the server, one per plugin, so a person can undo the update.
+ * providerPluginWatcher reads the server's log once it has started with a new version and notes a plugin
+ * that didn't load, or a server that didn't come back.
+ *
  * Both also look after the Arcten plugin and spark (see @arcten/core/companion): where a person turned that
  * on, the checker queues whichever is missing or out of date, and the installer puts it on the server.
  */
@@ -18,12 +22,15 @@ import type postgres from "postgres";
 import { COMPANION_FILE, COMPANION_VERSION, companionItems, companionJar, companionUnsupported, fetchSpark, isCompanionJar, isSparkJar } from "@arcten/core/companion";
 import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError, type RunnerFileEntry } from "@arcten/core/provider-runner";
+import { SERVER_LOG } from "@arcten/core/provider-software";
 import {
   fetchPlugin, hangarByChecksum, isPluginUpdate, MAX_PLUGIN_JAR_BYTES, modrinthByChecksum, newestPlugin, newJarName, pluginPlatform, pluginRefFromUrl,
   PluginSiteError, readPluginJar, type PluginPlatform, type PluginRef,
 } from "@arcten/core/plugin-sites";
 
 const FOLDER = "/plugins";
+/** Where the jar an update replaced is kept, so the update can be undone. Outside the plugins folder, so no server ever loads it. */
+export const OLD_FOLDER = "/arcten-old-plugins";
 /** Servers looked at per run, and jars read or looked up at once. The provider's service only runs four commands at a time, and countdowns need some of them. */
 const BATCH = 2, AT_ONCE = 2;
 const NEXT_CHECK = "6 hours", RETRY = "30 minutes";
@@ -250,6 +257,8 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
 export interface UpdateItem {
   file: string; name: string; from: string | null; to: string; versionId: string; site: PluginRef["site"] | "arcten" | "spark"; projectId: string;
   status: "waiting" | "done" | "failed"; newFile: string | null; error: string | null;
+  /** Put the version from before the last update back, instead of installing one from a site. */
+  undo?: boolean;
 }
 
 interface OpenUpdate {
@@ -262,6 +271,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
 
   /** Put the new version of one plugin on the server and take the old one off. Returns the new file's name, or throws with the reason it wasn't done. */
   async function install(u: OpenUpdate, item: UpdateItem, platform: PluginPlatform, jars: Set<string>): Promise<string> {
+    if (item.undo) return putBack(u, item, platform, jars);
     if (item.site === "arcten" || item.site === "spark") return installOwn(u, item, platform, jars);
     if (!jars.has(item.file)) throw new PluginSiteError(`${item.file} is no longer on the server.`);
     const newest = await newestPlugin({ site: item.site, projectId: item.projectId }, { platform, gameVersion: u.game_version, currentFile: item.file });
@@ -271,8 +281,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     const { jar, info } = await fetchPlugin(item.site, newest.download, platform, item.name);
     const wanted = newJarName(newest.download.fileName, item.file, item.to);
     const there = [...jars].find((j) => j.toLowerCase() === wanted.toLowerCase()), name = there ?? wanted;
-    if (there) await finish(u, there, jar, item);
-    else await swap(u, name, jar, item.file);
+    const kept = there ? await finish(u, there, jar, item) : await swap(u, name, jar, item.file, true);
     jars.delete(item.file);
     jars.add(name);
     await sql`DELETE FROM external_server_plugins WHERE binding_id = ${u.binding_id} AND file_name = ${name}`;
@@ -281,7 +290,89 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       SET file_name = ${name}, file_size = ${jar.length}, file_modified = NULL, sha512 = ${sum("sha512", jar)}, sha256 = ${sum("sha256", jar)},
           version = ${info.version}, website = ${info.website}, installed_version_id = ${item.versionId}, update_available = false, error = NULL
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
+    await remember(u, item, name, info.version ?? item.to, kept);
     return name;
+  }
+
+  /** Note where the replaced jar is. The one kept from the update before makes way for it. */
+  async function remember(u: OpenUpdate, item: UpdateItem, name: string, version: string, kept: string | null): Promise<void> {
+    const plugin = item.name.toLowerCase();
+    const [older] = await sql<{ kept_path: string }[]>`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin} RETURNING kept_path`;
+    if (kept) {
+      await sql`
+        INSERT INTO external_plugin_previous (binding_id, plugin_name, file_name, version, previous_file, kept_path, previous_version)
+        VALUES (${u.binding_id}, ${plugin}, ${name}, ${version}, ${item.file}, ${kept}, ${item.from})`;
+    }
+    // A copy that can't be deleted only takes up room.
+    if (older) await servers.deleteFile(u.connection_id, u.external_server_id, older.kept_path).catch(() => {});
+  }
+
+  /** Undo an update: move the jar it replaced back into the plugins folder, then take the newer one off. */
+  async function putBack(u: OpenUpdate, item: UpdateItem, platform: PluginPlatform, jars: Set<string>): Promise<string> {
+    const plugin = item.name.toLowerCase();
+    const [old] = await sql<{ previous_file: string; kept_path: string }[]>`
+      SELECT previous_file, kept_path FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin} AND file_name = ${item.file}`;
+    if (!old || !jars.has(item.file)) throw new PluginSiteError(`${item.file} is no longer the version that was installed, so there is nothing to undo.`);
+    const there = [...jars].find((j) => j.toLowerCase() === old.previous_file.toLowerCase());
+    if (there) throw new PluginSiteError(`${there} is already on the server beside ${item.file}. Remove the one you don't want in Files first.`);
+    const back = `${FOLDER}/${old.previous_file}`;
+    try {
+      await servers.moveFile(u.connection_id, u.external_server_id, old.kept_path, back);
+    } catch (err) {
+      // It may have moved although the answer was lost. Only the folder can tell.
+      const now = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      if (!now?.some((e) => e.name === old.previous_file)) {
+        if (err instanceof RunnerError && err.code === "not_found") {
+          await sql`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin}`;
+          throw new PluginSiteError("The old version is no longer on the server, so it can't be put back.");
+        }
+        throw err;
+      }
+    }
+    try {
+      await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${item.file}`);
+    } catch (err) {
+      const why = err instanceof RunnerError ? err.message.slice(0, 200) : "";
+      const now = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+      if (!now || now.some((e) => e.name === item.file)) {
+        const undone = now !== null && await servers.moveFile(u.connection_id, u.external_server_id, back, old.kept_path).then(() => true, () => false);
+        throw new PluginSiteError(undone
+          ? `The newer jar couldn't be removed, so the old one was put away again. ${why}`.trim()
+          : `Both ${old.previous_file} and ${item.file} may be on the server now. Remove one in Files before it restarts. ${why}`.trim());
+      }
+    }
+    jars.delete(item.file);
+    jars.add(old.previous_file);
+    await sql`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin}`;
+    // The next check reads the old jar afresh. Until then the list shows its version and keeps the plugin's own settings.
+    await sql`DELETE FROM external_server_plugins WHERE binding_id = ${u.binding_id} AND file_name = ${old.previous_file}`;
+    await sql`
+      UPDATE external_server_plugins
+      SET file_name = ${old.previous_file}, file_size = NULL, file_modified = NULL, sha512 = NULL, sha256 = NULL, version = ${item.to}, installed_version_id = NULL
+      WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
+    return old.previous_file;
+  }
+
+  /**
+   * Take a jar out of the plugins folder. With `keep` it is moved aside, and the answer says where to. A
+   * server that won't move it has it deleted, as an update matters more than being able to undo it.
+   */
+  async function takeOff(u: OpenUpdate, name: string, keep: boolean): Promise<string | null> {
+    if (keep) {
+      const to = `${OLD_FOLDER}/${u.id.slice(0, 8)}-${name}`;
+      try {
+        await servers.moveFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`, to);
+        return to;
+      } catch {
+        const aside = await servers.listFiles(u.connection_id, u.external_server_id, OLD_FOLDER).catch(() => null);
+        if (aside?.some((e) => `${OLD_FOLDER}/${e.name}` === to)) {
+          const left = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
+          if (left && !left.some((e) => e.name === name)) return to;
+        }
+      }
+    }
+    await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`);
+    return null;
   }
 
   /** The Arcten plugin or spark. What is already there and up to date is left as it is. */
@@ -313,19 +404,20 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
   }
 
   /** The new jar is already there, put up by hand or by an update that was cut short. When it is the very same file, only the old one still has to go. */
-  async function finish(u: OpenUpdate, there: string, jar: Buffer, item: UpdateItem): Promise<void> {
+  async function finish(u: OpenUpdate, there: string, jar: Buffer, item: UpdateItem): Promise<string | null> {
     const same = sum("sha512", await readJar(servers, u.connection_id, u.external_server_id, there)) === sum("sha512", jar);
     if (!same) throw new PluginSiteError(`${there} is already on the server beside ${item.file}, but it isn't the file the site offers. Remove the one you don't want in Files first.`);
     try {
-      await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${item.file}`);
+      return await takeOff(u, item.file, true);
     } catch (err) {
       const left = await servers.listFiles(u.connection_id, u.external_server_id, FOLDER).catch(() => null);
       if (!left || left.some((e) => e.name === item.file)) throw new PluginSiteError(`${there} is in place, but the old ${item.file} couldn't be removed. Remove it in Files before the server restarts. ${err instanceof RunnerError ? err.message.slice(0, 200) : ""}`.trim());
+      return null;
     }
   }
 
-  /** Put a jar on the server, then take the one it replaces off. Undone when the old one won't go. */
-  async function swap(u: OpenUpdate, name: string, jar: Buffer, old: string | null): Promise<void> {
+  /** Put a jar on the server, then take the one it replaces off. Undone when the old one won't go. With `keep`, returns where the old one is kept. */
+  async function swap(u: OpenUpdate, name: string, jar: Buffer, old: string | null, keep = false): Promise<string | null> {
     try {
       await servers.uploadFile(u.connection_id, u.external_server_id, `${FOLDER}/${name}`, jar);
     } catch (err) {
@@ -339,9 +431,9 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
         ? `The upload failed. Both ${name} and ${old} may be on the server now. Remove one in Files before it restarts. ${why}`
         : `The upload failed, but part of ${name} may be on the server. Remove it in Files before it restarts. ${why}`).trim());
     }
-    if (!old) return;
+    if (!old) return null;
     try {
-      await servers.deleteFile(u.connection_id, u.external_server_id, `${FOLDER}/${old}`);
+      return await takeOff(u, old, keep);
     } catch (err) {
       const why = err instanceof RunnerError ? err.message.slice(0, 200) : "";
       // The delete may have worked although its answer was lost. Only the folder can tell.
@@ -352,6 +444,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
           ? `The old jar couldn't be removed, so the new one was taken off again. ${why}`.trim()
           : `Both ${name} and ${old} may be on the server now. Remove one in Files before it restarts. ${why}`.trim());
       }
+      return null;
     }
   }
 
@@ -390,7 +483,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
         item.error = err instanceof PluginSiteError || err instanceof RunnerError ? err.message.slice(0, 400) : "The update failed.";
       }
       const going = await save();
-      const { action, targetType } = serverAudit(u.connection_id, "provider.plugin.update");
+      const { action, targetType } = serverAudit(u.connection_id, item.undo ? "provider.plugin.undo" : "provider.plugin.update");
       await sql`
         INSERT INTO audit_events (id, organization_id, actor_label, action, target_type, target_id, outcome, metadata)
         VALUES (${randomUUID()}, ${u.organization_id}, 'Arcten worker', ${action}, ${targetType}, ${u.binding_id}, ${item.status === "done" ? "success" : "failure"},
@@ -439,5 +532,70 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     const queued = await open(sql`u.status = 'queued'`);
     for (const u of queued) await run(u);
     return { updated: queued.length, restarting: waiting.length, restarted: restarted.count, stuck: stuck.count };
+  };
+}
+
+interface Watched {
+  binding_id: string; plugin_name: string; file_name: string; connection_id: string | null; external_server_id: string;
+}
+
+/** What a server's log says about a plugin that didn't load, or null when it says nothing of the kind. Only errors count, so a player can't fake one in chat. */
+export function pluginLoadProblem(log: string, name: string, file: string): string | null {
+  const plugin = name.toLowerCase(), jar = file.toLowerCase();
+  for (const raw of log.split("\n")) {
+    const m = /^\[[^\]]*\] \[[^\]]*\/(?:ERROR|WARN)\]:? (.*)$/.exec(raw.trimEnd());
+    if (!m) continue;
+    const line = m[1]!.toLowerCase();
+    if (line.includes(`error occurred while enabling ${plugin} v`)) return "It stopped with an error while it was starting.";
+    if (/could not load|unable to load|can't load|can't create|failed to load/.test(line)
+      && (line.includes(jar) || new RegExp(`\\bplugin '?${plugin.replace(/[^\w]/g, "\\$&")}(?![\\w-])`).test(line))) return "The server couldn't load it.";
+  }
+  return null;
+}
+
+/** Look at each server once after it has started with an updated plugin. */
+export function providerPluginWatcher(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+  const servers = new ServerControl(sql, runner, publish);
+  return async function watchUpdatedPlugins(): Promise<Record<string, number>> {
+    // Restarted with the new version, and not seen online since.
+    const lost = await sql`
+      UPDATE external_plugin_previous p SET problem = 'The server hasn''t come back since this version was installed.'
+      FROM external_server_bindings b
+      WHERE b.id = p.binding_id AND p.checked_at IS NULL AND p.problem IS NULL AND b.last_seen_at > now() - interval '10 minutes'
+        AND b.external_status IN ('crashed', 'offline', 'starting', 'restarting')
+        AND EXISTS (SELECT 1 FROM external_server_restarts r WHERE r.binding_id = b.id AND r.status = 'done' AND r.finished_at > p.replaced_at
+                      AND r.finished_at BETWEEN now() - interval '6 hours' AND now() - interval '10 minutes' AND (b.online_since IS NULL OR b.online_since < r.finished_at))`;
+    const due = await sql<Watched[]>`
+      SELECT p.binding_id, p.plugin_name, p.file_name, b.connection_id, b.external_server_id
+      FROM external_plugin_previous p JOIN external_server_bindings b ON b.id = p.binding_id
+      LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id
+      WHERE p.checked_at IS NULL AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes' AND (b.connection_id IS NULL OR c.status = 'connected')
+        -- Plugins are loaded by now. Just after a restart was asked for, a provider can still report the server as it was before.
+        -- A quick restart can also go by between two looks at the server, so one Arcten made counts by itself.
+        AND ((b.online_since > p.replaced_at AND b.online_since < now() - interval '3 minutes')
+          OR EXISTS (SELECT 1 FROM external_server_restarts r WHERE r.binding_id = b.id AND r.status = 'done' AND r.finished_at > p.replaced_at AND r.finished_at < now() - interval '5 minutes'))
+        AND NOT EXISTS (SELECT 1 FROM external_server_restarts r WHERE r.binding_id = b.id AND r.finished_at > now() - interval '3 minutes')
+      ORDER BY p.binding_id LIMIT 50`;
+    let checked = 0, broken = 0;
+    for (const id of new Set(due.map((d) => d.binding_id))) {
+      const here = due.filter((d) => d.binding_id === id), first = here[0]!;
+      let log = "";
+      try {
+        const { stream } = await servers.downloadFile(first.connection_id, first.external_server_id, SERVER_LOG.path, SERVER_LOG.maxBytes, SERVER_LOG.head);
+        const chunks: Buffer[] = [];
+        for await (const chunk of stream) chunks.push(chunk as Buffer);
+        log = Buffer.concat(chunks).toString("utf8");
+      } catch (err) {
+        // No log to go by. Anything else may work next time.
+        if (!(err instanceof RunnerError) || !["not_found", "too_large"].includes(err.code)) continue;
+      }
+      for (const p of here) {
+        const problem = pluginLoadProblem(log, p.plugin_name, p.file_name);
+        await sql`UPDATE external_plugin_previous SET checked_at = now(), problem = ${problem} WHERE binding_id = ${id} AND plugin_name = ${p.plugin_name} AND file_name = ${p.file_name}`;
+        checked++;
+        if (problem) broken++;
+      }
+    }
+    return { checked, broken, lost: lost.count };
   };
 }

@@ -15,11 +15,26 @@
 - **Automatic plugin updates on Shockbyte servers**: choose which plugins update by
   themselves, or all of them. New versions load at the next restart. Your own servers
   keep the choices you made before.
+- **Undo a plugin update**: the jar an update replaces is now kept on the server, in
+  `arcten-old-plugins`, one per plugin. "Undo update" puts it back. After a restart
+  Arcten reads the start of the server's log, and shows and alerts you when an updated
+  plugin didn't load or the server didn't come back. Only the jar goes back: settings
+  or data the newer version changed stay as they are.
+- **Players on every server**: see who joined lately, the operators, the allowlist and
+  bans, and kick, ban, unban, allowlist or op a player on one or several servers at
+  once. It works for Shockbyte servers too, and for Bedrock players who join through
+  Floodgate. You can also turn the allowlist on or off.
+- **Scheduled commands**: send announcements and console commands to one or several
+  Minecraft servers at set times, only while players are on if you like. The list
+  shows how the last run went on each server, and a run that didn't arrive raises an
+  alert.
 - **More alerts, for both kinds of server**: a restart or software update that failed,
   a plugin that couldn't be updated, a Shockbyte server that crashed, and Arcten being
   signed out of Shockbyte or unable to reach it for 15 minutes.
 - **MCP**: `list_server_upkeep` and `provider_plugin_auto_update`, and the restart,
-  update and plugin tools also take your own servers.
+  update and plugin tools also take your own servers. New: `provider_undo_plugin_update`,
+  `list_minecraft_players`, `manage_minecraft_player`, `list_scheduled_commands`,
+  `save_scheduled_command` and `run_scheduled_command`.
 
 ### Changed
 - Plugins on your own Paper, Purpur and Velocity servers are now found on Hangar too,

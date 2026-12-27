@@ -4,11 +4,12 @@ import { ArrowLeft, FolderOpen } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback } from "react";
-import { externalAddress, externalDetail, externalHref, externalPlayers, ExternalPowerButtons, ExternalStatusBadge, ExternalStatusProblem, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
+import { externalAddress, externalDetail, externalHref, externalPlayers, isExternalProxy, ExternalPowerButtons, ExternalStatusBadge, ExternalStatusProblem, powerProblem, providerName, useExternalPower, useExternalServers } from "@/components/external-servers";
 import { ExternalPlayerActivity } from "@/components/external-player-activity";
 import { ExternalRestarts } from "@/components/external-restarts";
 import { ExternalCompanion } from "@/components/external-companion";
 import { ExternalLag } from "@/components/external-lag";
+import { PlayerManager } from "@/components/player-manager";
 import { ExternalPlugins } from "@/components/external-plugins";
 import { SoftwareLogo } from "@/components/software-logo";
 import { ExternalSoftware } from "@/components/external-software";
@@ -82,6 +83,12 @@ export default function ExternalServerPage() {
       <ExternalLag bindingId={s.id} canManage={can("providers.manage")} />
       <ExternalPlugins bindingId={s.id} canManage={can("providers.manage")} />
       <ExternalRestarts bindingId={s.id} serverName={s.name} running={s.status !== "offline" && s.status !== "crashed"} canManage={can("providers.manage")} />
+      {can("providers.operate") && !isExternalProxy(s) && (
+        <section className="mt-6">
+          <h2 className="mb-3 text-sm font-semibold">Players</h2>
+          <PlayerManager servers={[{ bindingId: s.id, name: s.name }]} canPlayers canAllowlist />
+        </section>
+      )}
       <ExternalPlayerActivity bindingId={s.id} />
     </>
   );

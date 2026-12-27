@@ -23,6 +23,12 @@ const NEEDS = {
   /** Moving the server to another build. */
   software: { provider: "providers.operate", own: "service.deploy" },
   plugins: { provider: "providers.operate", own: "mc.plugins.manage" },
+  /** Console commands, now or on a schedule. */
+  console: { provider: "providers.operate", own: "service.console" },
+  /** Kicking players and making them operators. */
+  players: { provider: "providers.operate", own: "mc.players.manage" },
+  /** Bans and the allowlist. */
+  allowlist: { provider: "providers.operate", own: "mc.allowlist.manage" },
   /** Taking the Arcten plugin off. */
   removePlugins: { provider: "providers.manage", own: "mc.plugins.manage" },
 } as const satisfies Record<string, { provider: Permission; own: string }>;
@@ -43,6 +49,7 @@ export async function serverAccess(sql: Sql, auth: AuthContext, orgId: string) {
     async require(server: SharedServer, need: ServerNeed) {
       if (!(await allows(server, need))) throw forbidden(server.connection_id ? NEEDS[need].provider : NEEDS[need].own);
     },
+    allows,
     /** For work on several servers, each of which is checked by itself: refuse it outright when this person may do it on none of them. */
     async requireAny(ids: string[], need: ServerNeed) {
       const found = await sql<SharedServer[]>`SELECT id, connection_id FROM external_server_bindings WHERE organization_id = ${orgId} AND id = ANY(${ids})`;

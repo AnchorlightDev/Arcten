@@ -127,14 +127,15 @@ are marked destructive, so a client can ask you before running them.
 | Logs | `search_logs` | |
 | Databases | `list_databases` | `database_action`, `create_database_backup` |
 | Backups | `list_backups` (Minecraft, database or service volume) | |
-| Minecraft | `list_minecraft_servers`, `get_minecraft_server`, `minecraft_console`, `minecraft_metrics`, `list_minecraft_server_backups`, `list_minecraft_networks` | `minecraft_server_action`, `minecraft_kill_server`, `minecraft_send_command`, `create_minecraft_backup` |
-| Hosting providers | `list_provider_connections`, `list_provider_servers`, `get_provider_server`, `provider_console`, `provider_player_activity`, `list_provider_files` (names only), `list_server_upkeep`, `list_provider_plugins`, `list_provider_plugin_updates`, `provider_arcten_plugin`, `provider_lag_reports` | `provider_server_power`, `provider_send_command`, `provider_restart`, `provider_cancel_restart`, `provider_daily_restart`, `provider_check_updates`, `provider_update_software`, `provider_update_plugins`, `provider_plugin_auto_update`, `provider_cancel_plugin_update`, `provider_install_arcten_plugin`, `provider_make_lag_report` |
+| Minecraft | `list_minecraft_servers`, `get_minecraft_server`, `minecraft_console`, `minecraft_metrics`, `list_minecraft_server_backups`, `list_minecraft_networks`, `list_minecraft_players`, `list_scheduled_commands` | `minecraft_server_action`, `minecraft_kill_server`, `minecraft_send_command`, `create_minecraft_backup`, `manage_minecraft_player`, `save_scheduled_command`, `run_scheduled_command` |
+| Hosting providers | `list_provider_connections`, `list_provider_servers`, `get_provider_server`, `provider_console`, `provider_player_activity`, `list_provider_files` (names only), `list_server_upkeep`, `list_provider_plugins`, `list_provider_plugin_updates`, `provider_arcten_plugin`, `provider_lag_reports` | `provider_server_power`, `provider_send_command`, `provider_restart`, `provider_cancel_restart`, `provider_daily_restart`, `provider_check_updates`, `provider_update_software`, `provider_update_plugins`, `provider_plugin_auto_update`, `provider_cancel_plugin_update`, `provider_undo_plugin_update`, `provider_install_arcten_plugin`, `provider_make_lag_report` |
 | Alerts and audit | `list_alerts`, `list_alert_rules`, `search_audit_events` | |
 | Infrastructure | `list_nodes`, `monitoring_metrics`, `health_check` | |
 
-The restart, update and plugin tools work on Arcten's own Minecraft servers as well as those at a hosting
-provider. A connection you signed in to can't change plugins on your own servers. For that, use an API
-token with the `mc.plugins.manage` permission.
+The restart, update, plugin, player and scheduled command tools work on Arcten's own Minecraft servers as
+well as those at a hosting provider. A connection you signed in to can't change plugins or manage players
+on your own servers. For that, use an API token with the `mc.plugins.manage`, `mc.players.manage` or
+`mc.allowlist.manage` permission.
 
 Deleting things, restoring backups and editing files are deliberately not offered. Do those in the
 panel, where the confirmation and MFA steps are. For servers at a hosting provider, opening a file is

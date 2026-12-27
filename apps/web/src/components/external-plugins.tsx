@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { serverHref } from "@/components/external-servers";
 import { PluginIcon } from "@/components/plugin-icon";
-import { Button, ErrorBanner, timeAgo } from "@/components/ui";
+import { Button, ErrorBanner, Modal, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -137,6 +137,14 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
     onSettled: refresh,
   });
 
+  const [undoing, setUndoing] = useState<Plugin | null>(null);
+  const undo = useMutation({
+    mutationFn: (v: { file: string; restart: "none" | "now" }) =>
+      unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/undo", { params: { path }, body: { files: [v.file], restart: v.restart, delayMinutes: delay } })),
+    onSuccess: (data) => { show(data); setUndoing(null); },
+    onSettled: refresh,
+  });
+
   // The Restarts card learns of the countdown as soon as an install finishes.
   const status = state.data?.update?.status;
   const before = useRef(status);
@@ -205,12 +213,14 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
                       <input type="checkbox" checked={p.autoUpdate} disabled={auto.isPending} onChange={(e) => auto.mutate({ file: p.file, enabled: e.target.checked })} aria-label={`Update ${p.name ?? p.file} automatically`} /> Auto
                     </label>
                   )}
+                  {canManage && p.previous && <button type="button" className={p.previous.problem ? "font-medium text-danger hover:underline" : "hover:text-fg hover:underline"} disabled={busy && u?.status !== "waiting"} onClick={() => { undo.reset(); setUndoing(p); }}>Undo update</button>}
                   {canManage && onRemove && !/^Arcten-\d/.test(p.file) && <button type="button" className="hover:text-fg hover:underline" disabled={busy} onClick={() => onRemove(p.file)}>Remove</button>}
                 </span>
               </div>
               {linking === p.file && <LinkForm bindingId={bindingId} plugin={p} onDone={(data) => { if (data) show(data); setLinking(null); }} />}
               {p.updateAvailable && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
               {!p.updateAvailable && p.source && !p.latestVersion && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
+              {p.previous?.problem && <p className="mt-1 text-xs text-danger">{p.previous.problem} You can go back to {p.previous.version ?? "the version before"}.</p>}
               {p.error && <p className="mt-1 text-xs text-danger">{p.error}</p>}
             </li>
           ))}
@@ -238,7 +248,24 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
       )}
       {s.error && <p className="border-t border-line px-4 py-3 text-xs text-danger">{s.error}</p>}
       {failure && <div className="px-4 pb-3 pt-1"><ErrorBanner message={errorMessage(failure)} /></div>}
+      {undoing?.previous && <UndoDialog plugin={undoing} previous={undoing.previous} delay={delay} onDelay={setDelay} busy={undo.isPending} error={undo.isError ? errorMessage(undo.error) : null}
+        onClose={() => setUndoing(null)} onUndo={(when) => undo.mutate({ file: undoing.file, restart: when })} />}
     </section>
+  );
+}
+
+function UndoDialog({ plugin: p, previous, delay, onDelay, busy, error, onClose, onUndo }: {
+  plugin: Plugin; previous: NonNullable<Plugin["previous"]>; delay: number; onDelay: (m: number) => void; busy: boolean; error: string | null; onClose: () => void; onUndo: (restart: "none" | "now") => void;
+}) {
+  const [when, setWhen] = useState<Restart>("now");
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title={`Go back to ${p.name} ${previous.version ?? "as it was"}?`}
+      description={`It was updated to ${p.version ?? "the version there now"} ${timeAgo(previous.replacedAt)}.`}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={() => onUndo(when === "now" ? "now" : "none")}>Undo update</Button></>}>
+      <div className="flex flex-wrap gap-3"><RestartChoice id="undo" value={when} onChange={setWhen} delay={delay} onDelay={onDelay} quiet={null} disabled={busy} /></div>
+      <p className="mt-3 text-sm text-muted">Only the jar goes back. If the newer version changed the plugin&apos;s settings or data, the old one may not be able to read them. Arcten won&apos;t install this same version by itself again.</p>
+      {error && <div className="mt-3"><ErrorBanner message={error} /></div>}
+    </Modal>
   );
 }
 
@@ -247,8 +274,13 @@ function LastUpdate({ update: u, canManage, cancelling, onCancel }: { update: Up
   const open = ["queued", "installing", "waiting"].includes(u.status);
   // A finished update is news for a day. After that the audit log has it.
   if (!open && Date.now() - new Date(u.requestedAt).getTime() > 24 * 3600_000) return null;
+  const undone = u.items.every((i) => i.undo);
   // Nothing was there before: the Arcten plugin or spark, put on for the first time.
-  const title = u.items.every((i) => !i.from) ? {
+  const title = undone ? {
+    queued: "The old version is about to be put back.", installing: "Putting the old version back now.", waiting: "The old version is back.",
+    done: u.restart === "none" ? "The old version is back and loads when the server next restarts." : "The old version is back.",
+    failed: "The old version wasn't put back.", cancelled: "Going back was cancelled.",
+  }[u.status] : u.items.every((i) => !i.from) ? {
     queued: "The install is about to start.", installing: "Installing now.",
     waiting: `Installed. The server restarts ${u.restartAt ? clock(u.restartAt) : "at its quiet time"} to load it.`,
     done: u.restart === "none" ? "Installed. It loads when the server next restarts." : "Installed.",
@@ -283,9 +315,9 @@ function UpdateItems({ update: u, className = "" }: { update: Update; className?
             : n === current ? <LoaderCircle className="mt-px h-3.5 w-3.5 shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden />
             : <span className="w-3.5 shrink-0" />}
           <span className="min-w-0 break-words">
-            {i.name} {i.from ? `${i.from} to ${i.to}` : i.to}
+            {i.name} {i.from ? `${i.from} ${i.undo ? "back to" : "to"} ${i.to}` : i.to}
             {i.status === "failed" ? <span className="text-danger">: {i.error}</span>
-              : i.status === "done" ? <span className="text-muted">: installed</span>
+              : i.status === "done" ? <span className="text-muted">: {i.undo ? "put back" : "installed"}</span>
               : u.status === "installing" && <span className="text-muted">: {n === current ? "installing now" : "next in line"}</span>}
           </span>
         </li>

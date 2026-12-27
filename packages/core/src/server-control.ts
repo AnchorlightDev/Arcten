@@ -72,6 +72,21 @@ export class ServerControl {
     else await this.node(serverId, "mc.files.delete", { path });
   }
 
+  /** Move a file to another folder of the server, which is made when it isn't there. Never replaces a file on Arcten's own servers. */
+  async moveFile(connectionId: string | null, serverId: string, from: string, to: string): Promise<void> {
+    if (!connectionId) { await this.node(serverId, "mc.files.rename", { from, to }); return; }
+    const folder = to.slice(0, to.lastIndexOf("/")) || "/";
+    if (folder !== "/") {
+      try {
+        await this.runner.listFiles(connectionId, serverId, folder);
+      } catch (err) {
+        if (!(err instanceof RunnerError) || err.code !== "not_found") throw err;
+        await this.runner.makeDirectory(connectionId, serverId, folder);
+      }
+    }
+    await this.runner.moveFile(connectionId, serverId, from, to);
+  }
+
   /** Fetch one file. `maxBytes` refuses a bigger one. With `head`, only that much of its start is sent. */
   async downloadFile(connectionId: string | null, serverId: string, path: string, maxBytes = MAX_PROVIDER_FILE_BYTES, head?: number): Promise<{ size: number; stream: Readable }> {
     if (connectionId) return this.runner.downloadFile(connectionId, serverId, path, maxBytes, head);

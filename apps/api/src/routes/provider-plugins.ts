@@ -34,6 +34,12 @@ const PluginOut = z.object({
   updateAvailable: z.boolean(),
   /** New versions are installed without asking, and load at the next restart. */
   autoUpdate: z.boolean(),
+  /** The version the last update replaced, while Arcten can still put it back. */
+  previous: z.object({
+    version: z.string().nullable(), replacedAt: z.string(),
+    /** What went wrong when the server started with the new version, if anything. */
+    problem: z.string().nullable(),
+  }).nullable(),
   /** Whether Arcten can install the newest version itself. When it can't, `note` says why. */
   installable: z.boolean(),
   note: z.string().nullable(),
@@ -52,6 +58,8 @@ const UpdateOut = z.object({
   note: z.string().nullable(),
   items: z.array(z.object({
     file: z.string(), name: z.string(), from: z.string().nullable(), to: z.string(), status: z.enum(["waiting", "done", "failed"]), newFile: z.string().nullable(), error: z.string().nullable(),
+    /** The version from before the last update was put back. */
+    undo: z.boolean().optional(),
   })),
 });
 
@@ -86,12 +94,21 @@ interface Row {
   binding_id: string; file_name: string; plugin_name: string | null; version: string | null; site: (typeof PLUGIN_SITES)[number] | null; project_id: string | null;
   matched_by: "checksum" | "website" | "link" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
   update_available: boolean; auto_update: boolean; installable: boolean; note: string | null; error: string | null;
+  kept_path: string | null; previous_version: string | null; replaced_at: Date | null; problem: string | null;
 }
+
+/** Plugins together with the version Arcten can put back. */
+const pluginRows = (sql: Sql, bindingIds: string[]) => sql<Row[]>`
+  SELECT p.*, o.kept_path, o.previous_version, o.replaced_at, o.problem FROM external_server_plugins p
+  LEFT JOIN external_plugin_previous o ON o.binding_id = p.binding_id AND o.file_name = p.file_name AND o.plugin_name = lower(p.plugin_name)
+  WHERE p.binding_id = ANY(${bindingIds}) ORDER BY lower(coalesce(p.plugin_name, p.file_name))`;
 
 const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({
   file: p.file_name, name: p.plugin_name, version: p.version,
   source: p.site && p.matched_by ? { site: p.site, title: p.project_title, url: p.project_url, iconUrl: p.icon_url, matchedBy: p.matched_by } : null,
-  latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, autoUpdate: p.auto_update, installable: p.installable, note: p.note, error: p.error,
+  latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, autoUpdate: p.auto_update,
+  previous: p.replaced_at ? { version: p.previous_version, replacedAt: p.replaced_at.toISOString(), problem: p.problem } : null,
+  installable: p.installable, note: p.note, error: p.error,
 });
 
 export async function quietTime(sql: Sql, bindingId: string): Promise<z.infer<typeof QuietOut>> {
@@ -119,7 +136,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   async function state(b: Binding): Promise<z.infer<typeof ServerPluginsOut>> {
     if (!pluginPlatform(b.external_software)) return { supported: false, plugins: [], autoUpdateDefault: false, checkedAt: null, checking: false, error: null, update: null, quietTime: null };
     const [plugins, [check], [u], quiet] = await Promise.all([
-      sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} ORDER BY lower(coalesce(plugin_name, file_name))`,
+      pluginRows(sql, [b.id]),
       sql<{ checked_at: Date | null; due: boolean; error: string | null }[]>`SELECT checked_at, check_after <= now() AS due, error FROM external_server_plugin_checks WHERE binding_id = ${b.id}`,
       sql<UpdateRow[]>`
         SELECT u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name FROM external_plugin_updates u
@@ -282,7 +299,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     const ids = bindings.map((b) => b.id);
     if (!ids.length) return [];
     const [plugins, updates] = await Promise.all([
-      sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ANY(${ids}) AND update_available ORDER BY lower(plugin_name)`,
+      pluginRows(sql, ids).then((rows) => rows.filter((p) => p.update_available)),
       sql<(UpdateRow & { binding_id: string })[]>`
         SELECT DISTINCT ON (u.binding_id) u.binding_id, u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name
         FROM external_plugin_updates u LEFT JOIN users who ON who.id = u.requested_by
@@ -350,6 +367,47 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       }
     }
     return { results };
+  });
+
+  app.post("/organizations/:orgId/providers/servers/:bindingId/plugins/undo", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Put back the version a plugin had before its last update. The old jar loads at the next restart. What the newer version changed in the plugin's own settings and data stays changed. Audited.",
+      params: BindingParams,
+      body: z.object({
+        files: z.array(FileName).min(1).max(200),
+        restart: z.enum(["none", "now"]),
+        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(5),
+      }),
+      response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const access = await serverAccess(sql, auth, req.params.orgId);
+    const b = await findBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "plugins");
+    if (req.body.restart !== "none") await access.require(b, "restart");
+    const rows = new Map((await pluginRows(sql, [b.id])).map((p) => [p.file_name, p]));
+    const items = [...new Set(req.body.files)].map((file) => {
+      const p = rows.get(file);
+      if (!p?.kept_path || !p.plugin_name) throw new ApiError(409, "nothing_to_undo", `Arcten has no older version of ${p?.plugin_name ?? file} to put back.`);
+      return {
+        file, name: p.plugin_name, from: p.version, to: p.previous_version ?? "the version before", versionId: "previous", site: p.site ?? "modrinth", projectId: p.project_id ?? "",
+        status: "waiting", newFile: null, error: null, undo: true,
+      };
+    });
+    const added = await sql.begin(async (tx) => {
+      // The new versions are in place and only wait for their quiet restart: undoing one takes over from that.
+      await tx`UPDATE external_plugin_updates SET status = 'done', note = 'The restart was dropped because an update was undone.' WHERE binding_id = ${b.id} AND status = 'waiting'`;
+      return tx`
+        INSERT INTO external_plugin_updates (binding_id, organization_id, requested_by, items, restart, countdown_seconds)
+        VALUES (${b.id}, ${b.organization_id}, ${auth.userId}, ${tx.json(items as never)}, ${req.body.restart}, ${req.body.delayMinutes * 60}) ON CONFLICT DO NOTHING`;
+    });
+    if (!added.count) throw new ApiError(409, "update_in_progress", "Plugin updates are already under way on this server.");
+    await auditServer(sql, req, b.organization_id, b, "provider.plugin.undo.approve", {
+      externalServerId: b.external_server_id, name: b.external_name, restart: req.body.restart, plugins: items.map((i) => `${i.name} ${i.from ?? "?"} to ${i.to}`),
+    });
+    return state(b);
   });
 
   app.delete("/organizations/:orgId/providers/servers/:bindingId/plugins/update", {
