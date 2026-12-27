@@ -15,6 +15,11 @@
 - **Automatic plugin updates on Shockbyte servers**: choose which plugins update by
   themselves, or all of them. New versions load at the next restart. Your own servers
   keep the choices you made before.
+- **Plugin updates from GitHub releases**: plugins whose jars are attached to GitHub
+  releases are now matched and updated too, by approval or automatically. With a GitHub
+  account connected under Settings, Integrations, Arcten finds your own plugins in its
+  repositories by itself, private ones included. Any other repository counts when the
+  jar names it as its website, or when you link the plugin to it.
 - **Undo a plugin update**: the jar an update replaces is now kept on the server, in
   `arcten-old-plugins`, one per plugin. "Undo update" puts it back. After a restart
   Arcten reads the start of the server's log, and shows and alerts you when an updated
@@ -39,6 +44,8 @@
 ### Changed
 - Plugins on your own Paper, Purpur and Velocity servers are now found on Hangar too,
   and updates are approved in the same list as for Shockbyte. Mods are unchanged.
+- A plugin whose build left `${project.version}` as its version now shows the version
+  from its file name.
 
 ### Fixed
 - Alerts about Shockbyte servers, such as lag, were sent as notifications but never

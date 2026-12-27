@@ -10,7 +10,7 @@ import { Button, ErrorBanner, Modal, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
-const SITES = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC" } as const;
+const SITES = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC", github: "GitHub" } as const;
 const DELAYS = [1, 2, 5, 10, 15, 30];
 
 /**
@@ -19,6 +19,9 @@ const DELAYS = [1, 2, 5, 10, 15, 30];
  */
 const KNOWN_PAGES: Record<string, string> = {
   bungeeguard: "https://www.spigotmc.org/resources/79601/",
+  essentials: "https://github.com/EssentialsX/Essentials",
+  essentialschat: "https://github.com/EssentialsX/Essentials",
+  essentialsspawn: "https://github.com/EssentialsX/Essentials",
   citizens: "https://www.spigotmc.org/resources/13811/",
   coreprotect: "https://modrinth.com/plugin/coreprotect",
   griefdefender: "https://www.spigotmc.org/resources/68900/",
@@ -205,8 +208,8 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
                   <Source plugin={p} />
                   {canLink && p.name && p.source?.matchedBy === "link" && <button type="button" className="hover:text-fg hover:underline" disabled={unlink.isPending} onClick={() => unlink.mutate(p.file)}>Unlink</button>}
                   {/^Arcten-\d/.test(p.file) && <span>Kept up to date by Arcten</span>}
-                  {canLink && p.name && !p.source && !/^Arcten-\d/.test(p.file) && linking !== p.file && (
-                    <button type="button" className="inline-flex items-center gap-1 hover:text-fg hover:underline" onClick={() => setLinking(p.file)}><Link2 className="h-3 w-3" aria-hidden /> Link to its page</button>
+                  {canLink && p.name && (!p.source || p.source.matchedBy === "website" || p.source.matchedBy === "account") && !/^Arcten-\d/.test(p.file) && linking !== p.file && (
+                    <button type="button" className="inline-flex items-center gap-1 hover:text-fg hover:underline" onClick={() => setLinking(p.file)}><Link2 className="h-3 w-3" aria-hidden /> {p.source ? "Change" : "Link to its page"}</button>
                   )}
                   {canManage && p.source && !/^Arcten-\d/.test(p.file) && (
                     <label className="flex items-center gap-1.5" title="Install new versions when Arcten finds them. They load at the next restart.">
@@ -351,12 +354,12 @@ function LinkForm({ bindingId, plugin, onDone }: { bindingId: string; plugin: Pl
   return (
     <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); link.mutate(); }}>
       <div className="min-w-0 flex-1 basis-64">
-        <label className="label" htmlFor="plugin-page">{plugin.name}&apos;s page on Modrinth, Hangar or SpigotMC</label>
+        <label className="label" htmlFor="plugin-page">{plugin.name}&apos;s page on Modrinth, Hangar or SpigotMC, or its GitHub repository</label>
         <input id="plugin-page" className="input" autoFocus required maxLength={500} placeholder="https://modrinth.com/plugin/..." value={url} onChange={(e) => setUrl(e.target.value)} />
       </div>
       <Button type="submit" variant="primary" loading={link.isPending} disabled={!url.trim()}>Link</Button>
       <Button type="button" variant="ghost" onClick={() => onDone(null)}>Close</Button>
-      <p className="w-full text-xs text-subtle">{known && "This is its usual page. "}Counts for {plugin.name} on all your servers. A file is only installed if it says it is {plugin.name}.</p>
+      <p className="w-full text-xs text-subtle">{known && "This is its usual page. "}Counts for {plugin.name} on all your servers. A file is only installed if it says it is {plugin.name}. On GitHub, Arcten installs the jar attached to the newest release. A private repository needs its account connected under <Link href="/settings/integrations" className="text-accent-text hover:underline">Integrations</Link>.</p>
       {link.isError && <p className="w-full text-xs text-danger">{errorMessage(link.error)}</p>}
     </form>
   );

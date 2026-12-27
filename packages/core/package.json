@@ -62,6 +62,14 @@
       "types": "./dist/companion.d.ts",
       "default": "./dist/companion.js"
     },
+    "./plugin-github": {
+      "types": "./dist/plugin-github.d.ts",
+      "default": "./dist/plugin-github.js"
+    },
+    "./github-app": {
+      "types": "./dist/github-app.d.ts",
+      "default": "./dist/github-app.js"
+    },
     "./plugin-sites": {
       "types": "./dist/plugin-sites.d.ts",
       "default": "./dist/plugin-sites.js"

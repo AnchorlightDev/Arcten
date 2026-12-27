@@ -20,12 +20,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { COMPANION_FILE, COMPANION_VERSION, companionItems, companionJar, companionUnsupported, fetchSpark, isCompanionJar, isSparkJar } from "@arcten/core/companion";
+import { ownBuildByName, pluginGitHub, versionIn, type OwnBuilds } from "@arcten/core/plugin-github";
 import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError, type RunnerFileEntry } from "@arcten/core/provider-runner";
 import { SERVER_LOG } from "@arcten/core/provider-software";
 import {
   fetchPlugin, hangarByChecksum, isPluginUpdate, MAX_PLUGIN_JAR_BYTES, modrinthByChecksum, newestPlugin, newJarName, pluginPlatform, pluginRefFromUrl,
-  PluginSiteError, readPluginJar, type PluginPlatform, type PluginRef,
+  PluginSiteError, readPluginJar, type NewestPlugin, type PluginPlatform, type PluginRef,
 } from "@arcten/core/plugin-sites";
 
 const FOLDER = "/plugins";
@@ -53,7 +54,7 @@ async function each<T>(items: readonly T[], work: (item: T) => Promise<void>) {
 interface PluginRow {
   file_name: string; file_size: number | string | null; file_modified: string | null; sha512: string | null; sha256: string | null;
   plugin_name: string | null; version: string | null; website: string | null;
-  site: PluginRef["site"] | null; project_id: string | null; installed_version_id: string | null; matched_by: "checksum" | "website" | "link" | null;
+  site: PluginRef["site"] | null; project_id: string | null; installed_version_id: string | null; matched_by: "checksum" | "website" | "link" | "account" | null;
   auto_update: boolean;
 }
 
@@ -64,7 +65,7 @@ async function readJar(servers: ServerControl, connectionId: string | null, serv
   return Buffer.concat(chunks);
 }
 
-export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}, github = pluginGitHub(sql, null)) {
   const servers = new ServerControl(sql, runner, publish);
 
   /** Bring the list of plugins in line with the server's folder. Returns why some jars couldn't be read, if any. */
@@ -99,7 +100,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
       await sql`
         INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, error, auto_update)
-        VALUES (${b.id}, ${j.name}, ${j.size}, ${j.modifiedAt}, ${sha512}, ${jar && sum("sha256", jar)}, ${info?.name ?? null}, ${info?.version ?? null}, ${info?.website ?? null},
+        VALUES (${b.id}, ${j.name}, ${j.size}, ${j.modifiedAt}, ${sha512}, ${jar && sum("sha256", jar)}, ${info?.name ?? null}, ${info && (info.version ?? versionIn(j.name))}, ${info?.website ?? null},
                 ${jar ? null : (j.size ?? 0) > MAX_PLUGIN_JAR_BYTES ? "This jar is over 100 MB, so Arcten doesn't read it." : "This jar couldn't be read."},
                 ${old?.auto_update ?? b.plugin_auto_update})
         ON CONFLICT DO NOTHING`;
@@ -123,10 +124,20 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
     };
     let onModrinth: Awaited<ReturnType<typeof modrinthByChecksum>> | null = null;
     try { onModrinth = await modrinthByChecksum(plugins.flatMap((p) => p.sha512 ?? [])); } catch (err) { failed(err); }
+    const reader = github(b.organization_id);
+    // The Arcten plugin and spark are looked after separately.
+    const ours = (p: PluginRow) => isCompanionJar(p.file_name) || isSparkJar(p.file_name);
+    const unknown = plugins.filter((p) => !p.link_site && !p.spigot_id && !(p.sha512 && onModrinth?.has(p.sha512)) && !ours(p));
+    let own: OwnBuilds | null = null;
+    if (onModrinth && unknown.length) try { own = await reader.ownBuilds(unknown.flatMap((p) => p.sha256 ?? [])); } catch (err) { failed(err); }
 
     await each(plugins, async (p) => {
       let ref: PluginRef | null = null, by: PluginRow["matched_by"] = null;
-      let installedId = p.installed_version_id;
+      let installedId = p.installed_version_id, early: NewestPlugin | null = null;
+      const target = {
+        platform, gameVersion: b.game_version, currentFile: p.file_name, pluginName: p.plugin_name,
+        installed: { version: p.version, versionId: p.site === "github" ? p.installed_version_id : null, sha256: p.sha256 },
+      };
       const found = p.sha512 ? onModrinth?.get(p.sha512) : undefined;
       if (p.link_site && p.link_project) { ref = { site: p.link_site, projectId: p.link_project }; by = "link"; }
       else if (found) { ref = found; by = "checksum"; }
@@ -136,7 +147,18 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
           ref = p.sha256 ? await hangarByChecksum(p.sha256) : null;
           by = ref ? "checksum" : null;
         } catch (err) { failed(err); }
+        const mine = own && !ours(p) ? own : null, exact = p.sha256 ? mine?.byChecksum.get(p.sha256) : undefined;
+        if (!ref && exact) { ref = { site: "github", projectId: exact }; by = "checksum"; }
         if (!ref && (ref = pluginRefFromUrl(p.website))) by = "website";
+        if (ref?.site === "github" && by === "website") {
+          // Many plugins name their source code there, and publish their jars somewhere else.
+          try {
+            early = await newestPlugin(ref, target, reader);
+            if (!early?.versionId) { early = null; ref = null; by = null; }
+          } catch (err) { failed(err); }
+        }
+        const named = !ref && mine ? ownBuildByName(mine, p.file_name, p.plugin_name!) : null;
+        if (named) { ref = { site: "github", projectId: named }; by = "account"; }
       }
       // A match made earlier stays when a site is down, and when Arcten installed this very file from it.
       if (!ref && (problem || p.installed_version_id) && p.site && p.project_id && p.matched_by !== "link") { ref = { site: p.site, projectId: p.project_id }; by = p.matched_by; }
@@ -153,12 +175,13 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
         return;
       }
       try {
-        const newest = await newestPlugin(ref, { platform, gameVersion: b.game_version, currentFile: p.file_name });
+        const newest = early ?? await newestPlugin(ref, target, reader);
+        if (ref.site === "github") installedId = newest?.installedId ?? null;
         // Some plugins never change the version inside the jar. When the site's own version is known, it decides.
-        const update = !!newest?.version && newest.versionId !== installedId && isPluginUpdate(p.version, newest.version);
+        const update = newest?.update ?? (!!newest?.version && newest.versionId !== installedId && isPluginUpdate(p.version, newest.version));
         await sql`
           UPDATE external_server_plugins
-          SET site = ${ref.site}, project_id = ${ref.projectId}, matched_by = ${by}, installed_version_id = ${installedId},
+          SET site = ${ref.site}, project_id = ${ref.projectId}, matched_by = ${by}, installed_version_id = ${installedId}, version = coalesce(version, ${newest?.installedVersion ?? null}),
               project_title = ${newest?.title ?? null}, project_url = ${newest?.url ?? null}, icon_url = ${newest?.icon ?? null}, latest_version = ${newest?.version ?? null}, latest_version_id = ${newest?.versionId ?? null},
               update_available = ${update}, installable = ${!!newest?.download}, note = ${newest?.note ?? null},
               error = ${newest ? null : "The page this plugin was matched to is gone."}
@@ -266,7 +289,7 @@ interface OpenUpdate {
   connection_id: string | null; external_server_id: string; external_name: string; external_software: string | null; external_status: string | null; game_version: string | null;
 }
 
-export function providerPluginInstaller(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
+export function providerPluginInstaller(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}, github = pluginGitHub(sql, null)) {
   const servers = new ServerControl(sql, runner, publish);
 
   /** Put the new version of one plugin on the server and take the old one off. Returns the new file's name, or throws with the reason it wasn't done. */
@@ -274,7 +297,12 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     if (item.undo) return putBack(u, item, platform, jars);
     if (item.site === "arcten" || item.site === "spark") return installOwn(u, item, platform, jars);
     if (!jars.has(item.file)) throw new PluginSiteError(`${item.file} is no longer on the server.`);
-    const newest = await newestPlugin({ site: item.site, projectId: item.projectId }, { platform, gameVersion: u.game_version, currentFile: item.file });
+    const [known] = await sql<{ installed_version_id: string | null; sha256: string | null }[]>`
+      SELECT installed_version_id, sha256 FROM external_server_plugins WHERE binding_id = ${u.binding_id} AND file_name = ${item.file} AND site = ${item.site}`;
+    const newest = await newestPlugin({ site: item.site, projectId: item.projectId }, {
+      platform, gameVersion: u.game_version, currentFile: item.file, pluginName: item.name,
+      installed: { version: item.from, versionId: known?.installed_version_id ?? null, sha256: known?.sha256 ?? null },
+    }, github(u.organization_id));
     // Only the version the person saw and approved is installed.
     if (newest?.versionId !== item.versionId) throw new PluginSiteError(`${newest?.version ?? "Another version"} has replaced ${item.to} since this was approved. Approve it again to install that one.`);
     if (!newest.download) throw new PluginSiteError(newest.note ?? "Arcten can't download this plugin.");
@@ -288,7 +316,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     await sql`
       UPDATE external_server_plugins
       SET file_name = ${name}, file_size = ${jar.length}, file_modified = NULL, sha512 = ${sum("sha512", jar)}, sha256 = ${sum("sha256", jar)},
-          version = ${info.version}, website = ${info.website}, installed_version_id = ${item.versionId}, update_available = false, error = NULL
+          version = ${info.version ?? item.to}, website = ${info.website}, installed_version_id = ${item.versionId}, update_available = false, error = NULL
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
     await remember(u, item, name, info.version ?? item.to, kept);
     return name;

@@ -77526,7 +77526,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins": {
       "get": {
-        "summary": "The plugins on a server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version",
+        "summary": "The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC or its GitHub releases have a newer version",
         "tags": [
           "Hosting Providers"
         ],
@@ -77593,7 +77593,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -77619,7 +77620,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },
@@ -78042,7 +78044,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -78068,7 +78071,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },
@@ -78424,7 +78428,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link": {
       "put": {
-        "summary": "Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
+        "summary": "Say which Modrinth, Hangar or SpigotMC page, or GitHub repository, a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
         "tags": [
           "Hosting Providers"
         ],
@@ -78517,7 +78521,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -78543,7 +78548,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },
@@ -79086,7 +79092,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -79112,7 +79119,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },
@@ -79596,7 +79604,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -79622,7 +79631,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },
@@ -80045,7 +80055,8 @@
                                       "enum": [
                                         "modrinth",
                                         "hangar",
-                                        "spigot"
+                                        "spigot",
+                                        "github"
                                       ]
                                     },
                                     "title": {
@@ -80071,7 +80082,8 @@
                                       "enum": [
                                         "checksum",
                                         "website",
-                                        "link"
+                                        "link",
+                                        "account"
                                       ]
                                     }
                                   },
@@ -80666,7 +80678,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -80692,7 +80705,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },
@@ -81152,7 +81166,8 @@
                                     "enum": [
                                       "modrinth",
                                       "hangar",
-                                      "spigot"
+                                      "spigot",
+                                      "github"
                                     ]
                                   },
                                   "title": {
@@ -81178,7 +81193,8 @@
                                     "enum": [
                                       "checksum",
                                       "website",
-                                      "link"
+                                      "link",
+                                      "account"
                                     ]
                                   }
                                 },

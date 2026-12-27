@@ -7,6 +7,7 @@
  */
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { pluginGitHub } from "@arcten/core/plugin-github";
 import { newestPlugin, PLUGIN_SITES, pluginPlatform, pluginRefFromUrl, PluginSiteError } from "@arcten/core/plugin-sites";
 import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour } from "@arcten/core/provider-restarts";
 import type { Sql } from "../db.js";
@@ -25,8 +26,8 @@ const PluginOut = z.object({
   /** The page the plugin comes from, or null when Arcten doesn't know. */
   source: z.object({
     site: z.enum(PLUGIN_SITES), title: z.string().nullable(), url: z.string().nullable(), iconUrl: z.string().nullable(),
-    /** "checksum": the site knows this exact file. "website": the jar names this page. "link": a person linked it. */
-    matchedBy: z.enum(["checksum", "website", "link"]),
+    /** "checksum": the site knows this exact file. "website": the jar names this page. "link": a person linked it. "account": a GitHub account this organisation connected publishes a jar with this name. */
+    matchedBy: z.enum(["checksum", "website", "link", "account"]),
   }).nullable(),
   /** The newest finished version for this server's Minecraft version. */
   latestVersion: z.string().nullable(),
@@ -92,7 +93,7 @@ const ServerPluginsOut = z.object({
 interface Binding { id: string; connection_id: string | null; plugin_auto_update: boolean; organization_id: string; external_server_id: string; external_name: string; external_software: string | null; game_version: string | null }
 interface Row {
   binding_id: string; file_name: string; plugin_name: string | null; version: string | null; site: (typeof PLUGIN_SITES)[number] | null; project_id: string | null;
-  matched_by: "checksum" | "website" | "link" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
+  matched_by: "checksum" | "website" | "link" | "account" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
   update_available: boolean; auto_update: boolean; installable: boolean; note: string | null; error: string | null;
   kept_path: string | null; previous_version: string | null; replaced_at: Date | null; problem: string | null;
 }
@@ -123,6 +124,7 @@ export async function quietTime(sql: Sql, bindingId: string): Promise<z.infer<ty
 
 export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
+  const github = pluginGitHub(sql, app.deps.mk.key, { remember: false });
 
   async function findBinding(orgId: string, bindingId: string): Promise<Binding> {
     const [b] = await sql<Binding[]>`
@@ -151,7 +153,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/plugins", {
     schema: {
-      tags: ["Hosting Providers"], summary: "The plugins on a server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version",
+      tags: ["Hosting Providers"], summary: "The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC or its GitHub releases have a newer version",
       params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
@@ -191,7 +193,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.put("/organizations/:orgId/providers/servers/:bindingId/plugins/link", {
     schema: {
-      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
+      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page, or GitHub repository, a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
       params: BindingParams, body: z.object({ file: FileName, url: z.string().max(500) }),
       response: { 200: ServerPluginsOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
@@ -203,15 +205,19 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     const p = await findPlugin(b, req.body.file);
     const typed = req.body.url.trim();
     const ref = pluginRefFromUrl(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`);
-    if (!ref) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the plugin's page on modrinth.com, hangar.papermc.io or spigotmc.org.");
+    if (!ref) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the plugin's page on modrinth.com, hangar.papermc.io or spigotmc.org, or of its repository on github.com.");
     let page;
     try {
-      page = await newestPlugin(ref, { platform: pluginPlatform(b.external_software) ?? "paper", gameVersion: b.game_version, currentFile: p.file_name });
+      page = await newestPlugin(ref, { platform: pluginPlatform(b.external_software) ?? "paper", gameVersion: b.game_version, currentFile: p.file_name, pluginName: p.plugin_name }, github(b.organization_id));
     } catch (err) {
       if (err instanceof PluginSiteError) throw new ApiError(502, "upstream_error", err.message);
       throw err;
     }
-    if (!page) throw new ApiError(400, "invalid_plugin_page", "There is no plugin at that address.");
+    if (!page) {
+      throw new ApiError(400, "invalid_plugin_page", ref.site === "github"
+        ? "Arcten can't see a repository at that address. If it is private, connect its GitHub account under Settings, Integrations first."
+        : "There is no plugin at that address.");
+    }
     await sql`
       INSERT INTO external_plugin_links (organization_id, plugin_name, site, project_id, created_by)
       VALUES (${b.organization_id}, ${p.plugin_name.toLowerCase()}, ${ref.site}, ${ref.projectId}, ${auth.userId})

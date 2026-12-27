@@ -32,6 +32,7 @@ import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerCompanionWorker } from "./provider-companions.js";
 import { providerRestartWorker } from "./provider-restarts.js";
 import { commandScheduleWorker } from "./command-schedules.js";
+import { pluginGitHub } from "@arcten/core/plugin-github";
 import { providerPluginChecker, providerPluginInstaller, providerPluginWatcher } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
 import { ownServerSampler } from "./own-servers.js";
@@ -54,6 +55,7 @@ const sentryDsn = process.env.ARCTEN_SENTRY_DSN || null;
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
 const notificationKey = notificationMasterKey(process.env.ARCTEN_MASTER_KEY);
+const github = pluginGitHub(sql, notificationKey);
 const deliverNotifications = alertNotificationDelivery(sql, notificationKey);
 const deliverBrowserPush = browserPushDelivery(sql, notificationKey, process.env.ARCTEN_VAPID_PUBLIC_KEY, process.env.ARCTEN_VAPID_PRIVATE_KEY, process.env.ARCTEN_VAPID_SUBJECT);
 const deliverPasswordResets = passwordResetDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
@@ -246,13 +248,13 @@ const JOBS: Job[] = [
     name: "check-provider-plugins",
     everyMs: 10_000,
     timeoutMs: 300_000,
-    run: providerPluginChecker(sql, undefined, dispatch),
+    run: providerPluginChecker(sql, undefined, dispatch, github),
   },
   {
     name: "install-provider-plugins",
     everyMs: 5_000,
     timeoutMs: 600_000,
-    run: providerPluginInstaller(sql, undefined, dispatch),
+    run: providerPluginInstaller(sql, undefined, dispatch, github),
   },
   {
     // Whether a server came back with its updated plugins, and whether they all loaded.
