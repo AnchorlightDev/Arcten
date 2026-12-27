@@ -28,7 +28,9 @@
 - **Players on every server**: see who joined lately, the operators, the allowlist and
   bans, and kick, ban, unban, allowlist or op a player on one or several servers at
   once. It works for Shockbyte servers too, and for Bedrock players who join through
-  Floodgate. You can also turn the allowlist on or off.
+  Floodgate. You can also turn the allowlist on or off. The list shows who is online,
+  and only they can be kicked. Where the network's Velocity proxy runs LiteBans, kicks,
+  bans and unbans go through the proxy, so they count on every server behind it.
 - **Scheduled commands**: send announcements and console commands to one or several
   Minecraft servers at set times, only while players are on if you like. The list
   shows how the last run went on each server, and a run that didn't arrive raises an
@@ -38,7 +40,7 @@
   signed out of Shockbyte or unable to reach it for 15 minutes.
 - **MCP**: `list_server_upkeep` and `provider_plugin_auto_update`, and the restart,
   update and plugin tools also take your own servers. New: `provider_undo_plugin_update`,
-  `list_minecraft_players`, `manage_minecraft_player`, `list_scheduled_commands`,
+  `list_minecraft_players`, `list_online_players`, `manage_minecraft_player`, `list_scheduled_commands`,
   `save_scheduled_command` and `run_scheduled_command`.
 
 ### Changed

@@ -15358,6 +15358,7 @@ export interface paths {
                             supported: boolean;
                             reason: string | null;
                             running: boolean;
+                            network: boolean;
                             allowlistOn: boolean | null;
                             players: {
                                 name: string;
@@ -15428,6 +15429,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/players/online": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is on a server right now. Asked in the server's console, so it takes a few seconds. A proxy with LiteBans answers for its whole network. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            players: {
+                                name: string;
+                                server: string | null;
+                            }[] | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/players": {
         parameters: {
             query?: never;
@@ -15437,7 +15546,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Kick, ban or unban a player, change who is an operator or on the allowlist, or turn the allowlist on or off, on one or several servers. Sent to each server's console, which has the last word. Each server gets its own line in the answer. Audited per server. */
+        /** Kick, ban or unban a player, change who is an operator or on the allowlist, or turn the allowlist on or off, on one or several servers. Sent to each server's console, which has the last word. A kick is only sent where the player is online. On a proxy with LiteBans a kick, ban or unban counts for its whole network. Each server gets its own line in the answer. Audited per server. */
         post: {
             parameters: {
                 query?: never;

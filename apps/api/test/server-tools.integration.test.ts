@@ -1,6 +1,7 @@
 /** Players and scheduled commands, on one of Arcten's own servers and one at a hosting provider. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RunnerError } from "@arcten/core/provider-runner";
+import { onlineFrom, playerCommand } from "@arcten/core/minecraft-players";
 import { evaluateAlerts } from "../../worker/src/alerts.js";
 import { commandScheduleWorker } from "../../worker/src/command-schedules.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
@@ -10,13 +11,20 @@ let base: string, orgId: string, projectId: string, ownerId: string, nodeId: str
 let disk: Record<string, string>, sent: string[], refuse: string | null, stop = false;
 /** Commands the pretend provider was sent, and whether it takes them. */
 let atProvider: string[], providerDown = false;
+/** Who the pretend servers say is on, and what they print about it. Null when they don't answer. */
+let onOwn: string[] | null, onProxy: Record<string, string[]> | null;
 const runner = { async consoleSend(_c: string, _s: string, command: string) { if (providerDown) throw new RunnerError("provider_error", "Panel is down"); atProvider.push(command); } } as never;
 
 async function node() {
   while (!stop) {
     for (const o of await t.sql<{ id: string; kind: string; params: Record<string, string> }[]>`SELECT id, kind, params FROM operations WHERE status = 'queued' ORDER BY created_at`) {
       const file = o.kind === "mc.files.read" ? disk[o.params.path!] : undefined;
-      if (o.kind === "mc.command") sent.push(o.params.command!);
+      if (o.kind === "mc.command") {
+        sent.push(o.params.command!);
+        const say = o.params.command === "minecraft:list uuids" && onOwn ? [`[12:00:00 INFO]: There are ${onOwn.length} of a max of 40 players online: ${onOwn.map((n) => `${n} (8667ba71-b85a-4004-af54-457a9734eed7)`).join(", ")}`]
+          : o.params.command === "glist all" && onProxy ? [...Object.entries(onProxy).map(([s, n]) => `[12:00:00 INFO]: [${s}] (${n.length}): ${n.join(", ")}`), `[12:00:00 INFO]: ${Object.values(onProxy).flat().length} players are currently connected to the proxy.`] : [];
+        for (const line of say) await t.sql`INSERT INTO minecraft_console_lines (server_id, seq, at, stream, line) SELECT ${o.params.serverId!}, coalesce(max(seq), 0) + 1, now(), 'stdout', ${line} FROM minecraft_console_lines WHERE server_id = ${o.params.serverId!}`;
+      }
       const error = o.kind === "mc.files.read" && file === undefined ? "Not found." : refuse;
       const result = file === undefined ? {} : { size: file.length, base64: Buffer.from(file).toString("base64") };
       await t.sql`UPDATE operations SET status = ${error ? "failed" : "succeeded"}, finished_at = now(), result = ${t.sql.json(result)}, error = ${error} WHERE id = ${o.id}`;
@@ -50,7 +58,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { stop = true; await t.close(); });
 beforeEach(async () => {
-  disk = {}; sent = []; atProvider = []; refuse = null; providerDown = false;
+  disk = {}; sent = []; onOwn = []; onProxy = {}; atProvider = []; refuse = null; providerDown = false;
   await t.sql`DELETE FROM minecraft_command_schedules`; await t.sql`DELETE FROM alerts`;
   await t.sql`UPDATE external_server_bindings SET external_status = 'online', last_seen_at = now(), external_metadata = '{"playersOnline": 0}'`;
 });
@@ -67,7 +75,7 @@ describe("players", () => {
     };
     const r = await owner.get(`${base}/providers/servers/${own}/players`);
     expect(r.body).toEqual({
-      supported: true, reason: null, running: true, allowlistOn: true,
+      supported: true, reason: null, running: true, network: false, allowlistOn: true,
       players: [
         { name: "Alex", uuid: null, operator: true, allowlisted: false, banned: false, banReason: null },
         { name: "Steve", uuid: "8667ba71-b85a-4004-af54-457a9734eed7", operator: false, allowlisted: false, banned: true, banReason: "Griefing" },
@@ -86,6 +94,52 @@ describe("players", () => {
     expect(event).toMatchObject({ target_type: "minecraft_server", metadata: { player: "Steve", reason: "Griefing at spawn" } });
     await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${own}`;
     expect((await act({ action: "kick", player: "Steve" })).body.results[0]).toMatchObject({ sent: false, error: "The server isn't running." });
+  });
+
+  it("kicks only someone who is online, and says who that is", async () => {
+    onOwn = ["Steve", ".Bedrock_1"];
+    expect((await owner.get(`${base}/providers/servers/${own}/players/online`)).body).toEqual({ players: [{ name: "Steve", server: null }, { name: ".Bedrock_1", server: null }] });
+    expect((await act({ action: "kick", player: "steve", reason: "Bye" })).body.results[0]).toMatchObject({ sent: true });
+    onOwn = [".Bedrock_1"];
+    expect((await act({ action: "kick", player: "Steve" })).body.results[0]).toMatchObject({ sent: false, error: "Steve isn't online here." });
+    // Someone who joined after the last answer is found by asking again.
+    onOwn = [".Bedrock_1", "Alex"];
+    await new Promise((r) => setTimeout(r, 1_100));
+    expect((await act({ action: "kick", player: "Alex" })).body.results[0]).toMatchObject({ sent: true });
+    expect(sent.filter((c) => c.startsWith("kick"))).toEqual(["kick steve Bye", "kick Alex"]);
+    expect((await viewer.get(`${base}/providers/servers/${own}/players/online`)).status).toBe(403);
+  });
+
+  it("sends kicks and bans through a proxy with LiteBans, and nothing else", async () => {
+    await t.sql`UPDATE external_server_bindings SET external_software = 'Velocity' WHERE id = ${own}`;
+    const info = async () => (await owner.get(`${base}/providers/servers/${own}/players`)).body;
+    expect(await info()).toMatchObject({ supported: false, reason: expect.stringContaining("LiteBans") });
+    expect((await act({ action: "ban", player: "Steve" })).body.results[0].sent).toBe(false);
+    await t.sql`INSERT INTO external_server_plugins (binding_id, file_name, plugin_name) VALUES (${own}, 'LiteBans.jar', 'LiteBans')`;
+    expect(await info()).toMatchObject({ supported: true, network: true, players: [] });
+    onProxy = { lobby: ["Steve"], survival: ["Alex", "Kim"] };
+    expect((await owner.get(`${base}/providers/servers/${own}/players/online`)).body.players).toContainEqual({ name: "Kim", server: "survival" });
+    sent = [];
+    expect((await act({ action: "kick", player: "Alex" })).body.results[0].sent).toBe(true);
+    expect((await act({ action: "kick", player: "Nobody" })).body.results[0].error).toBe("Nobody isn't online on this network.");
+    await act({ action: "ban", player: "Offline", reason: "7d -s Griefing server:lobby" });
+    await act({ action: "pardon", player: "Offline" });
+    expect((await act({ action: "op", player: "Alex" })).body.results[0]).toMatchObject({ sent: false, error: expect.stringContaining("only takes kicks") });
+    expect(sent.filter((c) => c !== "glist all")).toEqual(["kick Alex", "ban Offline 7d s Griefing server lobby", "unban Offline"]);
+    await t.sql`DELETE FROM external_server_plugins WHERE binding_id = ${own}`;
+    await t.sql`UPDATE external_server_bindings SET external_software = 'Paper' WHERE id = ${own}`;
+  });
+
+  it("reads who is on from real consoles, and isn't fooled by chat or half an answer", () => {
+    const uuid = "8667ba71-b85a-4004-af54-457a9734eed7";
+    expect(onlineFrom("Paper", ["minecraft:list uuids", "System chat: There are 0 of a max of 50 players online:"])).toEqual([]);
+    expect(onlineFrom("Fabric", [`[11:38:12] [Server thread/INFO]: There are 1 of a max of 20 players online: Steve (${uuid})`])).toEqual([{ name: "Steve", server: null }]);
+    expect(onlineFrom("Paper", [`<Steve> There are 1 of a max of 20 players online: Alex (${uuid})`, "Steve: There are 0 of a max of 20 players online:"])).toBeNull();
+    expect(onlineFrom("Paper", [`There are 3 of a max of 20 players online: Steve (${uuid}), Al`])).toBeNull();
+    expect(onlineFrom("Velocity", ["[11:38:17 INFO]: 0 players are currently connected to the proxy."])).toEqual([]);
+    expect(onlineFrom("Velocity", ["[lobby] (1): Steve"])).toBeNull();
+    expect(onlineFrom("Velocity", ["[lobby] (1): Old", "1 player is currently connected to the proxy.", "[lobby] (1): Steve", "1 player is currently connected to the proxy."])).toEqual([{ name: "Steve", server: "lobby" }]);
+    expect(playerCommand("pardon", "Steve", "", true)).toBe("unban Steve");
   });
 
   it("takes nothing that could be another command, and nothing from a viewer", async () => {

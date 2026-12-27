@@ -19,7 +19,7 @@ export default function PlayersPage() {
   const usable = servers.data?.filter((s) => (s.own ? players || allowlist : provider) && !/velocity|bungee|waterfall|bedrock/i.test(s.software ?? "")) ?? [];
   return (
     <>
-      <PageHeader title="Players" description="Kick, ban, allowlist or make operators on all your Java servers at once." />
+      <PageHeader title="Players" description="Kick, ban, allowlist or make operators on all your Java servers at once. Kicks and bans go through your proxy when it runs LiteBans." />
       <MinecraftTabs />
       {servers.isError ? <ErrorBanner message={errorMessage(servers.error)} onRetry={() => void servers.refetch()} />
         : !servers.data || everywhere.query.isLoading ? <Skeleton className="h-48" />

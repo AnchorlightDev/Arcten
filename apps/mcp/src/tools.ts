@@ -411,11 +411,14 @@ export function createArctenServer(ctx: ApiContext): McpServer {
     { org, bindingId: anyServer, files: z.array(z.string().min(1)).min(1).max(200).describe("The plugins' `file`"), restart: z.enum(["none", "now"]).describe("Whether to restart the server after a countdown to load them"), delayMinutes },
     async ({ org, bindingId, ...body }) => { await api.json(`${await external(org, bindingId)}/plugins/undo`, post(body)); return "The old version is being put back. list_provider_plugins shows how it goes."; });
 
-  tool("list_minecraft_players", "read", `List the players a Java Minecraft server knows: who joined lately, operators, the allowlist and bans. Who is online now isn't known. ${UNTRUSTED}`,
+  tool("list_minecraft_players", "read", `List the players a Java Minecraft server knows: who joined lately, operators, the allowlist and bans. A proxy with LiteBans has network set to true and no lists. ${UNTRUSTED}`,
     { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/players`));
 
+  tool("list_online_players", "read", `List who is on a Minecraft server right now. Asked in the server's console, so it takes a few seconds. A proxy with LiteBans answers for its whole network. ${UNTRUSTED}`,
+    { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/players/online`));
+
   tool("manage_minecraft_player", "write",
-    "Kick, ban or unban (pardon) a player, change who is an operator (op, deop) or on the allowlist, or turn the allowlist on or off, on one or several Java servers. An operator can run every command. Turning the allowlist on keeps everyone else out.",
+    "Kick, ban or unban (pardon) a player, change who is an operator (op, deop) or on the allowlist, or turn the allowlist on or off, on one or several Java servers. A kick only works on someone who is online. When the network's proxy runs LiteBans, send kicks, bans and unbans to the proxy and not to the servers behind it, where they have no effect. An operator can run every command. Turning the allowlist on keeps everyone else out.",
     {
       org, bindingIds, action: z.enum(["kick", "ban", "pardon", "op", "deop", "allowlist_add", "allowlist_remove", "allowlist_on", "allowlist_off"]),
       player: z.string().min(1).max(17).optional().describe("Leave out for allowlist_on and allowlist_off"), reason: z.string().max(100).optional().describe("Shown to the player, for kick and ban"),

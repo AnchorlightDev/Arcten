@@ -10,6 +10,7 @@
  */
 import { Readable } from "node:stream";
 import type postgres from "postgres";
+import { onlineCommand, onlineFrom, type OnlinePlayer } from "./minecraft-players.js";
 import { MinecraftError, minecraftNodes } from "./minecraft-nodes.js";
 import { MAX_PROVIDER_FILE_BYTES, type ProviderRunnerClient, RunnerError, type RunnerErrorCode, type RunnerFileEntry, type RunnerSoftwareTarget } from "./provider-runner.js";
 import { UpstreamUnavailable } from "./provider-software.js";
@@ -37,7 +38,7 @@ function codeOf(err: MinecraftError): RunnerErrorCode {
 export class ServerControl {
   private nodes: ReturnType<typeof minecraftNodes>;
 
-  constructor(sql: postgres.Sql, private runner: ProviderRunnerClient, publish: (nodeId: string) => Promise<unknown>) {
+  constructor(private sql: postgres.Sql, private runner: ProviderRunnerClient, publish: (nodeId: string) => Promise<unknown>) {
     this.nodes = minecraftNodes(sql, publish);
   }
 
@@ -58,6 +59,25 @@ export class ServerControl {
   async consoleSend(connectionId: string | null, serverId: string, command: string): Promise<void> {
     if (connectionId) await this.runner.consoleSend(connectionId, serverId, command);
     else await this.node(serverId, "mc.command", { command });
+  }
+
+  /** What a server's console printed after line `after`, oldest first. */
+  private async consoleSince(connectionId: string | null, serverId: string, after?: number): Promise<{ id: number; text: string }[]> {
+    if (connectionId) return this.runner.consoleHistory(connectionId, serverId, after);
+    const rows = await this.sql<{ seq: string; line: string }[]>`
+      SELECT seq, line FROM (SELECT seq, line FROM minecraft_console_lines WHERE server_id = ${serverId} AND seq > ${after ?? -1} AND stream = 'stdout' ORDER BY seq DESC LIMIT 500) x ORDER BY seq`;
+    return rows.map((r) => ({ id: Number(r.seq), text: r.line }));
+  }
+
+  /** Ask a server's console who is on right now. A proxy answers for its whole network. Null when it gives no answer in time. */
+  async onlinePlayers(connectionId: string | null, serverId: string, software: string | null, waitMs = 12_000): Promise<OnlinePlayer[] | null> {
+    const last = (await this.consoleSince(connectionId, serverId)).at(-1)?.id ?? -1;
+    await this.consoleSend(connectionId, serverId, onlineCommand(software));
+    for (const end = Date.now() + waitMs; ;) {
+      const on = onlineFrom(software, (await this.consoleSince(connectionId, serverId, last)).filter((l) => l.id > last).map((l) => l.text));
+      if (on || Date.now() > end) return on;
+      await new Promise((r) => setTimeout(r, connectionId ? 1000 : 300));
+    }
   }
 
   /** What is in a folder: folders first, then files, each by name. */

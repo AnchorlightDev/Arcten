@@ -6,7 +6,7 @@
 import { text } from "node:stream/consumers";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { allowlistOn, isListAction, knownPlayers, PLAYER_ACTIONS, PLAYER_FILES, PLAYER_NAME, playerCommand, playerNeed } from "@arcten/core/minecraft-players";
+import { allowlistOn, isListAction, isNetworkAction, type OnlinePlayer, knownPlayers, PLAYER_ACTIONS, PLAYER_FILES, PLAYER_NAME, playerCommand, playerNeed } from "@arcten/core/minecraft-players";
 import { MAX_CONSOLE_COMMAND, ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
 import { ServerControl } from "@arcten/core/server-control";
 import { audit } from "../audit.js";
@@ -19,11 +19,12 @@ const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const MAX_SCHEDULES = 100;
 const noControl = (s: string) => !/[\u0000-\u001f\u007f-\u009f]/.test(s);
 
-interface Binding { id: string; connection_id: string | null; organization_id: string; external_server_id: string; external_name: string; external_status: string | null; external_software: string | null; external_edition: string | null; seen: boolean }
+interface Binding { id: string; connection_id: string | null; organization_id: string; external_server_id: string; external_name: string; external_status: string | null; external_software: string | null; external_edition: string | null; seen: boolean; lite_bans: boolean }
 
+const isProxy = (b: Binding) => /velocity|bungee|waterfall/i.test(b.external_software ?? "");
 /** Why players can't be managed on a server, or null when they can. */
 function unsupported(b: Binding): string | null {
-  if (/velocity|bungee|waterfall/i.test(b.external_software ?? "")) return "A proxy has no player lists of its own. Do this on the servers behind it.";
+  if (isProxy(b) && !(b.lite_bans && /velocity/i.test(b.external_software ?? ""))) return "Players can be kicked and banned from a proxy when it is Velocity with LiteBans. This one isn't, so do it on the servers behind it.";
   if (b.external_edition === "bedrock" || /bedrock/i.test(b.external_software ?? "")) return "This only works on Java servers.";
   return null;
 }
@@ -34,9 +35,11 @@ const PlayersOut = z.object({
   /** Why not, when it isn't supported. */
   reason: z.string().nullable(),
   running: z.boolean(),
+  /** A proxy: a kick or ban here counts on every server behind it, and nothing else can be done here. */
+  network: z.boolean(),
   /** Whether only allowlisted players may join. Null when the server doesn't say. */
   allowlistOn: z.boolean().nullable(),
-  /** Everyone on the server's own lists: who joined lately, operators, the allowlist and bans. Who is online now isn't known. */
+  /** Everyone on the server's own lists: who joined lately, operators, the allowlist and bans. Who is online now is asked for separately. Empty for a proxy. */
   players: z.array(z.object({
     name: z.string(), uuid: z.string().nullable(), operator: z.boolean(), allowlisted: z.boolean(), banned: z.boolean(), banReason: z.string().nullable(),
   })),
@@ -73,10 +76,27 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const bindings = (orgId: string, ids: string[]) => sql<Binding[]>`
     SELECT id, connection_id, organization_id, external_server_id, external_name, external_status, external_software, external_edition,
-           coalesce(last_seen_at > now() - interval '10 minutes', false) AS seen
+           coalesce(last_seen_at > now() - interval '10 minutes', false) AS seen,
+           EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = external_server_bindings.id AND lower(p.plugin_name) = 'litebans') AS lite_bans
     FROM external_server_bindings WHERE organization_id = ${orgId} AND id = ANY(${ids})`;
 
   // --- Players ---
+
+  /** Answers about who is on, for a few seconds: each one is a command in the server's console. */
+  const online = new Map<string, { at: number; answer: Promise<OnlinePlayer[] | null> }>();
+  function whoIsOn(b: Binding, maxAgeMs: number): Promise<OnlinePlayer[] | null> {
+    const known = online.get(b.id);
+    if (known && Date.now() - known.at < maxAgeMs) return known.answer;
+    const answer = servers.onlinePlayers(b.connection_id, b.external_server_id, b.external_software);
+    const entry = { at: Date.now(), answer };
+    if (online.size > 500) online.clear();
+    online.set(b.id, entry);
+    // A question that failed is asked again next time.
+    const forget = () => { if (online.get(b.id) === entry) online.delete(b.id); };
+    answer.then((on) => { if (!on) forget(); }, forget);
+    return answer;
+  }
+  const isOn = (on: OnlinePlayer[], player: string) => on.some((p) => p.name.toLowerCase() === player.toLowerCase());
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/players", {
     schema: {
@@ -89,7 +109,8 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!b) throw notFound("Server");
     if (!(await access.allows(b, "allowlist"))) await access.require(b, "players");
     const reason = unsupported(b);
-    if (reason) return { supported: false, reason, running: !stopped(b), allowlistOn: null, players: [] };
+    if (reason) return { supported: false, reason, running: !stopped(b), network: isProxy(b), allowlistOn: null, players: [] };
+    if (isProxy(b)) return { supported: true, reason: null, running: !stopped(b), network: true, allowlistOn: null, players: [] };
     /** A file's text, or null when the server doesn't have it. */
     const read = async (path: string) => {
       try {
@@ -103,13 +124,41 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
     const names = Object.keys(PLAYER_FILES) as (keyof typeof PLAYER_FILES)[];
     const [properties, ...lists] = await Promise.all([read("/server.properties"), ...names.map((n) => read(PLAYER_FILES[n]))]);
     // Only this one setting leaves here: the file holds passwords too.
-    return { supported: true, reason: null, running: !stopped(b), allowlistOn: allowlistOn(properties!), players: knownPlayers(Object.fromEntries(names.map((n, i) => [n, lists[i]]))) };
+    return { supported: true, reason: null, running: !stopped(b), network: false, allowlistOn: allowlistOn(properties!), players: knownPlayers(Object.fromEntries(names.map((n, i) => [n, lists[i]]))) };
+  });
+
+  app.get("/organizations/:orgId/providers/servers/:bindingId/players/online", {
+    schema: {
+      tags: ["Minecraft"], summary: "Who is on a server right now. Asked in the server's console, so it takes a few seconds. A proxy with LiteBans answers for its whole network.",
+      params: z.object({ orgId: Id, bindingId: Id }),
+      response: {
+        200: z.object({
+          /** Null when the server didn't answer. */
+          players: z.array(z.object({ name: z.string(), /** Which server of the network they are on. Null when asked of that server itself. */ server: z.string().nullable() })).nullable(),
+        }),
+        403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const access = await serverAccess(sql, requireAuth(req), req.params.orgId);
+    const [b] = await bindings(req.params.orgId, [req.params.bindingId]);
+    if (!b) throw notFound("Server");
+    await access.require(b, "players");
+    const reason = unsupported(b);
+    if (reason) throw new ApiError(409, "not_supported", reason);
+    if (stopped(b)) return { players: [] };
+    try {
+      return { players: await whoIsOn(b, 10_000) };
+    } catch (err) {
+      if (err instanceof RunnerError) throw new ApiError(502, "provider_error", err.message);
+      throw err;
+    }
   });
 
   app.post("/organizations/:orgId/providers/players", {
     schema: {
       tags: ["Minecraft"],
-      summary: "Kick, ban or unban a player, change who is an operator or on the allowlist, or turn the allowlist on or off, on one or several servers. Sent to each server's console, which has the last word. Each server gets its own line in the answer. Audited per server.",
+      summary: "Kick, ban or unban a player, change who is an operator or on the allowlist, or turn the allowlist on or off, on one or several servers. Sent to each server's console, which has the last word. A kick is only sent where the player is online. On a proxy with LiteBans a kick, ban or unban counts for its whole network. Each server gets its own line in the answer. Audited per server.",
       params: z.object({ orgId: Id }),
       body: z.object({
         action: z.enum(PLAYER_ACTIONS),
@@ -133,9 +182,18 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!(await access.allows(b, need))) return { bindingId, name: null, sent: false, error: "You can't do this on this server." };
       const no = unsupported(b);
       if (no) return fail(no);
+      if (isProxy(b) && !isNetworkAction(action)) return fail("A proxy only takes kicks, bans and unbans. Do this on the servers behind it.");
       if (stopped(b)) return fail("The server isn't running.");
       try {
-        await servers.consoleSend(b.connection_id, b.external_server_id, playerCommand(action, player, reason));
+        if (action === "kick") {
+          // Someone may have joined since the last answer, so only a fresh one can say that they aren't on.
+          let on = await whoIsOn(b, 30_000);
+          if (on && !isOn(on, player)) on = await whoIsOn(b, 1_000);
+          if (!on) return fail("The server didn't say who is online, so nothing was sent. Try again in a moment.");
+          if (!isOn(on, player)) return fail(`${player} isn't online ${isProxy(b) ? "on this network" : "here"}.`);
+        }
+        await servers.consoleSend(b.connection_id, b.external_server_id, playerCommand(action, player, reason, b.lite_bans));
+        if (action === "kick" || action === "ban") online.delete(b.id);
       } catch (err) {
         if (!(err instanceof RunnerError)) throw err;
         return fail(err.message);
