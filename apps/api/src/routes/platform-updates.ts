@@ -283,7 +283,7 @@ export const platformUpdateRoutes: FastifyPluginAsyncZod = async (app) => {
     schema: {
       tags: ["Platform updates"], summary: "Host updater: report the result of a run", security: [], hide: true,
       params: z.object({ runId: Id }),
-      body: z.object({ status: z.enum(["succeeded", "failed"]), deployedCommit: Sha.nullable().optional(), logTail: z.string().max(200_000).optional(), error: z.string().max(2000).optional() }),
+      body: z.object({ status: z.enum(["succeeded", "failed"]), deployedCommit: Sha.nullable().optional(), logTail: z.string().max(200_000).optional(), error: z.string().max(2000).nullable().optional() }),
       response: { 200: z.object({ ok: z.boolean() }), 404: ErrorBody, 409: ErrorBody },
     },
   }, async (req) => {
