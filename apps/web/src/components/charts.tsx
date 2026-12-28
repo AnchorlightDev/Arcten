@@ -20,6 +20,7 @@ export function TimeChart({
   max,
   height = 112,
   live = false,
+  current,
 }: {
   title: string;
   points: Point[];
@@ -28,6 +29,8 @@ export function TimeChart({
   height?: number;
   /** When true, a pulsing dot marks the latest sample to show the chart is updating. */
   live?: boolean;
+  /** The value right now, when the chart's last point is an average over a longer time. */
+  current?: number;
 }) {
   const gradId = useId();
   const ref = useRef<SVGSVGElement>(null);
@@ -108,7 +111,7 @@ export function TimeChart({
     <figure className="card p-4">
       <figcaption className="flex items-baseline justify-between">
         <span className="text-xs text-muted">{title}</span>
-        <span className="text-sm font-semibold tabular-nums">{latest?.v != null ? format(latest.v) : "—"}</span>
+        <span className="text-sm font-semibold tabular-nums">{current != null ? format(current) : latest?.v != null ? format(latest.v) : "—"}</span>
       </figcaption>
       {points.length < 2 ? (
         <div className="grid place-items-center text-xs text-subtle" style={{ height: H }}>
@@ -179,6 +182,37 @@ export function TimeChart({
         </div>
       )}
     </figure>
+  );
+}
+
+/**
+ * A small trend line for a table row. Pass the same max to every row so their heights can be compared.
+ * Point at it to read a value; the row should show the current one as text.
+ */
+export function TrendLine({ label, times, values, max, format }: { label: string; times: string[]; values: (number | null)[]; max: number; format: (v: number) => string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const W = 200, H = 28;
+  const x = (i: number) => (values.length <= 1 ? W : (i / (values.length - 1)) * W);
+  const y = (v: number) => H - 1 - (v / (max || 1)) * (H - 3);
+  // A lone sample between gaps still gets a dot: a round cap on a line of no length.
+  const d = values.map((v, i) => (v == null ? "" : `${i > 0 && values[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}${values[i - 1] == null && values[i + 1] == null ? "h0" : ""}`)).join("");
+  const v = hover != null ? values[hover] : null;
+  return (
+    <div className="relative">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-7 w-full overflow-visible" role="img" aria-label={label}
+        onMouseLeave={() => setHover(null)}
+        onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setHover(Math.min(values.length - 1, Math.max(0, Math.round(((e.clientX - r.left) / r.width) * (values.length - 1))))); }}>
+        <rect width={W} height={H} fill="transparent" />
+        <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} stroke="rgb(var(--line))" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+        <path d={d} fill="none" stroke="rgb(var(--accent))" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        {hover != null && <line x1={x(hover)} x2={x(hover)} y1={0} y2={H} stroke="rgb(var(--subtle))" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+      </svg>
+      {hover != null && times[hover] && (
+        <div className="pointer-events-none absolute bottom-full z-10 mb-1 -translate-x-1/2 whitespace-nowrap rounded border border-line-strong bg-surface px-2 py-1 text-[11px] shadow-lg" style={{ left: `${(x(hover) / W) * 100}%` }}>
+          <span className="font-semibold tabular-nums">{v != null ? format(v) : "No data"}</span> <span className="text-subtle">{fmtTime(times[hover]!, true)}</span>
+        </div>
+      )}
+    </div>
   );
 }
 

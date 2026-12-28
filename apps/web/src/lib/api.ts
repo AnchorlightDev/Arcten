@@ -47,8 +47,11 @@ export const ROLE_LABEL: Record<string, string> = {
 export const ENV_LABEL = { development: "Development", staging: "Staging", production: "Production" } as const;
 export type Environment = keyof typeof ENV_LABEL;
 
+/** An error whose message is written for the person using the panel. The message of any other error stays hidden. */
+export class ShownError extends Error {}
+
 export function errorMessage(err: unknown): string {
-  if (err instanceof ArctenApiError) return err.message;
+  if (err instanceof ArctenApiError || err instanceof ShownError) return err.message;
   if (err instanceof TypeError) return "Can't reach the Arcten API. Check that the control plane is running.";
   return "Something went wrong.";
 }

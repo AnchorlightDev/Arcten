@@ -64865,6 +64865,179 @@
         }
       }
     },
+    "/api/v1/organizations/{orgId}/resource-usage/history": {
+      "get": {
+        "summary": "CPU, memory and network use over time: the total for all services, and CPU and memory for each. Kept for 30 days.",
+        "tags": [
+          "Monitoring"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "default": 1440,
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 43200
+            },
+            "in": "query",
+            "name": "minutes",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bucketSeconds": {
+                      "type": "number"
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "t": {
+                            "type": "string"
+                          },
+                          "cpuPercent": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "memoryUsedBytes": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "networkRxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "networkTxBytesPerSecond": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "t",
+                          "cpuPercent",
+                          "memoryUsedBytes",
+                          "networkRxBytesPerSecond",
+                          "networkTxBytesPerSecond"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "cpuPercent": {
+                            "type": "array",
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
+                          },
+                          "memoryUsedBytes": {
+                            "type": "array",
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "cpuPercent",
+                          "memoryUsedBytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "bucketSeconds",
+                    "points",
+                    "services"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/notifications/push": {
       "get": {
         "summary": "Get browser push notification configuration",

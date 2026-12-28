@@ -91,4 +91,23 @@ describe("resource usage", () => {
       ],
     });
   });
+
+  it("gives usage over time in total and for each service, with gaps where nothing was sampled", async () => {
+    await t.sql`DELETE FROM service_metrics`;
+    const [svcs] = [await t.sql<{ id: string; name: string }[]>`SELECT id, name FROM services WHERE organization_id = ${orgId} ORDER BY lower(name)`];
+    const [a, b] = svcs as unknown as { id: string; name: string }[];
+    await t.sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes, network_rx_bytes_per_second, network_tx_bytes_per_second)
+                VALUES (${a!.id}, 1, now() - interval '3 days', 10, 4000000000, 100, 50), (${b!.id}, 1, now() - interval '3 days', 30, 2000000000, NULL, NULL),
+                       (${a!.id}, 1, now() - interval '40 days', 99, 1, 1, 1)`;
+    const r = await owner.get(`${base()}/resource-usage/history?minutes=43200`);
+    expect(r.status).toBe(200);
+    expect(r.body.bucketSeconds).toBe(21600);
+    const used = r.body.points.map((p: { cpuPercent: number | null }, i: number) => [p, i]).filter(([p]: [{ cpuPercent: number | null }]) => p.cpuPercent != null);
+    expect(used).toHaveLength(1);
+    expect(used[0][0]).toMatchObject({ cpuPercent: 40, memoryUsedBytes: 6000000000, networkRxBytesPerSecond: 100, networkTxBytesPerSecond: 50 });
+    const at = used[0][1];
+    expect(r.body.services.map((s: { name: string; cpuPercent: number[]; memoryUsedBytes: number[] }) => [s.name, s.cpuPercent[at], s.memoryUsedBytes[at], s.cpuPercent.length])).toEqual([
+      [a!.name, 10, 4000000000, r.body.points.length], [b!.name, 30, 2000000000, r.body.points.length]]);
+    expect((await owner.get(`${base()}/resource-usage/history?minutes=99999`)).status).toBe(400);
+  });
 });

@@ -8,7 +8,7 @@ import { useState } from "react";
 import { fmtBytes } from "@/components/charts";
 import { ServerCard } from "@/components/server-card";
 import { SoftwareLogo } from "@/components/software-logo";
-import { Badge, Button, ErrorBanner, Modal } from "@/components/ui";
+import { Badge, Button, cx, ErrorBanner, Modal } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -162,21 +162,26 @@ function powerEffect(s: ExternalServer, action: PowerAction): string {
   return `${who} ${action === "stop" ? "It stays off until someone starts it again." : "It restarts straight away, without a warning in the game. To warn players first, use Restarts on the server's page."}`;
 }
 
-export function ExternalPowerButtons({ server: s, power, fill }: { server: ExternalServer; power: Power; /** Share the full width, for phones. */ fill?: boolean }) {
+export function ExternalPowerButtons({ server: s, power, compact }: {
+  server: ExternalServer; power: Power;
+  /** Icons only: "touch" for phones, "narrow" until the screen is wide enough for the words. */
+  compact?: "touch" | "narrow";
+}) {
   // Every action is confirmed in a dialog. The action stays set while the dialog closes, so its text doesn't change.
   const [asked, setAsked] = useState<PowerAction>("restart");
   const [open, setOpen] = useState(false);
   const ask = (action: PowerAction) => { setAsked(action); setOpen(true); };
+  const word = (action: PowerAction) => (compact === "touch" ? null : <span className={compact ? "hidden min-[1400px]:inline" : undefined}>{POWER_LABELS[action]}</span>);
   const busy = (action: PowerAction) => power.mutation.isPending && power.mutation.variables?.server.id === s.id && power.mutation.variables.action === action;
   return (
-    <div className={fill ? "flex gap-2 [&>button]:min-h-11 [&>button]:flex-1" : "flex items-center justify-end gap-1"}>
+    <div className={cx("flex items-center justify-end", compact === "touch" ? "gap-2 [&>button]:h-11 [&>button]:w-11 [&>button]:px-0" : "gap-1")}>
       {["offline", "crashed", "unknown"].includes(s.status) && (
-        <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} aria-label={`Start ${s.name}`} loading={busy("start")} onClick={() => ask("start")}>Start</Button>
+        <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} aria-label={`Start ${s.name}`} title="Start" loading={busy("start")} onClick={() => ask("start")}>{word("start")}</Button>
       )}
       {["online", "unknown"].includes(s.status) && (
-        <Button size="sm" icon={<Square className="h-3.5 w-3.5" />} aria-label={`Stop ${s.name}`} loading={busy("stop")} onClick={() => ask("stop")}>Stop</Button>
+        <Button size="sm" icon={<Square className="h-3.5 w-3.5" />} aria-label={`Stop ${s.name}`} title="Stop" loading={busy("stop")} onClick={() => ask("stop")}>{word("stop")}</Button>
       )}
-      <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} aria-label={`Restart ${s.name}`} loading={busy("restart")} onClick={() => ask("restart")}>Restart</Button>
+      <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} aria-label={`Restart ${s.name}`} title="Restart" loading={busy("restart")} onClick={() => ask("restart")}>{word("restart")}</Button>
       <Modal open={open} onOpenChange={setOpen} title={`${POWER_LABELS[asked]} ${s.name}?`}
         footer={<>
           <Button onClick={() => setOpen(false)}>Cancel</Button>
@@ -193,21 +198,27 @@ export const powerProblem = (m: Power["mutation"]) =>
   // A refusal carries the provider's own explanation; errorMessage() only knows Arcten's errors.
   m.error instanceof PowerRefused ? m.error.message : errorMessage(m.error);
 
+/** What a server's card says about it on a phone, in as few lines as it takes. */
+export function ServerSummary({ software, memoryBytes, players, address, upkeep }: {
+  software: string | null; memoryBytes: number | null; players: string | null; address: string | null; upkeep?: Pick<ExternalServer, "nextRestart" | "updateAvailable">;
+}) {
+  return (
+    <>
+      <div>{[players && `${players} players`, software, memoryBytes && fmtBytes(memoryBytes)].filter(Boolean).join(" · ")}{upkeep && <ExternalUpdateBadge server={upkeep} />}</div>
+      {address && <div className="font-mono">{address}</div>}
+      {upkeep?.nextRestart && <div><ExternalNextRestart server={upkeep} /></div>}
+    </>
+  );
+}
+
 /** An external server on a phone. The result of a power action shows here, next to the button that was pressed. */
 export function ExternalServerCard({ server: s, power, canPower }: { server: ExternalServer; power: Power; canPower: boolean }) {
   const m = power.mutation;
   const mine = m.variables?.server.id === s.id;
   return (
     <ServerCard logo={<SoftwareLogo software={s.software} />} name={s.name} href={externalHref(s)} detail={externalDetail(s)} status={<ExternalStatusBadge status={s.status} />}
-      facts={[
-        ["Players", externalPlayers(s)],
-        ["Software", s.software && <>{s.software} {s.version ?? ""}<ExternalUpdateBadge server={s} /></>],
-        ["Address", externalAddress(s) && <span className="font-mono">{externalAddress(s)}</span>],
-        ["Memory", s.allocatedMemoryMb && fmtBytes(s.allocatedMemoryMb * 1024 * 1024)],
-        ["Restart", <ExternalNextRestart key="restart" server={s} />],
-      ]}>
-      {/* Above the card's link, which covers the whole card. */}
-      {canPower && <div className="relative mt-3"><ExternalPowerButtons server={s} power={power} fill /></div>}
+      summary={<ServerSummary software={s.software && `${s.software} ${s.version ?? ""}`} memoryBytes={s.allocatedMemoryMb && s.allocatedMemoryMb * 1024 * 1024} players={externalPlayers(s)} address={externalAddress(s)} upkeep={s} />}
+      actions={canPower && <ExternalPowerButtons server={s} power={power} compact="touch" />}>
       {mine && m.isError && <div className="mt-2"><ErrorBanner message={powerProblem(m)} /></div>}
       {mine && m.isSuccess && <p role="status" className="mt-2 text-xs text-muted">{providerName(s.providerType)} accepted the {m.variables.action} request.</p>}
     </ServerCard>

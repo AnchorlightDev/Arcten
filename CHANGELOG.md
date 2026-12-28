@@ -16,9 +16,22 @@
 - **Project logos**: upload an image under Edit on a project's page. It takes the
   place of the initials on the overview, the Projects list and the project itself.
   Large images are made smaller for you.
+- **Graphs on the Resources page**: CPU, memory and network use over the last hour,
+  day, week or 30 days, with a CPU and memory trend for each service.
+- **Drag and drop in Files**: drop one or more files anywhere on a Minecraft server's
+  Files page to upload them to the open folder. Upload also takes several files at
+  once, and both ask before replacing a file.
+
+### Changed
+- **Minecraft server list**: everything fits on a narrow window without scrolling
+  sideways, and servers take about half the space on a phone. Plugin updates are
+  shorter too.
 
 ### Fixed
 - Project and deployment names line up in deployment lists, whatever the status says.
+- The Logs page opens again. It failed as soon as any service had a stored log. The
+  API for an uptime monitor's past checks had the same fault.
+- When a file can't be uploaded or downloaded, the Files page says why.
 - The Projects list shows how many services each project has, instead of a dash.
 
 ## 1.4.0 (2026-12-28)

@@ -158,12 +158,12 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(s, "org.read");
     const [monitor] = await sql<{ id: string }[]>`SELECT id FROM uptime_monitors WHERE id = ${req.params.monitorId} AND organization_id = ${req.params.orgId}`;
     if (!monitor) throw notFound("Uptime monitor");
-    type Row = { id: number; checked_at: Date; status: string; latency_ms: number | null; status_code: number | null; error: string | null };
+    type Row = { id: string; checked_at: Date; status: string; latency_ms: number | null; status_code: number | null; error: string | null };
     const rows = await sql<Row[]>`SELECT id, checked_at, status, latency_ms, status_code, error FROM uptime_checks
       WHERE monitor_id = ${req.params.monitorId} ORDER BY checked_at DESC LIMIT ${req.query.limit}`;
     return {
       items: rows.map((r) => ({
-        id: r.id, checkedAt: isoReq(r.checked_at), status: r.status,
+        id: Number(r.id), checkedAt: isoReq(r.checked_at), status: r.status,
         latencyMs: r.latency_ms, statusCode: r.status_code, error: r.error,
       })),
     };

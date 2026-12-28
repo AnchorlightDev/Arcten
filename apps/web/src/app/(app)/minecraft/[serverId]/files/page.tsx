@@ -1,12 +1,13 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, Upload, X } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, X } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { fmtBytes } from "@/components/charts";
+import { useFileUploads } from "@/components/file-uploads";
 import { ReviewChangesModal } from "@/components/line-diff";
 import { Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
-import { api, errorMessage, unwrap } from "@/lib/api";
+import { api, errorMessage, ShownError, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
@@ -27,7 +28,6 @@ export default function MinecraftFiles() {
   const [dialog, setDialog] = useState<null | { kind: "mkdir" } | { kind: "rename"; from: string } | { kind: "delete"; path: string; isDir: boolean }>(null);
   const [nameInput, setNameInput] = useState("");
   const [discard, setDiscard] = useState(false);
-  const upload = useRef<HTMLInputElement>(null);
   const params = { path: { orgId: org.id, serverId: s.id } };
 
   const list = useQuery({
@@ -53,7 +53,7 @@ export default function MinecraftFiles() {
   async function open(path: string) {
     await run(`open:${path}`, async () => {
       const f = await unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/content", { params: { ...params, query: { path } } }));
-      if (f.binary || f.text == null) throw new Error("That's a binary file. Download it instead.");
+      if (f.binary || f.text == null) throw new ShownError("That's a binary file. Download it instead.");
       setEditing({ path, text: f.text, original: f.text, modifiedUnixMs: f.modifiedUnixMs });
     });
   }
@@ -82,7 +82,7 @@ export default function MinecraftFiles() {
   async function download(path: string) {
     await run(`dl:${path}`, async () => {
       const res = await fetch(`/api/v1/organizations/${org.id}/minecraft/servers/${s.id}/files/download?path=${encodeURIComponent(path)}`, { credentials: "include" });
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message ?? `Download failed (HTTP ${res.status})`);
+      if (!res.ok) throw new ShownError((await res.json().catch(() => null))?.error?.message ?? `Download failed (HTTP ${res.status})`);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(await res.blob());
       a.download = path.split("/").pop()!;
@@ -91,22 +91,20 @@ export default function MinecraftFiles() {
     });
   }
 
-  async function onUpload(files: FileList | null) {
-    const f = files?.[0];
-    if (!f) return;
-    if (f.size > 48 * 1024 * 1024) return setError("Files up to 48 MiB can be uploaded here.");
-    await run("upload", async () => {
+  const uploads = useFileUploads({
+    allowed: access.has("files.upload"), paused: !!editing || !!dialog, folder: dir ? `/${dir}` : "the server's main folder",
+    entries: list.data?.entries.map((e) => ({ name: e.name, isDirectory: e.type === "dir" })),
+    maxBytes: 48 * 1024 * 1024, maxLabel: "48 MiB", onError: setError, onDone: () => void reload(),
+    send: async (f) => {
       const b64 = await new Promise<string>((resolve, reject) => {
         const r = new FileReader();
         r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
-        r.onerror = () => reject(new Error("Couldn't read the file."));
+        r.onerror = () => reject(new ShownError("Couldn't read the file."));
         r.readAsDataURL(f);
       });
       await unwrap(api.POST("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/files/upload", { params, body: { path: join(dir, f.name), base64: b64 } }));
-      reload();
-    });
-    if (upload.current) upload.current.value = "";
-  }
+    },
+  });
 
   async function submitDialog(e: FormEvent) {
     e.preventDefault();
@@ -163,8 +161,7 @@ export default function MinecraftFiles() {
           ))}
         </nav>
         {access.has("files.edit") && <Button size="sm" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => { setNameInput(""); setDialog({ kind: "mkdir" }); }}>New folder</Button>}
-        {access.has("files.upload") && <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} loading={busy === "upload"} onClick={() => upload.current?.click()}>Upload</Button>}
-        {access.has("files.upload") && <input ref={upload} type="file" className="hidden" onChange={(e) => void onUpload(e.target.files)} aria-label="Upload a file" />}
+        {uploads.button}
       </div>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       <div className="card overflow-x-auto">
@@ -209,8 +206,9 @@ export default function MinecraftFiles() {
             </table>
           )}
       </div>
-      <p className="mt-2 text-2xs text-subtle">Files live on {s.node?.name ?? "the node"}. Arcten manages the server jar separately; it isn&apos;t shown here.</p>
+      <p className="mt-2 text-2xs text-subtle">Files live on {s.node?.name ?? "the node"}. Arcten manages the server jar separately; it isn&apos;t shown here.{access.has("files.upload") && " Drop files anywhere on this page to upload them to this folder."}</p>
 
+      {uploads.overlay}
       <Modal open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}
         title={dialog?.kind === "mkdir" ? "New folder" : dialog?.kind === "rename" ? "Rename" : `Delete ${dialog?.kind === "delete" ? dialog.path : ""}?`}
         description={dialog?.kind === "delete" ? (dialog.isDir ? "Deletes the folder and everything in it. This can't be undone; take a backup first if unsure." : "This can't be undone.") : undefined}

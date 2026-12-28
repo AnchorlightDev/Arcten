@@ -278,4 +278,63 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     return { bucketSeconds: bucket, points, network };
   });
+
+  app.get("/organizations/:orgId/resource-usage/history", {
+    schema: {
+      tags: ["Monitoring"], summary: "CPU, memory and network use over time: the total for all services, and CPU and memory for each. Kept for 30 days.", params: OrgParams,
+      querystring: z.object({ minutes: z.coerce.number().int().min(5).max(43200).default(1440) }),
+      response: {
+        200: z.object({
+          bucketSeconds: z.number(),
+          points: z.array(z.object({ t: z.string(), cpuPercent: z.number().nullable(), memoryUsedBytes: z.number().nullable(), networkRxBytesPerSecond: z.number().nullable(), networkTxBytesPerSecond: z.number().nullable() })),
+          // One value for each entry in points, in the same order. null where a service has no samples.
+          services: z.array(z.object({ id: z.string(), name: z.string(), cpuPercent: z.array(z.number().nullable()), memoryUsedBytes: z.array(z.number().nullable()) })),
+        }),
+        404: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const org = req.params.orgId;
+    const subject = await orgSubject(sql, auth, org);
+    demand(subject, "org.read");
+    const { minutes } = req.query;
+    const bucket = Math.max(10, Math.round((minutes * 60) / 120));
+    const all = await sql<{ id: string; name: string }[]>`SELECT id, name FROM services WHERE organization_id = ${org} AND deleted_at IS NULL ORDER BY lower(name), id`;
+    const services = await filter(all, (r) => canRead(auth, org, subject, { type: "service", id: r.id }, "service.metrics.view"));
+    const end = Math.floor(Date.now() / 1000 / bucket) * bucket;
+    const start = Math.ceil((end - minutes * 60) / bucket) * bucket;
+    const times: number[] = [];
+    for (let t = start; t <= end; t += bucket) times.push(t);
+    const rows = services.length ? await sql<{ service_id: string; t: Date; cpu: number; mem: number; rx: number | null; tx: number | null }[]>`
+      SELECT service_id, date_bin(make_interval(secs => ${bucket}), sampled_at, 'epoch') AS t, avg(cpu_percent)::float8 AS cpu,
+             avg(memory_used_bytes)::float8 AS mem, avg(network_rx_bytes_per_second)::float8 AS rx, avg(network_tx_bytes_per_second)::float8 AS tx
+      FROM service_metrics WHERE service_id = ANY(${services.map((r) => r.id)}) AND sampled_at >= ${new Date(start * 1000)}
+      GROUP BY 1, 2` : [];
+
+    // Every bucket is listed, so a time without samples is drawn as a gap.
+    const empty = () => times.map((): number | null => null);
+    const total = { cpu: empty(), mem: empty(), rx: empty(), tx: empty() };
+    const each = new Map(services.map((r) => [r.id, { cpu: empty(), mem: empty() }]));
+    const add = (to: (number | null)[], i: number, v: number | null) => { if (v != null) to[i] = (to[i] ?? 0) + v; };
+    for (const r of rows) {
+      const i = (r.t.getTime() / 1000 - start) / bucket;
+      const own = each.get(r.service_id);
+      if (!own || i < 0 || i >= times.length) continue;
+      own.cpu[i] = Math.round(r.cpu * 100) / 100;
+      own.mem[i] = Math.round(r.mem);
+      add(total.cpu, i, r.cpu);
+      add(total.mem, i, Math.round(r.mem));
+      add(total.rx, i, r.rx);
+      add(total.tx, i, r.tx);
+    }
+    return {
+      bucketSeconds: bucket,
+      points: times.map((t, i) => ({
+        t: new Date(t * 1000).toISOString(), cpuPercent: total.cpu[i] == null ? null : Math.round(total.cpu[i]! * 100) / 100,
+        memoryUsedBytes: total.mem[i]!, networkRxBytesPerSecond: total.rx[i]!, networkTxBytesPerSecond: total.tx[i]!,
+      })),
+      services: services.map((r) => ({ id: r.id, name: r.name, cpuPercent: each.get(r.id)!.cpu, memoryUsedBytes: each.get(r.id)!.mem })),
+    };
+  });
 };

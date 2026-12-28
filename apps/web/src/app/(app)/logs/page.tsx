@@ -112,11 +112,11 @@ export default function LogsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 p-4 md:p-8">
+    <div className="space-y-4">
       <PageHeader title="Logs" description="Search and filter log entries across all services." />
 
       {/* Filters */}
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {/* Search */}
         <div className="relative flex-1 min-w-[200px]">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
@@ -191,13 +191,13 @@ export default function LogsPage() {
       </div>
 
       {/* Results */}
-      {q.error && <ErrorBanner message={errorMessage(q.error)} />}
+      {q.error && <ErrorBanner message={errorMessage(q.error)} onRetry={() => q.refetch()} />}
 
       {q.isLoading ? (
         <div className="space-y-2">
           {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-10 w-full rounded-md" />)}
         </div>
-      ) : !q.data?.items.length ? (
+      ) : !q.data ? null : !q.data.items.length ? (
         <EmptyState
           icon={<Search className="h-10 w-10" />}
           title={hasFilters ? "No matching logs" : "No logs yet"}

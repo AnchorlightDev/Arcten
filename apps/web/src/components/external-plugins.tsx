@@ -428,15 +428,16 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
           const plugins = s.busy && u ? s.plugins.filter((p) => !u.items.some((i) => i.file === p.file)) : s.plugins;
           const failure = (file: string) => (s.busy ? null : u?.items.find((i) => i.file === file && i.status === "failed")?.error);
           return (
-            <li key={s.bindingId} className="px-4 py-2.5 text-sm">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <li key={s.bindingId} className="gap-x-4 px-4 py-2.5 text-sm sm:grid sm:grid-cols-[7rem_minmax(0,1fr)]">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 self-start">
                 {canManage && !s.busy && keys.length > 0 && <input type="checkbox" checked={keys.every((k) => !skipped.has(k))} disabled={update.isPending} onChange={(e) => toggle(keys, e.target.checked)} aria-label={`Every update on ${s.name}`} />}
                 <Link href={serverHref(s)} className="truncate font-medium hover:text-accent-text">{s.name}</Link>
                 {progress && <span role="status" className="text-xs text-muted">{progress}</span>}
               </div>
-              {u && (s.busy || plugins.length === 0) && <UpdateItems update={u} className="mt-1.5 pl-6" />}
-              {progress && u?.note && <p className="mt-1.5 pl-6 text-xs text-muted">{u.note}</p>}
-              {plugins.length > 0 && <ul className="mt-1.5 space-y-1.5 pl-6 text-xs">
+              <div className="mt-1.5 min-w-0 space-y-1.5 sm:mt-0.5">
+              {u && (s.busy || plugins.length === 0) && <UpdateItems update={u} />}
+              {progress && u?.note && <p className="text-xs text-muted">{u.note}</p>}
+              {plugins.length > 0 && <ul className="space-y-1.5 text-xs">
                 {plugins.map((p) => {
                   const k = id(s.bindingId, p.file);
                   return (
@@ -457,7 +458,8 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
                   );
                 })}
               </ul>}
-              {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
+              {error && <p className="text-xs text-danger">{error}</p>}
+              </div>
             </li>
           );
         })}

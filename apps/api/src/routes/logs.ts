@@ -62,7 +62,7 @@ export const logRoutes: FastifyPluginAsyncZod = async (app) => {
       `;
 
       type LogRow = {
-        id: number; service_id: string; service_name: string; occurred_at: Date;
+        id: string; service_id: string; service_name: string; occurred_at: Date;
         stream: "stdout" | "stderr"; level: string; message: string; node_name: string | null;
       };
 
@@ -79,7 +79,7 @@ export const logRoutes: FastifyPluginAsyncZod = async (app) => {
 
       return {
         items: rows.map((r) => ({
-          id: r.id,
+          id: Number(r.id), // bigint, which arrives as text
           serviceId: r.service_id,
           serviceName: r.service_name,
           occurredAt: isoReq(r.occurred_at),

@@ -1,12 +1,13 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, Upload, X } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ChevronRight, Download, File, FileText, Folder, FolderPlus, Home, Pencil, Save, Trash2, X } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { fmtBytes } from "./charts";
+import { useFileUploads } from "./file-uploads";
 import { ReviewChangesModal } from "./line-diff";
 import { Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "./ui";
-import { api, errorMessage, unwrap } from "@/lib/api";
+import { api, errorMessage, ShownError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { TEXT_FILE, validateStructuredFile } from "@/lib/structured-file";
 
@@ -32,11 +33,9 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
   const [review, setReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [nameInput, setNameInput] = useState("");
   const [discard, setDiscard] = useState(false);
-  const upload = useRef<HTMLInputElement>(null);
   const params = { path: { orgId: org.id, bindingId } };
   const base = `/api/v1/organizations/${org.id}/providers/servers/${bindingId}/files`;
 
@@ -89,7 +88,7 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
   async function download(path: string) {
     await run(`dl:${path}`, async () => {
       const res = await fetch(`${base}/download?${new URLSearchParams({ path })}`, { credentials: "include" });
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message ?? `Download failed (HTTP ${res.status}).`);
+      if (!res.ok) throw new ShownError((await res.json().catch(() => null))?.error?.message ?? `Download failed (HTTP ${res.status}).`);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(await res.blob());
       a.download = path.split("/").pop()!;
@@ -98,16 +97,11 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
     });
   }
 
-  async function onUpload(files: FileList | null) {
-    const f = files?.[0];
-    if (upload.current) upload.current.value = "";
-    if (!f) return;
-    if (f.size > MAX_FILE_BYTES) return setError("Files up to 256 MB can be uploaded here.");
-    if (list.data?.some((e) => e.name === f.name && e.isDirectory)) return setError(`There is already a folder called ${f.name} here.`);
-    await run("upload", () => sendFile(`${base}/upload?${new URLSearchParams({ path: join(dir, f.name) })}`, f, setProgress));
-    setProgress(null);
-    void reload();
-  }
+  const uploads = useFileUploads({
+    allowed: canManage, paused: !!editing || !!dialog, folder: dir === "/" ? "the server's main folder" : dir, entries: list.data,
+    maxBytes: MAX_FILE_BYTES, maxLabel: "256 MB", sendingTo: provider, onError: setError, onDone: () => void reload(),
+    send: (f, onProgress) => sendFile(`${base}/upload?${new URLSearchParams({ path: join(dir, f.name) })}`, f, onProgress),
+  });
 
   async function submitDialog(e: FormEvent) {
     e.preventDefault();
@@ -169,10 +163,7 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
           ))}
         </nav>
         {canManage && <Button size="sm" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => { setNameInput(""); setError(null); setDialog({ kind: "mkdir" }); }}>New folder</Button>}
-        {canManage && <Button size="sm" icon={<Upload className="h-3.5 w-3.5" />} loading={busy === "upload"} onClick={() => upload.current?.click()}>
-          {busy === "upload" && progress !== null ? (progress < 1 ? `Uploading ${Math.round(progress * 100)}%` : `Sending to ${provider}`) : "Upload"}
-        </Button>}
-        {canManage && <input ref={upload} type="file" className="hidden" onChange={(e) => void onUpload(e.target.files)} aria-label="Upload a file" />}
+        {uploads.button}
       </div>
       {error && !dialog && <div className="mb-3"><ErrorBanner message={error} /></div>}
       <div className="card overflow-x-auto">
@@ -222,10 +213,11 @@ export function ExternalFiles({ bindingId, provider, canManage }: { bindingId: s
       </div>
       <p className="mt-2 text-2xs text-subtle">
         These files are on {provider}, and each action is passed on to them, so it takes a moment. {canManage
-          ? "Uploading replaces a file with the same name. Uploads, edits, renames and deletes are recorded in the audit log."
+          ? "Drop files anywhere on this page to upload them to this folder. Uploads, edits, renames and deletes are recorded in the audit log."
           : "You can browse folders. Opening, downloading and changing files needs permission to manage providers."}
       </p>
 
+      {uploads.overlay}
       <Modal open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}
         title={dialog?.kind === "mkdir" ? "New folder" : dialog?.kind === "rename" ? "Rename" : `Delete ${dialog?.kind === "delete" ? dialog.path : ""}?`}
         description={dialog?.kind === "delete" ? (dialog.isDir ? "Deletes the folder and everything in it. This can't be undone." : "This can't be undone.") : undefined}
@@ -257,9 +249,9 @@ export function sendFile(url: string, file: File, onProgress: (fraction: number)
       if (xhr.status >= 200 && xhr.status < 300) return resolve();
       let message: string | undefined;
       try { message = (JSON.parse(xhr.responseText) as { error?: { message?: string } }).error?.message; } catch { /* not JSON */ }
-      reject(new Error(message ?? (xhr.status === 413 ? "That file is larger than 256 MB." : `Upload failed (HTTP ${xhr.status}).`)));
+      reject(new ShownError(message ?? (xhr.status === 413 ? "That file is larger than 256 MB." : `Upload failed (HTTP ${xhr.status}).`)));
     };
-    xhr.onerror = () => reject(new Error("Upload failed: the connection was interrupted."));
+    xhr.onerror = () => reject(new ShownError("Upload failed: the connection was interrupted."));
     xhr.send(file);
   });
 }
