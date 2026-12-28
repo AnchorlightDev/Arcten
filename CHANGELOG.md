@@ -3,7 +3,7 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
-## Unreleased
+## 1.4.0 (2026-12-28)
 
 ### Added
 - **One system for all your Minecraft servers**: what Arcten does for Shockbyte

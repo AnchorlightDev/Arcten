@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { createApiClient, post, type ApiContext } from "./api.js";
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 
 /**
  * What a tool does to the platform. Clients use this to decide when to ask the person first.
