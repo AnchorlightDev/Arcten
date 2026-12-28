@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Arcten plugin with Maven (JDK 17 or newer), runs its tests, and embeds the jar in
-# packages/core, from where Arcten uploads it to servers. Raise the version in pom.xml first.
+# packages/core, from where Arcten uploads it to servers. Set the version in pom.xml to the panel's first.
 set -euo pipefail
 cd "$(dirname "$0")"
 mvn -q -B clean package

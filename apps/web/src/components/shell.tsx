@@ -256,11 +256,11 @@ function UserMenu() {
   );
 }
 
-const ARCTEN_VERSION = process.env.NEXT_PUBLIC_ARCTEN_VERSION || "1.4.0";
+const ARCTEN_VERSION = "1.4.0";
 const COPYRIGHT_YEAR = new Date().getFullYear();
 
 /**
- * Version, short commit and copyright. The version is stamped in at build time. The commit comes from
+ * Version, short commit and copyright. A release raises the version above. The commit comes from
  * the running container (see the root layout), so a new commit alone doesn't rebuild the web image.
  */
 function BuildInfo() {

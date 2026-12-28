@@ -26,6 +26,7 @@ Servers run by an Arcten node use the smaller `ArctenMetrics` plugin instead (se
 
 ## Changing it
 
-1. Raise `<version>` in `pom.xml`. Arcten replaces a jar whose version differs, and only then.
+1. Set `<version>` in `pom.xml` to the version in the root `package.json`. The plugin always has the same
+   version as the panel, so every release rebuilds it. Arcten replaces a jar whose version differs, and only then.
 2. Run `bash deploy/minecraft-plugin/build.sh` (needs Maven and JDK 17 or newer). It runs the tests, builds
    the jar and writes it to `packages/core/src/companion-jar.ts`, which is committed.

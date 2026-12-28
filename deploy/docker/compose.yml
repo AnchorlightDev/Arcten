@@ -93,7 +93,7 @@ services:
     networks: [providers]
 
   web:
-    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", ARCTEN_MCP_ORIGIN: "http://mcp:8090", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}", NEXT_PUBLIC_ARCTEN_VERSION: "${ARCTEN_VERSION:-0.1.0}" } }
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile, target: web, args: { ARCTEN_API_ORIGIN: "http://api:8080", ARCTEN_MCP_ORIGIN: "http://mcp:8090", NEXT_PUBLIC_ARCTEN_SENTRY_DSN: "${ARCTEN_SENTRY_DSN:-}" } }
     image: ${ARCTEN_IMAGE_PREFIX:-ghcr.io/anchorlightdev/arcten-}web:${ARCTEN_VERSION:-0.1.0}
     restart: unless-stopped
     environment:
