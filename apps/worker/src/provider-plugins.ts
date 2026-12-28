@@ -73,18 +73,18 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
   const servers = new ServerControl(sql, runner, publish);
 
   /** Bring the list of plugins in line with the server's folder. Returns why some jars couldn't be read, if any. */
-  async function readFolder(b: Due, platform: PluginPlatform): Promise<string | null> {
+  async function readFolder(b: Due, platform: PluginPlatform, since: Date): Promise<string | null> {
     const files = await servers.listFiles(b.connection_id, b.external_server_id, FOLDER), jars = files.filter(isJar);
     // Plugins a schedule turned off, whose jar has since been deleted or renamed by hand. One noted just now may still be on its way there.
     await sql`DELETE FROM external_disabled_plugins WHERE binding_id = ${b.id} AND disabled_at < now() - interval '10 minutes' AND NOT (file_name || '.disabled' = ANY(${files.map((f) => f.name)}))`;
-    return readFiles(b, "plugin", FOLDER, jars, (jar, name) => {
+    return readFiles(b, "plugin", FOLDER, jars, since, (jar, name) => {
       const info = readPluginJar(jar, platform);
       return info && { name: info.name, version: info.version ?? versionIn(name), website: info.website };
     });
   }
 
   /** The same for the datapacks in the server's world. A world that isn't there yet has none. */
-  async function readDatapacks(b: Due): Promise<string | null> {
+  async function readDatapacks(b: Due, since: Date): Promise<string | null> {
     let folder: string, files: RunnerFileEntry[] = [];
     try {
       folder = await findDatapackFolder(servers, b);
@@ -95,13 +95,16 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       folder = "";
     }
     // A datapack has no name of its own. Its page gives it one, and its version.
-    return readFiles(b, "datapack", folder, files.filter((e) => !e.isDirectory && isDatapackFile(e.name)), (zip, name) => (isDatapack(zip) ? { name, version: null, website: null } : null));
+    return readFiles(b, "datapack", folder, files.filter((e) => !e.isDirectory && isDatapackFile(e.name)), since, (zip, name) => (isDatapack(zip) ? { name, version: null, website: null } : null));
   }
 
-  async function readFiles(b: Due, kind: "plugin" | "datapack", folder: string, jars: RunnerFileEntry[], describe: (file: Buffer, name: string) => { name: string; version: string | null; website: string | null } | null): Promise<string | null> {
+  async function readFiles(b: Due, kind: "plugin" | "datapack", folder: string, jars: RunnerFileEntry[], since: Date, describe: (file: Buffer, name: string) => { name: string; version: string | null; website: string | null } | null): Promise<string | null> {
     const known = new Map((await sql<PluginRow[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} AND kind = ${kind}`).map((p) => [p.file_name, p]));
     const names = jars.map((j) => j.name);
-    await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND kind = ${kind} AND NOT (file_name = ANY(${names}))`;
+    // A file being replaced is out of its folder for a moment. When an update ran since this check began, the next check decides.
+    await sql`
+      DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND kind = ${kind} AND NOT (file_name = ANY(${names}))
+        AND NOT EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = ${b.id} AND (u.status = 'installing' OR u.installed_at >= ${since}))`;
     let problem: string | null = null;
     await each(jars, async (j) => {
       const old = known.get(j.name);
@@ -286,12 +289,12 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       const [clock] = await sql<{ now: Date }[]>`SELECT now() AS now`;
       try {
         if (platform) {
-          const unread = await readFolder(b, platform);
+          const unread = await readFolder(b, platform, clock!.now);
           await keepCompanion(b);
           error = (await lookUp(b, platform)) ?? unread;
           // A proxy has no world.
           if (platform === "paper") {
-            const packs = await readDatapacks(b);
+            const packs = await readDatapacks(b, clock!.now);
             error = [error, (await lookUpDatapacks(sql, b, each)) ?? packs].find(Boolean) ?? null;
           }
           await queueAutomatic(b);
@@ -364,8 +367,12 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     if (!files.has(item.file)) throw new PluginSiteError(`${item.file} is no longer on the server.`);
     const plugin = item.name.toLowerCase(), aside = `${OLD_FOLDER}/${u.id.slice(0, 8)}-${item.file}`;
     if (item.undo) {
-      const [old] = await sql<{ kept_path: string }[]>`SELECT kept_path FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin} AND file_name = ${item.file}`;
+      const [old] = await sql<{ kept_path: string; sha512: string | null }[]>`SELECT kept_path, sha512 FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin} AND file_name = ${item.file}`;
       if (!old) throw new PluginSiteError(`Arcten has no older version of ${item.title ?? item.file} to put back.`);
+      // Someone may have put their own file there since, under the same name. Undoing would delete it.
+      if (old.sha512 !== sum("sha512", await readJar(servers, u.connection_id, u.external_server_id, item.file, folder))) {
+        throw new PluginSiteError(`${item.file} is no longer the file that was installed, so there is nothing to undo.`);
+      }
       const kept = await servers.listFiles(u.connection_id, u.external_server_id, OLD_FOLDER).catch((err) => { if (err instanceof RunnerError && err.code === "not_found") return []; throw err; });
       if (!kept.some((e) => `${OLD_FOLDER}/${e.name}` === old.kept_path)) {
         await sql`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin}`;
@@ -387,18 +394,18 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       SET file_size = ${zip.length}, file_modified = NULL, sha512 = ${sum("sha512", zip)}, sha256 = ${sum("sha256", zip)},
           version = ${item.to}, installed_version_id = ${item.versionId}, update_available = false, note = NULL, error = NULL
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
-    await remember(u, item, item.file, item.to, aside);
+    await remember(u, item, item.file, item.to, aside, sum("sha512", zip));
     return item.file;
   }
 
   /** Note where the replaced jar is. The one kept from the update before makes way for it. */
-  async function remember(u: OpenUpdate, item: UpdateItem, name: string, version: string, kept: string | null): Promise<void> {
+  async function remember(u: OpenUpdate, item: UpdateItem, name: string, version: string, kept: string | null, sha512: string | null = null): Promise<void> {
     const plugin = item.name.toLowerCase();
     const [older] = await sql<{ kept_path: string }[]>`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin} RETURNING kept_path`;
     if (kept) {
       await sql`
-        INSERT INTO external_plugin_previous (binding_id, plugin_name, file_name, version, previous_file, kept_path, previous_version)
-        VALUES (${u.binding_id}, ${plugin}, ${name}, ${version}, ${item.file}, ${kept}, ${item.from})`;
+        INSERT INTO external_plugin_previous (binding_id, plugin_name, file_name, version, previous_file, kept_path, previous_version, sha512)
+        VALUES (${u.binding_id}, ${plugin}, ${name}, ${version}, ${item.file}, ${kept}, ${item.from}, ${sha512})`;
     }
     // A copy that can't be deleted only takes up room.
     if (older) await servers.deleteFile(u.connection_id, u.external_server_id, older.kept_path).catch(() => {});
@@ -609,7 +616,10 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
 
   return async function installProviderPlugins(): Promise<Record<string, number>> {
     const stuck = await sql`
-      UPDATE external_plugin_updates SET status = 'failed', note = 'Arcten stopped part way through this update. Check the plugins folder in Files for two versions of the same plugin.'
+      UPDATE external_plugin_updates SET status = 'failed',
+        note = 'Arcten stopped part way through this update. Check the plugins folder in Files for two versions of the same plugin.'
+          || CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(items) i WHERE lower(i->>'file') LIKE '%.zip')
+                  THEN ' Check too that every datapack is in the world''s datapacks folder before the server restarts. If one is missing, move it back from arcten-old-plugins.' ELSE '' END
       WHERE status = 'installing' AND started_at < now() - ${STUCK_AFTER}::interval`;
 
     // The quiet time has come, or the server restarted by itself before it did.

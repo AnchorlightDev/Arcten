@@ -112,6 +112,8 @@ const titled = (p: Row) => (p.kind === "datapack" && p.project_title ? { title: 
 const pluginRows = (sql: Sql, bindingIds: string[]) => sql<Row[]>`
   SELECT p.*, o.kept_path, o.previous_version, o.replaced_at, o.problem FROM external_server_plugins p
   LEFT JOIN external_plugin_previous o ON o.binding_id = p.binding_id AND o.file_name = p.file_name AND o.plugin_name = lower(p.plugin_name)
+    -- Someone may have replaced a datapack by hand since, under the same name.
+    AND (p.kind = 'plugin' OR o.sha512 = p.sha512)
   WHERE p.binding_id = ANY(${bindingIds}) ORDER BY p.kind DESC, lower(coalesce(p.plugin_name, p.file_name))`;
 
 const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({

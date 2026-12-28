@@ -14,7 +14,9 @@ export const isDatapackFile = (name: string) => /\.zip$/i.test(name);
  * folder inside the server.
  */
 export function datapackFolder(properties: string): string | null {
-  const world = /^[ \t]*level-name[ \t]*[=:][ \t]*(.*?)[ \t]*\r?$/m.exec(properties)?.[1] || "world";
+  // As Java reads the file: the last of two settings counts, and a backslash goes before special characters.
+  const written = [...properties.matchAll(/^[ \t]*level-name[ \t]*[=:][ \t]*(.*?)[ \t]*\r?$/gm)].at(-1)?.[1];
+  const world = written?.replace(/\\(?:u([0-9a-f]{4})|(.))/gi, (_, code?: string, char?: string) => (code ? String.fromCharCode(parseInt(code, 16)) : char!)) || "world";
   const parts = world.replace(/^\.\//, "").split("/");
   if (/[\\\u0000-\u001f\u007f]/.test(world) || parts.some((p) => !p || p === "." || p === ".." || p.startsWith("-"))) return null;
   return `/${parts.join("/")}/datapacks`;

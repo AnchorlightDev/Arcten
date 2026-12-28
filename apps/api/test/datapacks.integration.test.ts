@@ -22,11 +22,13 @@ let versions: Record<string, unknown>[], served: Buffer;
 /** Every file on a pretend server, by path. */
 let disk: Map<string, Buffer>;
 /** Runs before a move and may throw. "lost" does the move and then loses the answer. */
-let onMove: (from: string, to: string) => "lost" | void;
+let onMove: (from: string, to: string) => "lost" | "wait" | void;
+let moveWaits: () => Promise<unknown>, onList: (dir: string) => Promise<void>;
 let uploadFails: boolean, cutOff: string | null;
 
 const runner = {
   async listFiles(_c: string, _s: string, dir: string) {
+    await onList(dir);
     const found = [...disk].filter(([p]) => p.startsWith(`${dir}/`));
     if (!found.length) throw new RunnerError("not_found", "No such folder");
     return [...new Map(found.map(([p, b]) => {
@@ -36,7 +38,8 @@ const runner = {
   },
   async makeDirectory() { return { ok: true as const }; },
   async moveFile(_c: string, _s: string, from: string, to: string) {
-    const lost = onMove(from, to);
+    const then = onMove(from, to), lost = then === "lost";
+    if (then === "wait") await moveWaits();
     if (!disk.has(from)) throw new RunnerError("not_found", "No such file");
     disk.set(to, disk.get(from)!); disk.delete(from);
     if (lost) throw new RunnerError("runner_unavailable", "Answer lost");
@@ -113,7 +116,7 @@ beforeEach(async () => {
   await t.sql`UPDATE external_server_bindings SET external_software = 'Paper', external_version = '1.21.4', plugin_auto_update = false, last_seen_at = now()`;
   disk = new Map([["/server.properties", Buffer.from("motd=Hi\r\nlevel-name=my world\r\n")], [AT, OLD], ["/plugins/Test.jar", makeJar({ "plugin.yml": "name: Test\nversion: 1.0\n" })]]);
   versions = [version("v1", "2.5.0", OLD, "2026-01-01"), version("v2", "2.6.0", NEW, "2026-02-01"), version("v3", "3.0.0-beta", NEWER, "2026-03-01", "beta")];
-  served = NEW; siteStatus = 200; asked = []; onMove = () => {}; uploadFails = false; cutOff = null;
+  served = NEW; siteStatus = 200; asked = []; onMove = () => {}; onList = async () => {}; moveWaits = async () => {}; uploadFails = false; cutOff = null;
 });
 
 describe("finding datapacks", () => {
@@ -122,7 +125,10 @@ describe("finding datapacks", () => {
     expect(datapackFolder("motd=x\nlevel-name=worlds/main\r\n")).toBe("/worlds/main/datapacks");
     expect(datapackFolder("level-name=\n")).toBe("/world/datapacks");
     expect(datapackFolder("")).toBe("/world/datapacks");
-    for (const bad of ["../other", "/etc", "a/../../b", "a\\b", "-rf", "a//b"]) expect(datapackFolder(`level-name=${bad}`)).toBeNull();
+    // Java writes some characters with a backslash, and the last of two settings counts.
+    expect(datapackFolder("level-name=Ben\\'s world\\: caf\\u00e9\n")).toBe("/Ben's world: caf\u00e9/datapacks");
+    expect(datapackFolder("level-name=old\nlevel-name=new\n")).toBe("/new/datapacks");
+    for (const bad of ["..\\u002fother", "a\\\\b", "../other", "/etc", "a/../../b", "-rf", "a//b"]) expect(datapackFolder(`level-name=${bad}`)).toBeNull();
   });
   it("knows a datapack from another zip, and a datapack's page from another address", () => {
     expect(isDatapack(OLD)).toBe(true);
@@ -203,6 +209,42 @@ describe("updating a datapack", () => {
     expect(leftovers()).toEqual([]);
     await checkNow();
     expect(await datapack()).toMatchObject({ version: "2.5.0", updateAvailable: true, previous: null });
+  });
+  it("doesn't undo an update once the file was replaced by hand, and never deletes that file", async () => {
+    await check(); await approve(); await install();
+    // Before a check has seen it, and after.
+    disk.set(AT, EDITED);
+    expect((await owner.post(`${server}/plugins/undo`, { files: [NAME], restart: "none" })).status).toBe(200);
+    await install();
+    expect((await state()).update.items[0]).toMatchObject({ status: "failed", error: expect.stringContaining("nothing to undo") });
+    expect(disk.get(AT)).toEqual(EDITED);
+    await checkNow();
+    expect(await datapack()).toMatchObject({ previous: null });
+    expect((await owner.post(`${server}/plugins/undo`, { files: [NAME], restart: "none" })).status).toBe(409);
+    expect(disk.get(AT)).toEqual(EDITED);
+  });
+  it("keeps a datapack's settings when a check looks while it is being replaced", async () => {
+    await check();
+    await owner.put(`${server}/plugins/auto-update`, { file: NAME, enabled: true });
+    await approve();
+    // The old file is out and the new one isn't in yet: that is the moment a check that began earlier reads the folder.
+    let look!: () => void, begin!: () => void;
+    const mayLook = new Promise<void>((r) => { look = r; }), began = new Promise<void>((r) => { begin = r; });
+    onList = async (dir) => { if (dir === "/plugins") begin(); else if (dir === FOLDER) { onList = async () => {}; await mayLook; } };
+    await t.sql`UPDATE external_server_plugin_checks SET check_after = now()`;
+    const checking = check();
+    await began;
+    onMove = (from) => { if (from.endsWith(".new")) { look(); return "wait"; } };
+    moveWaits = () => checking;
+    await install();
+    await checkNow();
+    expect(await datapack()).toMatchObject({ version: "2.6.0", autoUpdate: true });
+  });
+  it("says to look for the datapack when an update was cut off", async () => {
+    await check(); await approve();
+    await t.sql`UPDATE external_plugin_updates SET status = 'installing', started_at = now() - interval '20 minutes'`;
+    await install();
+    expect((await state()).update).toMatchObject({ status: "failed", note: expect.stringContaining("arcten-old-plugins") });
   });
   it("refuses a file that isn't the one Modrinth describes, or a version nobody approved", async () => {
     await check();
