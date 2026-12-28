@@ -146,7 +146,11 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
         SELECT u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name FROM external_plugin_updates u
         LEFT JOIN users who ON who.id = u.requested_by WHERE u.binding_id = ${b.id} ORDER BY u.created_at DESC LIMIT 1`,
       quietTime(sql, b.id),
-      sql<{ plugin_name: string; version: string | null; disabled_at: Date }[]>`SELECT plugin_name, version, disabled_at FROM external_disabled_plugins WHERE binding_id = ${b.id} ORDER BY lower(plugin_name)`,
+      sql<{ plugin_name: string; version: string | null; disabled_at: Date }[]>`
+        SELECT DISTINCT ON (lower(d.plugin_name)) d.plugin_name, d.version, d.disabled_at FROM external_disabled_plugins d
+        -- An older version can still be put away while another one is on.
+        WHERE d.binding_id = ${b.id} AND NOT EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = d.binding_id AND lower(p.plugin_name) = lower(d.plugin_name))
+        ORDER BY lower(d.plugin_name), d.disabled_at DESC`,
     ]);
     return {
       supported: true, plugins: plugins.map(toPlugin), disabled: disabled.map((d) => ({ name: d.plugin_name, version: d.version, disabledAt: d.disabled_at.toISOString() })), autoUpdateDefault: b.plugin_auto_update, checkedAt: check?.checked_at?.toISOString() ?? null, checking: !check || check.due, error: check?.error ?? null, quietTime: quiet,

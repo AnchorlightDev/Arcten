@@ -57,7 +57,14 @@ export function pluginSwitch(sql: postgres.Sql, servers: ServerControl) {
         INSERT INTO external_disabled_plugins (binding_id, file_name, plugin_name, version, known)
         SELECT ${b.id}, ${file}, ${name}, max(p.version), coalesce(jsonb_agg(to_jsonb(p)) -> 0, '{}') FROM external_server_plugins p WHERE p.binding_id = ${b.id} AND p.file_name = ${file}
         ON CONFLICT (binding_id, file_name) DO UPDATE SET plugin_name = excluded.plugin_name, version = excluded.version, known = excluded.known, disabled_at = now()`;
-      await rename(b, file, file + OFF);
+      try {
+        await rename(b, file, file + OFF);
+      } catch (err) {
+        // Still on, so it mustn't be listed as off. When the folder can't be read either, the note stays: the jar may have been renamed.
+        const now = await list(b).catch(() => null);
+        if (now?.has(file) && !now.has(file + OFF)) await sql`DELETE FROM external_disabled_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
+        throw err;
+      }
       files.delete(file); files.add(file + OFF);
       await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
     }
@@ -67,24 +74,26 @@ export function pluginSwitch(sql: postgres.Sql, servers: ServerControl) {
     const [on] = await sql`SELECT 1 FROM external_server_plugins WHERE binding_id = ${b.id} AND lower(plugin_name) = ${name.toLowerCase()} AND file_name = ANY(${[...files]})`;
     // Another version may have been put on by hand. Two of them would clash.
     if (on) return;
-    const off = await sql<{ file_name: string }[]>`SELECT file_name FROM external_disabled_plugins WHERE binding_id = ${b.id} AND lower(plugin_name) = ${name.toLowerCase()}`;
+    const off = await sql<{ file_name: string }[]>`SELECT file_name FROM external_disabled_plugins WHERE binding_id = ${b.id} AND lower(plugin_name) = ${name.toLowerCase()} ORDER BY disabled_at DESC, file_name`;
     if (!off.length) throw new PluginSwitchError(`${name} isn't a plugin Arcten turned off on this server, so it can't be turned on.`);
-    for (const { file_name: file } of off) {
-      if (!files.has(file)) {
-        if (!files.has(file + OFF)) throw new PluginSwitchError(`${file}${OFF} is no longer on the server, so ${name} can't be turned on.`);
-        await rename(b, file + OFF, file);
-        files.delete(file + OFF); files.add(file);
-      }
-      // What was known comes back with it: where it came from and whether it updates by itself.
-      await sql`
-        INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, site, project_id, matched_by,
-                                             installed_version_id, project_title, project_url, icon_url, auto_update)
-        SELECT d.binding_id, d.file_name, k.file_size, k.file_modified, k.sha512, k.sha256, d.plugin_name, d.version, k.website, k.site, k.project_id, k.matched_by,
-               k.installed_version_id, k.project_title, k.project_url, k.icon_url, coalesce(k.auto_update, false)
-        FROM external_disabled_plugins d, jsonb_populate_record(NULL::external_server_plugins, d.known) k WHERE d.binding_id = ${b.id} AND d.file_name = ${file}
-        ON CONFLICT DO NOTHING`;
-      await sql`DELETE FROM external_disabled_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
+    // Only the one turned off last: an older version may still be there from an earlier time.
+    const file = (off.find((o) => files.has(o.file_name) || files.has(o.file_name + OFF)) ?? off[0]!).file_name;
+    if (!files.has(file)) {
+      // The same goes for a version put on by hand that no check has seen yet.
+      if (jarsToReplace(file, [...files]).length) return;
+      if (!files.has(file + OFF)) throw new PluginSwitchError(`${file}${OFF} is no longer on the server, so ${name} can't be turned on.`);
+      await rename(b, file + OFF, file);
+      files.delete(file + OFF); files.add(file);
     }
+    // What was known comes back with it: where it came from and whether it updates by itself.
+    await sql`
+      INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, site, project_id, matched_by,
+                                           installed_version_id, project_title, project_url, icon_url, auto_update)
+      SELECT d.binding_id, d.file_name, k.file_size, k.file_modified, k.sha512, k.sha256, d.plugin_name, d.version, k.website, k.site, k.project_id, k.matched_by,
+             k.installed_version_id, k.project_title, k.project_url, k.icon_url, coalesce(k.auto_update, false)
+      FROM external_disabled_plugins d, jsonb_populate_record(NULL::external_server_plugins, d.known) k WHERE d.binding_id = ${b.id} AND d.file_name = ${file}
+      ON CONFLICT DO NOTHING`;
+    await sql`DELETE FROM external_disabled_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
   }
 
   /** Make the changes in order. Stops at the first that can't be made, and throws why. One that is already so counts as made. */

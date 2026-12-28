@@ -629,3 +629,15 @@ describe("plugins from PGM's download site", () => {
     expect((await state()).update.items[0].error).toContain("doesn't match its checksum");
   });
 });
+
+it("forgets a plugin that was turned off once its jar is gone from the server", async () => {
+  files.set("ChatThing-1.0.jar.disabled", CHAT_OLD);
+  await t.sql`
+    INSERT INTO external_disabled_plugins (binding_id, file_name, plugin_name, known, disabled_at)
+    VALUES (${bindingId}, 'ChatThing-1.0.jar', 'ChatThing', '{}', now() - interval '1 hour'), (${bindingId}, 'Deleted.jar', 'Deleted', '{}', now() - interval '1 hour'), (${bindingId}, 'Busy.jar', 'Busy', '{}', now())`;
+  await checkNow();
+  const off = (await t.sql<{ file_name: string }[]>`SELECT file_name FROM external_disabled_plugins ORDER BY file_name`).map((r) => r.file_name);
+  await t.sql`DELETE FROM external_disabled_plugins`;
+  // One noted just now may be in the middle of being renamed.
+  expect(off).toEqual(["Busy.jar", "ChatThing-1.0.jar"]);
+});

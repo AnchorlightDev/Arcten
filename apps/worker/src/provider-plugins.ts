@@ -70,7 +70,9 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
 
   /** Bring the list of plugins in line with the server's folder. Returns why some jars couldn't be read, if any. */
   async function readFolder(b: Due, platform: PluginPlatform): Promise<string | null> {
-    const jars = (await servers.listFiles(b.connection_id, b.external_server_id, FOLDER)).filter(isJar);
+    const files = await servers.listFiles(b.connection_id, b.external_server_id, FOLDER), jars = files.filter(isJar);
+    // Plugins a schedule turned off, whose jar has since been deleted or renamed by hand. One noted just now may still be on its way there.
+    await sql`DELETE FROM external_disabled_plugins WHERE binding_id = ${b.id} AND disabled_at < now() - interval '10 minutes' AND NOT (file_name || '.disabled' = ANY(${files.map((f) => f.name)}))`;
     const known = new Map((await sql<PluginRow[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id}`).map((p) => [p.file_name, p]));
     const names = jars.map((j) => j.name);
     await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND NOT (file_name = ANY(${names}))`;

@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, Check, Copy, CornerDownLeft } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button, cx, ErrorBanner } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 
@@ -22,6 +22,7 @@ function tone(l: ConsoleLine) {
 
 /** When a line was written, in the viewer's own time zone. The time some servers print in the line itself is the server's clock. */
 const stamp = new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const fullStamp = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
 const lineTime = (l: ConsoleLine) => (l.at ? stamp.format(new Date(l.at)) : null);
 
 /** Clipboard API needs a secure context; plain-HTTP panels fall back to execCommand. */
@@ -44,6 +45,16 @@ function consoleText(text: string) {
     ? <a key={index} href={part} target="_blank" rel="noopener noreferrer" className="text-term-accent underline">{part}</a>
     : part);
 }
+
+/** One line of output. Remembered, because there can be thousands and every key typed in the box below draws the console again. */
+const Line = memo(function Line({ line: l }: { line: ConsoleLine }) {
+  return (
+    <div className={cx("whitespace-pre-wrap break-all", tone(l))}>
+      {l.at && <time dateTime={l.at} title={fullStamp.format(new Date(l.at))} className="text-term-muted">{lineTime(l)}{"  "}</time>}
+      {consoleText(l.text)}
+    </div>
+  );
+});
 
 /**
  * A live console: output that keeps itself up to date, and a box to type commands into.
@@ -186,12 +197,7 @@ export function ServerConsole({ load, send: sendCommand, canSend, live, note, po
       <div ref={box} onScroll={onScroll} className="h-[56vh] min-h-[320px] overflow-auto theme-term bg-term-bg p-3 font-mono text-[11.5px] leading-[1.55] text-term-fg" role="log" tabIndex={0} aria-live="off" aria-label="Server console">
         {!loaded ? <div className="text-term-muted">Loading…</div>
           : lines.length === 0 ? <div className="text-term-muted">{emptyText}</div>
-          : lines.map((l) => (
-            <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>
-              {l.at && <time dateTime={l.at} title={new Date(l.at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" })} className="text-term-muted">{lineTime(l)}{"  "}</time>}
-              {consoleText(l.text)}
-            </div>
-          ))}
+          : lines.map((l) => <Line key={l.seq} line={l} />)}
       </div>
       {canSend ? <form onSubmit={send} className="flex items-center gap-2 border-t border-line bg-bg/40 p-2">
         <span className="pl-1 font-mono text-xs text-subtle" aria-hidden>&gt;</span>
