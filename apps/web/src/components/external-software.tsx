@@ -94,7 +94,7 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
       {s.pending ? (
         <p role="status" className="mt-3 rounded-lg border border-warn-dot/40 bg-warn-soft px-3 py-2.5 text-sm">
           {s.pending.status === "restarting" ? "The update is being applied now." : s.pending.status === "cancelling" ? "The update is being cancelled."
-            : "An update is counting down. It is listed under Restarts below, where you can cancel it."}
+            : "An update is counting down. You can cancel it under Restarts, above."}
         </p>
       ) : waiting ? (
         // The old build is still on file until the server has restarted, so the update isn't offered again yet.

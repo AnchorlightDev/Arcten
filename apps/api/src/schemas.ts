@@ -38,6 +38,7 @@ export const Project = z.object({
   name: z.string(),
   description: z.string(),
   environment: Environment,
+  logoUrl: z.string().nullable(),
   resourceVersion: z.number().int(),
   createdBy: z.object({ id: Id, displayName: z.string() }).nullable(),
   createdAt: Timestamp,

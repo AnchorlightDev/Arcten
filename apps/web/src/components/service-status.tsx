@@ -30,12 +30,12 @@ const DEP: Record<string, { tone: "ok" | "danger" | "warn" | "neutral" | "accent
   superseded: { tone: "neutral", label: "Superseded", Icon: Ban },
 };
 
-export function DeploymentStatusBadge({ status, live = true }: { status: string; live?: boolean }) {
+/** `column` gives the badge a fixed width slot, so the text after it lines up from row to row in a list. */
+export function DeploymentStatusBadge({ status, live = true, column = false }: { status: string; live?: boolean; column?: boolean }) {
   const d = DEP[status] ?? DEP.queued!;
   const label = status === "succeeded" && !live ? "Succeeded" : d.label;
-  return (
-    <StatusPill tone={d.tone} label={label} icon={d.Icon} spin={!!d.spin} />
-  );
+  const pill = <StatusPill tone={d.tone} label={label} icon={d.Icon} spin={!!d.spin} />;
+  return column ? <span className="flex w-[104px] shrink-0">{pill}</span> : pill;
 }
 
 export const TRIGGER_LABEL: Record<string, string> = {

@@ -14,7 +14,7 @@ export default function UpkeepPage() {
   const access = useResourceAccess("minecraft_server", s.id);
   const running = ["running", "starting"].includes(s.status);
   return (
-    <div className="-mt-4">
+    <div className="-mt-4 flow-root">
       <ExternalRestarts bindingId={s.id} serverName={s.name} running={running} canManage={access.has("service.restart")} canSchedule={access.has("service.settings.edit")} />
       <ExternalSoftware bindingId={s.id} provider={null} running={running} canManage={access.has("service.deploy")} />
       <ExternalCompanion bindingId={s.id} canManage={access.has("mc.plugins.manage")} />

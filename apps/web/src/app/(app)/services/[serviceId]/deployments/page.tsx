@@ -57,7 +57,7 @@ export default function DeploymentsTab() {
             <Link key={d.id} href={`/services/${s.id}/deployments/${d.id}`} className="block px-4 py-3 hover:bg-raised/40">
               <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
                 <span className="w-8 font-mono text-xs text-subtle">#{d.number}</span>
-                <DeploymentStatusBadge status={d.status} live={!!d.revision && d.revision.id === s.currentRevision?.id} />
+                <DeploymentStatusBadge status={d.status} live={!!d.revision && d.revision.id === s.currentRevision?.id} column />
                 <span className="min-w-0 flex-1 truncate font-medium">{d.commitMessage ?? TRIGGER_LABEL[d.trigger]}</span>
                 <span className="text-xs text-subtle">{timeAgo(d.createdAt)}</span>
               </div>

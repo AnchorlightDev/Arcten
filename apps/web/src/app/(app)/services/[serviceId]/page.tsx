@@ -123,7 +123,7 @@ export default function ServiceOverview() {
                 <li key={d.id}>
                   <Link href={`/services/${s.id}/deployments/${d.id}`} className="flex items-center gap-3 px-4 py-3 text-[13px] hover:bg-raised/40">
                     <span className="w-8 font-mono text-xs text-subtle">#{d.number}</span>
-                    <DeploymentStatusBadge status={d.status} live={d.revision?.id === r?.id} />
+                    <DeploymentStatusBadge status={d.status} live={d.revision?.id === r?.id} column />
                     <span className="min-w-0 flex-1 truncate">{d.commitMessage ?? TRIGGER_LABEL[d.trigger]}</span>
                     <span className="hidden font-mono text-xs text-subtle sm:inline">{shortSha(d.commitSha)}</span>
                     <span className="w-20 text-right text-xs text-subtle">{timeAgo(d.createdAt)}</span>

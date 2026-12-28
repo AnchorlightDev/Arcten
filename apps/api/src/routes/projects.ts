@@ -1,14 +1,16 @@
+import { createHash } from "node:crypto";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { logoType, MAX_LOGO_BYTES, projectLogoUrl } from "../project-logo.js";
 import { Environment, Id, Page, PageQuery, Project, Slug, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
 
 type Row = {
   id: string; organization_id: string; slug: string; name: string; description: string;
   environment: z.infer<typeof Environment>; resource_version: string | number; created_by: string | null;
-  creator_name: string | null; created_at: Date; updated_at: Date;
+  creator_name: string | null; logo_sha256: string | null; created_at: Date; updated_at: Date;
 };
 
 const toProject = (r: Row): z.infer<typeof Project> => ({
@@ -18,6 +20,7 @@ const toProject = (r: Row): z.infer<typeof Project> => ({
   name: r.name,
   description: r.description,
   environment: r.environment,
+  logoUrl: projectLogoUrl(r.organization_id, r.id, r.logo_sha256),
   resourceVersion: Number(r.resource_version),
   createdBy: r.created_by ? { id: r.created_by, displayName: r.creator_name ?? "Unknown" } : null,
   createdAt: isoReq(r.created_at),
@@ -32,8 +35,8 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const select = sql`
     SELECT p.id, p.organization_id, p.slug, p.name, p.description, p.environment, p.resource_version,
-           p.created_by, u.display_name AS creator_name, p.created_at, p.updated_at
-    FROM projects p LEFT JOIN users u ON u.id = p.created_by`;
+           p.created_by, u.display_name AS creator_name, l.sha256 AS logo_sha256, p.created_at, p.updated_at
+    FROM projects p LEFT JOIN users u ON u.id = p.created_by LEFT JOIN project_logos l ON l.project_id = p.id`;
 
   async function load(orgId: string, projectId: string) {
     // Always scope by organisation so a project ID from another tenant 404s.
@@ -209,6 +212,67 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       return toProject(await load(req.params.orgId, req.params.projectId));
     },
   );
+
+  // A logo is sent as the image's bytes and nothing else. The parser only applies to the routes in this file.
+  app.addContentTypeParser(/^image\//, { parseAs: "buffer", bodyLimit: MAX_LOGO_BYTES }, (_req, body, done) => done(null, body));
+
+  app.put("/organizations/:orgId/projects/:projectId/logo", {
+    bodyLimit: MAX_LOGO_BYTES,
+    schema: {
+      tags: ["Projects"],
+      summary: "Set a project's logo (raw bytes of a PNG, JPEG or WebP image, up to 1 MiB, with its own Content-Type)",
+      params: ProjectParams,
+      response: { 200: Project, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 413: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const { orgId, projectId } = req.params;
+    demand(await orgSubject(sql, auth, orgId), "project.update");
+    await load(orgId, projectId);
+    const body = req.body as unknown;
+    if (!Buffer.isBuffer(body) || body.length === 0) throw new ApiError(400, "empty_upload", "Send the image's bytes with its Content-Type, such as image/png.");
+    const type = logoType(body);
+    const sha256 = createHash("sha256").update(body).digest("hex");
+    await sql`INSERT INTO project_logos (project_id, content_type, sha256, content) VALUES (${projectId}, ${type}, ${sha256}, ${body})
+              ON CONFLICT (project_id) DO UPDATE SET content_type = excluded.content_type, sha256 = excluded.sha256, content = excluded.content, updated_at = now()`;
+    await audit(sql, req, {
+      organizationId: orgId, action: "project.logo.update", targetType: "project", targetId: projectId,
+      outcome: "success", metadata: { sha256, sizeBytes: body.length },
+    });
+    return toProject(await load(orgId, projectId));
+  });
+
+  app.get("/organizations/:orgId/projects/:projectId/logo", {
+    schema: {
+      tags: ["Projects"], summary: "A project's logo image", params: ProjectParams,
+      querystring: z.object({ v: z.string().max(64).optional() }),
+    },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const { orgId, projectId } = req.params;
+    demand(await orgSubject(sql, auth, orgId), "project.read");
+    const [logo] = await sql<{ content_type: string; sha256: string; content: Buffer }[]>`
+      SELECT l.content_type, l.sha256, l.content FROM project_logos l JOIN projects p ON p.id = l.project_id
+      WHERE p.id = ${projectId} AND p.organization_id = ${orgId} AND p.archived_at IS NULL`;
+    if (!logo) throw notFound("Logo");
+    const current = !!req.query.v && logo.sha256.startsWith(req.query.v);
+    return reply.header("content-type", logo.content_type).header("x-content-type-options", "nosniff")
+      .header("cache-control", current ? "private, max-age=31536000, immutable" : "no-store").send(logo.content);
+  });
+
+  app.delete("/organizations/:orgId/projects/:projectId/logo", {
+    schema: { tags: ["Projects"], summary: "Remove a project's logo", params: ProjectParams, response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req, reply) => {
+    const auth = requireAuth(req);
+    const { orgId, projectId } = req.params;
+    demand(await orgSubject(sql, auth, orgId), "project.update");
+    await load(orgId, projectId);
+    const removed = await sql`DELETE FROM project_logos WHERE project_id = ${projectId} RETURNING project_id`;
+    if (removed.length) {
+      await audit(sql, req, { organizationId: orgId, action: "project.logo.remove", targetType: "project", targetId: projectId, outcome: "success", metadata: {} });
+    }
+    return noContent(reply);
+  });
 
   app.delete(
     "/organizations/:orgId/projects/:projectId",

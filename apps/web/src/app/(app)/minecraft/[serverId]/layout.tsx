@@ -3,9 +3,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, Copy, Globe, Play, RotateCw, Skull, Square } from "lucide-react";
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
+import { useParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { MC_BUSY, McStatusBadge } from "@/components/mc-status";
+import { ServerTabs } from "@/components/server-tabs";
 import { SoftwareLogo } from "@/components/software-logo";
 import { Button, cx, ErrorBanner, Modal, Skeleton } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
@@ -29,7 +30,6 @@ const TABS = [
 export default function MinecraftServerLayout({ children }: { children: ReactNode }) {
   const { serverId } = useParams<{ serverId: string }>();
   const { org } = useOrg();
-  const pathname = usePathname();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -147,18 +147,7 @@ export default function MinecraftServerLayout({ children }: { children: ReactNod
 
       {actionError && <div className="mb-4"><ErrorBanner message={actionError} /></div>}
 
-      <div className="mb-6 flex gap-5 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
-        {TABS.filter(([, , permissions]) => permissions.some((permission) => access.has(permission))).map(([suffix, label]) => {
-          const href = base + suffix;
-          const active = suffix === "" ? pathname === base : pathname.startsWith(href);
-          return (
-            <Link key={label} href={href} role="tab" aria-selected={active}
-              className={cx("-mb-px shrink-0 border-b-2 pb-2.5 text-[13px] transition-colors", active ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg")}>
-              {label}
-            </Link>
-          );
-        })}
-      </div>
+      <ServerTabs base={base} tabs={TABS.filter(([, , permissions]) => permissions.some((permission) => access.has(permission))).map(([path, label]) => ({ path, label }))} />
 
       {s ? <McCtx.Provider value={{ server: s, refresh }}>{children}</McCtx.Provider> : <Skeleton className="h-64" />}
 

@@ -4,6 +4,7 @@ import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, orgSubject, requireAuth } from "../http.js";
 import { newId, slugify } from "../security.js";
 import { can, permissionsOf } from "../rbac.js";
+import { projectLogoUrl } from "../project-logo.js";
 import { AuditEvent, Environment, Id, Organization, Page, PageQuery, isoReq } from "../schemas.js";
 
 const OrgParams = z.object({ orgId: Id });
@@ -110,7 +111,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
             projects: z.object({ total: z.number().int(), byEnvironment: z.record(Environment, z.number().int()) }),
             members: z.number().int(),
             pendingInvitations: z.number().int(),
-            recentProjects: z.array(z.object({ id: Id, name: z.string(), environment: Environment, updatedAt: z.string() })),
+            recentProjects: z.array(z.object({ id: Id, name: z.string(), environment: Environment, logoUrl: z.string().nullable(), updatedAt: z.string() })),
             recentActivity: z.array(AuditEvent),
           }),
           404: ErrorBody,
@@ -127,9 +128,10 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
         sql<{ n: number }[]>`SELECT count(*)::int AS n FROM organization_memberships WHERE organization_id = ${orgId}`,
         sql<{ n: number }[]>`SELECT count(*)::int AS n FROM invitations
           WHERE organization_id = ${orgId} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
-        sql<{ id: string; name: string; environment: z.infer<typeof Environment>; updated_at: Date }[]>`
-          SELECT id, name, environment, updated_at FROM projects
-          WHERE organization_id = ${orgId} AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 5`,
+        sql<{ id: string; name: string; environment: z.infer<typeof Environment>; logo_sha256: string | null; updated_at: Date }[]>`
+          SELECT p.id, p.name, p.environment, l.sha256 AS logo_sha256, p.updated_at
+          FROM projects p LEFT JOIN project_logos l ON l.project_id = p.id
+          WHERE p.organization_id = ${orgId} AND p.archived_at IS NULL ORDER BY p.updated_at DESC LIMIT 5`,
         can(s, "org.audit.read")
           ? fetchAudit(orgId, 8, 0, sql``)
           : Promise.resolve([] as AuditRow[]),
@@ -140,7 +142,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
         projects: { total: envRows.reduce((a, r) => a + r.n, 0), byEnvironment },
         members: members!.n,
         pendingInvitations: can(s, "org.members.manage") ? invites!.n : 0,
-        recentProjects: recent.map((p) => ({ id: p.id, name: p.name, environment: p.environment, updatedAt: isoReq(p.updated_at) })),
+        recentProjects: recent.map((p) => ({ id: p.id, name: p.name, environment: p.environment, logoUrl: projectLogoUrl(orgId, p.id, p.logo_sha256), updatedAt: isoReq(p.updated_at) })),
         recentActivity: activity.map(toAudit),
       };
     },

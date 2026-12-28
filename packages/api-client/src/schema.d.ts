@@ -2950,6 +2950,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {string} */
                                 environment: "development" | "staging" | "production";
+                                logoUrl: string | null;
                                 updatedAt: string;
                             }[];
                             recentActivity: {
@@ -3136,6 +3137,7 @@ export interface paths {
                             description: string;
                             /** @enum {string} */
                             environment: "development" | "staging" | "production";
+                            logoUrl: string | null;
                             resourceVersion: number;
                             createdBy: {
                                 /** Format: uuid */
@@ -3231,6 +3233,7 @@ export interface paths {
                                 description: string;
                                 /** @enum {string} */
                                 environment: "development" | "staging" | "production";
+                                logoUrl: string | null;
                                 resourceVersion: number;
                                 createdBy: {
                                     /** Format: uuid */
@@ -3309,6 +3312,7 @@ export interface paths {
                             description: string;
                             /** @enum {string} */
                             environment: "development" | "staging" | "production";
+                            logoUrl: string | null;
                             resourceVersion: number;
                             createdBy: {
                                 /** Format: uuid */
@@ -3398,6 +3402,7 @@ export interface paths {
                             description: string;
                             /** @enum {string} */
                             environment: "development" | "staging" | "production";
+                            logoUrl: string | null;
                             resourceVersion: number;
                             createdBy: {
                                 /** Format: uuid */
@@ -3548,6 +3553,7 @@ export interface paths {
                             description: string;
                             /** @enum {string} */
                             environment: "development" | "staging" | "production";
+                            logoUrl: string | null;
                             resourceVersion: number;
                             createdBy: {
                                 /** Format: uuid */
@@ -3611,6 +3617,206 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/projects/{projectId}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's logo image */
+        get: {
+            parameters: {
+                query?: {
+                    v?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** Set a project's logo (raw bytes of a PNG, JPEG or WebP image, up to 1 MiB, with its own Content-Type) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            slug: string;
+                            name: string;
+                            description: string;
+                            /** @enum {string} */
+                            environment: "development" | "staging" | "production";
+                            logoUrl: string | null;
+                            resourceVersion: number;
+                            createdBy: {
+                                /** Format: uuid */
+                                id: string;
+                                displayName: string;
+                            } | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove a project's logo */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/organizations/{orgId}/members": {

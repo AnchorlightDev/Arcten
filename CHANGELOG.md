@@ -13,6 +13,13 @@
   has everything the server's one has.
 - **Date and time in the server console**: every line shows when it was written, in
   your own time zone, and Copy includes it. Point at the time for the full date.
+- **Project logos**: upload an image under Edit on a project's page. It takes the
+  place of the initials on the overview, the Projects list and the project itself.
+  Large images are made smaller for you.
+
+### Fixed
+- Project and deployment names line up in deployment lists, whatever the status says.
+- The Projects list shows how many services each project has, instead of a dash.
 
 ## 1.4.0 (2026-12-28)
 

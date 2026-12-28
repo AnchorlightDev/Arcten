@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, RefreshCw, Square } from "lucide-react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useState } from "react";
 import { fmtBytes } from "@/components/charts";
 import { ServerCard } from "@/components/server-card";
@@ -69,6 +70,12 @@ export function ExternalUpdateBadge({ server: s }: { server: Pick<ExternalServer
 
 /** The server's own page in Arcten, with its console. It sits with the other game servers, under Minecraft. */
 export const externalHref = (s: ExternalServer) => `/minecraft/external/${s.id}`;
+
+/** The server whose page this is. The page's layout only shows its tabs once the server is there, so in a tab it is only undefined for a moment, when the server goes away. */
+export function useThisExternalServer(): ExternalServer | undefined {
+  const { bindingId } = useParams<{ bindingId: string }>();
+  return useExternalServers().data?.find((s) => s.id === bindingId);
+}
 
 /** Whether this is a proxy that players join to reach other servers. */
 export const isExternalProxy = (s: ExternalServer) => /velocity|bungee|waterfall/i.test(s.software ?? "");

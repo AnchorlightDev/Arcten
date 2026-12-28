@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, FolderKanban, Plus, Search } from "lucide-re
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { ProjectLogo } from "@/components/project-logo";
 import { Avatar, Button, cx, EmptyState, EnvBadge, ErrorBanner, Field, Modal, PageHeader, Skeleton, timeAgo } from "@/components/ui";
 import { api, ENV_LABEL, errorMessage, ArctenApiError, unwrap, type Environment } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -111,6 +112,11 @@ function ProjectsInner() {
       })),
     placeholderData: keepPreviousData,
   });
+  // Counted here because this list only holds the services this person may see.
+  const services = useQuery({
+    queryKey: ["services", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/services", { params: { path: { orgId: org.id }, query: {} } })),
+  });
   const data = list.data;
   const filtered = !!dq || !!env;
 
@@ -168,13 +174,16 @@ function ProjectsInner() {
               {data.items.map((p) => (
                 <tr key={p.id} className="group relative hover:bg-raised/40">
                   <td className="px-4 py-3">
-                    <Link href={`/projects/${p.id}`} className="after:absolute after:inset-0">
-                      <div className="font-medium group-hover:text-accent-text">{p.name}</div>
-                      <div className="font-mono text-2xs text-subtle">{p.slug}</div>
+                    <Link href={`/projects/${p.id}`} className="flex items-center gap-3 after:absolute after:inset-0">
+                      <ProjectLogo name={p.name} url={p.logoUrl} />
+                      <div className="min-w-0">
+                        <div className="font-medium group-hover:text-accent-text">{p.name}</div>
+                        <div className="font-mono text-2xs text-subtle">{p.slug}</div>
+                      </div>
                     </Link>
                   </td>
                   <td className="px-4 py-3"><EnvBadge env={p.environment} /></td>
-                  <td className="hidden px-4 py-3 text-xs text-subtle md:table-cell">— <span className="sr-only">not available until Milestone 2</span></td>
+                  <td className="hidden px-4 py-3 text-xs text-subtle md:table-cell">{services.data?.items.filter((s) => s.projectId === p.id).length ?? ""}</td>
                   <td className="hidden px-4 py-3 md:table-cell">
                     {p.createdBy && <span className="flex items-center gap-2 text-muted"><Avatar name={p.createdBy.displayName} size={20} />{p.createdBy.displayName}</span>}
                   </td>

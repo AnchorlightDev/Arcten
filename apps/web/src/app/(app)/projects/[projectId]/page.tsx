@@ -5,8 +5,9 @@ import { Boxes, ChevronRight, Database, Globe, Network, Pencil, Trash2 } from "l
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { LogoField, ProjectLogo, saveLogo, type LogoChange } from "@/components/project-logo";
 import { ServiceStatusBadge } from "@/components/service-status";
-import { Badge, Button, cx, EnvBadge, ErrorBanner, Field, initials, Modal, Skeleton, timeAgo } from "@/components/ui";
+import { Badge, Button, cx, EnvBadge, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, ENV_LABEL, errorMessage, ArctenApiError, unwrap, type Environment } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -67,7 +68,7 @@ export default function ProjectPage() {
       ) : (
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-3.5">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-accent-soft text-sm font-bold text-accent-soft-fg">{initials(p.name)}</span>
+            <ProjectLogo name={p.name} url={p.logoUrl} className="h-11 w-11 rounded-lg text-sm" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>
@@ -158,7 +159,7 @@ export default function ProjectPage() {
 
       {p && (
         <>
-          <EditProject open={editing} onOpenChange={setEditing} project={p} onSaved={() => { qc.invalidateQueries({ queryKey: key }); qc.invalidateQueries({ queryKey: ["projects", org.id] }); }} />
+          <EditProject open={editing} onOpenChange={setEditing} project={p} onSaved={() => { qc.invalidateQueries({ queryKey: key }); qc.invalidateQueries({ queryKey: ["projects", org.id] }); qc.invalidateQueries({ queryKey: ["overview", org.id] }); }} />
           <ArchiveProject open={archiving} onOpenChange={setArchiving} project={p} onArchived={() => { qc.invalidateQueries({ queryKey: ["projects", org.id] }); qc.invalidateQueries({ queryKey: ["overview", org.id] }); router.replace("/projects"); }} />
         </>
       )}
@@ -175,23 +176,25 @@ function ResourceCard({ title, icon, loading, error, empty, count, children }: {
   );
 }
 
-type P = { id: string; name: string; slug: string; description: string; environment: Environment; resourceVersion: number };
+type P = { id: string; name: string; slug: string; description: string; environment: Environment; logoUrl: string | null; resourceVersion: number };
 
 function EditProject({ open, onOpenChange, project, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; project: P; onSaved: () => void }) {
   const { org } = useOrg();
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [environment, setEnv] = useState<Environment>(project.environment);
+  const [logo, setLogo] = useState<LogoChange>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (open) { setName(project.name); setDescription(project.description); setEnv(project.environment); setError(null); }
+    if (open) { setName(project.name); setDescription(project.description); setEnv(project.environment); setLogo(undefined); setError(null); }
   }, [open, project]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setError(null);
     try {
+      await saveLogo(org.id, project.id, logo);
       await unwrap(api.PATCH("/api/v1/organizations/{orgId}/projects/{projectId}", {
         params: { path: { orgId: org.id, projectId: project.id } },
         body: { resourceVersion: project.resourceVersion, name, description, environment },
@@ -199,7 +202,7 @@ function EditProject({ open, onOpenChange, project, onSaved }: { open: boolean; 
       onSaved();
       onOpenChange(false);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(err instanceof ArctenApiError || err instanceof TypeError ? errorMessage(err) : (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -210,6 +213,7 @@ function EditProject({ open, onOpenChange, project, onSaved }: { open: boolean; 
       footer={<><Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant="primary" type="submit" form="edit-project" loading={busy}>Save changes</Button></>}>
       <form id="edit-project" onSubmit={submit} className="space-y-4">
         {error && <ErrorBanner message={error} />}
+        <LogoField name={name} url={project.logoUrl} value={logo} onChange={setLogo} />
         <Field label="Name" htmlFor="e-name"><input id="e-name" className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="Description" htmlFor="e-desc"><textarea id="e-desc" rows={2} className="input h-auto py-2" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <fieldset>

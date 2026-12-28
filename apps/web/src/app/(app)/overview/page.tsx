@@ -7,7 +7,8 @@ import type { ReactNode } from "react";
 import { ActivityList } from "@/components/activity";
 import { SEVERITY_META, type Severity } from "@/components/health-band";
 import { DeploymentStatusBadge, shortSha, TRIGGER_LABEL } from "@/components/service-status";
-import { Badge, Button, EnvBadge, ErrorBanner, initials, Skeleton, timeAgo } from "@/components/ui";
+import { ProjectLogo } from "@/components/project-logo";
+import { Badge, Button, EnvBadge, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
@@ -229,7 +230,7 @@ export default function OverviewPage() {
                   {ha.recentDeployments.map((dep) => (
                     <li key={dep.id}>
                       <Link href={`/services/${dep.serviceId}`} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-raised/40 sm:px-5">
-                        <DeploymentStatusBadge status={dep.status} live={false} />
+                        <DeploymentStatusBadge status={dep.status} live={false} column />
                         <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent-text">{dep.serviceName} <span className="font-normal text-subtle">#{dep.number}</span></span>
                           <span className="mt-0.5 block truncate text-xs text-subtle">{TRIGGER_LABEL[dep.trigger] ?? dep.trigger}{dep.commitSha && <> · <span className="font-mono">{shortSha(dep.commitSha)}</span></>}{dep.commitMessage && <> · {dep.commitMessage.split("\n")[0]}</>}</span></span>
                         <span className="shrink-0 text-2xs text-subtle">{timeAgo(dep.createdAt)}</span>
@@ -259,7 +260,7 @@ export default function OverviewPage() {
                 {d.recentProjects.map((p) => (
                   <li key={p.id}>
                     <Link href={`/projects/${p.id}`} className="group flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-raised/40 sm:px-5">
-                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-accent-soft text-xs font-bold text-accent-soft-fg">{initials(p.name)}</span>
+                      <ProjectLogo name={p.name} url={p.logoUrl} />
                       <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium group-hover:text-accent-text">{p.name}</span><span className="mt-0.5 block text-xs text-subtle">Updated {timeAgo(p.updatedAt)}</span></span>
                       <EnvBadge env={p.environment} />
                       <ArrowRight className="ml-1 h-4 w-4 text-subtle opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
