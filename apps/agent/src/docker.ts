@@ -132,6 +132,13 @@ export interface Runtime {
    * used by any container. Returns their approximate size in bytes.
    */
   pruneLeftoverImages?(olderThanMs: number): Promise<number>;
+  /** What containers have written outside volumes, and the size of each volume. Slow: Docker walks the files. */
+  diskUsage?(): Promise<DockerDiskUsage>;
+}
+
+export interface DockerDiskUsage {
+  containers: { labels: Record<string, string>; writtenBytes: number; volumes: string[] }[];
+  volumeBytes: Map<string, number>;
 }
 
 export interface ExecOptions {
@@ -146,6 +153,7 @@ export interface ExecResult {
 }
 
 export const MANAGED_LABEL = "arcten.managed";
+const DISK_USAGE_TIMEOUT_MS = 5 * 60_000;
 
 export class DockerError extends Error {
   constructor(public status: number, message: string) {
@@ -154,9 +162,9 @@ export class DockerError extends Error {
 }
 
 export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock"): Runtime {
-  function call<T>(method: string, path: string, timeoutMs = 30_000): Promise<T> {
+  function call<T>(method: string, path: string, timeoutMs = 30_000, apiVersion = "v1.41"): Promise<T> {
     return new Promise((resolve, reject) => {
-      const req = http.request({ socketPath, path: `/v1.41${path}`, method, timeout: timeoutMs }, (res) => {
+      const req = http.request({ socketPath, path: `/${apiVersion}${path}`, method, timeout: timeoutMs }, (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c) => chunks.push(c));
         res.on("end", () => {
@@ -182,7 +190,7 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     });
   }
 
-  type Raw = { Id: string; Names: string[]; Image: string; State: string; Status: string; Labels: Record<string, string> | null; Created: number };
+  type Raw = { Mounts?: { Type: string; Name?: string }[]; Id: string; Names: string[]; Image: string; State: string; Status: string; Labels: Record<string, string> | null; Created: number };
   const toSummary = (c: Raw): ContainerSummary => ({
     id: c.Id,
     name: (c.Names[0] ?? c.Id.slice(0, 12)).replace(/^\//, ""),
@@ -339,6 +347,21 @@ export function dockerRuntime(socketPath = process.env.DOCKER_SOCKET ?? "/var/ru
     },
     async info() {
       return call("GET", "/info", 5000);
+    },
+    async diskUsage() {
+      const [containers, disk] = await Promise.all([
+        call<(Raw & { SizeRw?: number })[]>("GET", "/containers/json?all=true&size=true", DISK_USAGE_TIMEOUT_MS),
+        // Asking for volumes only, which needs 1.42, spares Docker measuring images and the build cache.
+        call<{ Volumes?: { Name: string; UsageData?: { Size: number } | null }[] | null }>("GET", "/system/df?type=volume", DISK_USAGE_TIMEOUT_MS, "v1.42").catch(() => null),
+      ]);
+      return {
+        containers: containers.map((c) => ({
+          labels: c.Labels ?? {}, writtenBytes: c.SizeRw ?? 0,
+          volumes: (c.Mounts ?? []).flatMap((m) => m.Type === "volume" && m.Name ? [m.Name] : []),
+        })),
+        // Docker reports -1 for a volume it couldn't measure.
+        volumeBytes: new Map((disk?.Volumes ?? []).flatMap((v) => v.UsageData && v.UsageData.Size >= 0 ? [[v.Name, v.UsageData.Size] as const] : [])),
+      };
     },
     async list() {
       return (await call<Raw[]>("GET", "/containers/json?all=true", 10_000)).map(toSummary);

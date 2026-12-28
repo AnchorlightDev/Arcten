@@ -72,6 +72,7 @@ message NodeFacts {
   string database_volume_quota_reason = 33;
   uint32 sftp_port = 34;
   string sftp_fingerprint = 35;
+  double system_disk_total_bytes = 36; // the system disk, when workloads are on another one; otherwise zero
 }
 
 message Heartbeat {
@@ -82,6 +83,7 @@ message Heartbeat {
   repeated ServiceMetric service_metrics = 5;
   WireGuardTelemetry wireguard = 6;
   repeated DatabaseMetric database_metrics = 7; // per-container traffic for dedicated database instances only
+  DiskUsage disk_usage = 8; // about once a minute; absent from other heartbeats and older agents
 }
 
 // Aggregate-only mesh health; never sends peer keys or endpoint addresses.
@@ -168,6 +170,17 @@ message NodeMetrics {
   uint32 tcp_established_connections = 9;
   uint32 tcp_syn_received_connections = 10;
   bool connection_telemetry_available = 11;
+  double system_disk_free_bytes = 12; // zero when workloads are on the system disk
+}
+
+// How much of the reported disk each workload has used.
+message DiskUsage {
+  repeated WorkloadDisk workloads = 1;
+}
+message WorkloadDisk {
+  string owner_type = 1; // service, minecraft_server, database or database_server
+  string owner_id = 2;
+  double used_bytes = 3;
 }
 
 message ContainerState {

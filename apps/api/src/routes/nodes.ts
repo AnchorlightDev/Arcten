@@ -133,7 +133,7 @@ type NodeRow = {
   observed_containers: z.infer<typeof ContainerSchema>[] | null; last_heartbeat_at: Date | null; connected_at: Date | null;
   disconnected_at: Date | null; created_at: Date; resource_version: string; system_reserved_cpu_millis: number;
   system_reserved_memory_bytes: string; cpu_overcommit_ratio: string; memory_overcommit_ratio: string;
-  reserved_cpu: string; reserved_mem: string; reserved_disk: string; ports: { port: number; protocol: "tcp" | "udp" }[] | null;
+  reserved_cpu: string; reserved_mem: string; reserved_disk: string; unused_disk: string; ports: { port: number; protocol: "tcp" | "udp" }[] | null;
   update_channel: "stable" | "beta"; update_hold: boolean; release_versions: string[] | null;
 };
 
@@ -177,7 +177,7 @@ export function toCapacity(r: NodeRow): NodeCapacity {
     buildxAvailable: r.facts?.buildxAvailable ?? false,
     systemReservedCpuMillis: r.system_reserved_cpu_millis, systemReservedMemoryBytes: Number(r.system_reserved_memory_bytes),
     cpuOvercommit: Number(r.cpu_overcommit_ratio), memoryOvercommit: Number(r.memory_overcommit_ratio),
-    reservedCpuMillis: Number(r.reserved_cpu), reservedMemoryBytes: Number(r.reserved_mem), reservedDiskBytes: Number(r.reserved_disk),
+    reservedCpuMillis: Number(r.reserved_cpu), reservedMemoryBytes: Number(r.reserved_mem), unusedDiskReservationBytes: Number(r.unused_disk),
     usedPorts: r.ports ?? [],
   };
 }
@@ -207,6 +207,7 @@ export const nodeRoutes: FastifyPluginAsyncZod = async (app) => {
       coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
       coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
       coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+      node_unused_disk_reservations(n.id) AS unused_disk,
       (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports,
       (SELECT array_agg(version) FROM agent_releases a WHERE a.withdrawn_at IS NULL AND (a.channel = 'stable' OR n.update_channel = 'beta')) AS release_versions
     FROM nodes n WHERE n.removed_at IS NULL AND ${where} ORDER BY n.name`;

@@ -134,7 +134,7 @@ The panel provides an installable PWA manifest and a small offline page. Its ser
 | Flag / variable | Default | Notes |
 |---|---|---|
 | `--state-dir` / `ARCTEN_AGENT_STATE` | `/var/lib/arcten-agent` | Identity, key (0600), certificates, operation journal |
-| `--disk-path` / `ARCTEN_AGENT_DISK_PATH` | `/` | Filesystem reported as the node's disk |
+| `--disk-path` / `ARCTEN_AGENT_DISK_PATH` | The disk holding workloads | Filesystem reported as the node's disk. Unset, the agent uses the one that holds its state directory and Docker's data. If those are on two disks, it uses the one with less room |
 | `ARCTEN_AGENT_ALLOW_LOCAL_GIT` | off | Tests only: allow building from local repositories |
 | `ARCTEN_AGENT_ALLOW_HTTP_DOWNLOADS` | off | Tests only: allow downloading server jars over plain http |
 | `ARCTEN_AGENT_SFTP_PORT` / `ARCTEN_AGENT_SFTP` | `2022` / on | SFTP gateway port; set `ARCTEN_AGENT_SFTP=0` to disable it |

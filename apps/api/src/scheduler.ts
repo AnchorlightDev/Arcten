@@ -53,7 +53,7 @@ export interface NodeCapacity {
   memoryOvercommit: number;
   reservedCpuMillis: number;        // sum of workload reservations
   reservedMemoryBytes: number;
-  reservedDiskBytes: number;
+  unusedDiskReservationBytes: number; // reserved but not written yet; what is written is already missing from diskFreeBytes
   usedPorts: { port: number; protocol: "tcp" | "udp" }[];
 }
 
@@ -92,8 +92,8 @@ export function allocatable(n: NodeCapacity): Allocatable | null {
   if (n.cpuCores == null || n.memoryTotalBytes == null || n.diskFreeBytes == null) return null;
   const cpu = Math.floor((n.cpuCores * 1000 - n.systemReservedCpuMillis) * n.cpuOvercommit) - n.reservedCpuMillis;
   const mem = Math.floor((n.memoryTotalBytes - n.systemReservedMemoryBytes) * n.memoryOvercommit) - n.reservedMemoryBytes;
-  // Disk is never overcommitted; reservations are subtracted from live free space.
-  const disk = n.diskFreeBytes - n.reservedDiskBytes - diskSafetyReserveBytes(n.diskTotalBytes);
+  // Disk is never overcommitted; the unused part of reservations is subtracted from live free space.
+  const disk = n.diskFreeBytes - n.unusedDiskReservationBytes - diskSafetyReserveBytes(n.diskTotalBytes);
   return { cpuMillis: Math.max(0, cpu), memoryBytes: Math.max(0, mem), diskBytes: Math.max(0, disk) };
 }
 

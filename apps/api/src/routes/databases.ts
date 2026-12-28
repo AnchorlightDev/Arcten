@@ -251,7 +251,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const [target] = await sql<{
       name: string; connected: boolean; address: string | null; configured: boolean; routing: boolean; facts: { cpuCores?: number; memoryTotalBytes?: number; diskTotalBytes?: number; databaseVolumeQuotaSupported?: boolean } | null;
-      free_bytes: string | null; reserved_cpu: string; reserved_memory: string; reserved_disk: string;
+      free_bytes: string | null; reserved_cpu: string; reserved_memory: string; unused_disk: string;
     }[]>`
       SELECT n.name, n.connection_state = 'connected' AS connected, host(n.wireguard_address) AS address,
              coalesce((n.facts->>'wireguardConfigured')::boolean, false) AS configured,
@@ -259,7 +259,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
              (SELECT disk_free_bytes FROM node_metrics WHERE node_id = n.id ORDER BY sampled_at DESC LIMIT 1)::text AS free_bytes,
              coalesce((SELECT sum(cpu_millis) FROM resource_reservations WHERE node_id = n.id), 0)::text AS reserved_cpu,
              coalesce((SELECT sum(memory_bytes) FROM resource_reservations WHERE node_id = n.id), 0)::text AS reserved_memory,
-             coalesce((SELECT sum(disk_bytes) FROM resource_reservations WHERE node_id = n.id), 0)::text AS reserved_disk
+             node_unused_disk_reservations(n.id)::text AS unused_disk
       FROM nodes n WHERE n.id = ${req.body.targetNodeId} AND n.removed_at IS NULL`;
     if (!target || req.body.targetNodeId === source.node_id) throw new ApiError(409, "replication_target_invalid", "Choose a different active node for the standby.");
     if (!target.connected || !target.configured || !target.routing || !target.address) throw new ApiError(409, "replication_target_overlay_required", "The standby node must be connected with WireGuard workload routing active.");
@@ -278,7 +278,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
     // CPU is a cap, not a reservation: only the node's physical core count limits it.
     const availableCpu = Number(target.facts?.cpuCores ?? 0) * 1000;
     const availableMemory = Number(target.facts?.memoryTotalBytes ?? 0) - Number(target.reserved_memory);
-    const availableDisk = (target.free_bytes == null ? 0 : Number(target.free_bytes)) - Number(target.reserved_disk) - diskSafetyReserveBytes(target.facts?.diskTotalBytes);
+    const availableDisk = (target.free_bytes == null ? 0 : Number(target.free_bytes)) - Number(target.unused_disk) - diskSafetyReserveBytes(target.facts?.diskTotalBytes);
     if (target.free_bytes == null || source.cpu_millis > availableCpu || Number(source.memory_bytes) > availableMemory || diskBytes > availableDisk) {
       throw new ApiError(409, "replication_target_capacity", "The target node lacks reported CPU, memory, or disk capacity for a full shared-server standby.");
     }
@@ -578,7 +578,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
           SELECT n.*, host(n.public_ip) AS public_ip,
             coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
             coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
-            coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+            node_unused_disk_reservations(n.id) AS unused_disk,
             (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
           FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
         const incompatible = await sql<{ node_id: string }[]>`SELECT node_id FROM database_servers WHERE engine = ${b.engine} AND mode = 'shared' AND deleted_at IS NULL`;
@@ -628,12 +628,12 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
             await tx`INSERT INTO resource_reservations (id, node_id, owner_type, owner_id, cpu_millis, memory_bytes, disk_bytes) VALUES (${newId()}, ${nodeId}, 'database_server', ${serverId}, ${b.cpuMillis}, ${b.memoryBytes}, ${1024 * MiB})`;
             await tx`INSERT INTO port_allocations (id, node_id, port, protocol, owner_type, owner_id) VALUES (${newId()}, ${nodeId}, ${serverPort}, 'tcp', 'database_server', ${serverId})`;
           }
-          const [storage] = await tx<{ free_bytes: string | null; reserved_bytes: string; total_bytes: number | null }[]>`
+          const [storage] = await tx<{ free_bytes: string | null; unused_bytes: string; total_bytes: number | null }[]>`
             SELECT (SELECT disk_free_bytes FROM node_metrics WHERE node_id = ${nodeId} ORDER BY sampled_at DESC LIMIT 1)::text AS free_bytes,
-                   coalesce((SELECT sum(disk_bytes) FROM resource_reservations WHERE node_id = ${nodeId}), 0)::text AS reserved_bytes,
+                   node_unused_disk_reservations(${nodeId})::text AS unused_bytes,
                    (SELECT (facts->>'diskTotalBytes')::double precision FROM nodes WHERE id = ${nodeId}) AS total_bytes`;
           if (storage?.free_bytes == null) throw new ApiError(409, "storage_metrics_unavailable", "Wait for the node to report disk capacity before creating a database.");
-          const availableDisk = Number(storage.free_bytes) - Number(storage.reserved_bytes) - diskSafetyReserveBytes(storage.total_bytes);
+          const availableDisk = Number(storage.free_bytes) - Number(storage.unused_bytes) - diskSafetyReserveBytes(storage.total_bytes);
           if (b.diskBytes > availableDisk) {
             throw new ApiError(409, "no_storage_capacity", `The node has ${Math.max(0, availableDisk)} bytes of disk capacity after reservations and its host safety reserve; this database needs ${b.diskBytes}.`);
           }
@@ -759,7 +759,7 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
             SELECT n.*, host(n.public_ip) AS public_ip,
               coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${serverId}), 0) AS reserved_cpu,
               coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${serverId}), 0) AS reserved_mem,
-              0 AS reserved_disk, null AS ports
+              0 AS unused_disk, null AS ports
             FROM nodes n WHERE n.id = ${nodeId}`;
           const capacity = toCapacity(n as never);
           const free = allocatable(capacity);

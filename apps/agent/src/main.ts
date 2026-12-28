@@ -13,6 +13,7 @@ import { AGENT_VERSION, ReenrollRequired, runAgent } from "./agent.js";
 import { dockerRuntime } from "./docker.js";
 import { certValidity, newKeyAndCsr, State } from "./state.js";
 import { facts } from "./system.js";
+import { dockerRootDir, workloadDisk } from "./disk-usage.js";
 import { WireGuard } from "./wireguard.js";
 import { captureException } from "@arcten/observability/sentry";
 
@@ -24,7 +25,7 @@ const flag = (name: string) => {
 };
 
 const stateDir = flag("state-dir") ?? process.env.ARCTEN_AGENT_STATE ?? "/var/lib/arcten-agent";
-const diskPath = flag("disk-path") ?? process.env.ARCTEN_AGENT_DISK_PATH ?? "/";
+const diskPath = flag("disk-path") ?? process.env.ARCTEN_AGENT_DISK_PATH; // unset: found from where workloads are stored
 const here = path.dirname(fileURLToPath(import.meta.url));
 const protoPath =
   flag("proto") ?? process.env.ARCTEN_AGENT_PROTO ??
@@ -41,9 +42,10 @@ async function enroll() {
   state.ensureDir();
   const wireguard = new WireGuard(state);
 
-  let dockerVersion = "", runtimeError = "";
+  let dockerVersion = "", runtimeError = "", dockerRoot: string | undefined;
   try {
     dockerVersion = await dockerRuntime().version();
+    dockerRoot = await dockerRootDir(dockerRuntime());
   } catch (e) {
     runtimeError = (e as Error).message;
   }
@@ -51,7 +53,7 @@ async function enroll() {
   const res = await fetch(`${url}/api/v1/agent/enroll`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-arcten-csrf": "1" },
-    body: JSON.stringify({ token, csrPem, facts: { ...facts(diskPath, dockerVersion, runtimeError), ...await wireguard.facts() } }),
+    body: JSON.stringify({ token, csrPem, facts: { ...facts(workloadDisk(diskPath, stateDir, dockerRoot), dockerVersion, runtimeError), ...await wireguard.facts() } }),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, any>;
   if (!res.ok) throw new Error(body.error?.message ?? `Enrollment failed (HTTP ${res.status})`);

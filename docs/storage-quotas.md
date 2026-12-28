@@ -2,6 +2,10 @@
 
 Arcten reserves configured disk capacity during placement. A reservation protects node headroom; a hard quota limits writes to a workload's files. The two controls are related but distinct.
 
+A node can give out its free disk space, less a safety margin, less the part of existing reservations that hasn't been written yet. What a workload has already written is missing from the free space as it is, so it isn't subtracted again. The agent reports what workloads have used about once a minute, and measures containers and database volumes about every ten minutes. Without a report from the last 5 minutes, for example from an older agent, the whole reservation counts.
+
+The agent reports the disk that holds workloads (see `--disk-path` in [configuration](configuration.md)). When the system disk is a different one, it is watched separately and raises the same low disk alert.
+
 ## Minecraft
 
 The server's configured **Disk reservation** also sets the hard byte limit for its persistent `data/` directory. Arcten additionally caps that directory at 10,000,000 inodes. The container writable layer has its own Docker storage limit. Backup archives are stored beside `data/`, outside the world-data quota.

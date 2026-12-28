@@ -18,7 +18,7 @@ const node = (o: Partial<NodeCapacity> & { id: string }): NodeCapacity => ({
   memoryOvercommit: 1,
   reservedCpuMillis: 0,
   reservedMemoryBytes: 0,
-  reservedDiskBytes: 0,
+  unusedDiskReservationBytes: 0,
   usedPorts: [],
   ...o,
 });

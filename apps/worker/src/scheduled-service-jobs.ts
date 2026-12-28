@@ -95,7 +95,7 @@ export function scheduledServiceJobs(sql: postgres.Sql, publish: Publish, log: L
         }
         const [currentReservations] = await tx<{ cpu: number; memory: string; disk: string }[]>`SELECT
           coalesce(sum(cpu_millis), 0)::int AS cpu, coalesce(sum(memory_bytes), 0)::text AS memory,
-          coalesce(sum(disk_bytes), 0)::text AS disk
+          node_unused_disk_reservations(${job.node_id})::text AS disk
           FROM resource_reservations WHERE node_id = ${job.node_id}`;
         const cpuCapacity = Math.floor((job.node_cpu_cores * 1000 - job.node_system_cpu) * job.cpu_overcommit);
         const memoryCapacity = Math.floor((job.node_memory_bytes - Number(job.node_system_memory)) * job.memory_overcommit);

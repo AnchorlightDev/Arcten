@@ -16,7 +16,7 @@ interface LostService {
 interface Candidate {
   id: string; name: string; roles: string[]; ingress_fenced: boolean; ingress_fenced_source_ip: string | null; cpu_cores: number | string | null; memory_total: number | string | null;
   system_cpu: number; system_memory: string; cpu_overcommit: number | string; memory_overcommit: number | string;
-  reserved_cpu: number; reserved_memory: string; disk_free: string | null; reserved_disk: string;
+  reserved_cpu: number; reserved_memory: string; disk_free: string | null; unused_disk: string;
   disk_total: number | string | null;
   service_ports_available: boolean;
 }
@@ -25,7 +25,7 @@ function canFit(n: Candidate, cpu: number, memory: number, disk: number) {
   if (!n.ingress_fenced || n.ingress_fenced_source_ip !== process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || !n.roles.some((r) => r === "web" || r === "general") || n.cpu_cores == null || n.memory_total == null || n.disk_free == null || !n.service_ports_available) return false;
   const freeCpu = Math.floor((Number(n.cpu_cores) * 1000 - n.system_cpu) * Number(n.cpu_overcommit)) - n.reserved_cpu;
   const freeMemory = Math.floor((Number(n.memory_total) - Number(n.system_memory)) * Number(n.memory_overcommit)) - Number(n.reserved_memory);
-  const freeDisk = Number(n.disk_free) - Number(n.reserved_disk) - diskSafetyReserveBytes(n.disk_total == null ? null : Number(n.disk_total));
+  const freeDisk = Number(n.disk_free) - Number(n.unused_disk) - diskSafetyReserveBytes(n.disk_total == null ? null : Number(n.disk_total));
   return freeCpu >= cpu && freeMemory >= memory && freeDisk >= disk;
 }
 
@@ -173,7 +173,7 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
           coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_memory,
           (SELECT disk_free_bytes FROM node_metrics m WHERE m.node_id = n.id AND m.sampled_at > now() - interval '2 minutes' ORDER BY m.sampled_at DESC LIMIT 1)::text AS disk_free,
-          coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_disk,
+          node_unused_disk_reservations(n.id)::text AS unused_disk,
           (n.facts->>'diskTotalBytes')::numeric AS disk_total,
           NOT EXISTS (
             SELECT 1 FROM port_allocations source_port
@@ -216,7 +216,7 @@ export function serviceFailoverWorker(sql: Sql, publish: Publish, log: Log) {
               coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
               coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_memory,
               (SELECT disk_free_bytes FROM node_metrics m WHERE m.node_id = n.id AND m.sampled_at > now() - interval '2 minutes' ORDER BY m.sampled_at DESC LIMIT 1)::text AS disk_free,
-              coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_disk,
+              node_unused_disk_reservations(n.id)::text AS unused_disk,
               (n.facts->>'diskTotalBytes')::numeric AS disk_total,
               NOT EXISTS (
                 SELECT 1 FROM port_allocations source_port

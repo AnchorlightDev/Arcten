@@ -126,7 +126,7 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT n.*, host(n.public_ip) AS public_ip,
         coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
         coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
-        coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+        node_unused_disk_reservations(n.id) AS unused_disk,
         (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
       FROM nodes n WHERE n.removed_at IS NULL ${nodeId ? sql`AND n.id = ${nodeId}` : sql``}`).map((r) => toCapacity(r as never));
   }
@@ -271,7 +271,7 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
     const proxyCapacity = capacities.find((candidate) => candidate.id === nodeId)!;
     proxyCapacity.reservedCpuMillis += b.proxy.cpuMillis;
     proxyCapacity.reservedMemoryBytes += b.proxy.memoryBytes;
-    proxyCapacity.reservedDiskBytes += b.proxy.diskBytes;
+    proxyCapacity.unusedDiskReservationBytes += b.proxy.diskBytes;
     const backendNodeIds: string[] = [];
     for (const backend of b.backends) {
       const backendNodeId = backend.nodeId ?? nodeId;
@@ -282,7 +282,7 @@ export const networkRoutes: FastifyPluginAsyncZod = async (app) => {
       const capacity = capacities.find((candidate) => candidate.id === backendNodeId)!;
       capacity.reservedCpuMillis += backend.cpuMillis;
       capacity.reservedMemoryBytes += backend.memoryBytes;
-      capacity.reservedDiskBytes += backend.diskBytes;
+      capacity.unusedDiskReservationBytes += backend.diskBytes;
       backendNodeIds.push(backendNodeId);
     }
 

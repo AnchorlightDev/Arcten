@@ -297,6 +297,20 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
+  // The system disk, on nodes that keep workloads on another one. Agents report a size of zero when it is the same disk.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), NULL, 'node_disk_low', CASE WHEN d.free <= 0.10 THEN 'critical' ELSE 'warning' END, 'node', d.id, d.name,
+           'Node ' || d.name || ' has less than ' || CASE WHEN d.free <= 0.10 THEN '10' ELSE '20' END || '% free space on its system disk',
+           'node_system_disk_low:' || d.id, now()
+    FROM (
+      SELECT id, name, (last_metrics->>'systemDiskFreeBytes')::numeric / nullif((facts->>'systemDiskTotalBytes')::numeric, 0) AS free
+      FROM nodes WHERE removed_at IS NULL AND connection_state = 'connected' AND last_heartbeat_at > now() - interval '5 minutes'
+    ) d
+    WHERE d.free <= 0.20
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), m.organization_id, 'minecraft_down', 'critical', 'minecraft_server', m.id, m.name,

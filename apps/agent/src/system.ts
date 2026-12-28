@@ -1,6 +1,7 @@
 /** Host facts and metrics from the OS (Linux /proc, with portable fallbacks). */
 import { readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
+import { systemDisk } from "./disk-usage.js";
 
 export interface Facts {
   hostname: string;
@@ -12,6 +13,7 @@ export interface Facts {
   memoryTotalBytes: number;
   diskTotalBytes: number;
   diskPath: string;
+  systemDiskTotalBytes: number;
   dockerVersion: string;
   internalIps: string[];
   runtimeError: string;
@@ -22,6 +24,7 @@ export interface Metrics {
   memoryUsedBytes: number;
   memoryAvailableBytes: number;
   diskFreeBytes: number;
+  systemDiskFreeBytes: number;
   load1: number;
   uptimeSeconds: number;
   netRxBytes: number;
@@ -64,6 +67,7 @@ export function facts(diskPath: string, dockerVersion: string, runtimeError: str
     memoryTotalBytes: os.totalmem(),
     diskTotalBytes: disk(diskPath).total,
     diskPath,
+    systemDiskTotalBytes: systemDisk(diskPath).total,
     dockerVersion,
     internalIps: internalIps(),
     runtimeError,
@@ -131,9 +135,9 @@ function tcpConnectionCounters(): { established: number; synReceived: number; av
 }
 
 /** Samples CPU between calls; the first call reports load since boot. */
-export function metricsSampler(diskPath: string) {
+export function metricsSampler() {
   let prev = cpuTimes();
-  return (): Metrics => {
+  return (diskPath: string): Metrics => {
     const cur = cpuTimes();
     const dTotal = cur.total - prev.total;
     const dIdle = cur.idle - prev.idle;
@@ -148,6 +152,7 @@ export function metricsSampler(diskPath: string) {
       memoryUsedBytes: total - avail,
       memoryAvailableBytes: avail,
       diskFreeBytes: disk(diskPath).free,
+      systemDiskFreeBytes: systemDisk(diskPath).free,
       load1: os.loadavg()[0] ?? 0,
       uptimeSeconds: os.uptime(),
       netRxBytes: net.rx,

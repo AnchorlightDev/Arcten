@@ -18,6 +18,7 @@ import { facts, metricsSampler } from "./system.js";
 import { RESTART_EXIT_CODE, Updater } from "./updates.js";
 import { generateHostKey, SftpGateway } from "./sftp.js";
 import { Databases } from "./database.js";
+import { dockerRootDir, workloadDisk, WorkloadDiskUsage } from "./disk-usage.js";
 import { WireGuard } from "./wireguard.js";
 import { HostFirewall } from "./host-firewall.js";
 import forge from "node-forge";
@@ -29,7 +30,8 @@ type Log = (msg: string, extra?: Record<string, unknown>) => void;
 export interface AgentOptions {
   state: State;
   protoPath: string;
-  diskPath: string;
+  /** The disk to report, when the operator chose one. */
+  diskPath: string | undefined;
   runtime?: Runtime;
   log?: Log;
   /** For tests: stop after this signal fires. */
@@ -222,7 +224,10 @@ export async function runAgent(o: AgentOptions): Promise<void> {
     }
   };
 
-  const sample = metricsSampler(o.diskPath);
+  const sample = metricsSampler();
+  let dockerRoot: string | undefined;
+  let diskPath = workloadDisk(o.diskPath, o.state.dir, dockerRoot);
+  const diskUsage = new WorkloadDiskUsage(o.state.dir, runtime);
   let serviceMetricCursor = 0;
   const serviceNetworkCounters = new Map<string, { rx: number; tx: number; at: number }>();
   let databaseMetricCursor = 0;
@@ -361,7 +366,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
         }));
         const mc = runtimeAvailable ? await minecraft.statuses() : [];
         const wgTelemetry = await wireguard.handshakeTelemetry();
-        s.write({ heartbeat: { metrics: sample(), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), databaseMetrics: databaseMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
+        const workloadDisks = diskUsage.report(diskPath, dockerRoot);
+        s.write({ heartbeat: { metrics: sample(diskPath), ...(workloadDisks ? { diskUsage: { workloads: workloadDisks } } : {}), containers, runtimeAvailable, minecraft: mc, serviceMetrics: serviceMetrics.filter((metric) => metric !== null), databaseMetrics: databaseMetrics.filter((metric) => metric !== null), wireguard: wgTelemetry } });
         void maybeDockerPrune().catch(() => {});
         // Rotate in the background when 2/3 of the certificate's lifetime has passed.
         if (!pendingRenew && shouldRotate(o.state.credentials()!.cert)) {
@@ -383,12 +389,15 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           let dockerVersion = "", runtimeError = "";
           try {
             dockerVersion = await runtime.version();
+            dockerRoot = await dockerRootDir(runtime);
           } catch (e) {
             runtimeError = (e as Error).message;
           }
           const storageQuota = await writableLayerQuotaSupport(runtime);
           const persistentQuota = await persistentVolumeQuotaFacts();
-          const f = { ...facts(o.diskPath, dockerVersion, runtimeError), ...await buildxFacts(), ...await wireguard.facts(), storageQuotaSupported: storageQuota.supported,
+          // Chosen once per connection, so that the free space in heartbeats is always for the disk in the facts.
+          diskPath = workloadDisk(o.diskPath, o.state.dir, dockerRoot);
+          const f = { ...facts(diskPath, dockerVersion, runtimeError), ...await buildxFacts(), ...await wireguard.facts(), storageQuotaSupported: storageQuota.supported,
             storageQuotaReason: storageQuota.reason, ...persistentQuota, autoUpdate: updater.supported, releaseKeys: updater.trustedKeys().length,
             lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
           reportedFacts = f;

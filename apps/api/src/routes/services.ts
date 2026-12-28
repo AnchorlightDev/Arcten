@@ -451,7 +451,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT n.*,
         coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
         coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
-        coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+        node_unused_disk_reservations(n.id) AS unused_disk,
         (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
       FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
     const ports = await sql<{ port: number; protocol: "tcp" | "udp" }[]>`SELECT port, protocol FROM port_allocations WHERE owner_type = 'service' AND owner_id = ${service.id} AND node_id = ${service.node_id} AND NOT pending_delete`;
@@ -479,7 +479,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         throw new ApiError(409, "source_state_changed", "The source must remain stopped, or remain disconnected, until recovery completes.");
       }
       const [target] = await tx<{ id: string; cpu_cores: string | null; memory_total: string | null; disk_total: string | null; disk_free: string | null;
-        system_cpu: number; system_memory: string; cpu_overcommit: string; memory_overcommit: string; reserved_cpu: number; reserved_memory: string; reserved_disk: string }[]>`
+        system_cpu: number; system_memory: string; cpu_overcommit: string; memory_overcommit: string; reserved_cpu: number; reserved_memory: string; unused_disk: string }[]>`
         SELECT n.id, (n.facts->>'cpuCores')::text AS cpu_cores, (n.facts->>'memoryTotalBytes')::text AS memory_total,
           (n.facts->>'diskTotalBytes')::text AS disk_total,
           (SELECT disk_free_bytes::text FROM node_metrics m WHERE m.node_id = n.id AND m.sampled_at > now() - interval '2 minutes' ORDER BY m.sampled_at DESC LIMIT 1) AS disk_free,
@@ -487,7 +487,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           n.cpu_overcommit_ratio::text AS cpu_overcommit, n.memory_overcommit_ratio::text AS memory_overcommit,
           coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_memory,
-          coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0)::text AS reserved_disk
+          node_unused_disk_reservations(n.id)::text AS unused_disk
         FROM nodes n WHERE n.id = ${req.body.targetNodeId} AND n.connection_state = 'connected' AND n.removed_at IS NULL AND NOT n.maintenance AND NOT n.draining
           AND n.roles && ${recoveryRoles}::text[] AND coalesce((n.facts->>'persistentVolumeQuotaSupported')::boolean, false)
           AND (${!requiresIngressFence} OR (n.ingress_fenced AND n.ingress_fenced_source_ip = ${config.ingressSourceIp ?? null}::inet))
@@ -498,7 +498,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const requiredMemory = Number(service.memory_bytes);
       const requiredDisk = Number(diskBytes[0]?.disk_bytes ?? service.persistent_data_limit_bytes);
       const availableMemory = target.memory_total == null ? -1 : Math.floor((Number(target.memory_total) - Number(target.system_memory)) * Number(target.memory_overcommit)) - Number(target.reserved_memory);
-      const availableDisk = target.disk_free == null ? -1 : Number(target.disk_free) - Number(target.reserved_disk) - diskSafetyReserveBytes(target.disk_total == null ? null : Number(target.disk_total));
+      const availableDisk = target.disk_free == null ? -1 : Number(target.disk_free) - Number(target.unused_disk) - diskSafetyReserveBytes(target.disk_total == null ? null : Number(target.disk_total));
       // CPU is a cap, not a reservation: only the node's physical core count limits it.
       const cpuTooHigh = target.cpu_cores == null || requiredCpu > Number(target.cpu_cores) * 1000;
       if (cpuTooHigh || availableMemory < requiredMemory || availableDisk < requiredDisk) {
@@ -686,7 +686,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
         SELECT n.*, host(n.public_ip) AS public_ip,
           coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
-          coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+          node_unused_disk_reservations(n.id) AS unused_disk,
           (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
         FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
       const placement = place({ cpuMillis: b.cpuMillis, memoryBytes: b.memoryBytes, diskBytes: b.diskBytes + (persistentBytes ?? 0), ports: [], preferredRoles: serviceKind === "web_application" ? ["web", "general"] : ["general", "build", "web"], nodeIds: b.nodeId ? [b.nodeId] : undefined, requiresBuildx: b.source.type !== "image", ...(b.persistentMountPath ? { requiresPersistentVolumeQuota: true } : {}) }, nodes);
@@ -889,7 +889,7 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
           SELECT n.*, host(n.public_ip) AS public_ip,
             coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_cpu,
             coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_mem,
-            coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id AND r.owner_id <> ${s.id}), 0) AS reserved_disk, null AS ports
+            node_unused_disk_reservations(n.id, ${s.id}) AS unused_disk, null AS ports
           FROM nodes n WHERE n.id = ${s.node_id}`;
         const r = place({ cpuMillis: b.cpuMillis ?? s.cpu_millis, memoryBytes: b.memoryBytes ?? Number(s.memory_bytes), diskBytes: reservedDiskBytes, ports: [], ...(persistentMountPath ? { requiresPersistentVolumeQuota: true } : {}) }, [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
         if (!r.chosen) throw new ApiError(409, "no_capacity", `The node can't fit that: ${r.candidates[0]?.reasons.join("; ")}`);

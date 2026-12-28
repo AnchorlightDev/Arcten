@@ -20,6 +20,7 @@ import { expand } from "./inject.js";
 import type { MasterKey } from "./secrets.js";
 import { emitDeploymentUpdate, type EventBus } from "./event-bus.js";
 import { loadPackage, trustedReleaseKeys } from "./updates.js";
+import { recordDiskUsage } from "./disk-usage.js";
 
 export const PROTO_PATH =
   process.env.ARCTEN_PROTO_PATH ?? fileURLToPath(new URL("../../../packages/contracts/agent.proto", import.meta.url));
@@ -34,14 +35,14 @@ function isDatabaseBindAddress(address: string): boolean {
 // Shapes produced by proto-loader (keepCase: false → camelCase).
 export type AgentMessage = {
   hello?: { agentVersion: string; facts: Record<string, unknown>; completedOperationIds: string[] };
-  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[]; databaseMetrics?: DatabaseMetric[]; wireguard?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixtime: number } };
+  heartbeat?: { metrics: Metrics; containers: Container[]; runtimeAvailable: boolean; minecraft?: McState[]; serviceMetrics?: ServiceMetric[]; databaseMetrics?: DatabaseMetric[]; diskUsage?: { workloads?: { ownerType: string; ownerId: string; usedBytes: number }[] } | null; wireguard?: { available: boolean; peerCount: number; peersHandshakenRecently: number; latestHandshakeUnixtime: number } };
   consoleOutput?: { serverId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
   operationResult?: { operationId: string; success: boolean; message: string; resultJson: string };
   renewRequest?: { csrPem: string };
   operationLog?: { operationId: string; lines: { atUnixMs: number; stream: string; text: string }[] };
 };
 type Metrics = {
-  cpuPercent: number; memoryUsedBytes: number; memoryAvailableBytes: number; diskFreeBytes: number;
+  cpuPercent: number; memoryUsedBytes: number; memoryAvailableBytes: number; diskFreeBytes: number; systemDiskFreeBytes?: number;
   load1: number; uptimeSeconds: number; netRxBytes: number; netTxBytes: number;
   tcpEstablishedConnections: number; tcpSynReceivedConnections: number; connectionTelemetryAvailable: boolean;
 };
@@ -442,6 +443,7 @@ export class AgentGateway {
                         ${Math.round(h.metrics.netRxBytes)}, ${Math.round(h.metrics.netTxBytes)}, ${h.metrics.load1},
                         ${metrics.tcpEstablishedConnections}, ${metrics.tcpSynReceivedConnections}, ${metrics.connectionTelemetryAvailable})
                 ON CONFLICT DO NOTHING`;
+      if (h.diskUsage) await recordDiskUsage(sql, s.nodeId, h.diskUsage.workloads ?? []).catch((err) => this.deps.log.error({ err, nodeId: s.nodeId }, "storing disk usage failed"));
       for (const metric of (h.serviceMetrics ?? []).slice(0, 24)) {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metric.serviceId) ||
             !Number.isSafeInteger(metric.revision) || metric.revision < 1 || !Number.isFinite(metric.cpuPercent) || metric.cpuPercent < 0 || metric.cpuPercent > 1_000_000 ||

@@ -28,6 +28,10 @@
   shorter too.
 
 ### Fixed
+- **"Insufficient disk" on a node with plenty of space**: Arcten now looks at the disk that
+  holds your programs' data, not always the system disk, and no longer counts the space a
+  program has used twice. The system disk still raises an alert when it fills up. Needs the
+  new node agent.
 - Project and deployment names line up in deployment lists, whatever the status says.
 - The Logs page opens again. It failed as soon as any service had a stored log. The
   API for an uptime monitor's past checks had the same fault.

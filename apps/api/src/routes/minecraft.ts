@@ -219,7 +219,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT n.*, host(n.public_ip) AS public_ip,
         coalesce((SELECT sum(cpu_millis) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_cpu,
         coalesce((SELECT sum(memory_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_mem,
-        coalesce((SELECT sum(disk_bytes) FROM resource_reservations r WHERE r.node_id = n.id), 0) AS reserved_disk,
+        node_unused_disk_reservations(n.id) AS unused_disk,
         (SELECT json_agg(json_build_object('port', port, 'protocol', protocol)) FROM port_allocations p WHERE p.node_id = n.id) AS ports
       FROM nodes n WHERE n.removed_at IS NULL`).map((r) => toCapacity(r as never));
     const placement = place({
@@ -322,7 +322,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
         SELECT n.*, host(n.public_ip) AS public_ip,
           coalesce((SELECT sum(cpu_millis) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_cpu,
           coalesce((SELECT sum(memory_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_mem,
-          coalesce((SELECT sum(disk_bytes) FROM resource_reservations x WHERE x.node_id = n.id AND x.owner_id <> ${r.id}), 0) AS reserved_disk, null AS ports
+          node_unused_disk_reservations(n.id, ${r.id}) AS unused_disk, null AS ports
         FROM nodes n WHERE n.id = ${r.node_id}`;
       const fit = place({ cpuMillis: b.cpuMillis ?? r.cpu_millis, memoryBytes: b.memoryBytes ?? Number(r.memory_bytes), diskBytes: b.diskBytes ?? Number(r.disk_bytes), ports: [], requiresPersistentVolumeQuota: true },
         [toCapacity({ ...(n as Record<string, unknown>), connection_state: "connected", maintenance: false, draining: false } as never)]);
