@@ -25,6 +25,7 @@ const API = process.env.E2E_API_URL ?? "http://localhost:8080";
 const BASE_IMAGE = process.env.E2E_BASE_IMAGE ?? "node:22-alpine";
 const EDGE_IMAGE = process.env.E2E_EDGE_IMAGE ?? "traefik:v3.3";
 const EDGE_PORT = Number(process.env.E2E_EDGE_PORT ?? 80);
+const EDGE_HTTPS_PORT = Number(process.env.E2E_EDGE_HTTPS_PORT ?? 443);
 const RUN = Date.now().toString(36);
 const NODE = `e2e-web-${RUN}`;
 const HOST = `e2e-${RUN}.arcten.test`;
@@ -84,7 +85,7 @@ test.beforeAll(async ({ browser }) => {
   await signIn(page);
   const headers = { "x-arcten-csrf": "1" };
   // No rate limit: the update test sends requests flat out, and a 429 would look like a dropped request.
-  const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: 443, acmeEmail: null, acmeStaging: false, rateLimitAverage: 0, rateLimitBurst: 2000 } });
+  const edge = await page.request.put("/api/v1/settings/edge", { headers, data: { image: EDGE_IMAGE, httpPort: EDGE_PORT, httpsPort: EDGE_HTTPS_PORT, acmeEmail: null, acmeStaging: false, rateLimitAverage: 0, rateLimitBurst: 2000 } });
   expect(edge.status()).toBe(200);
   const tok = await (await page.request.post("/api/v1/nodes/enrollment-tokens", { headers, data: { name: NODE, roles: ["web"], publicIp: "127.0.0.1" } })).json();
   execFileSync(process.execPath, [AGENT, "enroll", "--url", API, "--token", tok.token, "--state-dir", stateDir]);
