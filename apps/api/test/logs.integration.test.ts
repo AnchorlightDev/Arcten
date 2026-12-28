@@ -71,6 +71,12 @@ describe("storing lines from a live log", () => {
     expect([await storeServiceLogs(t.sql, service(), long), await storeServiceLogs(t.sql, service(), long)]).toEqual([1, 0]);
   });
 
+  it("keeps the rest when a line has no usable time", async () => {
+    const lines = [{ at: ago(0.01), stream: "stdout", text: "good" }, { at: "", stream: "stdout", text: "no time" }, { at: "yesterday-ish", stream: "stderr", text: "bad time" }];
+    expect(await storeServiceLogs(t.sql, service(), lines)).toBe(1);
+    expect(await stored()).toEqual(["good"]);
+  });
+
   it("stores a line once when several people follow the service", async () => {
     const lines = Array.from({ length: 50 }, (_, i) => ({ at: ago(0.01, i), stream: "stdout", text: `line ${i}` }));
     const counts = await Promise.all(Array.from({ length: 5 }, () => storeServiceLogs(t.sql, service(), lines)));

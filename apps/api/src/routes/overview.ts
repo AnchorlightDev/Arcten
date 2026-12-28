@@ -15,6 +15,9 @@ const Tally = z.object({ total: z.number(), failed: z.number(), degraded: z.numb
 const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 } as const;
 
 /** Read-only org health aggregates for the overview and monitoring pages. */
+/** How long after it starts a step of the usage history has heard from every service. */
+const SETTLED_SECONDS = 30;
+
 export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
 
@@ -299,10 +302,14 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     const subject = await orgSubject(sql, auth, org);
     demand(subject, "org.read");
     const { minutes } = req.query;
-    const bucket = Math.max(10, Math.round((minutes * 60) / 120));
+    // Services report about every 10 seconds. A step is never shorter than a few reports, or one that came late would show as a dip in the total.
+    const bucket = Math.max(SETTLED_SECONDS, Math.round((minutes * 60) / 120));
     const all = await sql<{ id: string; name: string }[]>`SELECT id, name FROM services WHERE organization_id = ${org} AND deleted_at IS NULL ORDER BY lower(name), id`;
     const services = await filter(all, (r) => canRead(auth, org, subject, { type: "service", id: r.id }, "service.metrics.view"));
-    const end = Math.floor(Date.now() / 1000 / bucket) * bucket;
+    const now = Date.now() / 1000;
+    let end = Math.floor(now / bucket) * bucket;
+    // The step that has only just begun is left out, for the same reason: some services have reported into it and others haven't yet.
+    if (now - end < SETTLED_SECONDS) end -= bucket;
     const start = Math.ceil((end - minutes * 60) / bucket) * bucket;
     const times: number[] = [];
     for (let t = start; t <= end; t += bucket) times.push(t);

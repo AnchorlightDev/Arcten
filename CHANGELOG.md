@@ -35,6 +35,12 @@
 - Opening a service's live log again no longer stores the same lines twice.
 - Stored service logs are deleted once they are older than the organisation keeps
   them, 30 days unless you set it. The setting was saved but never applied.
+- The newest point of the Resources graphs no longer dips while services are still
+  reporting.
+- A service log line that arrives without a time no longer stops the lines around
+  it from being stored.
+- Alerts are no longer resolved and raised again on every check when the database's
+  clock runs slightly behind the worker's.
 - The Projects list shows how many services each project has, instead of a dash.
 
 ## 1.4.0 (2026-12-28)

@@ -35,7 +35,9 @@ const DATABASE_TRAFFIC_SPIKE_MULTIPLIER = Math.max(2, positiveNumberSetting("ARC
 
 /** Upserts alerts for current problems and resolves stale ones. */
 export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
-  const t0 = new Date();
+  // The database's clock, as last_seen_at is set by it. With the worker's own clock, a database running a little
+  // behind would have every alert resolved in the pass that raised it.
+  const [{ t0 }] = await sql<[{ t0: Date }]>`SELECT clock_timestamp() AS t0`;
 
   // Offline nodes (platform-wide: organization_id NULL).
   await sql`

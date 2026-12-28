@@ -1,5 +1,7 @@
 import type postgres from "postgres";
 
+const TIMESTAMP = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)$/;
+
 export type LogLine = { at: string; stream: string; text: string };
 
 /**
@@ -8,6 +10,8 @@ export type LogLine = { at: string; stream: string; text: string };
  * retention would delete again.
  */
 export async function storeServiceLogs(sql: postgres.Sql, service: { id: string; node_id: string | null }, lines: LogLine[]): Promise<number> {
+  // A line without a time the database can read would have the whole batch refused.
+  lines = lines.filter((l) => TIMESTAMP.test(l.at) && Number.isFinite(Date.parse(l.at)));
   if (lines.length === 0) return 0;
   return sql.begin(async (tx) => {
     // One at a time per service, or two people following it would both find a line missing.

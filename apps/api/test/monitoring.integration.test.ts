@@ -110,4 +110,35 @@ describe("resource usage", () => {
       [a!.name, 10, 4000000000, r.body.points.length], [b!.name, 30, 2000000000, r.body.points.length]]);
     expect((await owner.get(`${base()}/resource-usage/history?minutes=99999`)).status).toBe(400);
   });
+
+  it("leaves out a step that services are still reporting into", async () => {
+    // One service has reported in the last few seconds and the other hasn't yet. Drawn, that would be a dip in the total.
+    const [a] = await t.sql<{ id: string }[]>`SELECT id FROM services WHERE organization_id = ${orgId} ORDER BY lower(name), id LIMIT 1`;
+    await t.sql`INSERT INTO service_metrics (service_id, revision, sampled_at, cpu_percent, memory_used_bytes) VALUES (${a!.id}, 1, now(), 5, 1000)`;
+    for (const minutes of [5, 60]) {
+      const r = await owner.get(`${base()}/resource-usage/history?minutes=${minutes}`);
+      expect(r.body.bucketSeconds).toBe(30);
+      const last = r.body.points.at(-1);
+      expect(new Date(last.t).getTime() + 30_000).toBeLessThanOrEqual(Date.now());
+      expect(last.cpuPercent).toBeNull();
+    }
+  });
+});
+
+describe("alert evaluation with clocks that disagree", () => {
+  it("keeps an alert it has just raised when the database's clock is behind", async () => {
+    await t.sql`DELETE FROM alerts`;
+    await t.sql`UPDATE nodes SET connection_state = 'disconnected' WHERE id = ${nodeId}`;
+    const real = Date;
+    // The worker's clock runs a minute ahead of the database's.
+    const Ahead = class extends real { constructor(...a: unknown[]) { if (a.length) super(...(a as [number])); else super(real.now() + 60_000); } } as DateConstructor;
+    globalThis.Date = Ahead;
+    try {
+      await evaluateAlerts(t.sql);
+    } finally {
+      globalThis.Date = real;
+    }
+    const open = await t.sql<{ kind: string }[]>`SELECT kind FROM alerts WHERE status <> 'resolved'`;
+    expect(open.map((a) => a.kind)).toContain("node_offline");
+  });
 });
