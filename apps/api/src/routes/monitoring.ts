@@ -6,6 +6,7 @@ import { Cloudflare, getCloudflareConfig, zoneForDomain } from "../cloudflare.js
 import { demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
+import { can } from "../rbac.js";
 
 const OrgParams = z.object({ orgId: Id });
 
@@ -39,6 +40,9 @@ function promFamily(name: string, help: string, type: "gauge" | "counter", sampl
   return [`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, ...samples].join("\n");
 }
 
+/** What alerts about a hosting provider and the servers there are about. People who may see providers see them. */
+const PROVIDER_TARGETS = ["external_server", "provider_connection"];
+
 export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk } = app.deps;
 
@@ -52,6 +56,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     if (alert.organization_id === null) return subject.platformRole !== "none";
     if (alert.target_type === "service") return canReadResource(auth, orgId, subject, { type: "service", id: alert.target_id });
     if (alert.target_type === "minecraft_server") return canReadResource(auth, orgId, subject, { type: "minecraft_server", id: alert.target_id });
+    if (PROVIDER_TARGETS.includes(alert.target_type)) return can(subject, "providers.view");
     if (alert.target_type === "database") {
       const [database] = await sql<{ project_id: string }[]>`SELECT project_id FROM managed_databases WHERE id = ${alert.target_id} AND organization_id = ${orgId} AND deleted_at IS NULL`;
       return database ? canReadResource(auth, orgId, subject, { type: "project", id: database.project_id }) : false;
@@ -165,6 +170,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         if (row.target_type === "service") return visibleServiceIds.has(row.target_id) ? row : null;
         if (row.target_type === "minecraft_server") return visibleMinecraftIds.has(row.target_id) ? row : null;
         if (row.target_type === "database") return visibleDatabaseIds.has(row.target_id) ? row : null;
+        if (PROVIDER_TARGETS.includes(row.target_type)) return can(subject, "providers.view") ? row : null;
         return null;
       }));
       const visibleNodeIds = [...new Set([...visibleServices, ...visibleMinecraft, ...visibleDatabases].flatMap((row) => row.node_id ? [row.node_id] : []))];
@@ -528,7 +534,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         ? subject.platformRole !== "none"
         : row.target_type === "service" ? visibleServiceIds.has(row.target_id)
           : row.target_type === "minecraft_server" ? visibleMinecraftIds.has(row.target_id)
-            : row.target_type === "database" ? visibleDatabaseIds.has(row.target_id) : false);
+            : row.target_type === "database" ? visibleDatabaseIds.has(row.target_id)
+              : PROVIDER_TARGETS.includes(row.target_type) && can(subject, "providers.view"));
       const alertCounts = new Map<string, number>();
       for (const row of visibleAlertRows) alertCounts.set(`${row.severity}\0${row.status}`, (alertCounts.get(`${row.severity}\0${row.status}`) ?? 0) + 1);
       const alerts = [...alertCounts].map(([key, count]) => { const [severity, status] = key.split("\0"); return { severity: severity!, status: status!, count }; });
@@ -636,7 +643,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         WHERE ((organization_id = ${req.params.orgId} AND (
                  (target_type = 'service' AND target_id = ANY(${visibleServiceIds})) OR
                  (target_type = 'minecraft_server' AND target_id = ANY(${visibleMinecraftIds})) OR
-                 (target_type = 'database' AND target_id = ANY(${visibleDatabaseIds}))))
+                 (target_type = 'database' AND target_id = ANY(${visibleDatabaseIds})) OR
+                 (${can(subject, "providers.view")} AND target_type = ANY(${PROVIDER_TARGETS}))))
                OR (organization_id IS NULL AND ${subject.platformRole !== "none"}))
           ${status === "all" ? sql`` : status === "resolved" ? sql`AND status = 'resolved'` : sql`AND status <> 'resolved'`}
         ORDER BY (severity = 'critical') DESC, last_seen_at DESC, id DESC LIMIT 200`;

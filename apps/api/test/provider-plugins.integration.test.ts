@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RunnerError, type ProviderRunnerClient } from "@arcten/core/provider-runner";
-import { providerPluginChecker, providerPluginInstaller } from "../../worker/src/provider-plugins.js";
+import { evaluateAlerts } from "../../worker/src/alerts.js";
+import { pluginLoadProblem, providerPluginChecker, providerPluginInstaller, providerPluginWatcher } from "../../worker/src/provider-plugins.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 import { makeJar } from "./jar.js";
 
@@ -29,6 +30,8 @@ let siteAsked: string[];
 
 /** The plugins folder of a pretend server, behind the parts of the runner the worker uses. */
 let files: Map<string, Buffer>;
+/** Jars that updates moved aside, by path, and the server's log. */
+let aside: Map<string, Buffer>, log: string;
 let calls: string[];
 /** Calls that fail, as "verb name". */
 let broken: Set<string>;
@@ -37,13 +40,28 @@ let answerLost: Set<string>;
 /** Runs while a jar is being uploaded. */
 let duringUpload: ((name: string) => Promise<unknown>) | null;
 const runner = {
-  async listFiles() {
+  async listFiles(_c: string, _s: string, dir: string) {
+    if (dir !== "/plugins") {
+      if (!aside.size) throw new RunnerError("not_found", "No such folder");
+      return [...aside].map(([path, b]) => ({ name: path.split("/").pop()!, isDirectory: false, size: b.length, modifiedAt: null }));
+    }
     calls.push("list");
     if (broken.has("list")) throw new RunnerError("provider_error", "Panel is down");
     return [{ name: "Essentials", isDirectory: true, size: null, modifiedAt: null }, { name: "readme.txt", isDirectory: false, size: 3, modifiedAt: null },
       ...[...files].map(([name, b]) => ({ name, isDirectory: false, size: b.length, modifiedAt: hash("md5", b) }))];
   },
+  async makeDirectory() { return { ok: true as const }; },
+  async moveFile(_c: string, _s: string, from: string, to: string) {
+    const name = (from.startsWith("/plugins/") ? from : to).replace("/plugins/", "");
+    calls.push(`${from.startsWith("/plugins/") ? "keep" : "back"} ${name}`);
+    if (broken.has(`mv ${name}`)) throw new RunnerError("provider_error", "Can't move files");
+    const here = from.startsWith("/plugins/") ? files : aside, there = to.startsWith("/plugins/") ? files : aside, key = (path: string) => path.replace("/plugins/", "");
+    if (!here.has(key(from))) throw new RunnerError("not_found", "No such file");
+    there.set(key(to), here.get(key(from))!); here.delete(key(from));
+    return { ok: true as const };
+  },
   async downloadFile(_c: string, _s: string, path: string) {
+    if (path === "/logs/latest.log") return { size: log.length, stream: Readable.from([Buffer.from(log)]) };
     const name = path.replace("/plugins/", "");
     calls.push(`get ${name}`);
     return { size: files.get(name)!.length, stream: Readable.from([files.get(name)!]) };
@@ -61,12 +79,12 @@ const runner = {
     const name = path.replace("/plugins/", "");
     calls.push(`del ${name}`);
     if (broken.has(`del ${name}`)) throw new RunnerError("provider_error", "File is locked");
-    files.delete(name);
+    files.delete(name); aside.delete(name);
     return { ok: true as const };
   },
 } as unknown as ProviderRunnerClient;
 
-let check: ReturnType<typeof providerPluginChecker>, install: ReturnType<typeof providerPluginInstaller>;
+let watch: ReturnType<typeof providerPluginWatcher>, check: ReturnType<typeof providerPluginChecker>, install: ReturnType<typeof providerPluginInstaller>;
 const checkNow = async () => { await t.sql`UPDATE external_server_plugin_checks SET check_after = now()`; return check(); };
 const state = async () => (await owner.get(`${server}/plugins`)).body;
 const one = async (name: string) => (await state()).plugins.find((p: { name: string }) => p.name === name);
@@ -107,6 +125,7 @@ beforeAll(async () => {
   server = `${base}/providers/servers/${bindingId}`;
   check = providerPluginChecker(t.sql, runner);
   install = providerPluginInstaller(t.sql, runner);
+  watch = providerPluginWatcher(t.sql, runner);
 });
 afterAll(async () => {
   for (const k of ["MODRINTH", "HANGAR", "SPIGET"]) delete process.env[`ARCTEN_${k}_API`];
@@ -115,9 +134,10 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  for (const table of ["external_server_plugins", "external_server_plugin_checks", "external_plugin_links", "external_plugin_updates", "external_server_restarts", "external_server_player_samples"]) await t.sql`DELETE FROM ${t.sql(table)}`;
+  for (const table of ["external_server_plugins", "external_server_plugin_checks", "external_plugin_links", "external_plugin_updates", "external_plugin_previous", "alerts", "external_server_restarts", "external_server_player_samples"]) await t.sql`DELETE FROM ${t.sql(table)}`;
   await t.sql`UPDATE external_server_bindings SET external_status = 'online', external_software = 'Paper', last_seen_at = now()`;
   files = new Map([["EssentialsX-2.22.0.jar", ESS_OLD], ["ViaVersion-5.12.3.jar", VIA_OLD], ["ChatThing.jar", CHAT_OLD], ["PremiumVanish.jar", VANISH], ["custom.jar", CUSTOM]]);
+  aside = new Map(); log = "";
   calls = []; siteAsked = []; broken = new Set(); answerLost = new Set(); duringUpload = null; siteStatus = 200;
   const viaDownload = { fileInfo: { name: "ViaVersion-5.13.2.jar", sha256Hash: hash("sha256", VIA_NEW) }, downloadUrl: `${origin}/files/ViaVersion-5.13.2.jar`, externalUrl: null };
   site = {
@@ -224,7 +244,7 @@ describe("installing approved updates", () => {
     expect((await approve(["Essentials"])).body.results[0]).toMatchObject({ started: false, error: expect.stringContaining("already under way") });
     await install();
     // SpigotMC doesn't name its files, and the old name must not be reused while the server has that file open.
-    expect(calls).toEqual(["list", "put EssentialsX-2.22.1.jar", "del EssentialsX-2.22.0.jar", "put ViaVersion-5.13.2.jar", "del ViaVersion-5.12.3.jar", "put ChatThing-1.1.jar", "del ChatThing.jar"]);
+    expect(calls).toEqual(["list", "put EssentialsX-2.22.1.jar", "keep EssentialsX-2.22.0.jar", "put ViaVersion-5.13.2.jar", "keep ViaVersion-5.12.3.jar", "put ChatThing-1.1.jar", "keep ChatThing.jar"]);
     expect(files.get("EssentialsX-2.22.1.jar")!.equals(ESS_NEW)).toBe(true);
     const u = (await state()).update;
     expect(u).toMatchObject({ status: "done", restart: "now", note: null, requestedBy: expect.any(String) });
@@ -283,7 +303,7 @@ describe("installing approved updates", () => {
   });
 
   it("never leaves two versions, or none, when the server refuses a change", async () => {
-    broken = new Set(["put EssentialsX-2.22.1.jar", "del ViaVersion-5.12.3.jar"]);
+    broken = new Set(["put EssentialsX-2.22.1.jar", "mv ViaVersion-5.12.3.jar", "del ViaVersion-5.12.3.jar"]);
     await approve(["Essentials", "ViaVersion"], { restart: "now" });
     await install();
     const u = (await state()).update;
@@ -334,7 +354,7 @@ describe("installing approved updates", () => {
     files.set("EssentialsX-2.22.1.jar", ESS_NEW);
     files.set("ViaVersion-5.13.2.jar", plugin("ViaVersion", "5.13.2-custom"));
     await approve(["Essentials", "ViaVersion"]);
-    broken.add("del EssentialsX-2.22.0.jar");
+    broken.add("mv EssentialsX-2.22.0.jar").add("del EssentialsX-2.22.0.jar");
     await install();
     let u = (await state()).update;
     expect(u.items[0].error).toContain("EssentialsX-2.22.1.jar is in place, but the old EssentialsX-2.22.0.jar couldn't be removed");
@@ -348,7 +368,7 @@ describe("installing approved updates", () => {
     await install();
     u = (await state()).update;
     expect(u).toMatchObject({ status: "done", items: [{ status: "done", newFile: "EssentialsX-2.22.1.jar" }] });
-    expect(calls.filter((c) => /^(put|del)/.test(c))).toEqual(["del EssentialsX-2.22.0.jar"]);
+    expect(calls.filter((c) => /^(put|del|keep)/.test(c))).toEqual(["keep EssentialsX-2.22.0.jar"]);
     const { plugins } = await state();
     expect(plugins.filter((p: { name: string }) => p.name === "Essentials")).toMatchObject([{ file: "EssentialsX-2.22.1.jar", updateAvailable: false }]);
   });
@@ -442,6 +462,91 @@ describe("installing approved updates", () => {
     await install();
     expect((await state()).update).toMatchObject({ status: "done", note: expect.stringContaining("when it next starts") });
     expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0);
+  });
+
+  describe("undoing an update", () => {
+    const undo = (names: string[], more: Record<string, unknown> = {}) => state().then(({ plugins }) =>
+      owner.post(`${server}/plugins/undo`, { files: names.map((n) => plugins.find((p: { name: string }) => p.name === n).file), restart: "none", ...more }));
+
+    it("puts the old jar back, and doesn't install the same version by itself again", async () => {
+      expect((await undo(["Essentials"])).body.error.code).toBe("nothing_to_undo");
+      await approve(["Essentials"]); await install(); await checkNow();
+      expect(await one("Essentials")).toMatchObject({ version: "2.22.1", previous: { version: "2.22.0", problem: null, replacedAt: expect.any(String) } });
+      expect(aside.size).toBe(1);
+      calls = [];
+      const r = await undo(["Essentials"], { restart: "now", delayMinutes: 2 });
+      expect(r.body.update).toMatchObject({ status: "queued", items: [{ from: "2.22.1", to: "2.22.0", undo: true }] });
+      await install();
+      expect(calls).toEqual(["list", "list", "back EssentialsX-2.22.0.jar", "del EssentialsX-2.22.1.jar"]);
+      expect(files.get("EssentialsX-2.22.0.jar")!.equals(ESS_OLD)).toBe(true);
+      expect([files.has("EssentialsX-2.22.1.jar"), aside.size]).toEqual([false, 0]);
+      expect((await t.sql`SELECT countdown_seconds FROM external_server_restarts`)[0]).toEqual({ countdown_seconds: 120 });
+      await owner.put(`${server}/plugins/auto-update`, { file: "EssentialsX-2.22.0.jar", enabled: true });
+      await checkNow();
+      expect(await one("Essentials")).toMatchObject({ version: "2.22.0", updateAvailable: true, autoUpdate: true, previous: null });
+      expect(await t.sql`SELECT 1 FROM external_plugin_updates WHERE status = 'queued'`).toHaveLength(0);
+    });
+
+    it("keeps one old version of a plugin, and does without when the server won't move it", async () => {
+      await approve(["Essentials"]); await install(); await checkNow();
+      const first = [...aside.keys()][0]!;
+      const jar = plugin("Essentials", "2.22.2");
+      site["/v2/project/ess/version"] = [version("e3", "2.22.2", "EssentialsX-2.22.2.jar", jar)];
+      site["/files/EssentialsX-2.22.2.jar"] = jar;
+      await checkNow();
+      await approve(["Essentials"]); await install();
+      expect([...aside.keys()]).toEqual([expect.stringContaining("EssentialsX-2.22.1.jar")]);
+      expect(aside.has(first)).toBe(false);
+      broken.add("mv ViaVersion-5.12.3.jar");
+      await approve(["ViaVersion"]); await install();
+      expect(files.has("ViaVersion-5.12.3.jar")).toBe(false);
+      expect(await one("ViaVersion")).toMatchObject({ version: "5.13.2", previous: null });
+    });
+
+    it("never leaves two versions, or none", async () => {
+      await approve(["Essentials", "ViaVersion"]); await install();
+      broken.add("del EssentialsX-2.22.1.jar");
+      for (const k of aside.keys()) if (k.includes("ViaVersion")) aside.delete(k);
+      await undo(["Essentials", "ViaVersion"]); await install();
+      const { items } = (await state()).update;
+      expect(items[0].error).toContain("the old one was put away again");
+      expect(items[1].error).toContain("no longer on the server");
+      expect([...files.keys()].filter((f) => /Essentials|ViaV/.test(f)).sort()).toEqual(["EssentialsX-2.22.1.jar", "ViaVersion-5.13.2.jar"]);
+      expect((await one("Essentials")).previous).not.toBeNull();
+      expect((await one("ViaVersion")).previous).toBeNull();
+    });
+
+    it("notices a plugin that didn't load, or a server that didn't come back", async () => {
+      await approve(["Essentials", "ViaVersion"]); await install(); await checkNow();
+      await t.sql`UPDATE external_plugin_previous SET replaced_at = now() - interval '1 hour'`;
+      expect(await watch()).toEqual({ checked: 0, broken: 0, lost: 0 }); // it hasn't restarted
+      await t.sql`INSERT INTO external_server_restarts (binding_id, organization_id, source, countdown_seconds, restart_at, status, finished_at)
+                  VALUES (${bindingId}, ${org}, 'manual', 60, now(), 'done', now() - interval '20 minutes')`;
+      await t.sql`UPDATE external_server_bindings SET external_status = 'restarting', online_since = NULL`;
+      expect(await watch()).toMatchObject({ lost: 2 });
+      await evaluateAlerts(t.sql);
+      expect(await t.sql`SELECT kind, severity FROM alerts WHERE kind = 'plugin_update_broken'`).toEqual([{ kind: "plugin_update_broken", severity: "critical" }]);
+
+      await t.sql`UPDATE external_server_bindings SET external_status = 'online'`;
+      await t.sql`UPDATE external_server_bindings SET online_since = online_since - interval '10 minutes'`;
+      log = "[12:00:01] [Server thread/ERROR]: Error occurred while enabling Essentials v2.22.1 (Is it up to date?)\n[12:00:02] [Server thread/INFO]: Done (9.1s)!\n";
+      expect(await watch()).toEqual({ checked: 2, broken: 1, lost: 0 });
+      expect((await one("Essentials")).previous.problem).toContain("stopped with an error");
+      expect((await one("ViaVersion")).previous.problem).toBeNull();
+      await evaluateAlerts(t.sql);
+      const [alert] = await t.sql`SELECT severity, message FROM alerts WHERE kind = 'plugin_update_broken'`;
+      expect(alert).toEqual({ severity: "warning", message: "Not working on Lobby since the update: Essentials 2.22.1. You can undo the update on its plugins page." });
+      await undo(["Essentials"]); await install(); await evaluateAlerts(t.sql);
+      expect(await t.sql`SELECT 1 FROM alerts WHERE kind = 'plugin_update_broken' AND status <> 'resolved'`).toHaveLength(0);
+    });
+
+    it("only believes errors in the log, not chat", () => {
+      const chat = "[12:00:01] [Async Chat Thread/INFO]: <Bob> Error occurred while enabling Essentials v2";
+      expect(pluginLoadProblem(chat, "Essentials", "a.jar")).toBeNull();
+      expect(pluginLoadProblem("[12:00:01] [main/ERROR]: [DirectoryProviderSource] Could not load plugin 'a.jar' in folder 'plugins'", "Essentials", "a.jar")).toContain("couldn't load");
+      expect(pluginLoadProblem("[12:00:01] [main/ERROR]: Can't create plugin luckperms", "LuckPerms", "a.jar")).toContain("couldn't load");
+      expect(pluginLoadProblem("[12:00:01] [main/ERROR]: Can't create plugin luckperms-extra", "LuckPerms", "a.jar")).toBeNull();
+    });
   });
 
   it("lets a viewer look but not change anything, and keeps organisations apart", async () => {

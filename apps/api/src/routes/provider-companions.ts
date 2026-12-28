@@ -1,5 +1,5 @@
 /**
- * The Arcten plugin and spark on external servers: where they are on, and turning them on and off.
+ * The Arcten plugin and spark on Minecraft servers, Arcten's own and those at a hosting provider: where they are on, and turning them on and off.
  *
  * Turning them on queues the install as a plugin update, so the worker does it, with the same choice of
  * restart. From then on the worker keeps them there and up to date (see apps/worker/src/provider-plugins.ts).
@@ -9,16 +9,19 @@ import { z } from "zod";
 import { COMPANION_VERSION, companionItems, companionUnsupported, isCompanionJar, sparkIncluded } from "@arcten/core/companion";
 import { LAG_FOLDER, type LagDiagnosis } from "@arcten/core/lag-report";
 import { comparePluginVersions } from "@arcten/core/plugin-sites";
+import { ServerControl } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
 import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S } from "@arcten/core/provider-restarts";
-import { audit } from "../audit.js";
-import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { ApiError, ErrorBody, noContent, notFound, requireAuth } from "../http.js";
 import { Id } from "../schemas.js";
+import { auditServer, serverAccess } from "../server-access.js";
 import { QuietOut, quietTime, RESTART } from "./provider-plugins.js";
 
 const CompanionOut = z.object({
   bindingId: Id,
   name: z.string(),
+  /** One of Arcten's own servers. `bindingId` is then the server's id. */
+  own: z.boolean(),
   software: z.string().nullable(),
   /** Why the Arcten plugin can't run on this server, or null when it can. */
   unsupported: z.string().nullable(),
@@ -65,14 +68,14 @@ const LagReportOut = z.object({
 });
 
 interface Row {
-  id: string; external_server_id: string; connection_id: string; external_name: string; software: string | null; version: string | null; enabled: boolean; busy: boolean;
+  id: string; external_server_id: string; connection_id: string | null; external_name: string; software: string | null; version: string | null; enabled: boolean; busy: boolean;
   running: boolean | null; reported_version: string | null; tps: number | null; mspt: number | null; polled_at: Date | null; error: string | null;
   plugins: { file_name: string; plugin_name: string | null; version: string | null }[];
 }
 
 export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, config } = app.deps;
-  const runner = new ProviderRunnerClient(config.providerRunnerSocket);
+  const servers = new ServerControl(sql, new ProviderRunnerClient(config.providerRunnerSocket), (nodeId) => app.agent.bus.publish(nodeId, { type: "dispatch" }));
 
   const load = (orgId: string, bindingId: string | null = null) => sql<Row[]>`
     SELECT b.id, b.external_server_id, b.connection_id, b.external_name, b.external_software AS software, coalesce(s.version, b.external_version) AS version, k.binding_id IS NOT NULL AS enabled,
@@ -87,13 +90,13 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/providers/companions", {
     schema: {
-      tags: ["Hosting Providers"], summary: "The Arcten plugin and spark on each external server: where they are kept installed, whether the plugin is running, and what it reports",
+      tags: ["Hosting Providers"], summary: "The Arcten plugin and spark on each server: where they are kept installed, whether the plugin is running, and what it reports",
       params: z.object({ orgId: Id }), response: { 200: z.array(CompanionOut), 403: ErrorBody },
     },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.view");
-    return Promise.all((await load(req.params.orgId)).map(async (r) => ({
-      bindingId: r.id, name: r.external_name, software: r.software, unsupported: companionUnsupported(r.software, r.version), enabled: r.enabled,
+    const access = await serverAccess(sql, requireAuth(req), req.params.orgId);
+    return Promise.all((await access.visible(await load(req.params.orgId))).map(async (r) => ({
+      bindingId: r.id, name: r.external_name, own: !r.connection_id, software: r.software, unsupported: companionUnsupported(r.software, r.version), enabled: r.enabled,
       installedVersion: r.plugins.find((p) => isCompanionJar(p.file_name))?.version ?? null, latestVersion: COMPANION_VERSION,
       running: r.running ?? false, runningVersion: r.running ? r.reported_version : null,
       spark: sparkIncluded(r.software, r.version) ? "included" as const : r.plugins.some((p) => p.plugin_name?.toLowerCase() === "spark") ? "installed" as const : "missing" as const,
@@ -104,7 +107,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post("/organizations/:orgId/providers/companions", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Install the Arcten plugin on one or several external servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server.",
+      summary: "Install the Arcten plugin on one or several servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server.",
       params: z.object({ orgId: Id }),
       body: z.object({
         bindingIds: z.array(Id).min(1).max(50),
@@ -118,13 +121,16 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
   }, async (req) => {
     const auth = requireAuth(req);
     const { orgId } = req.params;
-    demand(await orgSubject(sql, auth, orgId), "providers.operate");
+    const access = await serverAccess(sql, auth, orgId);
+    await access.requireAny(req.body.bindingIds, "plugins");
     const results = [];
     for (const bindingId of new Set(req.body.bindingIds)) {
       let name: string | null = null;
       try {
         const [r] = await load(orgId, bindingId);
-        if (!r) throw notFound("External server");
+        if (!r) throw notFound("Server");
+        await access.require(r, "plugins");
+        if (req.body.restart !== "none") await access.require(r, "restart");
         name = r.external_name;
         const unsupported = companionUnsupported(r.software, r.version);
         if (unsupported) throw new ApiError(409, "not_supported", unsupported);
@@ -142,10 +148,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
             ON CONFLICT DO NOTHING`;
           if (!added.count) throw new ApiError(409, "update_in_progress", "Plugin updates are under way on this server. Try again once they are done.");
         });
-        await audit(sql, req, {
-          organizationId: orgId, action: "provider.companion.enable", targetType: "external_server_binding", targetId: r.id, outcome: "success",
-          metadata: { externalServerId: r.external_server_id, name, restart: req.body.restart, installs: items.map((i) => i.name) },
-        });
+        await auditServer(sql, req, orgId, r, "provider.companion.enable", { externalServerId: r.external_server_id, name, restart: req.body.restart, installs: items.map((i) => i.name) });
         results.push({ bindingId, name, started: true, error: null });
       } catch (err) {
         if (!(err instanceof ApiError)) throw err;
@@ -158,13 +161,14 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/providers/servers/:bindingId/lag-reports", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Lag noticed on an external server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there.",
+      summary: "Lag noticed on a server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there.",
       params: z.object({ orgId: Id, bindingId: Id }), response: { 200: z.array(LagReportOut), 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.view");
-    const [server] = await sql`SELECT 1 FROM external_server_bindings WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
-    if (!server) throw notFound("External server");
+    const access = await serverAccess(sql, requireAuth(req), req.params.orgId);
+    const [server] = await sql<{ id: string; connection_id: string | null }[]>`SELECT id, connection_id FROM external_server_bindings WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
+    if (!server) throw notFound("Server");
+    await access.require(server, "view");
     const rows = await sql<{ id: string; report_key: string; kind: "freeze" | "slow" | "asked"; happened_at: Date; worst_ms: number; average_ms: number; players_online: number; entities: number; has_profile: boolean; diagnosis: LagDiagnosis }[]>`
       SELECT id, report_key, kind, happened_at, worst_ms, average_ms, players_online, entities, has_profile, diagnosis
       FROM external_lag_reports WHERE binding_id = ${req.params.bindingId} ORDER BY happened_at DESC LIMIT 20`;
@@ -180,42 +184,42 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
       params: z.object({ orgId: Id, bindingId: Id }), response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
   }, async (req, reply) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.operate");
+    const access = await serverAccess(sql, requireAuth(req), req.params.orgId);
     const [r] = await load(req.params.orgId, req.params.bindingId);
-    if (!r) throw notFound("External server");
+    if (!r) throw notFound("Server");
+    await access.require(r, "plugins");
     if (!r.enabled || !r.running || /velocity/i.test(r.software ?? "")) throw new ApiError(409, "plugin_not_running", "Lag reports need the Arcten plugin running on a Paper or Purpur server.");
     if ((comparePluginVersions(r.reported_version, "1.1.0") ?? -1) < 0) throw new ApiError(409, "plugin_outdated", "The server runs an older Arcten plugin. The new one loads at the next restart.");
     try {
-      await runner.consoleSend(r.connection_id, r.external_server_id, "arcten report");
+      await servers.consoleSend(r.connection_id, r.external_server_id, "arcten report");
     } catch (err) {
       if (!(err instanceof RunnerError)) throw err;
       throw new ApiError(502, "provider_error", err.message);
     }
     // The plugin mentions the report in its status file, which it writes every 30 seconds.
     await sql`UPDATE external_server_companions SET poll_after = now() + interval '45 seconds' WHERE binding_id = ${r.id}`;
-    await audit(sql, req, {
-      organizationId: req.params.orgId, action: "provider.companion.lag_report", targetType: "external_server_binding", targetId: r.id, outcome: "success",
-      metadata: { externalServerId: r.external_server_id, name: r.external_name },
-    });
+    await auditServer(sql, req, req.params.orgId, r, "provider.companion.lag_report", { externalServerId: r.external_server_id, name: r.external_name });
     return noContent(reply);
   });
 
   app.delete("/organizations/:orgId/providers/servers/:bindingId/companion", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Take the Arcten plugin off an external server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited.",
+      summary: "Take the Arcten plugin off a server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited.",
       params: z.object({ orgId: Id, bindingId: Id }), response: { 204: z.undefined(), 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
   }, async (req, reply) => {
-    demand(await orgSubject(sql, requireAuth(req), req.params.orgId), "providers.manage");
+    const access = await serverAccess(sql, requireAuth(req), req.params.orgId);
     const [r] = await load(req.params.orgId, req.params.bindingId);
-    if (!r?.enabled) throw notFound("Arcten plugin");
+    if (!r) throw notFound("Server");
+    await access.require(r, "removePlugins");
+    if (!r.enabled) throw notFound("Arcten plugin");
     const [busy] = await sql`SELECT 1 FROM external_plugin_updates WHERE binding_id = ${r.id} AND status IN ('queued', 'installing')`;
     if (busy) throw new ApiError(409, "update_in_progress", "Plugins are being installed on this server. Try again once that is done.");
     try {
-      const jars = (await runner.listFiles(r.connection_id, r.external_server_id, "/plugins")).filter((e) => !e.isDirectory && isCompanionJar(e.name));
+      const jars = (await servers.listFiles(r.connection_id, r.external_server_id, "/plugins")).filter((e) => !e.isDirectory && isCompanionJar(e.name));
       for (const jar of jars) {
-        await runner.deleteFile(r.connection_id, r.external_server_id, `/plugins/${jar.name}`);
+        await servers.deleteFile(r.connection_id, r.external_server_id, `/plugins/${jar.name}`);
         await sql`DELETE FROM external_server_plugins WHERE binding_id = ${r.id} AND file_name = ${jar.name}`;
       }
     } catch (err) {
@@ -224,10 +228,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     await sql`DELETE FROM external_server_companions WHERE binding_id = ${r.id}`;
     await sql`UPDATE external_server_plugin_checks SET check_after = now() WHERE binding_id = ${r.id}`;
-    await audit(sql, req, {
-      organizationId: req.params.orgId, action: "provider.companion.disable", targetType: "external_server_binding", targetId: r.id, outcome: "success",
-      metadata: { externalServerId: r.external_server_id, name: r.external_name },
-    });
+    await auditServer(sql, req, req.params.orgId, r, "provider.companion.disable", { externalServerId: r.external_server_id, name: r.external_name });
     return noContent(reply);
   });
 };

@@ -134,7 +134,7 @@ export const migrationRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const [binding] = await sql<{ id: string; external_server_id: string; connection_id: string }[]>`
       SELECT id, external_server_id, connection_id FROM external_server_bindings
-      WHERE id = ${req.body.sourceBindingId} AND organization_id = ${req.params.orgId}`;
+      WHERE id = ${req.body.sourceBindingId} AND organization_id = ${req.params.orgId} AND connection_id IS NOT NULL`;
     if (!binding) throw notFound("Source server binding");
 
     const [project] = await sql<{ id: string }[]>`

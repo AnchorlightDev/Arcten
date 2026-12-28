@@ -17,6 +17,7 @@ import {
   nextDailyRestart, quietestHour, restartWarningKind,
 } from "@arcten/core/provider-restarts";
 import { audit } from "../audit.js";
+import { auditServer, serverAccess } from "../server-access.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id, Timestamp } from "../schemas.js";
 import { newId } from "../security.js";
@@ -489,6 +490,64 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     }));
   }
 
+  /** What Arcten knows about looking after each server: updates, and when it restarts next. Joins `b`, and `c` for its connection if it has one. */
+  const upkeepColumns = sql`
+    coalesce(b.last_seen_at > now() - interval '10 minutes', false) AS fresh,
+    -- Only what was found about the software the server runs now counts.
+    coalesce(sw.latest_build > sw.build AND b.external_software ~* sw.project, false) AS update_available,
+    CASE WHEN b.external_software ~* sw.project THEN sw.build END AS software_build,
+    CASE WHEN b.external_software ~* sw.project THEN sw.latest_build END AS latest_build,
+    (SELECT r.restart_at FROM external_server_restarts r WHERE r.binding_id = b.id AND r.status IN ('pending', 'restarting')) AS countdown_at,
+    (SELECT u.restart_at FROM external_plugin_updates u WHERE u.binding_id = b.id AND u.status = 'waiting') AS updates_at,
+    d.use_quietest, d.restart_time, d.time_zone, d.last_scheduled_at,
+    -- The daily restart leaves a stopped server alone, and one Arcten has lost sight of.
+    coalesce(d.enabled AND (b.connection_id IS NULL OR c.status = 'connected') AND b.last_seen_at > now() - interval '10 minutes'
+             AND b.external_status NOT IN ('offline', 'crashed', 'unknown'), false) AS daily`;
+  const upkeepJoins = sql`
+    LEFT JOIN external_server_software sw ON sw.binding_id = b.id
+    LEFT JOIN external_server_restart_schedules d ON d.binding_id = b.id`;
+
+  /** Works out each server's next restart, from rows with the columns above. */
+  async function nextRestarts(rows: any[]): Promise<(row: any) => z.infer<typeof ExternalServerOut>["nextRestart"]> {
+    const quiet = await quietHours(rows.filter((r) => r.daily && r.use_quietest).map((r) => r.id));
+    return (r) => {
+      const planned: { at: Date; kind: "countdown" | "updates" | "daily" }[] = [];
+      if (r.countdown_at) planned.push({ at: r.countdown_at, kind: "countdown" });
+      if (r.updates_at) planned.push({ at: r.updates_at, kind: "updates" });
+      if (r.daily) planned.push({ at: nextDailyRestart(dailyFrom(r.last_scheduled_at), { useQuietest: r.use_quietest, quietestHourUtc: quiet.get(r.id) ?? null, time: r.restart_time, timeZone: r.time_zone }), kind: "daily" });
+      const [first] = planned.sort((a, b) => a.at.getTime() - b.at.getTime());
+      return first ? { at: first.at.toISOString(), kind: first.kind } : null;
+    };
+  }
+
+  app.get("/organizations/:orgId/providers/upkeep", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Software updates and the next restart of every Minecraft server you can see: Arcten's own, whose bindingId is the server's id, and those at a hosting provider",
+      params: OrgParams,
+      response: {
+        200: z.array(z.object({
+          bindingId: Id, name: z.string(), /** One of Arcten's own servers. */ own: z.boolean(),
+          software: z.string().nullable(), version: z.string().nullable(), status: z.string(),
+          updateAvailable: ExternalServerOut.shape.updateAvailable, softwareBuild: ExternalServerOut.shape.softwareBuild, latestBuild: ExternalServerOut.shape.latestBuild,
+          nextRestart: ExternalServerOut.shape.nextRestart,
+        })),
+        403: ErrorBody,
+      },
+    },
+  }, async (req) => {
+    const access = await serverAccess(sql, requireAuth(req), req.params.orgId);
+    const rows = await access.visible(await sql<any[]>`
+      SELECT b.id, b.connection_id, b.external_name, b.external_software, b.external_version, b.external_status, ${upkeepColumns}
+      FROM external_server_bindings b LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id ${upkeepJoins}
+      WHERE b.organization_id = ${req.params.orgId} ORDER BY lower(b.external_name), b.id`);
+    const next = await nextRestarts(rows);
+    return rows.map((r) => ({
+      bindingId: r.id, name: r.external_name, own: !r.connection_id, software: r.external_software, version: r.external_version, status: (r.fresh && r.external_status) || "unknown",
+      updateAvailable: r.update_available, softwareBuild: r.software_build, latestBuild: r.latest_build, nextRestart: next(r),
+    }));
+  });
+
   app.get("/organizations/:orgId/providers/servers", {
     schema: {
       tags: ["Hosting Providers"],
@@ -507,32 +566,12 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       SELECT b.id, b.connection_id, b.external_server_id, b.external_name, b.external_status,
              b.external_address, b.external_port, b.external_edition, b.external_software,
              b.external_version, b.minecraft_server_id, b.imported_at, b.last_seen_at,
-             b.external_metadata, c.provider_type,
-             coalesce(b.last_seen_at > now() - interval '10 minutes', false) AS fresh,
-             -- Only what was found about the software the server runs now counts.
-             coalesce(sw.latest_build > sw.build AND b.external_software ~* sw.project, false) AS update_available,
-             CASE WHEN b.external_software ~* sw.project THEN sw.build END AS software_build,
-             CASE WHEN b.external_software ~* sw.project THEN sw.latest_build END AS latest_build,
-             (SELECT r.restart_at FROM external_server_restarts r WHERE r.binding_id = b.id AND r.status IN ('pending', 'restarting')) AS countdown_at,
-             (SELECT u.restart_at FROM external_plugin_updates u WHERE u.binding_id = b.id AND u.status = 'waiting') AS updates_at,
-             d.use_quietest, d.restart_time, d.time_zone, d.last_scheduled_at,
-             -- The daily restart leaves a stopped server alone, and one Arcten has lost sight of.
-             coalesce(d.enabled AND c.status = 'connected' AND b.last_seen_at > now() - interval '10 minutes' AND b.external_status NOT IN ('offline', 'crashed', 'unknown'), false) AS daily
-      FROM external_server_bindings b JOIN hosting_provider_connections c ON c.id = b.connection_id
-      LEFT JOIN external_server_software sw ON sw.binding_id = b.id
-      LEFT JOIN external_server_restart_schedules d ON d.binding_id = b.id
+             b.external_metadata, c.provider_type, ${upkeepColumns}
+      FROM external_server_bindings b JOIN hosting_provider_connections c ON c.id = b.connection_id ${upkeepJoins}
       WHERE b.organization_id = ${req.params.orgId}
         ${filter ? sql`AND b.connection_id = ${filter}` : sql``}
       ORDER BY b.external_name`;
-    const quiet = await quietHours(rows.filter((r) => r.daily && r.use_quietest).map((r) => r.id));
-    const nextRestart = (r: any): z.infer<typeof ExternalServerOut>["nextRestart"] => {
-      const planned: { at: Date; kind: "countdown" | "updates" | "daily" }[] = [];
-      if (r.countdown_at) planned.push({ at: r.countdown_at, kind: "countdown" });
-      if (r.updates_at) planned.push({ at: r.updates_at, kind: "updates" });
-      if (r.daily) planned.push({ at: nextDailyRestart(dailyFrom(r.last_scheduled_at), { useQuietest: r.use_quietest, quietestHourUtc: quiet.get(r.id) ?? null, time: r.restart_time, timeZone: r.time_zone }), kind: "daily" });
-      const [first] = planned.sort((a, b) => a.at.getTime() - b.at.getTime());
-      return first ? { at: first.at.toISOString(), kind: first.kind } : null;
-    };
+    const nextRestart = await nextRestarts(rows);
     const MiB = 1024 * 1024;
     return rows.map((r) => ({
       id: r.id,
@@ -713,7 +752,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/providers/servers/:bindingId/activity", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes",
+      summary: "When a server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes",
       params: BindingParams,
       querystring: z.object({ days: z.coerce.number().int().min(1).max(30).default(14) }),
       response: {
@@ -734,11 +773,11 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.view");
-    const [binding] = await sql<{ id: string }[]>`
-      SELECT id FROM external_server_bindings WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
-    if (!binding) throw notFound("External server");
+    const access = await serverAccess(sql, auth, req.params.orgId);
+    const [binding] = await sql<{ id: string; connection_id: string | null }[]>`
+      SELECT id, connection_id FROM external_server_bindings WHERE id = ${req.params.bindingId} AND organization_id = ${req.params.orgId}`;
+    if (!binding) throw notFound("Server");
+    await access.require(binding, "view");
 
     const hours = await sql<{ hour: number; average: number; peak: number; samples: number; first: Date }[]>`
       SELECT extract(hour FROM sampled_at AT TIME ZONE 'UTC')::int AS hour, avg(players_online)::float8 AS average,
@@ -757,6 +796,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       quietestHour: quietest,
     };
   });
+
+  // From here down to "Files", every route also works on one of Arcten's own Minecraft servers: `bindingId`
+  // is then the server's own id. The worker carries the work out in the same way for both.
 
   // --- Restarts with a warning ---
 
@@ -787,10 +829,10 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   interface RestartBinding {
-    id: string; organization_id: string; connection_id: string; external_server_id: string; external_name: string; status: string;
+    id: string; organization_id: string; /** Null for one of Arcten's own servers. */ connection_id: string | null; external_server_id: string; external_name: string; status: string;
     external_edition: string | null; external_software: string | null; game_type: string | null; companion: boolean;
   }
-  /** An external server of this organisation, with a status that is "unknown" once updates stop arriving. */
+  /** A server of this organisation, at a provider or one of Arcten's own, with a status that is "unknown" once updates stop arriving. */
   async function restartBinding(orgId: string, bindingId: string): Promise<RestartBinding> {
     const [b] = await sql<RestartBinding[]>`
       SELECT id, organization_id, connection_id, external_server_id, external_name, external_edition, external_software, external_metadata->>'gameType' AS game_type,
@@ -798,7 +840,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
              -- The Arcten plugin was running when Arcten last looked.
              EXISTS (SELECT 1 FROM external_server_companions k WHERE k.binding_id = external_server_bindings.id AND k.running AND k.polled_at > now() - interval '15 minutes') AS companion
       FROM external_server_bindings WHERE id = ${bindingId} AND organization_id = ${orgId}`;
-    if (!b) throw notFound("External server");
+    if (!b) throw notFound("Server");
     return b;
   }
 
@@ -833,21 +875,22 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/providers/servers/:bindingId/restart", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "The restart countdown running on an external server, if any, and its daily restart settings",
+      summary: "The restart countdown running on a server, if any, and its daily restart settings",
       params: BindingParams,
       response: { 200: RestartOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.view");
-    return restartState(await restartBinding(req.params.orgId, req.params.bindingId));
+    const access = await serverAccess(sql, auth, req.params.orgId);
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "view");
+    return restartState(b);
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/restart", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar)",
+      summary: "Restart a server after a countdown that warns players (chat messages and, on Java Edition, a boss bar)",
       params: BindingParams,
       body: z.object({
         delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60),
@@ -857,9 +900,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.operate");
+    const access = await serverAccess(sql, auth, req.params.orgId);
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "restart");
     if (b.status === "offline" || b.status === "stopping") throw new ApiError(409, "server_not_running", `This server is ${b.status === "offline" ? "stopped" : "being stopped"}. Start it instead.`);
 
     const seconds = req.body.delayMinutes * 60;
@@ -869,40 +912,34 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       VALUES (${b.id}, ${req.params.orgId}, 'manual', ${auth.userId}, ${reason}, ${seconds}, now() + make_interval(secs => ${seconds}))
       ON CONFLICT DO NOTHING`;
     if (!added.count) throw new ApiError(409, "restart_in_progress", "A restart countdown is already running on this server. Cancel it first.");
-    await audit(sql, req, {
-      organizationId: req.params.orgId, action: "provider.server.restart.schedule", targetType: "external_server_binding", targetId: b.id,
-      outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, delayMinutes: req.body.delayMinutes, reason },
-    });
+    await auditServer(sql, req, req.params.orgId, b, "provider.server.restart.schedule", { externalServerId: b.external_server_id, name: b.external_name, delayMinutes: req.body.delayMinutes, reason });
     return reply.code(201).send(await restartState(b));
   });
 
   app.delete("/organizations/:orgId/providers/servers/:bindingId/restart", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Cancel the restart countdown on an external server. Players are told it was cancelled.",
+      summary: "Cancel the restart countdown on a server. Players are told it was cancelled.",
       params: BindingParams,
       response: { 200: RestartOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.operate");
+    const access = await serverAccess(sql, auth, req.params.orgId);
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "restart");
     // Only one that hasn't reached the restart itself: that can't be taken back.
     const [cancelled] = await sql<{ source: string }[]>`
       UPDATE external_server_restarts SET status = 'cancelling' WHERE binding_id = ${b.id} AND status = 'pending' RETURNING source`;
     if (!cancelled) throw notFound("Restart countdown");
-    await audit(sql, req, {
-      organizationId: req.params.orgId, action: "provider.server.restart.cancel", targetType: "external_server_binding", targetId: b.id,
-      outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, source: cancelled.source },
-    });
+    await auditServer(sql, req, req.params.orgId, b, "provider.server.restart.cancel", { externalServerId: b.external_server_id, name: b.external_name, source: cancelled.source });
     return restartState(b);
   });
 
   app.put("/organizations/:orgId/providers/servers/:bindingId/restart/schedule", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Set the daily restart of an external server: at its quietest hour, or at a fixed time",
+      summary: "Set the daily restart of a server: at its quietest hour, or at a fixed time",
       params: BindingParams,
       body: z.object({
         enabled: z.boolean(),
@@ -916,9 +953,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.operate");
+    const access = await serverAccess(sql, auth, req.params.orgId);
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "schedule");
     const s = req.body;
     await sql`
       INSERT INTO external_server_restart_schedules (binding_id, enabled, use_quietest, restart_time, time_zone, countdown_seconds)
@@ -926,10 +963,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       ON CONFLICT (binding_id) DO UPDATE
       SET enabled = excluded.enabled, use_quietest = excluded.use_quietest, restart_time = excluded.restart_time,
           time_zone = excluded.time_zone, countdown_seconds = excluded.countdown_seconds, updated_at = now()`;
-    await audit(sql, req, {
-      organizationId: req.params.orgId, action: "provider.server.restart.schedule.update", targetType: "external_server_binding", targetId: b.id,
-      outcome: "success", metadata: { externalServerId: b.external_server_id, name: b.external_name, ...s },
-    });
+    await auditServer(sql, req, req.params.orgId, b, "provider.server.restart.schedule.update", { externalServerId: b.external_server_id, name: b.external_name, ...s });
     return restartState(b);
   });
 
@@ -1019,15 +1053,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/organizations/:orgId/providers/servers/:bindingId/software", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out",
+      summary: "Which Paper, Purpur or Velocity build a server runs, and whether a newer one is out",
       params: BindingParams,
       response: { 200: SoftwareOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.view");
-    return softwareState(await restartBinding(req.params.orgId, req.params.bindingId));
+    const access = await serverAccess(sql, auth, req.params.orgId);
+    const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "view");
+    return softwareState(b);
   });
 
   app.post("/organizations/:orgId/providers/servers/:bindingId/software/check", {
@@ -1039,9 +1074,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.operate");
+    const access = await serverAccess(sql, auth, req.params.orgId);
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "software");
     await sql`
       INSERT INTO external_server_software (binding_id, check_after) VALUES (${b.id}, now())
       ON CONFLICT (binding_id) DO UPDATE SET check_after = now()`;
@@ -1051,7 +1086,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post("/organizations/:orgId/providers/servers/:bindingId/software/update", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited.",
+      summary: "Update a server to the newest build of its version, or a proxy to the newest version. The server restarts to apply it, after a countdown that warns players. Audited.",
       params: BindingParams,
       body: z.object({
         target: z.enum(RUNNER_SOFTWARE_TARGETS).default("build"),
@@ -1062,9 +1097,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req, reply) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.operate");
+    const access = await serverAccess(sql, auth, req.params.orgId);
     const b = await restartBinding(req.params.orgId, req.params.bindingId);
+    await access.require(b, "software");
     await startSoftwareUpdate(req, auth.userId, b, req.body.target, req.body.delayMinutes);
     return reply.code(201).send(await softwareState(b));
   });
@@ -1078,7 +1113,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     if (target === "build" && !state.updateAvailable) throw new ApiError(409, "up_to_date", "This server already runs the newest build of its version.");
     if (target === "version" && !state.canUpdateVersion) {
       throw new ApiError(409, "version_update_unavailable", state.newerVersion
-        ? "Arcten doesn't change a game server's Minecraft version, because the world is converted and can't go back. Change it in your provider's panel after a backup."
+        ? `Arcten doesn't change a game server's Minecraft version here, because the world is converted and can't go back. Make a backup, then change it in ${b.connection_id ? "your provider's panel" : "the server's Settings"}.`
         : "This server already runs the newest version.");
     }
     const to = target === "build" ? `${state.name} build ${state.latestBuild}` : `${state.name} ${state.newerVersion}`;
@@ -1090,12 +1125,9 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
               ${cleanRestartReason(`update to ${to}`)}, ${seconds}, now() + make_interval(secs => ${seconds}))
       ON CONFLICT DO NOTHING`;
     if (!added.count) throw new ApiError(409, "restart_in_progress", "A restart countdown is already running on this server. Cancel it first.");
-    await audit(sql, req, {
-      organizationId: b.organization_id, action: "provider.server.software.update.schedule", targetType: "external_server_binding", targetId: b.id,
-      outcome: "success", metadata: {
-        externalServerId: b.external_server_id, name: b.external_name, target, from: `${state.name} ${state.version} build ${state.build}`, to,
-        delayMinutes: Math.round(seconds / 60),
-      },
+    await auditServer(sql, req, b.organization_id, b, "provider.server.software.update.schedule", {
+      externalServerId: b.external_server_id, name: b.external_name, target, from: `${state.name} ${state.version} build ${state.build}`, to,
+      delayMinutes: Math.round(seconds / 60),
     });
     return to;
   }
@@ -1103,7 +1135,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post("/organizations/:orgId/providers/software/update", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server.",
+      summary: "Update several servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server.",
       params: z.object({ orgId: Id }),
       body: z.object({
         bindingIds: z.array(Id).min(1).max(MAX_BULK_SERVERS),
@@ -1125,14 +1157,15 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   }, async (req) => {
     const auth = requireAuth(req);
-    const subject = await orgSubject(sql, auth, req.params.orgId);
-    demand(subject, "providers.operate");
+    const access = await serverAccess(sql, auth, req.params.orgId);
+    await access.requireAny(req.body.bindingIds, "software");
     const results = [];
     // One at a time, in the order asked for. A server that can't be updated doesn't stop the others.
     for (const bindingId of new Set(req.body.bindingIds)) {
       let name: string | null = null;
       try {
         const b = await restartBinding(req.params.orgId, bindingId);
+        await access.require(b, "software");
         name = b.external_name;
         const to = await startSoftwareUpdate(req, auth.userId, b, "build", req.body.delayMinutes);
         results.push({ bindingId, name, started: true, to, error: null });

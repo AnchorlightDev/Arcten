@@ -3,6 +3,56 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## 1.4.0 (2026-12-28)
+
+### Added
+- **One system for all your Minecraft servers**: what Arcten does for Shockbyte
+  servers now also works on the servers on your own nodes. Each one has a new
+  "Restarts and updates" tab with restarts that warn players first, a daily restart
+  at its quietest hour, player activity, new Paper, Purpur and Velocity builds, the
+  Arcten plugin and lag reports. The Minecraft list shows each server's next restart,
+  and updates for both kinds of server are approved together.
+- **Automatic plugin updates on Shockbyte servers**: choose which plugins update by
+  themselves, or all of them. New versions load at the next restart. Your own servers
+  keep the choices you made before.
+- **Plugin updates from GitHub releases**: plugins whose jars are attached to GitHub
+  releases are now matched and updated too, by approval or automatically. With a GitHub
+  account connected under Settings, Integrations, Arcten finds your own plugins in its
+  repositories by itself, private ones included. Any other repository counts when the
+  jar names it as its website, or when you link the plugin to it.
+- **Undo a plugin update**: the jar an update replaces is now kept on the server, in
+  `arcten-old-plugins`, one per plugin. "Undo update" puts it back. After a restart
+  Arcten reads the start of the server's log, and shows and alerts you when an updated
+  plugin didn't load or the server didn't come back. Only the jar goes back: settings
+  or data the newer version changed stay as they are.
+- **Players on every server**: see who joined lately, the operators, the allowlist and
+  bans, and kick, ban, unban, allowlist or op a player on one or several servers at
+  once. It works for Shockbyte servers too, and for Bedrock players who join through
+  Floodgate. You can also turn the allowlist on or off. The list shows who is online,
+  and only they can be kicked. Where the network's Velocity proxy runs LiteBans, kicks,
+  bans and unbans go through the proxy, so they count on every server behind it.
+- **Scheduled commands**: send announcements and console commands to one or several
+  Minecraft servers at set times, only while players are on if you like. The list
+  shows how the last run went on each server, and a run that didn't arrive raises an
+  alert.
+- **More alerts, for both kinds of server**: a restart or software update that failed,
+  a plugin that couldn't be updated, a Shockbyte server that crashed, and Arcten being
+  signed out of Shockbyte or unable to reach it for 15 minutes.
+- **MCP**: `list_server_upkeep` and `provider_plugin_auto_update`, and the restart,
+  update and plugin tools also take your own servers. New: `provider_undo_plugin_update`,
+  `list_minecraft_players`, `list_online_players`, `manage_minecraft_player`, `list_scheduled_commands`,
+  `save_scheduled_command` and `run_scheduled_command`.
+
+### Changed
+- Plugins on your own Paper, Purpur and Velocity servers are now found on Hangar too,
+  and updates are approved in the same list as for Shockbyte. Mods are unchanged.
+- A plugin whose build left `${project.version}` as its version now shows the version
+  from its file name.
+
+### Fixed
+- Alerts about Shockbyte servers, such as lag, were sent as notifications but never
+  shown in the alert list or counted in the overview.
+
 ## 1.3.0 (2026-12-26)
 
 ### Added

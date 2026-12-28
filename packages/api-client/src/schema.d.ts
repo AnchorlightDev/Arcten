@@ -15328,6 +15328,759 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The players a server knows: who joined lately, its operators, its allowlist and its bans. Read from the server's own files. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            reason: string | null;
+                            running: boolean;
+                            network: boolean;
+                            allowlistOn: boolean | null;
+                            players: {
+                                name: string;
+                                uuid: string | null;
+                                operator: boolean;
+                                allowlisted: boolean;
+                                banned: boolean;
+                                banReason: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/players/online": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is on a server right now. Asked in the server's console, so it takes a few seconds. A proxy with LiteBans answers for its whole network. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            players: {
+                                name: string;
+                                server: string | null;
+                            }[] | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Kick, ban or unban a player, change who is an operator or on the allowlist, or turn the allowlist on or off, on one or several servers. Sent to each server's console, which has the last word. A kick is only sent where the player is online. On a proxy with LiteBans a kick, ban or unban counts for its whole network. Each server gets its own line in the answer. Audited per server. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action: "kick" | "ban" | "pardon" | "op" | "deop" | "allowlist_add" | "allowlist_remove" | "allowlist_on" | "allowlist_off";
+                        player?: string;
+                        /** @default  */
+                        reason?: string;
+                        servers: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string | null;
+                                sent: boolean;
+                                error: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/command-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Console commands that are sent to Minecraft servers at set times, and how the last run went on each server */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            commands: string[];
+                            cron: string;
+                            timeZone: string;
+                            onlyWithPlayers: boolean;
+                            enabled: boolean;
+                            nextRunAt: string | null;
+                            createdBy: string | null;
+                            servers: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string;
+                                own: boolean;
+                                lastRun: {
+                                    at: string;
+                                    /** @enum {string} */
+                                    status: "done" | "skipped" | "failed";
+                                    detail: string | null;
+                                } | null;
+                            }[];
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Send console commands to one or several Minecraft servers at set times. Audited. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        commands: string[];
+                        cron: string;
+                        timeZone: string;
+                        servers: string[];
+                        /** @default false */
+                        onlyWithPlayers?: boolean;
+                        /** @default true */
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            commands: string[];
+                            cron: string;
+                            timeZone: string;
+                            onlyWithPlayers: boolean;
+                            enabled: boolean;
+                            nextRunAt: string | null;
+                            createdBy: string | null;
+                            servers: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string;
+                                own: boolean;
+                                lastRun: {
+                                    at: string;
+                                    /** @enum {string} */
+                                    status: "done" | "skipped" | "failed";
+                                    detail: string | null;
+                                } | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/command-schedules/{scheduleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change scheduled commands, or turn them on or off. Send all of it, not only what changes. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    scheduleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        commands: string[];
+                        cron: string;
+                        timeZone: string;
+                        servers: string[];
+                        /** @default false */
+                        onlyWithPlayers?: boolean;
+                        /** @default true */
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            commands: string[];
+                            cron: string;
+                            timeZone: string;
+                            onlyWithPlayers: boolean;
+                            enabled: boolean;
+                            nextRunAt: string | null;
+                            createdBy: string | null;
+                            servers: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string;
+                                own: boolean;
+                                lastRun: {
+                                    at: string;
+                                    /** @enum {string} */
+                                    status: "done" | "skipped" | "failed";
+                                    detail: string | null;
+                                } | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete scheduled commands. Audited. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    scheduleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/minecraft/command-schedules/{scheduleId}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send scheduled commands now, whoever is online. They go out within a few seconds. Audited. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    scheduleId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            commands: string[];
+                            cron: string;
+                            timeZone: string;
+                            onlyWithPlayers: boolean;
+                            enabled: boolean;
+                            nextRunAt: string | null;
+                            createdBy: string | null;
+                            servers: {
+                                /** Format: uuid */
+                                bindingId: string;
+                                name: string;
+                                own: boolean;
+                                lastRun: {
+                                    at: string;
+                                    /** @enum {string} */
+                                    status: "done" | "skipped" | "failed";
+                                    detail: string | null;
+                                } | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/updates": {
         parameters: {
             query?: never;
@@ -30279,6 +31032,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/upkeep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Software updates and the next restart of every Minecraft server you can see: Arcten's own, whose bindingId is the server's id, and those at a hosting provider */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bindingId: string;
+                            name: string;
+                            own: boolean;
+                            software: string | null;
+                            version: string | null;
+                            status: string;
+                            updateAvailable: boolean;
+                            softwareBuild: number | null;
+                            latestBuild: number | null;
+                            nextRestart: {
+                                at: string;
+                                /** @enum {string} */
+                                kind: "countdown" | "updates" | "daily";
+                            } | null;
+                        }[];
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers": {
         parameters: {
             query?: never;
@@ -30619,7 +31442,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** When an external server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes */
+        /** When a server is busy and quiet: average players for each hour of the day (UTC), from counts Arcten records about every five minutes */
         get: {
             parameters: {
                 query?: {
@@ -30704,7 +31527,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The restart countdown running on an external server, if any, and its daily restart settings */
+        /** The restart countdown running on a server, if any, and its daily restart settings */
         get: {
             parameters: {
                 query?: never;
@@ -30796,7 +31619,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Restart an external server after a countdown that warns players (chat messages and, on Java Edition, a boss bar) */
+        /** Restart a server after a countdown that warns players (chat messages and, on Java Edition, a boss bar) */
         post: {
             parameters: {
                 query?: never;
@@ -30911,7 +31734,7 @@ export interface paths {
                 };
             };
         };
-        /** Cancel the restart countdown on an external server. Players are told it was cancelled. */
+        /** Cancel the restart countdown on a server. Players are told it was cancelled. */
         delete: {
             parameters: {
                 query?: never;
@@ -31015,7 +31838,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set the daily restart of an external server: at its quietest hour, or at a fixed time */
+        /** Set the daily restart of a server: at its quietest hour, or at a fixed time */
         put: {
             parameters: {
                 query?: never;
@@ -31130,7 +31953,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Which Paper, Purpur or Velocity build an external server runs, and whether a newer one is out */
+        /** Which Paper, Purpur or Velocity build a server runs, and whether a newer one is out */
         get: {
             parameters: {
                 query?: never;
@@ -31334,7 +32157,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Update an external server to the newest build of its version, or a proxy to the newest version. The provider restarts the server to apply it, after a countdown that warns players. Audited. */
+        /** Update a server to the newest build of its version, or a proxy to the newest version. The server restarts to apply it, after a countdown that warns players. Audited. */
         post: {
             parameters: {
                 query?: never;
@@ -31462,7 +32285,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Update several external servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server. */
+        /** Update several servers to the newest build of their version at once. Each server gets its own countdown, and its own line in the answer saying whether it started. Audited per server. */
         post: {
             parameters: {
                 query?: never;
@@ -32622,7 +33445,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plugins on an external server, where each comes from, and whether Hangar, Modrinth or SpigotMC has a newer version */
+        /** The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC or its GitHub releases have a newer version */
         get: {
             parameters: {
                 query?: never;
@@ -32649,20 +33472,27 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot";
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
                                     /** @enum {string} */
-                                    matchedBy: "checksum" | "website" | "link";
+                                    matchedBy: "checksum" | "website" | "link" | "account";
                                 } | null;
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -32684,6 +33514,7 @@ export interface paths {
                                     status: "waiting" | "done" | "failed";
                                     newFile: string | null;
                                     error: string | null;
+                                    undo?: boolean;
                                 }[];
                             } | null;
                             quietTime: {
@@ -32771,20 +33602,27 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot";
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
                                     /** @enum {string} */
-                                    matchedBy: "checksum" | "website" | "link";
+                                    matchedBy: "checksum" | "website" | "link" | "account";
                                 } | null;
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -32806,6 +33644,7 @@ export interface paths {
                                     status: "waiting" | "done" | "failed";
                                     newFile: string | null;
                                     error: string | null;
+                                    undo?: boolean;
                                 }[];
                             } | null;
                             quietTime: {
@@ -32863,7 +33702,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say which Modrinth, Hangar or SpigotMC page a plugin comes from. Counts for the plugin on every external server of the organisation. Audited. */
+        /** Say which Modrinth, Hangar or SpigotMC page, or GitHub repository, a plugin comes from. Counts for the plugin on every server of the organisation. Audited. */
         put: {
             parameters: {
                 query?: never;
@@ -32897,20 +33736,27 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot";
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
                                     /** @enum {string} */
-                                    matchedBy: "checksum" | "website" | "link";
+                                    matchedBy: "checksum" | "website" | "link" | "account";
                                 } | null;
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -32932,6 +33778,7 @@ export interface paths {
                                     status: "waiting" | "done" | "failed";
                                     newFile: string | null;
                                     error: string | null;
+                                    undo?: boolean;
                                 }[];
                             } | null;
                             quietTime: {
@@ -33024,7 +33871,7 @@ export interface paths {
             };
         };
         post?: never;
-        /** Remove the page a person linked a plugin to, on every external server of the organisation. Audited. */
+        /** Remove the page a person linked a plugin to, on every server of the organisation. Audited. */
         delete: {
             parameters: {
                 query: {
@@ -33053,20 +33900,27 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot";
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
                                     /** @enum {string} */
-                                    matchedBy: "checksum" | "website" | "link";
+                                    matchedBy: "checksum" | "website" | "link" | "account";
                                 } | null;
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -33088,6 +33942,7 @@ export interface paths {
                                     status: "waiting" | "done" | "failed";
                                     newFile: string | null;
                                     error: string | null;
+                                    undo?: boolean;
                                 }[];
                             } | null;
                             quietTime: {
@@ -33152,6 +34007,141 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/auto-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later. New versions are installed when Arcten finds them and load at the next restart. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        file?: string;
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link" | "account";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            autoUpdateDefault: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                    undo?: boolean;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/plugins/updates": {
         parameters: {
             query?: never;
@@ -33159,7 +34149,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every external server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after. */
+        /** Every server with plugin updates, which plugins have one, and how far an approved update is. A server stays listed until its update has finished, and for ten minutes after. */
         get: {
             parameters: {
                 query?: never;
@@ -33181,22 +34171,29 @@ export interface paths {
                             /** Format: uuid */
                             bindingId: string;
                             name: string;
+                            own: boolean;
                             plugins: {
                                 file: string;
                                 name: string | null;
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot";
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
                                     /** @enum {string} */
-                                    matchedBy: "checksum" | "website" | "link";
+                                    matchedBy: "checksum" | "website" | "link" | "account";
                                 } | null;
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
@@ -33224,6 +34221,7 @@ export interface paths {
                                     status: "waiting" | "done" | "failed";
                                     newFile: string | null;
                                     error: string | null;
+                                    undo?: boolean;
                                 }[];
                             } | null;
                         }[];
@@ -33264,7 +34262,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve plugin updates on one or several external servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed. */
+        /** Approve plugin updates on one or several servers. Only the versions named here are installed. Each server gets its own line in the answer. Audited per server, and per plugin once installed. */
         post: {
             parameters: {
                 query?: never;
@@ -33334,6 +34332,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put back the version a plugin had before its last update. The old jar loads at the next restart. What the newer version changed in the plugin's own settings and data stays changed. Audited. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        files: string[];
+                        /** @enum {string} */
+                        restart: "none" | "now";
+                        /** @default 5 */
+                        delayMinutes?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link" | "account";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
+                                installable: boolean;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            autoUpdateDefault: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                    undo?: boolean;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/update": {
         parameters: {
             query?: never;
@@ -33371,20 +34523,27 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot";
+                                    site: "modrinth" | "hangar" | "spigot" | "github";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
                                     /** @enum {string} */
-                                    matchedBy: "checksum" | "website" | "link";
+                                    matchedBy: "checksum" | "website" | "link" | "account";
                                 } | null;
                                 latestVersion: string | null;
                                 latestVersionId: string | null;
                                 updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
                             error: string | null;
@@ -33406,6 +34565,7 @@ export interface paths {
                                     status: "waiting" | "done" | "failed";
                                     newFile: string | null;
                                     error: string | null;
+                                    undo?: boolean;
                                 }[];
                             } | null;
                             quietTime: {
@@ -33461,7 +34621,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The Arcten plugin and spark on each external server: where they are kept installed, whether the plugin is running, and what it reports */
+        /** The Arcten plugin and spark on each server: where they are kept installed, whether the plugin is running, and what it reports */
         get: {
             parameters: {
                 query?: never;
@@ -33483,6 +34643,7 @@ export interface paths {
                             /** Format: uuid */
                             bindingId: string;
                             name: string;
+                            own: boolean;
                             software: string | null;
                             unsupported: string | null;
                             enabled: boolean;
@@ -33523,7 +34684,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Install the Arcten plugin on one or several external servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server. */
+        /** Install the Arcten plugin on one or several servers, with spark where the server doesn't include it, and keep both installed. Each server gets its own line in the answer. Audited per server. */
         post: {
             parameters: {
                 query?: never;
@@ -33593,7 +34754,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lag noticed on an external server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there. */
+        /** Lag noticed on a server in the last 30 days, and what caused it, newest first. The Arcten plugin has to be running there. */
         get: {
             parameters: {
                 query?: never;
@@ -33785,7 +34946,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take the Arcten plugin off an external server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited. */
+        /** Take the Arcten plugin off a server and stop keeping it installed. A running server keeps it loaded until it restarts. spark stays. Audited. */
         delete: {
             parameters: {
                 query?: never;

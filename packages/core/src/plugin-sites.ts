@@ -1,18 +1,20 @@
 /**
- * Plugins on Modrinth, Hangar and SpigotMC: which plugin a jar is, what its newest version is, and
+ * Plugins on Modrinth, Hangar, SpigotMC and GitHub releases: which plugin a jar is, what its newest version is, and
  * fetching that version safely.
  *
  * A plugin is only matched to a project when there is proof: the site knows the jar's checksum, the jar
  * names its own page, or a person linked it. Never by name alone, because anyone can publish a project
- * with somebody else's plugin name.
+ * with somebody else's plugin name. The one exception is a GitHub account the organisation connected
+ * itself (see plugin-github).
  */
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
+import { newestOnGitHub, publicGitHub, type GitHubReader } from "./plugin-github.js";
 import { pluginKey } from "./plugin-jars.js";
 
-export const PLUGIN_SITES = ["modrinth", "hangar", "spigot"] as const;
+export const PLUGIN_SITES = ["modrinth", "hangar", "spigot", "github"] as const;
 export type PluginSite = (typeof PLUGIN_SITES)[number];
-export const PLUGIN_SITE_NAMES: Record<PluginSite, string> = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC" };
+export const PLUGIN_SITE_NAMES: Record<PluginSite, string> = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC", github: "GitHub" };
 
 /** What a server loads: Bukkit plugins (Paper, Purpur, Spigot and Folia) or Velocity ones. */
 export type PluginPlatform = "paper" | "velocity";
@@ -61,6 +63,9 @@ function yamlValue(yaml: string, key: string): string | null {
 const tidy = (v: unknown, max = 200): string | null =>
   (typeof v === "string" && v.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, max)) || null;
 
+/** The version from a plugin.yml, unless the build forgot to fill it in ("${project.version}"). */
+const realVersion = (v: string | null) => (v && !/[$@]\{|^@.*@$/.test(v) ? v.slice(0, 100) : null);
+
 /** What a plugin jar says it is, or null when it isn't a plugin for this platform. */
 export function readPluginJar(jar: Buffer, platform: PluginPlatform): JarInfo | null {
   let texts: Map<string, string>;
@@ -73,14 +78,14 @@ export function readPluginJar(jar: Buffer, platform: PluginPlatform): JarInfo | 
     try {
       const j = JSON.parse(texts.get("velocity-plugin.json") ?? "null") as { id?: unknown; name?: unknown; version?: unknown; url?: unknown } | null;
       const name = tidy(j?.name, 100) ?? tidy(j?.id, 100);
-      return name ? { name, version: tidy(j?.version, 100), website: tidy(j?.url) } : null;
+      return name ? { name, version: realVersion(tidy(j?.version, 100)), website: tidy(j?.url) } : null;
     } catch {
       return null;
     }
   }
   const yaml = texts.get("paper-plugin.yml") ?? texts.get("plugin.yml");
   const name = yaml ? yamlValue(yaml, "name") : null;
-  return yaml && name ? { name: name.slice(0, 100), version: yamlValue(yaml, "version")?.slice(0, 100) ?? null, website: yamlValue(yaml, "website") } : null;
+  return yaml && name ? { name: name.slice(0, 100), version: realVersion(yamlValue(yaml, "version")), website: yamlValue(yaml, "website") } : null;
 }
 
 // --- Versions ---
@@ -98,9 +103,9 @@ export function comparePluginVersions(a: string | null, b: string | null): numbe
     const d = (nx[i] ?? 0) - (ny[i] ?? 0);
     if (d) return Math.sign(d);
   }
-  return Number(unfinished(y[2]!)) - Number(unfinished(x[2]!));
+  return Number(unfinishedVersion(y[2]!)) - Number(unfinishedVersion(x[2]!));
 }
-const unfinished = (v: string) => /snapshot|alpha|beta|nightly|\bdev\b|[-.]pre|[-.]rc/i.test(v);
+export const unfinishedVersion = (v: string) => /snapshot|alpha|beta|nightly|\bdev\b|[-.]pre|[-.]rc/i.test(v);
 
 // --- Projects ---
 
@@ -108,7 +113,7 @@ export interface PluginRef { site: PluginSite; projectId: string }
 
 const SLUG = /^[\w.\-]{1,64}$/;
 
-/** The project a web address points at, or null when it isn't a plugin page on one of the three sites. */
+/** The project a web address points at, or null when it isn't a plugin's page on one of the sites. */
 export function pluginRefFromUrl(address: string | null | undefined): PluginRef | null {
   let url: URL;
   try { url = new URL(address ?? ""); } catch { return null; }
@@ -117,6 +122,10 @@ export function pluginRefFromUrl(address: string | null | undefined): PluginRef 
   const parts = url.pathname.split("/").filter(Boolean);
   if (host === "modrinth.com" && ["plugin", "mod", "project"].includes(parts[0] ?? "") && SLUG.test(parts[1] ?? "")) return { site: "modrinth", projectId: parts[1]! };
   if (host === "hangar.papermc.io" && parts.length >= 2 && SLUG.test(parts[0]!) && SLUG.test(parts[1]!)) return { site: "hangar", projectId: parts[1]! };
+  if (host === "github.com" && /^[a-z\d][a-z\d-]{0,38}$/i.test(parts[0] ?? "")) {
+    const repo = (parts[1] ?? "").replace(/\.git$/i, "");
+    return /^[\w.-]{1,100}$/.test(repo) && !/^\.+$/.test(repo) ? { site: "github", projectId: `${parts[0]}/${repo}` } : null;
+  }
   const spigot = host === "spigotmc.org" && parts[0] === "resources" ? /(?:^|\.)(\d{1,9})$/.exec(parts[1] ?? "") : null;
   return spigot ? { site: "spigot", projectId: spigot[1]! } : null;
 }
@@ -124,6 +133,7 @@ export function pluginRefFromUrl(address: string | null | undefined): PluginRef 
 /** A site couldn't be reached, or gave an answer Arcten can't use. The message is for the panel. */
 export class PluginSiteError extends Error {}
 
+type ApiSite = Exclude<PluginSite, "github">;
 const bases = () => ({
   modrinth: (process.env.ARCTEN_MODRINTH_API ?? "https://api.modrinth.com").replace(/\/$/, ""),
   hangar: (process.env.ARCTEN_HANGAR_API ?? "https://hangar.papermc.io").replace(/\/$/, ""),
@@ -132,7 +142,7 @@ const bases = () => ({
 const HEADERS = { "user-agent": "Arcten (https://anchorlight.dev; self-hosted control plane)" };
 
 /** JSON from a site, or null when it has no such page (a 404). */
-async function ask<T>(site: PluginSite, path: string, body?: unknown): Promise<T | null> {
+async function ask<T>(site: ApiSite, path: string, body?: unknown): Promise<T | null> {
   const name = PLUGIN_SITE_NAMES[site];
   let res: Response;
   try {
@@ -171,8 +181,12 @@ export interface NewestPlugin {
   version: string | null;
   versionId: string | null;
   /** Where to fetch it, or null when Arcten can't: `note` then says why. */
-  download: { url: string; fileName: string; checksum: { algorithm: "sha512" | "sha256"; value: string } | null } | null;
+  download: { url: string; fileName: string; checksum: { algorithm: "sha512" | "sha256"; value: string } | null; headers?: Record<string, string> } | null;
   note: string | null;
+  /** From GitHub: which release file the server's jar is, and whether the newest one is an update for it. */
+  installedId?: string | null;
+  installedVersion?: string | null;
+  update?: boolean;
 }
 
 /** For which server a newest version is wanted. */
@@ -182,6 +196,9 @@ export interface PluginTarget {
   gameVersion: string | null;
   /** The jar the server has now: a version can come with several files, and the one named most alike is taken. */
   currentFile: string;
+  pluginName?: string | null;
+  /** What is known about that jar. Only GitHub needs it: builds there don't always have a version to compare. */
+  installed?: { version: string | null; versionId: string | null; sha256: string | null };
 }
 
 const none = (target: PluginTarget) => (target.platform === "paper" && target.gameVersion ? `It has no finished version for Minecraft ${target.gameVersion} yet.` : "It has no finished version yet.");
@@ -190,7 +207,8 @@ const ownHost = (url: string, host: string) => { try { const u = new URL(url); r
 const iconOn = (url: string | null | undefined, host: string) => (url && url.length <= 500 && ownHost(url, host) ? url : null);
 
 /** The newest finished version of a project that works on a server, or null when the project is gone. Throws PluginSiteError. */
-export async function newestPlugin(ref: PluginRef, target: PluginTarget): Promise<NewestPlugin | null> {
+export async function newestPlugin(ref: PluginRef, target: PluginTarget, github: GitHubReader = publicGitHub): Promise<NewestPlugin | null> {
+  if (ref.site === "github") return newestOnGitHub(github, ref.projectId, target);
   const id = encodeURIComponent(ref.projectId);
   const gameVersion = target.platform === "paper" && /^\d+\.\d+(\.\d+)?$/.test(target.gameVersion ?? "") ? target.gameVersion! : null;
 
@@ -227,7 +245,7 @@ export async function newestPlugin(ref: PluginRef, target: PluginTarget): Promis
     if (!project) return null;
     // Projects can name their channels as they like. Without a "Release" one, anything that isn't marked as unfinished counts.
     const versions = released?.result?.length ? released.result
-      : ((await list())?.result ?? []).filter((x) => !unfinished(x.name) && !/snapshot|alpha|beta|dev|nightly|pre|test/i.test(x.channel?.name ?? ""));
+      : ((await list())?.result ?? []).filter((x) => !unfinishedVersion(x.name) && !/snapshot|alpha|beta|dev|nightly|pre|test/i.test(x.channel?.name ?? ""));
     const v = versions.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     const about = { title: tidy(project.name, 120) ?? ref.projectId, url: `https://hangar.papermc.io/${encodeURIComponent(project.namespace?.owner ?? "")}/${encodeURIComponent(project.namespace?.slug ?? ref.projectId)}`, icon: iconOn(project.avatarUrl, "hangarcdn.papermc.io") };
     if (!v) return { ...about, version: null, versionId: null, download: null, note: none(target) };
@@ -263,8 +281,8 @@ export const isPluginUpdate = (installed: string | null, newest: string | null) 
 /** Fetch a plugin and check it is the file the site describes, and the plugin that was asked for. Throws PluginSiteError. */
 export async function fetchPlugin(site: PluginSite, download: NonNullable<NewestPlugin["download"]>, platform: PluginPlatform, pluginName: string): Promise<{ jar: Buffer; info: JarInfo }> {
   const from = PLUGIN_SITE_NAMES[site];
-  // Only SpigotMC's mirror sends downloads on to another address.
-  const jar = await downloadJar(from, download.url, download.checksum, site === "spigot");
+  // SpigotMC's mirror and GitHub send downloads on to another address.
+  const jar = await downloadJar(from, download.url, download.checksum, site === "spigot" || site === "github", download.headers);
   const info = readPluginJar(jar, platform);
   if (!info) throw new PluginSiteError(`${from} sent something that isn't a plugin for this server, so it wasn't installed.`);
   if (info.name.toLowerCase() !== pluginName.toLowerCase()) throw new PluginSiteError(`The file from ${from} is a different plugin (${info.name}), so it wasn't installed. Check which page this plugin is linked to.`);
@@ -272,10 +290,10 @@ export async function fetchPlugin(site: PluginSite, download: NonNullable<Newest
 }
 
 /** Fetch a jar and check it against its checksum, when there is one. `from` names the site in messages. */
-export async function downloadJar(from: string, url: string, sum: { algorithm: string; value: string } | null | undefined, redirects = false): Promise<Buffer> {
+export async function downloadJar(from: string, url: string, sum: { algorithm: string; value: string } | null | undefined, redirects = false, headers: Record<string, string> = {}): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
   try {
-    const res = await fetch(url, { headers: HEADERS, redirect: redirects ? "follow" : "error", signal: AbortSignal.timeout(120_000) });
+    const res = await fetch(url, { headers: { ...HEADERS, ...headers }, redirect: redirects ? "follow" : "error", signal: AbortSignal.timeout(120_000) });
     if (!res.ok || !res.body) throw new PluginSiteError(`${from} didn't provide the file (HTTP ${res.status}).`);
     if (!res.url.startsWith("https:") && !url.startsWith("http:")) throw new PluginSiteError(`${from} sent the download on to an address that isn't secure, so it wasn't fetched.`);
     let size = 0;

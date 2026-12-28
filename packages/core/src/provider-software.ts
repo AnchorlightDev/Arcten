@@ -1,5 +1,5 @@
 /**
- * Software updates for servers at a hosting provider: which Paper, Purpur or Velocity build a server
+ * Software updates for Minecraft servers: which Paper, Purpur or Velocity build a server
  * runs, and what the newest build is.
  *
  * The running build is read from the server's own files, because the provider only knows what was
@@ -11,7 +11,7 @@
  * The newest build comes from the project's own website (PaperMC or Purpur).
  */
 import { text as streamText } from "node:stream/consumers";
-import { RunnerError, type ProviderRunnerClient } from "./provider-runner.js";
+import { RunnerError, type RunnerFileEntry } from "./provider-runner.js";
 
 export const SOFTWARE_PROJECTS = ["paper", "purpur", "velocity"] as const;
 export type SoftwareProject = (typeof SOFTWARE_PROJECTS)[number];
@@ -79,16 +79,22 @@ export function parseJarNames(project: SoftwareProject, fileNames: string[]): Ru
 
 /** Where a server records its build: the file to read, the most of it to fetch, and how much of its start to look at. */
 const VERSION_HISTORIES = ["/.paper/version_history.json", "/version_history.json"].map((path) => ({ path, maxBytes: 256 * 1024, head: 64 * 1024 }));
-const SERVER_LOG = { path: "/logs/latest.log", maxBytes: 64 * 1024 * 1024, head: 256 * 1024 };
+export const SERVER_LOG = { path: "/logs/latest.log", maxBytes: 64 * 1024 * 1024, head: 256 * 1024 };
+
+/** The part of ServerControl (server-control.ts) that reads a server's files. */
+export interface ServerFiles {
+  downloadFile(connectionId: string | null, serverId: string, path: string, maxBytes?: number, head?: number): Promise<{ stream: NodeJS.ReadableStream }>;
+  listFiles(connectionId: string | null, serverId: string, dir: string): Promise<RunnerFileEntry[]>;
+}
 
 /** Why the running build couldn't be worked out, in words for the panel. */
 export class SoftwareUnknown extends Error {}
 
 /**
- * Work out which build a server at a provider is running, by reading its files.
+ * Work out which build a server is running, by reading its files.
  * Throws SoftwareUnknown when the files don't say, and RunnerError when they can't be read at all.
  */
-export async function detectRunningSoftware(runner: ProviderRunnerClient, connectionId: string, serverId: string, project: SoftwareProject): Promise<RunningSoftware> {
+export async function detectRunningSoftware(servers: ServerFiles, connectionId: string | null, serverId: string, project: SoftwareProject): Promise<RunningSoftware> {
   // A missing file is an answer ("not recorded there"). Not being signed in, or the runner being down, is not.
   const orMissing = (err: unknown): null => {
     if (err instanceof RunnerError && ["not_found", "provider_error", "too_large"].includes(err.code)) return null;
@@ -96,7 +102,7 @@ export async function detectRunningSoftware(runner: ProviderRunnerClient, connec
   };
   const read = async (file: typeof SERVER_LOG): Promise<string | null> => {
     try {
-      const { stream } = await runner.downloadFile(connectionId, serverId, file.path, file.maxBytes, file.head);
+      const { stream } = await servers.downloadFile(connectionId, serverId, file.path, file.maxBytes, file.head);
       return await streamText(stream);
     } catch (err) {
       return orMissing(err);
@@ -110,7 +116,7 @@ export async function detectRunningSoftware(runner: ProviderRunnerClient, connec
   const log = await read(SERVER_LOG);
   const logged = log === null ? null : parseServerLog(project, log);
   if (logged) return logged;
-  const entries = await runner.listFiles(connectionId, serverId, "/").catch(orMissing);
+  const entries = await servers.listFiles(connectionId, serverId, "/").catch(orMissing);
   const named = parseJarNames(project, (entries ?? []).filter((e) => !e.isDirectory).map((e) => e.name));
   if (named) return named;
   throw new SoftwareUnknown(log === null
@@ -169,6 +175,33 @@ const newest = (versions: string[], snapshots = false) =>
     .filter((v) => typeof v === "string" && VERSION.test(v) && (snapshots || !UNFINISHED.test(v)))
     .sort((a, b) => compareVersions(b, a))[0] ?? null;
 
+interface PaperBuild { id: number; channel?: string; downloads?: Record<string, { url?: string; checksums?: { sha256?: string } }> }
+
+/** The build PaperMC wants people to run. A stable one is preferred. A version that has none yet (a new release) offers its newest build. */
+async function newestPaperBuild(project: "paper" | "velocity", version: string): Promise<PaperBuild | null> {
+  const builds = await getJson<PaperBuild[]>(`${bases().paper}/v3/projects/${project}/versions/${encodeURIComponent(version)}/builds`);
+  const known = (Array.isArray(builds) ? builds : []).filter((x) => Number.isInteger(x?.id)).sort((x, y) => y.id - x.id);
+  return known.find((x) => x.channel === "STABLE") ?? known[0] ?? null;
+}
+
+/** Where to download a build, and the checksum its project publishes for it. */
+export interface SoftwareBuild { build: number; url: string; /** "<algorithm>:<hex>" */ checksum: string }
+
+/** The newest build of `version`, ready to download. Null when the project has none, or doesn't publish a checksum for it. Throws UpstreamUnavailable. */
+export async function resolveBuild(project: SoftwareProject, version: string): Promise<SoftwareBuild | null> {
+  if (!VERSION.test(version)) return null;
+  if (project === "purpur") {
+    const base = `${bases().purpur}/v2/purpur/${encodeURIComponent(version)}`;
+    const build = (await getJson<{ builds?: { latest?: string } }>(base))?.builds?.latest;
+    if (!build || !/^\d{1,6}$/.test(build)) return null;
+    const md5 = (await getJson<{ md5?: string }>(`${base}/${build}`))?.md5;
+    return md5 && /^[0-9a-f]{32}$/.test(md5) ? { build: Number(build), url: `${base}/${build}/download`, checksum: `md5:${md5}` } : null;
+  }
+  const build = await newestPaperBuild(project, version);
+  const file = build?.downloads?.["server:default"], sha256 = file?.checksums?.sha256;
+  return build && file?.url && sha256 && /^[0-9a-f]{64}$/.test(sha256) ? { build: build.id, url: file.url, checksum: `sha256:${sha256}` } : null;
+}
+
 /** The newest build of `version`, and the newest version of the project. Throws UpstreamUnavailable. */
 export async function latestSoftware(project: SoftwareProject, version: string): Promise<LatestSoftware> {
   if (!VERSION.test(version)) return { latestBuild: null, latestVersion: null };
@@ -181,17 +214,13 @@ export async function latestSoftware(project: SoftwareProject, version: string):
     const latest = one?.builds?.latest;
     return { latestBuild: latest && /^\d{1,6}$/.test(latest) ? Number(latest) : null, latestVersion: newest(all?.versions ?? []) };
   }
-  const [all, builds] = await Promise.all([
+  const [all, build] = await Promise.all([
     getJson<{ versions?: Record<string, string[]> }>(`${b.paper}/v3/projects/${project}`),
-    getJson<{ id: number; channel?: string }[]>(`${b.paper}/v3/projects/${project}/versions/${encodeURIComponent(version)}/builds`),
+    newestPaperBuild(project, version),
   ]);
-  const ids = (Array.isArray(builds) ? builds : []).filter((x) => Number.isInteger(x?.id));
-  // A stable build is preferred. A version that has none yet (a new release) offers its newest build.
-  const stable = ids.filter((x) => x.channel === "STABLE");
-  const pick = (stable.length ? stable : ids).reduce<number | null>((max, x) => (max === null || x.id > max ? x.id : max), null);
   const versions = Object.values(all?.versions ?? {}).flat();
   // For a long time Velocity only published snapshots, so they are used when there is nothing else.
-  return { latestBuild: pick, latestVersion: newest(versions) ?? (project === "velocity" ? newest(versions, true) : null) };
+  return { latestBuild: build?.id ?? null, latestVersion: newest(versions) ?? (project === "velocity" ? newest(versions, true) : null) };
 }
 
 /** What to tell someone about a server's software, from what it runs and what is newest. */

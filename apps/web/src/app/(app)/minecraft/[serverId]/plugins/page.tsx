@@ -4,25 +4,30 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowUpCircle, Download, ExternalLink, Package, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
+import { ExternalPlugins } from "@/components/external-plugins";
 import { PluginIcon } from "@/components/plugin-icon";
 import { Badge, Button, EmptyState, ErrorBanner, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
+import { useMcServer } from "@/lib/minecraft-context";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
 
 export default function PluginsPage() {
   const { serverId } = useParams<{ serverId: string }>();
-  const { org } = useOrg();
+  const { org, can } = useOrg();
+  // Plugins are looked after the same way as on servers at a hosting provider. Mods have their own list below.
+  const shared = ["paper", "purpur", "velocity"].includes(useMcServer().server.software);
   const qc = useQueryClient();
   const path = { orgId: org.id, serverId };
   const access = useResourceAccess("minecraft_server", serverId);
+  const everywhere = useResourceAccess("organization", org.id);
   const manage = access.has("mc.plugins.manage");
   const key = ["mc-plugins", org.id, serverId];
   const installed = useQuery({ queryKey: key, queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers/{serverId}/plugins", { params: { path } })) });
   const [rowError, setRowError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: key });
+  const refresh = () => qc.invalidateQueries({ queryKey: key }).then(() => qc.invalidateQueries({ queryKey: ["provider-server-plugins", org.id, serverId] }));
 
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
@@ -193,7 +198,10 @@ export default function PluginsPage() {
         </section>
       )}
 
-      <section>
+      {shared ? (
+        <ExternalPlugins bindingId={serverId} canManage={manage} canLink={can("providers.manage") || everywhere.has("mc.plugins.manage")}
+          onRemove={(file) => { if (confirm(`Remove ${file}? The server keeps running it until it restarts.`)) void remove(file); }} />
+      ) : <section>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[13px] font-semibold">Installed {dirLabel}</h2>
           {manage && installed.data && installed.data.plugins.length > 0 && (
@@ -249,7 +257,7 @@ export default function PluginsPage() {
                 </div>
               ))}
             </div>}
-      </section>
+      </section>}
     </div>
   );
 }

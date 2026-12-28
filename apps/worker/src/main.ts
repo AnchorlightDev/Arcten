@@ -31,8 +31,11 @@ import { spectrumFirewallReconciler } from "./spectrum-firewall.js";
 import { bedrockCatalogueRefresher } from "./bedrock-catalogue.js";
 import { providerCompanionWorker } from "./provider-companions.js";
 import { providerRestartWorker } from "./provider-restarts.js";
-import { providerPluginChecker, providerPluginInstaller } from "./provider-plugins.js";
+import { commandScheduleWorker } from "./command-schedules.js";
+import { pluginGitHub } from "@arcten/core/plugin-github";
+import { providerPluginChecker, providerPluginInstaller, providerPluginWatcher } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
+import { ownServerSampler } from "./own-servers.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
 import { captureException } from "@arcten/observability/sentry";
@@ -45,11 +48,14 @@ if (!DATABASE_URL) {
 const sql = postgres(DATABASE_URL, { max: 4, onnotice: () => {} });
 const redis = new Redis(process.env.ARCTEN_REDIS_URL ?? "redis://localhost:6379/0", { lazyConnect: true, maxRetriesPerRequest: 1 });
 redis.on("error", () => {});
+/** Tells the API process that holds a node's connection to send it its queued work. */
+const dispatch = (nodeId: string) => redis.publish(`arcten:node:${nodeId}`, JSON.stringify({ type: "dispatch" })).catch(() => {});
 const workerId = `worker-${randomUUID().slice(0, 8)}`;
 const sentryDsn = process.env.ARCTEN_SENTRY_DSN || null;
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
 const notificationKey = notificationMasterKey(process.env.ARCTEN_MASTER_KEY);
+const github = pluginGitHub(sql, notificationKey);
 const deliverNotifications = alertNotificationDelivery(sql, notificationKey);
 const deliverBrowserPush = browserPushDelivery(sql, notificationKey, process.env.ARCTEN_VAPID_PUBLIC_KEY, process.env.ARCTEN_VAPID_PRIVATE_KEY, process.env.ARCTEN_VAPID_SUBJECT);
 const deliverPasswordResets = passwordResetDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
@@ -194,6 +200,9 @@ const JOBS: Job[] = [
       await sql`DELETE FROM external_server_player_samples WHERE sampled_at < now() - interval '35 days'`;
       await sql`DELETE FROM external_server_restarts WHERE finished_at < now() - interval '30 days'`;
       await sql`DELETE FROM external_lag_reports WHERE happened_at < now() - interval '30 days'`;
+      await sql`DELETE FROM minecraft_command_runs WHERE ran_at < now() - interval '30 days'`;
+      // Every server they were for is gone.
+      await sql`DELETE FROM minecraft_command_schedules s WHERE NOT EXISTS (SELECT 1 FROM minecraft_command_schedule_servers x WHERE x.schedule_id = s.id)`;
       const g = await sql`DELETE FROM oauth_grants WHERE expires_at < now() - interval '7 days' OR revoked_at < now() - interval '7 days'`;
       return { bootstrapTokens: b.count, invitations: i.count, apiTokens: t.count, oauthGrants: g.count };
     },
@@ -214,37 +223,57 @@ const JOBS: Job[] = [
     run: providerSyncWorker(sql),
   },
   {
+    // Player counts of servers at a provider are kept by the job above.
+    name: "sample-minecraft-players",
+    everyMs: 60_000,
+    timeoutMs: 20_000,
+    run: ownServerSampler(sql),
+  },
+  {
     // Countdowns warn players at set moments, the last one ten seconds before the restart.
     name: "restart-provider-servers",
     everyMs: 5_000,
     timeoutMs: 120_000,
-    run: providerRestartWorker(sql),
+    run: providerRestartWorker(sql, undefined, dispatch),
   },
   {
     // Quick when nothing is due, so "Check now" in the panel is answered within a few seconds.
     name: "check-provider-software",
     everyMs: 10_000,
     timeoutMs: 180_000,
-    run: providerSoftwareWorker(sql),
+    run: providerSoftwareWorker(sql, undefined, dispatch),
   },
   {
     // The first check of a server downloads all its plugins, which takes some seconds. Later ones are quick.
     name: "check-provider-plugins",
     everyMs: 10_000,
     timeoutMs: 300_000,
-    run: providerPluginChecker(sql),
+    run: providerPluginChecker(sql, undefined, dispatch, github),
   },
   {
     name: "install-provider-plugins",
     everyMs: 5_000,
     timeoutMs: 600_000,
-    run: providerPluginInstaller(sql),
+    run: providerPluginInstaller(sql, undefined, dispatch, github),
+  },
+  {
+    // Whether a server came back with its updated plugins, and whether they all loaded.
+    name: "watch-updated-plugins",
+    everyMs: 60_000,
+    timeoutMs: 300_000,
+    run: providerPluginWatcher(sql, undefined, dispatch),
+  },
+  {
+    name: "run-scheduled-commands",
+    everyMs: 5_000,
+    timeoutMs: 300_000,
+    run: commandScheduleWorker(sql, undefined, dispatch),
   },
   {
     name: "read-provider-companions",
     everyMs: 20_000,
     timeoutMs: 120_000,
-    run: providerCompanionWorker(sql),
+    run: providerCompanionWorker(sql, undefined, dispatch),
   },
   {
     name: "process-migrations",

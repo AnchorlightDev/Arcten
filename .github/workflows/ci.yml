@@ -89,6 +89,7 @@ jobs:
       E2E_BASE_IMAGE: node:22-alpine
       E2E_EDGE_IMAGE: traefik:v3.3
       E2E_EDGE_PORT: "8088"
+      E2E_EDGE_HTTPS_PORT: "8444" # 443 is sometimes taken on GitHub's machines
       E2E_JAVA_IMAGE: eclipse-temurin:21-jre
       E2E_AGENT_STATE_DIR: /srv/arcten-ci/state
       ARCTEN_AGENT_DISK_PATH: /srv/arcten-ci # report the space workloads really use

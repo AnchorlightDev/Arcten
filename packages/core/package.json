@@ -1,6 +1,6 @@
 {
   "name": "@arcten/core",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -62,9 +62,29 @@
       "types": "./dist/companion.d.ts",
       "default": "./dist/companion.js"
     },
+    "./plugin-github": {
+      "types": "./dist/plugin-github.d.ts",
+      "default": "./dist/plugin-github.js"
+    },
+    "./github-app": {
+      "types": "./dist/github-app.d.ts",
+      "default": "./dist/github-app.js"
+    },
     "./plugin-sites": {
       "types": "./dist/plugin-sites.d.ts",
       "default": "./dist/plugin-sites.js"
+    },
+    "./minecraft-nodes": {
+      "types": "./dist/minecraft-nodes.d.ts",
+      "default": "./dist/minecraft-nodes.js"
+    },
+    "./server-control": {
+      "types": "./dist/server-control.d.ts",
+      "default": "./dist/server-control.js"
+    },
+    "./minecraft-players": {
+      "types": "./dist/minecraft-players.d.ts",
+      "default": "./dist/minecraft-players.js"
     }
   },
   "scripts": {
@@ -73,6 +93,7 @@
   },
   "devDependencies": {
     "@types/node": "22",
+    "postgres": "3",
     "typescript": "5.8"
   }
 }

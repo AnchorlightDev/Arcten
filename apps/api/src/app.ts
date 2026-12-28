@@ -52,6 +52,7 @@ import { eventRoutes } from "./routes/events.js";
 import { uptimeRoutes } from "./routes/uptime.js";
 import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
 import { providerCompanionRoutes } from "./routes/provider-companions.js";
+import { minecraftToolRoutes } from "./routes/minecraft-tools.js";
 import { providerPluginRoutes } from "./routes/provider-plugins.js";
 import { providerRoutes } from "./routes/providers.js";
 import { migrationRoutes } from "./routes/migrations.js";
@@ -64,7 +65,7 @@ import { PROVIDER_ERROR_STATUS, ProviderError } from "./providers/types.js";
 
 export const SESSION_COOKIE = "arcten_session";
 export const CSRF_HEADER = "x-arcten-csrf";
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 
 export interface Deps {
   config: Config;
@@ -288,6 +289,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(serviceRoutes);
       await v1.register(githubRoutes);
       await v1.register(minecraftRoutes);
+      await v1.register(minecraftToolRoutes);
       await v1.register(updateRoutes);
       await v1.register(platformUpdateRoutes);
       await v1.register(networkRoutes);

@@ -47,6 +47,8 @@ export async function expectAccessible(page: Page) {
   // Text is paler while a page fades in, so scan what people read: turn the entrance effects off and
   // let any that already started finish. (Endless ones, such as loading placeholders, never do.)
   await page.emulateMedia({ reducedMotion: "reduce" });
+  // Right after a redirect the page is there a moment before its title.
+  await page.waitForFunction(() => document.title.trim() !== "");
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getComputedTiming().iterations === Infinity));
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");

@@ -6,10 +6,12 @@ import { cx } from "@/components/ui";
 
 const TABS = [
   ["/minecraft", "Servers"],
+  ["/minecraft/players", "Players"],
+  ["/minecraft/commands", "Scheduled commands"],
   ["/networks", "Networks"],
 ] as const;
 
-/** Switches between the Minecraft servers and networks lists, which share one sidebar entry. */
+/** Switches between the pages about all Minecraft servers and networks, which share one sidebar entry. */
 export function MinecraftTabs() {
   const pathname = usePathname();
   return (

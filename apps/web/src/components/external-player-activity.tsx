@@ -13,7 +13,7 @@ function localTime(utcHour: number) {
 }
 
 /**
- * When a server at a hosting provider is busy and quiet: average players for each hour of the day.
+ * When a server is busy and quiet: average players for each hour of the day.
  * Arcten records a player count about every five minutes, so this fills in over the first few days.
  */
 export function ExternalPlayerActivity({ bindingId }: { bindingId: string }) {

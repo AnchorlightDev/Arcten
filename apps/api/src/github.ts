@@ -4,9 +4,12 @@
  * repository-scoped installation tokens. Tokens are minted at the moment a
  * build is dispatched and never stored.
  */
-import { createHmac, createSign, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { appJwt, installationToken } from "@arcten/core/github-app";
 import type { Sql } from "./db.js";
 import { getSecret, putSecret, type MasterKey } from "./secrets.js";
+
+export { appJwt, installationToken };
 
 export interface GitHubAppConfig {
   appId: string;
@@ -67,15 +70,6 @@ export async function exchangeManifest(code: string): Promise<GitHubAppConfig> {
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 
-/** App JWT (RS256), valid 9 minutes, backdated 60 s for clock skew. */
-export function appJwt(cfg: Pick<GitHubAppConfig, "appId" | "privateKeyPem">, now = Math.floor(Date.now() / 1000)): string {
-  const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const payload = b64url(JSON.stringify({ iat: now - 60, exp: now + 540, iss: cfg.appId }));
-  const signer = createSign("RSA-SHA256");
-  signer.update(`${header}.${payload}`);
-  return `${header}.${payload}.${b64url(signer.sign(cfg.privateKeyPem))}`;
-}
-
 /** Verifies X-Hub-Signature-256 over the raw request body, in constant time. */
 export function verifyWebhookSignature(secret: string, rawBody: string | Buffer, header: string | undefined): boolean {
   if (!header?.startsWith("sha256=")) return false;
@@ -101,24 +95,6 @@ async function gh<T>(path: string, init: RequestInit & { token: string }): Promi
     throw new Error(`GitHub API ${res.status}: ${body.message ?? res.statusText}`);
   }
   return (await res.json()) as T;
-}
-
-const tokenCache = new Map<string, { token: string; expires: number }>();
-
-/** Short-lived token restricted to one repository with read-only contents access. */
-export async function installationToken(cfg: GitHubAppConfig, installationId: number, repoFullName?: string): Promise<string> {
-  const key = `${installationId}:${repoFullName ?? "*"}`;
-  const hit = tokenCache.get(key);
-  if (hit && hit.expires > Date.now() + 5 * 60_000) return hit.token;
-  const body: Record<string, unknown> = { permissions: { contents: "read", metadata: "read" } };
-  if (repoFullName) body.repositories = [repoFullName.split("/")[1]];
-  const r = await gh<{ token: string; expires_at: string }>(`/app/installations/${installationId}/access_tokens`, {
-    method: "POST",
-    token: appJwt(cfg),
-    body: JSON.stringify(body),
-  });
-  tokenCache.set(key, { token: r.token, expires: Date.parse(r.expires_at) });
-  return r.token;
 }
 
 export async function getInstallation(cfg: GitHubAppConfig, installationId: number) {

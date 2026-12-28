@@ -46,16 +46,18 @@ function useSecondsUntil(iso: string | null) {
 }
 
 /**
- * Restarts for a server at a hosting provider: a countdown that warns players first, and a daily
+ * Restarts for a server, one of Arcten's own or at a hosting provider: a countdown that warns players first, and a daily
  * restart at the server's quietest hour. Arcten's worker sends the warnings and does the restart,
  * so a countdown keeps going when this page is closed.
  */
-export function ExternalRestarts({ bindingId, serverName, running, canManage }: {
+export function ExternalRestarts({ bindingId, serverName, running, canManage, canSchedule = canManage }: {
   bindingId: string;
   serverName: string;
   /** Whether the server is running. A stopped server can't be restarted with a countdown. */
   running: boolean;
   canManage: boolean;
+  /** Whether they may set the daily restart. */
+  canSchedule?: boolean;
 }) {
   const { org } = useOrg();
   const qc = useQueryClient();
@@ -70,6 +72,7 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage }: 
   const done = (data: NonNullable<typeof state.data>) => {
     qc.setQueryData(key, data);
     void qc.invalidateQueries({ queryKey: ["provider-servers", org.id] });
+    void qc.invalidateQueries({ queryKey: ["provider-upkeep", org.id] });
   };
 
   const [delay, setDelay] = useState(5);
@@ -139,13 +142,13 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage }: 
       {cancel.isError && <div className="mt-3"><ErrorBanner message={errorMessage(cancel.error)} /></div>}
       {!open && last && (
         <p className="mt-3 text-xs text-muted">
-          Last {last.source === "daily" ? "daily restart" : last.update ? "update" : "restart"}: {last.status === "done" ? (last.update ? "sent to the provider" : "restarted") : last.status}
+          Last {last.source === "daily" ? "daily restart" : last.update ? "update" : "restart"}: {last.status === "done" ? (last.update ? "applied" : "restarted") : last.status}
           {last.finishedAt && <> on {new Date(last.finishedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</>}.
           {last.error && <span className="text-danger"> {last.error}</span>}
         </p>
       )}
 
-      <DailyRestart key={JSON.stringify(s.schedule)} schedule={s.schedule} path={path} canManage={canManage} onSaved={done} />
+      <DailyRestart key={JSON.stringify(s.schedule)} schedule={s.schedule} path={path} canManage={canSchedule} onSaved={done} />
     </section>
   );
 }
