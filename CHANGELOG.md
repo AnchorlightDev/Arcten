@@ -32,6 +32,9 @@
 - The Logs page opens again. It failed as soon as any service had a stored log. The
   API for an uptime monitor's past checks had the same fault.
 - When a file can't be uploaded or downloaded, the Files page says why.
+- Opening a service's live log again no longer stores the same lines twice.
+- Stored service logs are deleted once they are older than the organisation keeps
+  them, 30 days unless you set it. The setting was saved but never applied.
 - The Projects list shows how many services each project has, instead of a dash.
 
 ## 1.4.0 (2026-12-28)

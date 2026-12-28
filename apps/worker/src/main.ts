@@ -11,6 +11,7 @@ import { Redis } from "ioredis";
 import { randomUUID } from "node:crypto";
 import { minecraftReconciler, pruneConsoleAndWorkloadMetrics } from "./minecraft.js";
 import { evaluateAlerts } from "./alerts.js";
+import { pruneServiceLogs } from "./service-logs.js";
 import { rolloutDriver } from "./rollouts.js";
 import { deploymentOrchestrator } from "./deployments.js";
 import { scheduledMinecraftBackups } from "./scheduled-backups.js";
@@ -175,6 +176,12 @@ const JOBS: Job[] = [
       const r = await sql`DELETE FROM node_metrics WHERE sampled_at < now() - interval '24 hours'`;
       return { deleted: r.count };
     },
+  },
+  {
+    name: "prune-service-logs",
+    everyMs: 60 * 60_000,
+    timeoutMs: 120_000,
+    run: () => pruneServiceLogs(sql),
   },
   {
     name: "purge-expired-sessions",

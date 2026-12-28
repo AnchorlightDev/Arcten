@@ -4,11 +4,12 @@ import { hasAccess } from "../access.js";
 import { forbidden, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id } from "../schemas.js";
 import { newId } from "../security.js";
+import { storeServiceLogs } from "../service-logs.js";
 
 /**
- * Server-sent event streams. Runtime logs are not stored in the control plane, so the
- * stream polls the node (service.logs operation) every ~2s server-side and forwards only
- * lines newer than the last one sent. Scheduled jobs read operation_logs directly.
+ * Server-sent event streams. Runtime logs live on the node, so the
+ * stream polls it (service.logs operation) every ~2s server-side and forwards only lines
+ * newer than the last one sent. What it forwards is also stored, for the Logs page. Scheduled jobs read operation_logs directly.
  */
 export const streamRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql } = app.deps;
@@ -57,22 +58,9 @@ export const streamRoutes: FastifyPluginAsyncZod = async (app) => {
         }
         if (fresh.length) {
           send("lines", fresh);
-          persistLines(s, fresh).catch((err) => req.log.warn({ err }, "failed to persist log lines"));
+          storeServiceLogs(sql, s, fresh).catch((err) => req.log.warn({ err }, "failed to persist log lines"));
         }
       };
-      const persistLines = async (svc: { id: string; node_id: string | null }, lines: { at: string; stream: string; text: string }[]) => {
-        const [orgRow] = await sql<{ organization_id: string }[]>`SELECT organization_id FROM services WHERE id = ${svc.id}`;
-        if (!orgRow) return;
-        await sql`
-          INSERT INTO service_logs (organization_id, service_id, node_id, occurred_at, stream, level, message)
-          SELECT ${orgRow.organization_id}, ${svc.id}, ${svc.node_id},
-            l.at::timestamptz, l.stream,
-            CASE WHEN l.stream = 'stderr' THEN 'error' ELSE 'info' END,
-            left(l.text, 4000)
-          FROM unnest(${lines.map((l) => l.at)}::text[], ${lines.map((l) => l.stream)}::text[], ${lines.map((l) => l.text)}::text[])
-            AS l(at, stream, text)`;
-      };
-
       let tail = req.query.tail;
       let failures = 0;
       try {
