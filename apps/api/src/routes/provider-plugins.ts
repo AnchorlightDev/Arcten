@@ -8,6 +8,7 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { pluginGitHub } from "@arcten/core/plugin-github";
+import { datapackFromUrl, newestDatapack } from "@arcten/core/datapacks";
 import { newestPlugin, PLUGIN_SITES, pluginPlatform, pluginRefFromUrl, PluginSiteError } from "@arcten/core/plugin-sites";
 import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour } from "@arcten/core/provider-restarts";
 import type { Sql } from "../db.js";
@@ -16,11 +17,13 @@ import { Id } from "../schemas.js";
 import { auditServer, serverAccess } from "../server-access.js";
 
 const BindingParams = z.object({ orgId: Id, bindingId: Id });
-const FileName = z.string().min(5).max(255).regex(/^[^/\\]+\.jar$/i, "Name a .jar file.");
+const FileName = z.string().min(5).max(255).regex(/^[^/\\]+\.(jar|zip)$/i, "Name a .jar file, or a datapack's .zip file.");
 
 const PluginOut = z.object({
   file: z.string(),
-  /** What the jar calls itself, or null when it isn't a plugin Arcten can read. */
+  /** A datapack is a .zip in the server's world. An update keeps its file name. */
+  kind: z.enum(["plugin", "datapack"]),
+  /** What the jar calls itself, or null when it isn't a plugin Arcten can read. For a datapack, the name on its page or else its file name. */
   name: z.string().nullable(),
   version: z.string().nullable(),
   /** The page the plugin comes from, or null when Arcten doesn't know. */
@@ -61,6 +64,8 @@ const UpdateOut = z.object({
     file: z.string(), name: z.string(), from: z.string().nullable(), to: z.string(), status: z.enum(["waiting", "done", "failed"]), newFile: z.string().nullable(), error: z.string().nullable(),
     /** The version from before the last update was put back. */
     undo: z.boolean().optional(),
+    /** What a datapack is called. Its `name` is its file name. */
+    title: z.string().optional(),
   })),
 });
 
@@ -94,20 +99,23 @@ const ServerPluginsOut = z.object({
 
 interface Binding { id: string; connection_id: string | null; plugin_auto_update: boolean; organization_id: string; external_server_id: string; external_name: string; external_software: string | null; game_version: string | null }
 interface Row {
-  binding_id: string; file_name: string; plugin_name: string | null; version: string | null; site: (typeof PLUGIN_SITES)[number] | null; project_id: string | null;
+  binding_id: string; file_name: string; kind: "plugin" | "datapack"; plugin_name: string | null; version: string | null; site: (typeof PLUGIN_SITES)[number] | null; project_id: string | null;
   matched_by: "checksum" | "website" | "link" | "account" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
   update_available: boolean; auto_update: boolean; installable: boolean; note: string | null; error: string | null;
   kept_path: string | null; previous_version: string | null; replaced_at: Date | null; problem: string | null;
 }
 
+/** What people know a datapack as, for an update's items. */
+const titled = (p: Row) => (p.kind === "datapack" && p.project_title ? { title: p.project_title } : {});
+
 /** Plugins together with the version Arcten can put back. */
 const pluginRows = (sql: Sql, bindingIds: string[]) => sql<Row[]>`
   SELECT p.*, o.kept_path, o.previous_version, o.replaced_at, o.problem FROM external_server_plugins p
   LEFT JOIN external_plugin_previous o ON o.binding_id = p.binding_id AND o.file_name = p.file_name AND o.plugin_name = lower(p.plugin_name)
-  WHERE p.binding_id = ANY(${bindingIds}) ORDER BY lower(coalesce(p.plugin_name, p.file_name))`;
+  WHERE p.binding_id = ANY(${bindingIds}) ORDER BY p.kind DESC, lower(coalesce(p.plugin_name, p.file_name))`;
 
 const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({
-  file: p.file_name, name: p.plugin_name, version: p.version,
+  file: p.file_name, kind: p.kind, name: p.kind === "datapack" && p.plugin_name ? p.project_title ?? p.plugin_name.replace(/\.zip$/i, "") : p.plugin_name, version: p.version,
   source: p.site && p.matched_by ? { site: p.site, title: p.project_title, url: p.project_url, iconUrl: p.icon_url, matchedBy: p.matched_by } : null,
   latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, autoUpdate: p.auto_update,
   previous: p.replaced_at ? { version: p.previous_version, replacedAt: p.replaced_at.toISOString(), problem: p.problem } : null,
@@ -160,7 +168,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/plugins", {
     schema: {
-      tags: ["Hosting Providers"], summary: "The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version",
+      tags: ["Hosting Providers"], summary: "The plugins and datapacks on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version",
       params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
@@ -194,13 +202,13 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   async function findPlugin(b: Binding, file: string): Promise<Row & { plugin_name: string }> {
     const [p] = await sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
     if (!p) throw notFound("Plugin");
-    if (!p.plugin_name) throw new ApiError(409, "not_a_plugin", "Arcten can't read what plugin this jar is, so it can't be linked.");
+    if (!p.plugin_name) throw new ApiError(409, "not_a_plugin", "Arcten can't read what this file is, so it can't be linked.");
     return p as Row & { plugin_name: string };
   }
 
   app.put("/organizations/:orgId/providers/servers/:bindingId/plugins/link", {
     schema: {
-      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
+      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from, or which Modrinth page a datapack does. Counts for the plugin, or the datapack with this file name, on every server of the organisation. Audited.",
       params: BindingParams, body: z.object({ file: FileName, url: z.string().max(500) }),
       response: { 200: ServerPluginsOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
@@ -211,11 +219,13 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     await access.requirePluginLinks(b);
     const p = await findPlugin(b, req.body.file);
     const typed = req.body.url.trim();
-    const ref = pluginRefFromUrl(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`);
+    const address = /^https?:\/\//i.test(typed) ? typed : `https://${typed}`, pack = p.kind === "datapack", project = pack ? datapackFromUrl(address) : null;
+    if (pack && !project) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the datapack's page on modrinth.com. Arcten only updates datapacks from there.");
+    const ref = project ? { site: "modrinth" as const, projectId: project } : pluginRefFromUrl(address);
     if (!ref) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the plugin's page on modrinth.com, hangar.papermc.io or spigotmc.org, of its repository on github.com, or of its download on dl.pgm.fyi.");
     let page;
     try {
-      page = await newestPlugin(ref, { platform: pluginPlatform(b.external_software) ?? "paper", gameVersion: b.game_version, currentFile: p.file_name, pluginName: p.plugin_name }, github(b.organization_id));
+      page = pack ? await newestDatapack(ref.projectId, b.game_version) : await newestPlugin(ref, { platform: pluginPlatform(b.external_software) ?? "paper", gameVersion: b.game_version, currentFile: p.file_name, pluginName: p.plugin_name }, github(b.organization_id));
     } catch (err) {
       if (err instanceof PluginSiteError) throw new ApiError(502, "upstream_error", err.message);
       throw err;
@@ -223,7 +233,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!page) {
       throw new ApiError(400, "invalid_plugin_page", ref.site === "github"
         ? "Arcten can't see a repository at that address. If it is private, connect its GitHub account under Settings, Integrations first."
-        : "There is no plugin at that address.");
+        : `There is no ${p.kind} at that address.`);
     }
     await sql`
       INSERT INTO external_plugin_links (organization_id, plugin_name, site, project_id, created_by)
@@ -256,7 +266,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   app.put("/organizations/:orgId/providers/servers/:bindingId/plugins/auto-update", {
     schema: {
       tags: ["Hosting Providers"],
-      summary: "Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later. New versions are installed when Arcten finds them and load at the next restart. Audited.",
+      summary: "Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later, but not its datapacks. New versions are installed when Arcten finds them and load at the next restart. Audited.",
       params: BindingParams, body: z.object({ /** Leave out for every plugin. */ file: FileName.optional(), enabled: z.boolean() }),
       response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
     },
@@ -269,7 +279,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const done = await sql`UPDATE external_server_plugins SET auto_update = ${enabled} WHERE binding_id = ${b.id} AND file_name = ${file}`;
       if (!done.count) throw notFound("Plugin");
     } else {
-      await sql`UPDATE external_server_plugins SET auto_update = ${enabled} WHERE binding_id = ${b.id}`;
+      await sql`UPDATE external_server_plugins SET auto_update = ${enabled} WHERE binding_id = ${b.id} AND kind = 'plugin'`;
       // An own server's row follows minecraft_servers, so its setting is kept there.
       if (b.connection_id) await sql`UPDATE external_server_bindings SET plugin_auto_update = ${enabled} WHERE id = ${b.id}`;
       else await sql`UPDATE minecraft_servers SET plugin_auto_update = ${enabled} WHERE id = ${b.id}`;
@@ -360,7 +370,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
           if (!p?.update_available || !p.site || !p.project_id || !p.latest_version) throw new ApiError(409, "no_update", `There is no update for ${p?.plugin_name ?? w.file} any more.`);
           if (p.latest_version_id !== w.versionId) throw new ApiError(409, "version_changed", `A newer version of ${p.plugin_name} came out in the meantime. Look at the list again.`);
           if (!p.installable) throw new ApiError(409, "not_installable", `${p.plugin_name}: ${p.note ?? "Arcten can't download it."}`);
-          return { file: p.file_name, name: p.plugin_name, from: p.version, to: p.latest_version, versionId: w.versionId, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null };
+          return { file: p.file_name, name: p.plugin_name, ...titled(p), from: p.version, to: p.latest_version, versionId: w.versionId, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null };
         });
         const quiet = req.body.restart === "quiet" ? await quietTime(sql, b.id) : null;
         if (req.body.restart === "quiet" && !quiet) throw new ApiError(409, "quiet_time_unknown", "Arcten needs three days of player counts to know when this server is quiet. Choose another time to restart.");
@@ -403,9 +413,9 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     const rows = new Map((await pluginRows(sql, [b.id])).map((p) => [p.file_name, p]));
     const items = [...new Set(req.body.files)].map((file) => {
       const p = rows.get(file);
-      if (!p?.kept_path || !p.plugin_name) throw new ApiError(409, "nothing_to_undo", `Arcten has no older version of ${p?.plugin_name ?? file} to put back.`);
+      if (!p?.kept_path || !p.plugin_name) throw new ApiError(409, "nothing_to_undo", `Arcten has no older version of ${p?.project_title ?? p?.plugin_name ?? file} to put back.`);
       return {
-        file, name: p.plugin_name, from: p.version, to: p.previous_version ?? "the version before", versionId: "previous", site: p.site ?? "modrinth", projectId: p.project_id ?? "",
+        file, name: p.plugin_name, ...titled(p), from: p.version, to: p.previous_version ?? "the version before", versionId: "previous", site: p.site ?? "modrinth", projectId: p.project_id ?? "",
         status: "waiting", newFile: null, error: null, undo: true,
       };
     });

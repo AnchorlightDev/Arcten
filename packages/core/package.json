@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./datapacks": {
+      "types": "./dist/datapacks.d.ts",
+      "default": "./dist/datapacks.js"
+    },
     "./permissions": {
       "types": "./dist/permissions.d.ts",
       "default": "./dist/permissions.js"

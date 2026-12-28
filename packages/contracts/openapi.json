@@ -78652,7 +78652,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins": {
       "get": {
-        "summary": "The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version",
+        "summary": "The plugins and datapacks on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version",
         "tags": [
           "Hosting Providers"
         ],
@@ -78696,6 +78696,13 @@
                         "properties": {
                           "file": {
                             "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
                           },
                           "name": {
                             "type": [
@@ -78835,6 +78842,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -78981,6 +78989,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -79176,6 +79187,13 @@
                           "file": {
                             "type": "string"
                           },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
+                          },
                           "name": {
                             "type": [
                               "string",
@@ -79314,6 +79332,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -79460,6 +79479,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -79610,7 +79632,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/link": {
       "put": {
-        "summary": "Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
+        "summary": "Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from, or which Modrinth page a datapack does. Counts for the plugin, or the datapack with this file name, on every server of the organisation. Audited.",
         "tags": [
           "Hosting Providers"
         ],
@@ -79625,7 +79647,7 @@
                     "type": "string",
                     "minLength": 5,
                     "maxLength": 255,
-                    "pattern": "^[^/\\\\]+\\.jar$"
+                    "pattern": "^[^/\\\\]+\\.(jar|zip)$"
                   },
                   "url": {
                     "type": "string",
@@ -79680,6 +79702,13 @@
                         "properties": {
                           "file": {
                             "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
                           },
                           "name": {
                             "type": [
@@ -79819,6 +79848,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -79965,6 +79995,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -80234,7 +80267,7 @@
               "type": "string",
               "minLength": 5,
               "maxLength": 255,
-              "pattern": "^[^/\\\\]+\\.jar$"
+              "pattern": "^[^/\\\\]+\\.(jar|zip)$"
             },
             "in": "query",
             "name": "file",
@@ -80279,6 +80312,13 @@
                         "properties": {
                           "file": {
                             "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
                           },
                           "name": {
                             "type": [
@@ -80418,6 +80458,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -80564,6 +80605,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -80751,7 +80795,7 @@
     },
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/auto-update": {
       "put": {
-        "summary": "Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later. New versions are installed when Arcten finds them and load at the next restart. Audited.",
+        "summary": "Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later, but not its datapacks. New versions are installed when Arcten finds them and load at the next restart. Audited.",
         "tags": [
           "Hosting Providers"
         ],
@@ -80766,7 +80810,7 @@
                     "type": "string",
                     "minLength": 5,
                     "maxLength": 255,
-                    "pattern": "^[^/\\\\]+\\.jar$"
+                    "pattern": "^[^/\\\\]+\\.(jar|zip)$"
                   },
                   "enabled": {
                     "type": "boolean"
@@ -80819,6 +80863,13 @@
                         "properties": {
                           "file": {
                             "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
                           },
                           "name": {
                             "type": [
@@ -80958,6 +81009,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -81104,6 +81156,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -81299,6 +81354,13 @@
                             "file": {
                               "type": "string"
                             },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "plugin",
+                                "datapack"
+                              ]
+                            },
                             "name": {
                               "type": [
                                 "string",
@@ -81437,6 +81499,7 @@
                           },
                           "required": [
                             "file",
+                            "kind",
                             "name",
                             "version",
                             "source",
@@ -81565,6 +81628,9 @@
                                     },
                                     "undo": {
                                       "type": "boolean"
+                                    },
+                                    "title": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -81688,7 +81754,7 @@
                                 "type": "string",
                                 "minLength": 5,
                                 "maxLength": 255,
-                                "pattern": "^[^/\\\\]+\\.jar$"
+                                "pattern": "^[^/\\\\]+\\.(jar|zip)$"
                               },
                               "versionId": {
                                 "type": "string",
@@ -81857,7 +81923,7 @@
                       "type": "string",
                       "minLength": 5,
                       "maxLength": 255,
-                      "pattern": "^[^/\\\\]+\\.jar$"
+                      "pattern": "^[^/\\\\]+\\.(jar|zip)$"
                     }
                   },
                   "restart": {
@@ -81922,6 +81988,13 @@
                         "properties": {
                           "file": {
                             "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
                           },
                           "name": {
                             "type": [
@@ -82061,6 +82134,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -82207,6 +82281,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -82439,6 +82516,13 @@
                           "file": {
                             "type": "string"
                           },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
+                          },
                           "name": {
                             "type": [
                               "string",
@@ -82577,6 +82661,7 @@
                         },
                         "required": [
                           "file",
+                          "kind",
                           "name",
                           "version",
                           "source",
@@ -82723,6 +82808,9 @@
                                   },
                                   "undo": {
                                     "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [

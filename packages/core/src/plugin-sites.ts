@@ -32,7 +32,7 @@ export const MAX_PLUGIN_JAR_BYTES = 100 * 1024 * 1024;
 export interface JarInfo { name: string; version: string | null; website: string | null }
 
 /** Small text files from a zip, by name. Only the ones asked for are unpacked, and never more than 256 KiB of each. */
-function zipTexts(zip: Buffer, wanted: readonly string[]): Map<string, string> {
+export function zipTexts(zip: Buffer, wanted: readonly string[]): Map<string, string> {
   const found = new Map<string, string>();
   // The list of files is at the end, behind a comment of up to 64 KiB.
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
@@ -60,7 +60,7 @@ function yamlValue(yaml: string, key: string): string | null {
   const quoted = /^(["'])(.*?)\1/.exec(raw);
   return tidy(quoted ? quoted[2]! : raw.replace(/\s+#.*$/, ""));
 }
-const tidy = (v: unknown, max = 200): string | null =>
+export const tidy = (v: unknown, max = 200): string | null =>
   (typeof v === "string" && v.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, max)) || null;
 
 /** The version from a plugin.yml, unless the build forgot to fill it in ("${project.version}"). */
@@ -111,7 +111,7 @@ export const unfinishedVersion = (v: string) => /snapshot|alpha|beta|nightly|\bd
 
 export interface PluginRef { site: PluginSite; projectId: string }
 
-const SLUG = /^[\w.\-]{1,64}$/;
+export const SLUG = /^[\w.\-]{1,64}$/;
 
 /** The project a web address points at, or null when it isn't a plugin's page on one of the sites. */
 export function pluginRefFromUrl(address: string | null | undefined): PluginRef | null {
@@ -161,11 +161,11 @@ async function ask<T>(site: ApiSite, path: string, body?: unknown): Promise<T | 
   return (await res.json().catch(() => { throw new PluginSiteError(`${name} gave an answer Arcten couldn't read.`); })) as T;
 }
 
-/** Which Modrinth projects these jars belong to, by SHA-512. Jars Modrinth doesn't know are absent. */
-export async function modrinthByChecksum(sha512: string[]): Promise<Map<string, PluginRef & { versionId: string }>> {
+/** Which Modrinth projects and versions these files are, by SHA-512. Files Modrinth doesn't know are absent. */
+export async function modrinthByChecksum(sha512: string[]): Promise<Map<string, PluginRef & { versionId: string; version: string | null; publishedAt: string | null }>> {
   if (!sha512.length) return new Map();
-  const found = (await ask<Record<string, { id?: string; project_id?: string }>>("modrinth", "/v2/version_files", { hashes: sha512, algorithm: "sha512" })) ?? {};
-  return new Map(Object.entries(found).flatMap(([hash, v]) => (v?.id && v.project_id && SLUG.test(v.project_id) ? [[hash, { site: "modrinth" as const, projectId: v.project_id, versionId: v.id }]] : [])));
+  const found = (await ask<Record<string, { id?: string; project_id?: string; version_number?: string; date_published?: string }>>("modrinth", "/v2/version_files", { hashes: sha512, algorithm: "sha512" })) ?? {};
+  return new Map(Object.entries(found).flatMap(([hash, v]) => (v?.id && v.project_id && SLUG.test(v.project_id) ? [[hash, { site: "modrinth" as const, projectId: v.project_id, versionId: v.id, version: tidy(v.version_number, 100), publishedAt: v.date_published ?? null }]] : [])));
 }
 
 /** Which Hangar project a jar belongs to, by SHA-256. */
@@ -210,6 +210,18 @@ const ownHost = (url: string, host: string) => { try { const u = new URL(url); r
 /** A logo's address, only when it is on the site's own image host: the panel loads nothing from anywhere else. */
 const iconOn = (url: string | null | undefined, host: string) => (url && url.length <= 500 && ownHost(url, host) ? url : null);
 
+interface ModrinthVersion { id: string; version_number: string; version_type: string; date_published: string; files: { url: string; filename: string; primary: boolean; hashes: { sha512?: string } }[] }
+/** Finished versions, the newest first. */
+export const newestFirst = (versions: ModrinthVersion[]) => versions.filter((x) => x.version_type === "release").sort((a, b) => b.date_published.localeCompare(a.date_published));
+/** What looking up datapacks shares with plugins. */
+export const site = {
+  modrinthProject: (id: string) => ask<{ id?: string; title?: string; slug?: string; icon_url?: string | null }>("modrinth", `/v2/project/${id}`),
+  modrinthVersions: (id: string, query: URLSearchParams) => ask<ModrinthVersion[]>("modrinth", `/v2/project/${id}/version?${query}`),
+  modrinthIcon: (url: string | null | undefined) => iconOn(url, "cdn.modrinth.com"),
+  modrinthFile: (url: string) => ownHost(url, "cdn.modrinth.com") || !!process.env.ARCTEN_MODRINTH_API,
+  download: (from: string, url: string, sum: { algorithm: string; value: string } | null) => downloadJar(from, url, sum),
+};
+
 /** The newest finished version of a project that works on a server, or null when the project is gone. Throws PluginSiteError. */
 export async function newestPlugin(ref: PluginRef, target: PluginTarget, github: GitHubReader = publicGitHub): Promise<NewestPlugin | null> {
   if (ref.site === "github") return newestOnGitHub(github, ref.projectId, target);
@@ -222,16 +234,15 @@ export async function newestPlugin(ref: PluginRef, target: PluginTarget, github:
       loaders: JSON.stringify(target.platform === "velocity" ? ["velocity"] : ["paper", "purpur", "spigot", "bukkit", "folia"]), include_changelog: "false",
       ...(gameVersion ? { game_versions: JSON.stringify([gameVersion]) } : {}),
     });
-    type Version = { id: string; version_number: string; version_type: string; date_published: string; files: { url: string; filename: string; primary: boolean; hashes: { sha512?: string } }[] };
-    const [project, versions] = await Promise.all([ask<{ title?: string; slug?: string; icon_url?: string | null }>("modrinth", `/v2/project/${id}`), ask<Version[]>("modrinth", `/v2/project/${id}/version?${query}`)]);
+    const [project, versions] = await Promise.all([site.modrinthProject(id), site.modrinthVersions(id, query)]);
     if (!project) return null;
-    const v = (versions ?? []).filter((x) => x.version_type === "release").sort((a, b) => b.date_published.localeCompare(a.date_published))[0];
-    const about = { title: tidy(project.title, 120) ?? ref.projectId, url: `https://modrinth.com/plugin/${encodeURIComponent(project.slug ?? ref.projectId)}`, icon: iconOn(project.icon_url, "cdn.modrinth.com") };
+    const v = newestFirst(versions ?? [])[0];
+    const about = { title: tidy(project.title, 120) ?? ref.projectId, url: `https://modrinth.com/plugin/${encodeURIComponent(project.slug ?? ref.projectId)}`, icon: site.modrinthIcon(project.icon_url) };
     if (!v) return { ...about, version: null, versionId: null, download: null, note: none(target) };
     const jars = v.files.filter((f) => /\.jar$/i.test(f.filename));
     const key = pluginKey(target.currentFile);
     const file = jars.find((f) => key !== null && pluginKey(f.filename) === key) ?? jars.find((f) => f.primary) ?? jars[0];
-    const ok = file?.hashes.sha512 && (ownHost(file.url, "cdn.modrinth.com") || process.env.ARCTEN_MODRINTH_API);
+    const ok = file?.hashes.sha512 && site.modrinthFile(file.url);
     return {
       ...about, version: tidy(v.version_number, 100), versionId: v.id,
       download: ok ? { url: file.url, fileName: file.filename, checksum: { algorithm: "sha512", value: file.hashes.sha512! } } : null,
@@ -341,7 +352,7 @@ export async function downloadJar(from: string, url: string, sum: { algorithm: s
     let size = 0;
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
       size += chunk.byteLength;
-      if (size > MAX_PLUGIN_JAR_BYTES) throw new PluginSiteError("That plugin is over 100 MB, the most Arcten installs by itself.");
+      if (size > MAX_PLUGIN_JAR_BYTES) throw new PluginSiteError("That file is over 100 MB, the most Arcten installs by itself.");
       chunks.push(chunk);
     }
   } catch (err) {

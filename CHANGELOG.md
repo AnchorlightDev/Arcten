@@ -6,6 +6,11 @@
 ## Unreleased
 
 ### Added
+- **Datapack updates**: Arcten finds the datapacks in a Paper, Purpur, Spigot or Folia
+  server's world, matches them to Modrinth, and offers new versions beside plugin
+  updates, with the same approval, quiet time restarts and undo. Automatic updates are
+  off for each datapack until you turn them on. One that Modrinth doesn't recognise can
+  be linked to its page. Datapacks that are folders, not zips, aren't included.
 - **PGM updates from dl.pgm.fyi**: link PGM, or its companion plugin Community, to
   its download there, and Arcten offers new builds by approval or automatically.
   These are builds of the latest code, as the site has no others. A server with a

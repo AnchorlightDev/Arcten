@@ -62,6 +62,8 @@ const runner = {
   },
   async downloadFile(_c: string, _s: string, path: string) {
     if (path === "/logs/latest.log") return { size: log.length, stream: Readable.from([Buffer.from(log)]) };
+    // No world yet, so no datapacks. Those have their own tests.
+    if (path === "/server.properties") throw new RunnerError("not_found", "No such file");
     const name = path.replace("/plugins/", "");
     calls.push(`get ${name}`);
     return { size: files.get(name)!.length, stream: Readable.from([files.get(name)!]) };

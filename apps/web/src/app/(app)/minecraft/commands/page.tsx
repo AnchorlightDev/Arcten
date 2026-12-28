@@ -155,7 +155,7 @@ function usePluginNames(servers: string[]) {
   });
   const found = new Map<string, { name: string; on: Set<string> }>();
   results.forEach((r, i) => {
-    for (const name of [...(r.data?.plugins ?? []), ...(r.data?.disabled ?? [])].map((p) => p.name)) {
+    for (const name of [...(r.data?.plugins ?? []).filter((p) => p.kind === "plugin"), ...(r.data?.disabled ?? [])].map((p) => p.name)) {
       // Arcten looks after these two itself.
       if (!name || /^(arcten|spark)$/i.test(name)) continue;
       const known = found.get(name.toLowerCase()) ?? { name, on: new Set<string>() };

@@ -362,7 +362,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       await requireManage(sql, auth, req.params.orgId, req.params.serverId);
       const r = await load(req.params.orgId, req.params.serverId);
       await sql`UPDATE minecraft_servers SET plugin_auto_update = ${req.body.enabled} WHERE id = ${r.id}`;
-      if (req.body.applyToAll) await sql`UPDATE external_server_plugins SET auto_update = ${req.body.enabled} WHERE binding_id = ${r.id}`;
+      if (req.body.applyToAll) await sql`UPDATE external_server_plugins SET auto_update = ${req.body.enabled} WHERE binding_id = ${r.id} AND kind = 'plugin'`;
       if (req.body.applyToAll) await sql`UPDATE mc_plugins SET auto_update = ${req.body.enabled}, updated_at = now() WHERE server_id = ${r.id}`;
       await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.auto_update_setting", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { enabled: req.body.enabled, applyToAll: req.body.applyToAll } });

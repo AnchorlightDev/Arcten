@@ -14,12 +14,15 @@
  * providerPluginWatcher reads the server's log once it has started with a new version and notes a plugin
  * that didn't load, or a server that didn't come back.
  *
+ * Datapacks are kept in the same list and updated the same way, where datapacks.ts doesn't say otherwise.
+ *
  * Both also look after the Arcten plugin and spark (see @arcten/core/companion): where a person turned that
  * on, the checker queues whichever is missing or out of date, and the installer puts it on the server.
  */
 import { createHash, randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { COMPANION_FILE, COMPANION_VERSION, companionItems, companionJar, companionUnsupported, fetchSpark, isCompanionJar, isSparkJar } from "@arcten/core/companion";
+import { isDatapack, isDatapackFile } from "@arcten/core/datapacks";
 import { ownBuildByName, pluginGitHub, versionIn, type OwnBuilds } from "@arcten/core/plugin-github";
 import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError, type RunnerFileEntry } from "@arcten/core/provider-runner";
@@ -28,6 +31,7 @@ import {
   fetchPlugin, hangarByChecksum, isPluginUpdate, MAX_PLUGIN_JAR_BYTES, modrinthByChecksum, newestPlugin, newJarName, pluginPlatform, pluginRefFromUrl,
   PluginSiteError, readPluginJar, type NewestPlugin, type PluginPlatform, type PluginRef,
 } from "@arcten/core/plugin-sites";
+import { approvedDatapack, findDatapackFolder, lookUpDatapacks, replaceDatapack } from "./datapacks.js";
 
 const FOLDER = "/plugins";
 /** Where the jar an update replaced is kept, so the update can be undone. Outside the plugins folder, so no server ever loads it. */
@@ -58,8 +62,8 @@ interface PluginRow {
   auto_update: boolean;
 }
 
-async function readJar(servers: ServerControl, connectionId: string | null, serverId: string, name: string): Promise<Buffer> {
-  const { stream } = await servers.downloadFile(connectionId, serverId, `${FOLDER}/${name}`, MAX_PLUGIN_JAR_BYTES);
+async function readJar(servers: ServerControl, connectionId: string | null, serverId: string, name: string, folder = FOLDER): Promise<Buffer> {
+  const { stream } = await servers.downloadFile(connectionId, serverId, `${folder}/${name}`, MAX_PLUGIN_JAR_BYTES);
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks);
@@ -73,9 +77,31 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
     const files = await servers.listFiles(b.connection_id, b.external_server_id, FOLDER), jars = files.filter(isJar);
     // Plugins a schedule turned off, whose jar has since been deleted or renamed by hand. One noted just now may still be on its way there.
     await sql`DELETE FROM external_disabled_plugins WHERE binding_id = ${b.id} AND disabled_at < now() - interval '10 minutes' AND NOT (file_name || '.disabled' = ANY(${files.map((f) => f.name)}))`;
-    const known = new Map((await sql<PluginRow[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id}`).map((p) => [p.file_name, p]));
+    return readFiles(b, "plugin", FOLDER, jars, (jar, name) => {
+      const info = readPluginJar(jar, platform);
+      return info && { name: info.name, version: info.version ?? versionIn(name), website: info.website };
+    });
+  }
+
+  /** The same for the datapacks in the server's world. A world that isn't there yet has none. */
+  async function readDatapacks(b: Due): Promise<string | null> {
+    let folder: string, files: RunnerFileEntry[] = [];
+    try {
+      folder = await findDatapackFolder(servers, b);
+      files = await servers.listFiles(b.connection_id, b.external_server_id, folder);
+    } catch (err) {
+      // Anything else, a download that was cut off included, must not stop the plugins from being updated.
+      if (!(err instanceof RunnerError && err.code === "not_found")) return `The datapacks couldn't be read. ${err instanceof RunnerError || err instanceof PluginSiteError ? err.message.slice(0, 200) : ""}`.trim();
+      folder = "";
+    }
+    // A datapack has no name of its own. Its page gives it one, and its version.
+    return readFiles(b, "datapack", folder, files.filter((e) => !e.isDirectory && isDatapackFile(e.name)), (zip, name) => (isDatapack(zip) ? { name, version: null, website: null } : null));
+  }
+
+  async function readFiles(b: Due, kind: "plugin" | "datapack", folder: string, jars: RunnerFileEntry[], describe: (file: Buffer, name: string) => { name: string; version: string | null; website: string | null } | null): Promise<string | null> {
+    const known = new Map((await sql<PluginRow[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} AND kind = ${kind}`).map((p) => [p.file_name, p]));
     const names = jars.map((j) => j.name);
-    await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND NOT (file_name = ANY(${names}))`;
+    await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND kind = ${kind} AND NOT (file_name = ANY(${names}))`;
     let problem: string | null = null;
     await each(jars, async (j) => {
       const old = known.get(j.name);
@@ -87,12 +113,12 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       let jar: Buffer | null = null;
       if ((j.size ?? 0) <= MAX_PLUGIN_JAR_BYTES) {
         try {
-          jar = await readJar(servers, b.connection_id, b.external_server_id, j.name);
+          jar = await readJar(servers, b.connection_id, b.external_server_id, j.name, folder);
         } catch (err) {
           problem = `${j.name} couldn't be read. ${err instanceof RunnerError ? err.message.slice(0, 200) : ""}`.trim();
         }
       }
-      const info = jar && readPluginJar(jar, platform);
+      const info = jar && describe(jar, j.name);
       const sha512 = jar && sum("sha512", jar);
       if (old && sha512 !== null && sha512 === old.sha512) {
         await sql`UPDATE external_server_plugins SET file_size = ${j.size}, file_modified = ${j.modifiedAt} WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
@@ -102,9 +128,9 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
       await sql`
         INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, error, auto_update)
-        VALUES (${b.id}, ${j.name}, ${j.size}, ${j.modifiedAt}, ${sha512}, ${jar && sum("sha256", jar)}, ${info?.name ?? null}, ${info && (info.version ?? versionIn(j.name))}, ${info?.website ?? null},
-                ${jar ? null : (j.size ?? 0) > MAX_PLUGIN_JAR_BYTES ? "This jar is over 100 MB, so Arcten doesn't read it." : "This jar couldn't be read."},
-                ${old?.auto_update ?? b.plugin_auto_update})
+        VALUES (${b.id}, ${j.name}, ${j.size}, ${j.modifiedAt}, ${sha512}, ${jar && sum("sha256", jar)}, ${info?.name ?? null}, ${info?.version ?? null}, ${info?.website ?? null},
+                ${jar ? null : (j.size ?? 0) > MAX_PLUGIN_JAR_BYTES ? "This file is over 100 MB, so Arcten doesn't read it." : "This file couldn't be read."},
+                ${old?.auto_update ?? (kind === "plugin" && b.plugin_auto_update)})
         ON CONFLICT DO NOTHING`;
     });
     return problem;
@@ -118,7 +144,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       LEFT JOIN external_plugin_links l ON l.organization_id = ${b.organization_id} AND l.plugin_name = lower(p.plugin_name)
       -- Arcten installed this very file from SpigotMC on one of its own servers. SpigotMC has no checksums to find that out by.
       LEFT JOIN mc_plugins i ON i.server_id = p.binding_id AND i.filename = p.file_name AND i.source = 'spigot' AND i.sha512 = p.sha512
-      WHERE p.binding_id = ${b.id} AND p.plugin_name IS NOT NULL ORDER BY p.file_name`;
+      WHERE p.binding_id = ${b.id} AND p.kind = 'plugin' AND p.plugin_name IS NOT NULL ORDER BY p.file_name`;
     let problem: string | null = null;
     const failed = (err: unknown) => {
       if (!(err instanceof PluginSiteError)) throw err;
@@ -221,15 +247,17 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
    * restart. A version that failed or was cancelled is left for a person, so it isn't tried over and over.
    */
   async function queueAutomatic(b: Due): Promise<void> {
-    const plugins = await sql<{ file_name: string; plugin_name: string; version: string | null; latest_version: string; latest_version_id: string; site: PluginRef["site"]; project_id: string }[]>`
-      SELECT file_name, plugin_name, version, latest_version, latest_version_id, site, project_id FROM external_server_plugins p
+    const plugins = await sql<{ file_name: string; plugin_name: string; title: string | null; version: string | null; latest_version: string; latest_version_id: string; site: PluginRef["site"]; project_id: string }[]>`
+      SELECT file_name, plugin_name, CASE WHEN kind = 'datapack' THEN project_title END AS title, version, latest_version, latest_version_id, site, project_id FROM external_server_plugins p
       WHERE binding_id = ${b.id} AND auto_update AND update_available AND installable AND plugin_name IS NOT NULL AND site IS NOT NULL AND latest_version_id IS NOT NULL
+        -- A datapack Modrinth doesn't know may have been changed by hand. Replacing it is up to a person.
+        AND (kind = 'plugin' OR installed_version_id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = p.binding_id
                           AND u.items @> jsonb_build_array(jsonb_build_object('name', p.plugin_name, 'versionId', p.latest_version_id)))
       ORDER BY file_name`;
     if (!plugins.length) return;
     const items: UpdateItem[] = plugins.map((p) => ({
-      file: p.file_name, name: p.plugin_name, from: p.version, to: p.latest_version, versionId: p.latest_version_id, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null,
+      file: p.file_name, name: p.plugin_name, ...(p.title ? { title: p.title } : {}), from: p.version, to: p.latest_version, versionId: p.latest_version_id, site: p.site, projectId: p.project_id, status: "waiting", newFile: null, error: null,
     }));
     await sql`
       INSERT INTO external_plugin_updates (binding_id, organization_id, items, restart) VALUES (${b.id}, ${b.organization_id}, ${sql.json(items as never)}, 'none')
@@ -261,6 +289,11 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
           const unread = await readFolder(b, platform);
           await keepCompanion(b);
           error = (await lookUp(b, platform)) ?? unread;
+          // A proxy has no world.
+          if (platform === "paper") {
+            const packs = await readDatapacks(b);
+            error = [error, (await lookUpDatapacks(sql, b, each)) ?? packs].find(Boolean) ?? null;
+          }
           await queueAutomatic(b);
         }
       } catch (err) {
@@ -282,6 +315,8 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
 export interface UpdateItem {
   file: string; name: string; from: string | null; to: string; versionId: string; site: PluginRef["site"] | "arcten" | "spark"; projectId: string;
   status: "waiting" | "done" | "failed"; newFile: string | null; error: string | null;
+  /** What people know a datapack as. Its `name` is its file name. */
+  title?: string;
   /** Put the version from before the last update back, instead of installing one from a site. */
   undo?: boolean;
 }
@@ -322,6 +357,38 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
     await remember(u, item, name, info.version ?? item.to, kept);
     return name;
+  }
+
+  /** Put the new version of a datapack on the server, or the one from before the last update back. */
+  async function installDatapack(u: OpenUpdate, item: UpdateItem, folder: string, files: Set<string>): Promise<string> {
+    if (!files.has(item.file)) throw new PluginSiteError(`${item.file} is no longer on the server.`);
+    const plugin = item.name.toLowerCase(), aside = `${OLD_FOLDER}/${u.id.slice(0, 8)}-${item.file}`;
+    if (item.undo) {
+      const [old] = await sql<{ kept_path: string }[]>`SELECT kept_path FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin} AND file_name = ${item.file}`;
+      if (!old) throw new PluginSiteError(`Arcten has no older version of ${item.title ?? item.file} to put back.`);
+      const kept = await servers.listFiles(u.connection_id, u.external_server_id, OLD_FOLDER).catch((err) => { if (err instanceof RunnerError && err.code === "not_found") return []; throw err; });
+      if (!kept.some((e) => `${OLD_FOLDER}/${e.name}` === old.kept_path)) {
+        await sql`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin}`;
+        throw new PluginSiteError("The old version is no longer on the server, so it can't be put back.");
+      }
+      await replaceDatapack(servers, u, folder, item.file, old.kept_path, aside);
+      await sql`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin}`;
+      await sql`
+        UPDATE external_server_plugins SET file_size = NULL, file_modified = NULL, sha512 = NULL, sha256 = NULL, version = ${item.to}, installed_version_id = NULL
+        WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
+      // The newer one can be fetched again, so it only takes up room.
+      await servers.deleteFile(u.connection_id, u.external_server_id, aside).catch(() => {});
+      return item.file;
+    }
+    const zip = await approvedDatapack(item.projectId, u.game_version, item.versionId, item.to);
+    await replaceDatapack(servers, u, folder, item.file, zip, aside);
+    await sql`
+      UPDATE external_server_plugins
+      SET file_size = ${zip.length}, file_modified = NULL, sha512 = ${sum("sha512", zip)}, sha256 = ${sum("sha256", zip)},
+          version = ${item.to}, installed_version_id = ${item.versionId}, update_available = false, note = NULL, error = NULL
+      WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
+    await remember(u, item, item.file, item.to, aside);
+    return item.file;
   }
 
   /** Note where the replaced jar is. The one kept from the update before makes way for it. */
@@ -498,15 +565,19 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       return saved?.status === "installing";
     };
     const platform = pluginPlatform(u.external_software);
-    let jars: Set<string> | null = null, problem = "This server's software doesn't use plugins.";
-    if (platform) {
-      try { jars = new Set((await servers.listFiles(u.connection_id, u.external_server_id, FOLDER)).filter(isJar).map((e) => e.name)); }
-      catch (err) { problem = err instanceof RunnerError ? err.message.slice(0, 300) : "The plugins folder couldn't be read."; }
-    }
+    /** The files in a folder, read once, and only when an item needs it. Failing for one kind doesn't stop the other. */
+    const listed = async (folder: string, wanted: (e: RunnerFileEntry) => boolean) =>
+      ({ folder, files: new Set((await servers.listFiles(u.connection_id, u.external_server_id, folder)).filter(wanted).map((e) => e.name)) });
+    let jars: ReturnType<typeof listed> | undefined, packs: ReturnType<typeof listed> | undefined;
     for (const item of items) {
       try {
-        if (!platform || !jars) throw new PluginSiteError(problem);
-        item.newFile = await install(u, item, platform, jars);
+        if (!platform) throw new PluginSiteError("This server's software doesn't use plugins.");
+        if (isDatapackFile(item.file)) {
+          const { folder, files } = await (packs ??= findDatapackFolder(servers, u).then((f) => listed(f, (e) => !e.isDirectory && isDatapackFile(e.name))));
+          item.newFile = await installDatapack(u, item, folder, files);
+        } else {
+          item.newFile = await install(u, item, platform, (await (jars ??= listed(FOLDER, isJar))).files);
+        }
         item.status = "done";
       } catch (err) {
         item.status = "failed";

@@ -369,10 +369,10 @@ export function createArctenServer(ctx: ApiContext): McpServer {
       return files.map((f) => (f.isDirectory ? `${f.path}/` : `${f.path} (${f.size ?? "?"} bytes)`)).join("\n") || "This folder is empty.";
     });
 
-  tool("list_provider_plugins", "read", "List the plugins on a Minecraft server: version, where each comes from, whether there is an update, and how the last update went",
+  tool("list_provider_plugins", "read", "List the plugins and datapacks on a Minecraft server: version, where each comes from, whether there is an update, and how the last update went",
     { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/plugins`));
 
-  tool("list_provider_plugin_updates", "read", "List every Minecraft server that has plugin updates, and how far an approved update is. Gives the `file` and `latestVersionId` that provider_update_plugins needs.",
+  tool("list_provider_plugin_updates", "read", "List every Minecraft server that has plugin or datapack updates, and how far an approved update is. Gives the `file` and `latestVersionId` that provider_update_plugins needs.",
     { org }, async ({ org }) => api.json(`${await orgPath(org)}/providers/plugins/updates`));
 
   tool("provider_check_updates", "write", "Have Arcten look for software and plugin updates on a Minecraft server now. It changes nothing on the server. Read the results about half a minute later.",
@@ -385,7 +385,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
     });
 
   tool("provider_update_plugins", "destructive",
-    "Install plugin updates on one or several Minecraft servers. Only updates that list_provider_plugin_updates shows as installable can be named. The old jars are replaced.",
+    "Install plugin and datapack updates on one or several Minecraft servers. Only updates that list_provider_plugin_updates shows as installable can be named. The old files are replaced. A datapack (kind: datapack) can change the world itself, which undoing doesn't reverse, so suggest a backup first.",
     {
       org, restart, delayMinutes,
       servers: z.array(z.object({
@@ -399,7 +399,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
     });
 
   tool("provider_plugin_auto_update", "write",
-    "Turn automatic updates on or off for one plugin on a Minecraft server, or for every plugin on it and those added later. New versions are installed when Arcten finds them and load at the next restart.",
+    "Turn automatic updates on or off for one plugin on a Minecraft server, or for every plugin on it and those added later, but not its datapacks. New versions are installed when Arcten finds them and load at the next restart.",
     { org, bindingId: anyServer, enabled: z.boolean(), file: z.string().min(1).optional().describe("The plugin's `file`. Leave out for every plugin.") },
     async ({ org, bindingId, ...body }) => {
       await api.json(`${await external(org, bindingId)}/plugins/auto-update`, post(body, "PUT"));
@@ -407,7 +407,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
     });
 
   tool("provider_undo_plugin_update", "write",
-    "Put back the version plugins had before their last update on a Minecraft server. Only plugins that list_provider_plugins shows with `previous` can go back. Only the jar goes back, not settings or data the newer version changed.",
+    "Put back the version plugins had before their last update on a Minecraft server. Only plugins that list_provider_plugins shows with `previous` can go back. Works for datapacks too. Only the file goes back, not settings, data or parts of the world the newer version changed.",
     { org, bindingId: anyServer, files: z.array(z.string().min(1)).min(1).max(200).describe("The plugins' `file`"), restart: z.enum(["none", "now"]).describe("Whether to restart the server after a countdown to load them"), delayMinutes },
     async ({ org, bindingId, ...body }) => { await api.json(`${await external(org, bindingId)}/plugins/undo`, post(body)); return "The old version is being put back. list_provider_plugins shows how it goes."; });
 

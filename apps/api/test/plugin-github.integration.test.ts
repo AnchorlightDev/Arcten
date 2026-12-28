@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pickReleaseJar, pluginGitHub, versionIn } from "@arcten/core/plugin-github";
 import { pluginRefFromUrl, readPluginJar } from "@arcten/core/plugin-sites";
-import type { ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { RunnerError, type ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { providerPluginChecker, providerPluginInstaller } from "../../worker/src/provider-plugins.js";
 import { saveAppConfig } from "../src/github.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
@@ -61,7 +61,7 @@ const asset = (id: number, name: string, jar: Buffer, digest = true): Asset => {
 const release = (repo: string, tag: string, day: number, list: Asset[], prerelease = false) => ({ tag_name: tag, html_url: `https://github.com/${repo}/releases/tag/${tag}`, draft: false, prerelease, published_at: `2026-02-${String(day).padStart(2, "0")}T00:00:00Z`, assets: list });
 const runner = {
   listFiles: async (_c: string, _s: string, dir: string) => (dir === "/plugins" ? [...files].map(([name, b]) => ({ name, isDirectory: false, size: b.length, modifiedAt: sha(b) })) : []),
-  downloadFile: async (_c: string, _s: string, path: string) => { const b = files.get(path.slice(9))!; return { size: b.length, stream: Readable.from([b]) }; },
+  downloadFile: async (_c: string, _s: string, path: string) => { const b = files.get(path.slice(9)); if (!b) throw new RunnerError("not_found", "No such file"); return { size: b.length, stream: Readable.from([b]) }; },
   uploadFile: async (_c: string, _s: string, path: string, b: Buffer) => { files.set(path.slice(9), b); return { ok: true, bytes: b.length }; },
   deleteFile: async (_c: string, _s: string, path: string) => { files.delete(path.slice(9)); return { ok: true }; },
   moveFile: async (_c: string, _s: string, from: string) => { files.delete(from.slice(9)); return { ok: true }; },

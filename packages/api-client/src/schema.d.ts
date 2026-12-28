@@ -33766,7 +33766,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version */
+        /** The plugins and datapacks on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version */
         get: {
             parameters: {
                 query?: never;
@@ -33789,6 +33789,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -33841,6 +33843,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
@@ -33924,6 +33927,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -33976,6 +33981,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
@@ -34033,7 +34039,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from. Counts for the plugin on every server of the organisation. Audited. */
+        /** Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from, or which Modrinth page a datapack does. Counts for the plugin, or the datapack with this file name, on every server of the organisation. Audited. */
         put: {
             parameters: {
                 query?: never;
@@ -34063,6 +34069,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -34115,6 +34123,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
@@ -34232,6 +34241,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -34284,6 +34295,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
@@ -34356,7 +34368,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later. New versions are installed when Arcten finds them and load at the next restart. Audited. */
+        /** Turn automatic updates on or off for one plugin, or for every plugin on a server and those added later, but not its datapacks. New versions are installed when Arcten finds them and load at the next restart. Audited. */
         put: {
             parameters: {
                 query?: never;
@@ -34386,6 +34398,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -34438,6 +34452,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
@@ -34520,6 +34535,8 @@ export interface paths {
                             own: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -34568,6 +34585,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                         }[];
@@ -34720,6 +34738,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -34772,6 +34792,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
@@ -34870,6 +34891,8 @@ export interface paths {
                             supported: boolean;
                             plugins: {
                                 file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
                                 name: string | null;
                                 version: string | null;
                                 source: {
@@ -34922,6 +34945,7 @@ export interface paths {
                                     newFile: string | null;
                                     error: string | null;
                                     undo?: boolean;
+                                    title?: string;
                                 }[];
                             } | null;
                             quietTime: {
