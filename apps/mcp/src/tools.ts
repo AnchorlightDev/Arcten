@@ -425,21 +425,24 @@ export function createArctenServer(ctx: ApiContext): McpServer {
     },
     async ({ org, bindingIds, ...body }) => api.json(`${await orgPath(org)}/providers/players`, post({ ...body, servers: bindingIds })));
 
-  tool("list_scheduled_commands", "read", "List the console commands Arcten sends to Minecraft servers at set times, when each runs next, and how the last run went on each server",
+  tool("list_scheduled_commands", "read", "List what Arcten does on Minecraft servers at set times (console commands, turning plugins on or off, restarts), when each schedule runs next, and how the last run went on each server",
     { org }, async ({ org }) => api.json(`${await orgPath(org)}/minecraft/command-schedules`));
 
   tool("save_scheduled_command", "write",
-    "Create a schedule that sends console commands to Minecraft servers at set times, or change one. Commands run with full operator rights. To change one, give its scheduleId and every field, as they replace what is there.",
+    "Create a schedule for Minecraft servers, or change one. It sends console commands, then turns plugins on or off, then restarts with a warning to players: any of the three, again and again (cron) or once (runAt), for example when an event ends. Plugin changes only take effect at a restart. Commands run with full operator rights. To change one, give its scheduleId and every field, as they replace what is there.",
     {
       org, scheduleId: z.string().optional().describe("From list_scheduled_commands. Leave out for a new one."), name: z.string().min(1).max(80),
-      commands: z.array(z.string().min(1).max(500)).min(1).max(10).describe("Sent in this order, for example `say Hello`"),
-      cron: z.string().describe("Five fields: minute, hour, day of the month, month, day of the week"), timeZone: z.string().describe("For example Australia/Sydney"),
-      bindingIds, onlyWithPlayers: z.boolean().default(true).describe("Skip a server while nobody is on it"), enabled: z.boolean().default(true),
+      commands: z.array(z.string().min(1).max(500)).max(10).default([]).describe("Sent in this order, for example `say Hello`"),
+      plugins: z.array(z.object({ name: z.string().min(1).max(100).describe("As in list_provider_plugins"), enabled: z.boolean() })).max(20).default([]).describe("Plugins to turn on or off. Only one a schedule turned off can be turned on."),
+      restartMinutes: z.number().int().min(1).max(60).nullable().default(null).describe("Restart at the end, warning players for this many minutes. Null for no restart."),
+      cron: z.string().nullable().default(null).describe("Five fields: minute, hour, day of the month, month, day of the week. Leave out with runAt."),
+      runAt: z.string().nullable().default(null).describe("To run once: ISO 8601 with an offset. Leave out with cron."), timeZone: z.string().describe("For example Australia/Sydney"),
+      bindingIds, onlyWithPlayers: z.boolean().default(true).describe("Don't send the commands while nobody is on. Plugins and the restart don't wait for players."), enabled: z.boolean().default(true),
     },
     async ({ org, scheduleId, bindingIds, ...body }) =>
       api.json(`${await orgPath(org)}/minecraft/command-schedules${scheduleId ? `/${enc(scheduleId)}` : ""}`, post({ ...body, servers: bindingIds }, scheduleId ? "PUT" : "POST")));
 
-  tool("run_scheduled_command", "write", "Send a schedule's commands now, whoever is online",
+  tool("run_scheduled_command", "write", "Run a schedule now, whoever is online: its commands, plugin changes and restart",
     { org, scheduleId: z.string() }, async ({ org, scheduleId }) => api.json(`${await orgPath(org)}/minecraft/command-schedules/${enc(scheduleId)}/run`, post({})));
 
   tool("provider_cancel_plugin_update", "write", "Cancel plugin updates that haven't started on a Minecraft server, or the restart at the quiet time that would load them",

@@ -230,6 +230,12 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
         </ul>
       )}
 
+      {s.disabled.length > 0 && (
+        <p className="border-t border-line px-4 py-3 text-xs text-muted">
+          Turned off by a schedule: {s.disabled.map((d) => `${d.name} (${timeAgo(d.disabledAt)})`).join(", ")}. A <Link href="/minecraft/commands" className="text-accent-text hover:underline">schedule</Link> can turn {s.disabled.length === 1 ? "it" : "them"} on again.
+        </p>
+      )}
+
       {canManage && !busy && ready.length > 0 && (
         <div className="flex flex-wrap items-end gap-2 border-t border-line px-4 py-3">
           <RestartChoice id="plugins" value={when} onChange={setRestart} delay={delay} onDelay={setDelay} disabled={update.isPending} quiet={s.quietTime && `At its quiet time: ${quietLabel(s.quietTime)}`} />

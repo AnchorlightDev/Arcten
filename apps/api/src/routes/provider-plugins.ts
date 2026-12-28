@@ -79,6 +79,8 @@ const ServerPluginsOut = z.object({
   /** False when this server's software doesn't load plugins from these sites. */
   supported: z.boolean(),
   plugins: z.array(PluginOut),
+  /** Plugins a schedule turned off. Their jars are still on the server, but it doesn't load them. */
+  disabled: z.array(z.object({ name: z.string(), version: z.string().nullable(), disabledAt: z.string() })),
   /** Whether a plugin that is new on this server starts with automatic updates on. */
   autoUpdateDefault: z.boolean(),
   checkedAt: z.string().nullable(),
@@ -136,17 +138,18 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
   }
 
   async function state(b: Binding): Promise<z.infer<typeof ServerPluginsOut>> {
-    if (!pluginPlatform(b.external_software)) return { supported: false, plugins: [], autoUpdateDefault: false, checkedAt: null, checking: false, error: null, update: null, quietTime: null };
-    const [plugins, [check], [u], quiet] = await Promise.all([
+    if (!pluginPlatform(b.external_software)) return { supported: false, plugins: [], disabled: [], autoUpdateDefault: false, checkedAt: null, checking: false, error: null, update: null, quietTime: null };
+    const [plugins, [check], [u], quiet, disabled] = await Promise.all([
       pluginRows(sql, [b.id]),
       sql<{ checked_at: Date | null; due: boolean; error: string | null }[]>`SELECT checked_at, check_after <= now() AS due, error FROM external_server_plugin_checks WHERE binding_id = ${b.id}`,
       sql<UpdateRow[]>`
         SELECT u.status, u.restart, u.restart_at, u.created_at, u.note, u.items, who.display_name FROM external_plugin_updates u
         LEFT JOIN users who ON who.id = u.requested_by WHERE u.binding_id = ${b.id} ORDER BY u.created_at DESC LIMIT 1`,
       quietTime(sql, b.id),
+      sql<{ plugin_name: string; version: string | null; disabled_at: Date }[]>`SELECT plugin_name, version, disabled_at FROM external_disabled_plugins WHERE binding_id = ${b.id} ORDER BY lower(plugin_name)`,
     ]);
     return {
-      supported: true, plugins: plugins.map(toPlugin), autoUpdateDefault: b.plugin_auto_update, checkedAt: check?.checked_at?.toISOString() ?? null, checking: !check || check.due, error: check?.error ?? null, quietTime: quiet,
+      supported: true, plugins: plugins.map(toPlugin), disabled: disabled.map((d) => ({ name: d.plugin_name, version: d.version, disabledAt: d.disabled_at.toISOString() })), autoUpdateDefault: b.plugin_auto_update, checkedAt: check?.checked_at?.toISOString() ?? null, checking: !check || check.due, error: check?.error ?? null, quietTime: quiet,
       update: u ? toUpdate(u) : null,
     };
   }

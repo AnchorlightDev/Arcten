@@ -628,11 +628,11 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
-  // Scheduled commands that didn't reach a server the last time.
+  // Schedules that failed on a server the last time.
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), b.organization_id, 'scheduled_command_failed', 'warning', ${target},
-           'Scheduled commands didn''t reach ' || b.external_name || ': ' || string_agg(s.name, ', ' ORDER BY s.name) || '.', 'scheduled_command_failed:' || b.id, now()
+           'A schedule failed on ' || b.external_name || ': ' || string_agg(s.name, ', ' ORDER BY s.name) || '.', 'scheduled_command_failed:' || b.id, now()
     FROM minecraft_command_schedule_servers x JOIN minecraft_command_schedules s ON s.id = x.schedule_id JOIN external_server_bindings b ON b.id = x.binding_id
     JOIN LATERAL (SELECT status, ran_at FROM minecraft_command_runs r WHERE r.schedule_id = x.schedule_id AND r.binding_id = x.binding_id ORDER BY r.ran_at DESC, r.id DESC LIMIT 1) r ON true
     WHERE s.enabled AND r.status = 'failed' AND r.ran_at > now() - interval '24 hours'

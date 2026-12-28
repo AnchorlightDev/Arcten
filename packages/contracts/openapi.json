@@ -36260,7 +36260,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/command-schedules": {
       "get": {
-        "summary": "Console commands that are sent to Minecraft servers at set times, and how the last run went on each server",
+        "summary": "What is done on Minecraft servers at set times (console commands, turning plugins on or off, restarts), and how the last run went on each server",
         "tags": [
           "Minecraft"
         ],
@@ -36300,8 +36300,42 @@
                           "type": "string"
                         }
                       },
+                      "plugins": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "enabled"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "restartMinutes": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
                       "cron": {
-                        "type": "string"
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "runAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "timeZone": {
                         "type": "string"
@@ -36390,7 +36424,10 @@
                       "id",
                       "name",
                       "commands",
+                      "plugins",
+                      "restartMinutes",
                       "cron",
+                      "runAt",
                       "timeZone",
                       "onlyWithPlayers",
                       "enabled",
@@ -36444,7 +36481,7 @@
         }
       },
       "post": {
-        "summary": "Send console commands to one or several Minecraft servers at set times. Audited.",
+        "summary": "Send console commands, turn plugins on or off and restart, on one or several Minecraft servers, at set times or once. Audited.",
         "tags": [
           "Minecraft"
         ],
@@ -36461,17 +36498,72 @@
                     "maxLength": 80
                   },
                   "commands": {
-                    "minItems": 1,
                     "maxItems": 10,
                     "type": "array",
                     "items": {
                       "type": "string"
                     }
                   },
+                  "plugins": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "enabled"
+                      ]
+                    }
+                  },
+                  "restartMinutes": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 60
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "cron": {
-                    "type": "string",
-                    "minLength": 9,
-                    "maxLength": 120
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 9,
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "runAt": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "timeZone": {
                     "type": "string",
@@ -36498,8 +36590,6 @@
                 },
                 "required": [
                   "name",
-                  "commands",
-                  "cron",
                   "timeZone",
                   "servers"
                 ]
@@ -36541,8 +36631,42 @@
                         "type": "string"
                       }
                     },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "enabled"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "restartMinutes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "cron": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "timeZone": {
                       "type": "string"
@@ -36631,7 +36755,10 @@
                     "id",
                     "name",
                     "commands",
+                    "plugins",
+                    "restartMinutes",
                     "cron",
+                    "runAt",
                     "timeZone",
                     "onlyWithPlayers",
                     "enabled",
@@ -36797,7 +36924,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/command-schedules/{scheduleId}": {
       "put": {
-        "summary": "Change scheduled commands, or turn them on or off. Send all of it, not only what changes. Audited.",
+        "summary": "Change a schedule, or turn it on or off. Send all of it, not only what changes. Audited.",
         "tags": [
           "Minecraft"
         ],
@@ -36814,17 +36941,72 @@
                     "maxLength": 80
                   },
                   "commands": {
-                    "minItems": 1,
                     "maxItems": 10,
                     "type": "array",
                     "items": {
                       "type": "string"
                     }
                   },
+                  "plugins": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "enabled"
+                      ]
+                    }
+                  },
+                  "restartMinutes": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 60
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "cron": {
-                    "type": "string",
-                    "minLength": 9,
-                    "maxLength": 120
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 9,
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "runAt": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "timeZone": {
                     "type": "string",
@@ -36851,8 +37033,6 @@
                 },
                 "required": [
                   "name",
-                  "commands",
-                  "cron",
                   "timeZone",
                   "servers"
                 ]
@@ -36904,8 +37084,42 @@
                         "type": "string"
                       }
                     },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "enabled"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "restartMinutes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "cron": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "timeZone": {
                       "type": "string"
@@ -36994,7 +37208,10 @@
                     "id",
                     "name",
                     "commands",
+                    "plugins",
+                    "restartMinutes",
                     "cron",
+                    "runAt",
                     "timeZone",
                     "onlyWithPlayers",
                     "enabled",
@@ -37121,7 +37338,7 @@
         }
       },
       "delete": {
-        "summary": "Delete scheduled commands. Audited.",
+        "summary": "Delete a schedule. Plugins it turned off stay off. Audited.",
         "tags": [
           "Minecraft"
         ],
@@ -37230,7 +37447,7 @@
     },
     "/api/v1/organizations/{orgId}/minecraft/command-schedules/{scheduleId}/run": {
       "post": {
-        "summary": "Send scheduled commands now, whoever is online. They go out within a few seconds. Audited.",
+        "summary": "Run a schedule now, whoever is online. It starts within a few seconds. Audited.",
         "tags": [
           "Minecraft"
         ],
@@ -37278,8 +37495,42 @@
                         "type": "string"
                       }
                     },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "enabled"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "restartMinutes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "cron": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "timeZone": {
                       "type": "string"
@@ -37368,7 +37619,10 @@
                     "id",
                     "name",
                     "commands",
+                    "plugins",
+                    "restartMinutes",
                     "cron",
+                    "runAt",
                     "timeZone",
                     "onlyWithPlayers",
                     "enabled",
@@ -77952,6 +78206,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -78115,6 +78395,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",
@@ -78403,6 +78684,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -78566,6 +78873,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",
@@ -78880,6 +79188,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -79043,6 +79377,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",
@@ -79451,6 +79786,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -79614,6 +79975,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",
@@ -79963,6 +80325,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -80126,6 +80514,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",
@@ -81037,6 +81426,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -81200,6 +81615,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",
@@ -81525,6 +81941,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "autoUpdateDefault": {
                       "type": "boolean"
                     },
@@ -81688,6 +82130,7 @@
                   "required": [
                     "supported",
                     "plugins",
+                    "disabled",
                     "autoUpdateDefault",
                     "checkedAt",
                     "checking",

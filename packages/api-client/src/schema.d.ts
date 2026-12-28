@@ -15617,7 +15617,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Console commands that are sent to Minecraft servers at set times, and how the last run went on each server */
+        /** What is done on Minecraft servers at set times (console commands, turning plugins on or off, restarts), and how the last run went on each server */
         get: {
             parameters: {
                 query?: never;
@@ -15640,7 +15640,13 @@ export interface paths {
                             id: string;
                             name: string;
                             commands: string[];
-                            cron: string;
+                            plugins: {
+                                name: string;
+                                enabled: boolean;
+                            }[];
+                            restartMinutes: number | null;
+                            cron: string | null;
+                            runAt: string | null;
                             timeZone: string;
                             onlyWithPlayers: boolean;
                             enabled: boolean;
@@ -15680,7 +15686,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Send console commands to one or several Minecraft servers at set times. Audited. */
+        /** Send console commands, turn plugins on or off and restart, on one or several Minecraft servers, at set times or once. Audited. */
         post: {
             parameters: {
                 query?: never;
@@ -15694,8 +15700,18 @@ export interface paths {
                 content: {
                     "application/json": {
                         name: string;
-                        commands: string[];
-                        cron: string;
+                        commands?: string[];
+                        /** @default [] */
+                        plugins?: {
+                            name: string;
+                            enabled: boolean;
+                        }[];
+                        /** @default null */
+                        restartMinutes?: number | null;
+                        /** @default null */
+                        cron?: string | null;
+                        /** @default null */
+                        runAt?: string | null;
                         timeZone: string;
                         servers: string[];
                         /** @default false */
@@ -15717,7 +15733,13 @@ export interface paths {
                             id: string;
                             name: string;
                             commands: string[];
-                            cron: string;
+                            plugins: {
+                                name: string;
+                                enabled: boolean;
+                            }[];
+                            restartMinutes: number | null;
+                            cron: string | null;
+                            runAt: string | null;
                             timeZone: string;
                             onlyWithPlayers: boolean;
                             enabled: boolean;
@@ -15818,7 +15840,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change scheduled commands, or turn them on or off. Send all of it, not only what changes. Audited. */
+        /** Change a schedule, or turn it on or off. Send all of it, not only what changes. Audited. */
         put: {
             parameters: {
                 query?: never;
@@ -15833,8 +15855,18 @@ export interface paths {
                 content: {
                     "application/json": {
                         name: string;
-                        commands: string[];
-                        cron: string;
+                        commands?: string[];
+                        /** @default [] */
+                        plugins?: {
+                            name: string;
+                            enabled: boolean;
+                        }[];
+                        /** @default null */
+                        restartMinutes?: number | null;
+                        /** @default null */
+                        cron?: string | null;
+                        /** @default null */
+                        runAt?: string | null;
                         timeZone: string;
                         servers: string[];
                         /** @default false */
@@ -15856,7 +15888,13 @@ export interface paths {
                             id: string;
                             name: string;
                             commands: string[];
-                            cron: string;
+                            plugins: {
+                                name: string;
+                                enabled: boolean;
+                            }[];
+                            restartMinutes: number | null;
+                            cron: string | null;
+                            runAt: string | null;
                             timeZone: string;
                             onlyWithPlayers: boolean;
                             enabled: boolean;
@@ -15928,7 +15966,7 @@ export interface paths {
             };
         };
         post?: never;
-        /** Delete scheduled commands. Audited. */
+        /** Delete a schedule. Plugins it turned off stay off. Audited. */
         delete: {
             parameters: {
                 query?: never;
@@ -15996,7 +16034,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send scheduled commands now, whoever is online. They go out within a few seconds. Audited. */
+        /** Run a schedule now, whoever is online. It starts within a few seconds. Audited. */
         post: {
             parameters: {
                 query?: never;
@@ -16020,7 +16058,13 @@ export interface paths {
                             id: string;
                             name: string;
                             commands: string[];
-                            cron: string;
+                            plugins: {
+                                name: string;
+                                enabled: boolean;
+                            }[];
+                            restartMinutes: number | null;
+                            cron: string | null;
+                            runAt: string | null;
                             timeZone: string;
                             onlyWithPlayers: boolean;
                             enabled: boolean;
@@ -33492,6 +33536,11 @@ export interface paths {
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
+                            }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
@@ -33621,6 +33670,11 @@ export interface paths {
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
+                            }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
                             }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;
@@ -33755,6 +33809,11 @@ export interface paths {
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
+                            }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
                             }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;
@@ -33920,6 +33979,11 @@ export interface paths {
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
+                            }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
@@ -34068,6 +34132,11 @@ export interface paths {
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
+                            }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
                             }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;
@@ -34398,6 +34467,11 @@ export interface paths {
                                 note: string | null;
                                 error: string | null;
                             }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
+                            }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;
                             checking: boolean;
@@ -34542,6 +34616,11 @@ export interface paths {
                                 installable: boolean;
                                 note: string | null;
                                 error: string | null;
+                            }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
                             }[];
                             autoUpdateDefault: boolean;
                             checkedAt: string | null;

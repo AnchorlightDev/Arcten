@@ -1,7 +1,7 @@
 /**
- * Players and scheduled commands, for every Minecraft server: Arcten's own, whose `bindingId` is the
- * server's id, and those at a hosting provider. Player actions are sent straight away. Scheduled commands
- * are sent by the worker (see apps/worker/src/command-schedules.ts).
+ * Players and schedules (commands, plugin changes and restarts at set times), for every Minecraft server: Arcten's own, whose `bindingId` is the
+ * server's id, and those at a hosting provider. Player actions are sent straight away. Schedules are run
+ * by the worker (see apps/worker/src/command-schedules.ts).
  */
 import { text } from "node:stream/consumers";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -11,9 +11,10 @@ import { MAX_CONSOLE_COMMAND, ProviderRunnerClient, RunnerError } from "@arcten/
 import { ServerControl } from "@arcten/core/server-control";
 import { audit } from "../audit.js";
 import { isValidTimeZone, nextCronRun } from "../cron.js";
+import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S } from "@arcten/core/provider-restarts";
 import { ApiError, ErrorBody, notFound, requireAuth } from "../http.js";
 import { Id } from "../schemas.js";
-import { auditServer, serverAccess } from "../server-access.js";
+import { auditServer, serverAccess, type ServerNeed } from "../server-access.js";
 
 const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const MAX_SCHEDULES = 100;
@@ -48,20 +49,36 @@ const PlayersOut = z.object({
 const Command = z.string().trim().transform((c) => c.replace(/^\//, "").trim()).pipe(z.string().min(1).max(MAX_CONSOLE_COMMAND)
   .refine(noControl, "A console command can't contain line breaks or control characters.")
   .refine((c) => !c.startsWith("-"), "A console command can't start with a dash."));
+const PluginChange = z.object({
+  /** What the plugin calls itself, as in the server's plugin list. */
+  name: z.string().trim().min(1).max(100).refine(noControl, "Name a plugin.")
+    .refine((n) => !["arcten", "spark"].includes(n.toLowerCase()), "Arcten looks after its own plugin and spark, so a schedule can't change them."),
+  enabled: z.boolean(),
+});
 const ScheduleIn = z.object({
   name: z.string().trim().min(1).max(80),
-  /** Sent in this order. */
-  commands: z.array(Command).min(1).max(10),
-  /** Five fields: minute, hour, day of the month, month, day of the week. */
-  cron: z.string().trim().min(9).max(120),
+  /** Sent in this order, before anything else happens. */
+  commands: z.array(Command).max(10).default([]),
+  /** Turned on or off after the commands. They load, or stop loading, when the server next starts. */
+  plugins: z.array(PluginChange).max(20).default([]),
+  /** Restart at the end, with players warned for this many minutes. Left out or null for no restart. */
+  restartMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).nullable().default(null),
+  /** To run again and again. Five fields: minute, hour, day of the month, month, day of the week. */
+  cron: z.string().trim().min(9).max(120).nullable().default(null),
+  /** To run once, at this moment. */
+  runAt: z.string().datetime({ offset: true }).nullable().default(null),
   timeZone: z.string().max(64).refine(isValidTimeZone, "Choose a valid time zone."),
   servers: z.array(Id).min(1).max(50),
-  /** Skip a server while nobody is on it. */
+  /** Don't send the commands to a server while nobody is on it. Plugins and the restart don't wait for players. */
   onlyWithPlayers: z.boolean().default(false),
   enabled: z.boolean().default(true),
-});
+}).refine((v) => v.commands.length || v.plugins.length || v.restartMinutes !== null, { message: "Give the schedule something to do.", path: ["commands"] })
+  .refine((v) => (v.cron === null) !== (v.runAt === null), { message: "Give either cron or runAt.", path: ["cron"] })
+  .refine((v) => new Set(v.plugins.map((p) => p.name.toLowerCase())).size === v.plugins.length, { message: "Name each plugin once.", path: ["plugins"] });
 const ScheduleOut = z.object({
-  id: Id, name: z.string(), commands: z.array(z.string()), cron: z.string(), timeZone: z.string(), onlyWithPlayers: z.boolean(), enabled: z.boolean(),
+  id: Id, name: z.string(), commands: z.array(z.string()), plugins: z.array(z.object({ name: z.string(), enabled: z.boolean() })), restartMinutes: z.number().nullable(),
+  cron: z.string().nullable(), runAt: z.string().nullable(), timeZone: z.string(), onlyWithPlayers: z.boolean(), enabled: z.boolean(),
+  /** Null when it is off, and when it was to run once and has. */
   nextRunAt: z.string().nullable(), createdBy: z.string().nullable(),
   servers: z.array(z.object({
     bindingId: Id, name: z.string(), own: z.boolean(),
@@ -204,12 +221,16 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
     return { results };
   });
 
-  // --- Scheduled commands ---
+  // --- Schedules ---
 
-  interface ScheduleRow { id: string; name: string; commands: string[]; cron: string; time_zone: string; only_with_players: boolean; enabled: boolean; next_run_at: Date | null; display_name: string | null }
+  interface ScheduleRow { id: string; name: string; commands: string[]; plugin_changes: { name: string; enabled: boolean }[]; restart_countdown_seconds: number | null; cron: string | null; run_at: Date | null; time_zone: string; only_with_players: boolean; enabled: boolean; next_run_at: Date | null; display_name: string | null }
   interface ServerRow { schedule_id: string; id: string; connection_id: string | null; external_name: string; ran_at: Date | null; status: "done" | "skipped" | "failed" | null; detail: string | null }
 
-  /** The schedules someone may see: those whose servers they may all send commands to. */
+  /** What someone must be allowed to do on every server of a schedule, to see it as well as to change it. */
+  const needs = (v: { commands: unknown[]; plugins: unknown[]; restart: boolean }): ServerNeed[] =>
+    [...(v.commands.length ? ["console"] as const : []), ...(v.plugins.length ? ["plugins"] as const : []), ...(v.restart ? ["restart"] as const : [])];
+
+  /** The schedules someone may see: those that do nothing they couldn't do themselves. */
   async function list(access: Awaited<ReturnType<typeof serverAccess>>, orgId: string, only?: string): Promise<z.infer<typeof ScheduleOut>[]> {
     const rows = await sql<ScheduleRow[]>`
       SELECT s.*, u.display_name FROM minecraft_command_schedules s LEFT JOIN users u ON u.id = s.created_by
@@ -219,33 +240,49 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM minecraft_command_schedule_servers x JOIN external_server_bindings b ON b.id = x.binding_id
       LEFT JOIN LATERAL (SELECT * FROM minecraft_command_runs r WHERE r.schedule_id = x.schedule_id AND r.binding_id = x.binding_id ORDER BY r.ran_at DESC, r.id DESC LIMIT 1) r ON true
       WHERE x.schedule_id = ANY(${rows.map((r) => r.id)}) ORDER BY lower(b.external_name), b.id`;
-    const allowed = new Map<string, boolean>();
-    for (const b of on) if (!allowed.has(b.id)) allowed.set(b.id, await access.allows(b, "console"));
-    return rows.flatMap((s) => {
+    const known = new Map<string, boolean>();
+    const allowed = async (b: ServerRow, need: ServerNeed) => {
+      const key = `${b.id} ${need}`;
+      if (!known.has(key)) known.set(key, await access.allows(b, need));
+      return known.get(key)!;
+    };
+    const out: z.infer<typeof ScheduleOut>[] = [];
+    for (const s of rows) {
       const mine = on.filter((b) => b.schedule_id === s.id);
-      if (!mine.length || !mine.every((b) => allowed.get(b.id))) return [];
-      return [{
-        id: s.id, name: s.name, commands: s.commands, cron: s.cron, timeZone: s.time_zone, onlyWithPlayers: s.only_with_players, enabled: s.enabled,
+      let mayAll = mine.length > 0;
+      for (const need of needs({ commands: s.commands, plugins: s.plugin_changes, restart: s.restart_countdown_seconds !== null })) for (const b of mine) mayAll &&= await allowed(b, need);
+      if (!mayAll) continue;
+      out.push({
+        id: s.id, name: s.name, commands: s.commands, plugins: s.plugin_changes, restartMinutes: s.restart_countdown_seconds === null ? null : s.restart_countdown_seconds / 60,
+        cron: s.cron, runAt: s.run_at?.toISOString() ?? null, timeZone: s.time_zone, onlyWithPlayers: s.only_with_players, enabled: s.enabled,
         nextRunAt: s.enabled ? s.next_run_at?.toISOString() ?? null : null, createdBy: s.display_name,
         servers: mine.map((b) => ({ bindingId: b.id, name: b.external_name, own: !b.connection_id, lastRun: b.ran_at && b.status ? { at: b.ran_at.toISOString(), status: b.status, detail: b.detail } : null })),
-      }];
-    });
+      });
+    }
+    return out;
   }
   async function one(access: Awaited<ReturnType<typeof serverAccess>>, orgId: string, id: string) {
     const [s] = await list(access, orgId, id);
-    if (!s) throw notFound("Scheduled command");
+    if (!s) throw notFound("Schedule");
     return s;
   }
   /** The servers named, which all have to be there and open to this person. */
-  async function targets(access: Awaited<ReturnType<typeof serverAccess>>, orgId: string, wanted: string[]): Promise<string[]> {
-    const ids = [...new Set(wanted)], found = await bindings(orgId, ids);
+  async function targets(access: Awaited<ReturnType<typeof serverAccess>>, orgId: string, v: z.infer<typeof ScheduleIn>): Promise<string[]> {
+    const ids = [...new Set(v.servers)], found = await bindings(orgId, ids);
     if (found.length !== ids.length) throw notFound("Server");
-    for (const b of found) await access.require(b, "console");
+    for (const b of found) for (const need of needs({ ...v, restart: v.restartMinutes !== null })) await access.require(b, need);
     return ids;
   }
-  function nextRun(cron: string, timeZone: string): Date {
-    try { return nextCronRun(cron, new Date(), timeZone); } catch (err) { throw new ApiError(400, "invalid_schedule", (err as Error).message); }
+  function nextRun(v: z.infer<typeof ScheduleIn>): Date | null {
+    if (v.runAt) {
+      const at = new Date(v.runAt);
+      if (v.enabled && at.getTime() <= Date.now()) throw new ApiError(400, "invalid_schedule", "Choose a time that is still to come.");
+      return at;
+    }
+    try { return nextCronRun(v.cron!, new Date(), v.timeZone); } catch (err) { throw new ApiError(400, "invalid_schedule", (err as Error).message); }
   }
+  /** What the audit log keeps about a schedule. */
+  const facts = (v: z.infer<typeof ScheduleIn>) => ({ name: v.name, commands: v.commands, plugins: v.plugins, restartMinutes: v.restartMinutes, cron: v.cron, runAt: v.runAt, timeZone: v.timeZone, enabled: v.enabled });
   const record = (req: Parameters<typeof audit>[1], orgId: string, action: string, s: { id: string; name: string; [k: string]: unknown }) => {
     const { id, ...metadata } = s;
     return audit(sql, req, { organizationId: orgId, action: `minecraft.command_schedule.${action}`, targetType: "minecraft_command_schedule", targetId: id, outcome: "success", metadata });
@@ -253,60 +290,61 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/minecraft/command-schedules", {
     schema: {
-      tags: ["Minecraft"], summary: "Console commands that are sent to Minecraft servers at set times, and how the last run went on each server",
+      tags: ["Minecraft"], summary: "What is done on Minecraft servers at set times (console commands, turning plugins on or off, restarts), and how the last run went on each server",
       params: z.object({ orgId: Id }), response: { 200: z.array(ScheduleOut), 403: ErrorBody },
     },
   }, async (req) => list(await serverAccess(sql, requireAuth(req), req.params.orgId), req.params.orgId));
 
   app.post("/organizations/:orgId/minecraft/command-schedules", {
     schema: {
-      tags: ["Minecraft"], summary: "Send console commands to one or several Minecraft servers at set times. Audited.",
+      tags: ["Minecraft"], summary: "Send console commands, turn plugins on or off and restart, on one or several Minecraft servers, at set times or once. Audited.",
       params: z.object({ orgId: Id }), body: ScheduleIn, response: { 201: ScheduleOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
     },
   }, async (req, reply) => {
     const auth = requireAuth(req), { orgId } = req.params, v = req.body;
     const access = await serverAccess(sql, auth, orgId);
-    const ids = await targets(access, orgId, v.servers), next = nextRun(v.cron, v.timeZone);
+    const ids = await targets(access, orgId, v), next = nextRun(v);
     const [n] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM minecraft_command_schedules WHERE organization_id = ${orgId}`;
-    if (n!.count >= MAX_SCHEDULES) throw new ApiError(409, "too_many_schedules", `An organisation can have ${MAX_SCHEDULES} scheduled commands. Delete one you no longer need first.`);
+    if (n!.count >= MAX_SCHEDULES) throw new ApiError(409, "too_many_schedules", `An organisation can have ${MAX_SCHEDULES} schedules. Delete one you no longer need first.`);
     const id = await sql.begin(async (tx) => {
       const [s] = await tx<{ id: string }[]>`
-        INSERT INTO minecraft_command_schedules (organization_id, name, commands, cron, time_zone, only_with_players, enabled, next_run_at, created_by)
-        VALUES (${orgId}, ${v.name}, ${v.commands}, ${v.cron}, ${v.timeZone}, ${v.onlyWithPlayers}, ${v.enabled}, ${v.enabled ? next : null}, ${auth.userId}) RETURNING id`;
+        INSERT INTO minecraft_command_schedules (organization_id, name, commands, plugin_changes, restart_countdown_seconds, cron, run_at, time_zone, only_with_players, enabled, next_run_at, created_by)
+        VALUES (${orgId}, ${v.name}, ${v.commands}, ${sql.json(v.plugins)}, ${v.restartMinutes && v.restartMinutes * 60}, ${v.cron}, ${v.runAt}, ${v.timeZone}, ${v.onlyWithPlayers}, ${v.enabled}, ${v.enabled ? next : null}, ${auth.userId}) RETURNING id`;
       await tx`INSERT INTO minecraft_command_schedule_servers (schedule_id, binding_id) SELECT ${s!.id}, unnest(${ids}::uuid[])`;
       return s!.id;
     });
     const s = await one(access, orgId, id);
-    await record(req, orgId, "create", { id, name: v.name, commands: v.commands, cron: v.cron, timeZone: v.timeZone, enabled: v.enabled, servers: s.servers.map((b) => b.name) });
+    await record(req, orgId, "create", { id, ...facts(v), servers: s.servers.map((b) => b.name) });
     return reply.code(201).send(s);
   });
 
   app.put("/organizations/:orgId/minecraft/command-schedules/:scheduleId", {
     schema: {
-      tags: ["Minecraft"], summary: "Change scheduled commands, or turn them on or off. Send all of it, not only what changes. Audited.",
+      tags: ["Minecraft"], summary: "Change a schedule, or turn it on or off. Send all of it, not only what changes. Audited.",
       params: ScheduleParams, body: ScheduleIn, response: { 200: ScheduleOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
     const { orgId, scheduleId } = req.params, v = req.body;
     const access = await serverAccess(sql, requireAuth(req), orgId);
     await one(access, orgId, scheduleId);
-    const ids = await targets(access, orgId, v.servers), next = nextRun(v.cron, v.timeZone);
+    const ids = await targets(access, orgId, v), next = nextRun(v);
     await sql.begin(async (tx) => {
       await tx`
-        UPDATE minecraft_command_schedules SET name = ${v.name}, commands = ${v.commands}, cron = ${v.cron}, time_zone = ${v.timeZone},
+        UPDATE minecraft_command_schedules SET name = ${v.name}, commands = ${v.commands}, plugin_changes = ${sql.json(v.plugins)}, restart_countdown_seconds = ${v.restartMinutes && v.restartMinutes * 60},
+          cron = ${v.cron}, run_at = ${v.runAt}, time_zone = ${v.timeZone},
           only_with_players = ${v.onlyWithPlayers}, enabled = ${v.enabled}, next_run_at = ${v.enabled ? next : null}, updated_at = now()
         WHERE id = ${scheduleId}`;
       await tx`DELETE FROM minecraft_command_schedule_servers WHERE schedule_id = ${scheduleId} AND NOT (binding_id = ANY(${ids}))`;
       await tx`INSERT INTO minecraft_command_schedule_servers (schedule_id, binding_id) SELECT ${scheduleId}, unnest(${ids}::uuid[]) ON CONFLICT DO NOTHING`;
     });
     const s = await one(access, orgId, scheduleId);
-    await record(req, orgId, "update", { id: scheduleId, name: v.name, commands: v.commands, cron: v.cron, timeZone: v.timeZone, enabled: v.enabled, servers: s.servers.map((b) => b.name) });
+    await record(req, orgId, "update", { id: scheduleId, ...facts(v), servers: s.servers.map((b) => b.name) });
     return s;
   });
 
   app.post("/organizations/:orgId/minecraft/command-schedules/:scheduleId/run", {
     schema: {
-      tags: ["Minecraft"], summary: "Send scheduled commands now, whoever is online. They go out within a few seconds. Audited.",
+      tags: ["Minecraft"], summary: "Run a schedule now, whoever is online. It starts within a few seconds. Audited.",
       params: ScheduleParams, response: { 202: ScheduleOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -314,12 +352,12 @@ export const minecraftToolRoutes: FastifyPluginAsyncZod = async (app) => {
     const access = await serverAccess(sql, requireAuth(req), orgId);
     const s = await one(access, orgId, scheduleId);
     await sql`UPDATE minecraft_command_schedules SET run_requested_at = date_trunc('milliseconds', now()) WHERE id = ${scheduleId}`;
-    await record(req, orgId, "run", { id: scheduleId, name: s.name, commands: s.commands, servers: s.servers.map((b) => b.name) });
+    await record(req, orgId, "run", { id: scheduleId, name: s.name, commands: s.commands, plugins: s.plugins, restartMinutes: s.restartMinutes, servers: s.servers.map((b) => b.name) });
     return reply.code(202).send(s);
   });
 
   app.delete("/organizations/:orgId/minecraft/command-schedules/:scheduleId", {
-    schema: { tags: ["Minecraft"], summary: "Delete scheduled commands. Audited.", params: ScheduleParams, response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
+    schema: { tags: ["Minecraft"], summary: "Delete a schedule. Plugins it turned off stay off. Audited.", params: ScheduleParams, response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody } },
   }, async (req, reply) => {
     const { orgId, scheduleId } = req.params;
     const s = await one(await serverAccess(sql, requireAuth(req), orgId), orgId, scheduleId);

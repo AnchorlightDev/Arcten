@@ -7,7 +7,7 @@ import { cx } from "@/components/ui";
 const TABS = [
   ["/minecraft", "Servers"],
   ["/minecraft/players", "Players"],
-  ["/minecraft/commands", "Scheduled commands"],
+  ["/minecraft/commands", "Schedules"],
   ["/networks", "Networks"],
 ] as const;
 

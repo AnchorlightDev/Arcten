@@ -35,6 +35,11 @@
   Minecraft servers at set times, only while players are on if you like. The list
   shows how the last run went on each server, and a run that didn't arrive raises an
   alert.
+- **Turn plugins on or off on a schedule**: a schedule can now also turn plugins on or
+  off and restart the server with a warning to players, again and again or once at a set
+  date and time. For example, turn an event's plugin off and restart when the event
+  ends. The plugin keeps its settings and data, and another schedule can turn it on
+  again. The "Scheduled commands" page is now called "Schedules".
 - **More alerts, for both kinds of server**: a restart or software update that failed,
   a plugin that couldn't be updated, a Shockbyte server that crashed, and Arcten being
   signed out of Shockbyte or unable to reach it for 15 minutes.

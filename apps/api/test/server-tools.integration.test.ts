@@ -13,7 +13,19 @@ let disk: Record<string, string>, sent: string[], refuse: string | null, stop = 
 let atProvider: string[], providerDown = false;
 /** Who the pretend servers say is on, and what they print about it. Null when they don't answer. */
 let onOwn: string[] | null, onProxy: Record<string, string[]> | null;
-const runner = { async consoleSend(_c: string, _s: string, command: string) { if (providerDown) throw new RunnerError("provider_error", "Panel is down"); atProvider.push(command); } } as never;
+/** The plugins folder of the server at the provider, and whether it loses the answer to a move it made. */
+let jars: string[] = [], loseAnswer = false;
+const down = () => { if (providerDown) throw new RunnerError("provider_error", "Panel is down"); };
+const runner = {
+  async consoleSend(_c: string, _s: string, command: string) { down(); atProvider.push(command); },
+  async listFiles() { down(); return jars.map((name) => ({ name, isDirectory: false, size: 10, modifiedAt: "2026-01-01T00:00:00.000Z" })); },
+  async deleteFile(_c: string, _s: string, path: string) { jars = jars.filter((j) => `/plugins/${j}` !== path); },
+  async moveFile(_c: string, _s: string, from: string, to: string) {
+    if (!jars.some((j) => `/plugins/${j}` === from)) throw new RunnerError("not_found", "Not found.");
+    jars = jars.map((j) => (`/plugins/${j}` === from ? to.slice(9) : j));
+    if (loseAnswer) throw new RunnerError("timeout", "No answer.");
+  },
+} as never;
 
 async function node() {
   while (!stop) {
@@ -195,7 +207,7 @@ describe("scheduled commands", () => {
     expect(await runs()).toEqual({ Survival: ["failed", "Panel is down"] });
     const alerts = () => t.sql`SELECT message FROM alerts WHERE kind = 'scheduled_command_failed' AND status <> 'resolved'`;
     await evaluateAlerts(t.sql);
-    expect(await alerts()).toEqual([{ message: "Scheduled commands didn't reach Survival: Reminder." }]);
+    expect(await alerts()).toEqual([{ message: "A schedule failed on Survival: Reminder." }]);
     providerDown = false; await due(); await tick(); await evaluateAlerts(t.sql);
     expect(await alerts()).toEqual([]);
   });
@@ -212,5 +224,100 @@ describe("scheduled commands", () => {
     expect(r.body).toMatchObject({ name: "Evening", enabled: false, nextRunAt: null, servers: [{ name: "Survival" }] });
     expect((await owner.del(`${path()}/${id}`)).status).toBe(204);
     expect((await owner.get(path())).body).toEqual([]);
+  });
+});
+
+describe("schedules that change plugins and restart", () => {
+  const path = () => `${base}/minecraft/command-schedules`;
+  const soon = () => new Date(Date.now() + 3600_000).toISOString();
+  const body = (more: Record<string, unknown> = {}) => ({ name: "Event ends", commands: ["say The event is over"], plugins: [{ name: "EventPlugin", enabled: false }], restartMinutes: 5, runAt: soon(), timeZone: "Australia/Sydney", servers: [hosted], ...more });
+  const tick = () => commandScheduleWorker(t.sql, runner)();
+  const due = (ago = "1 second") => t.sql`UPDATE minecraft_command_schedules SET next_run_at = date_trunc('milliseconds', now()) - ${ago}::interval`;
+  const last = async () => { const r = (await owner.get(path())).body[0].servers[0].lastRun; return r && [r.status, r.detail]; };
+  const restarts = () => t.sql`SELECT binding_id, reason, countdown_seconds, status FROM external_server_restarts`;
+  const plugins = async () => (await owner.get(`${base}/providers/servers/${hosted}/plugins`)).body;
+  beforeEach(async () => {
+    jars = ["EventPlugin-1.2.jar", "Vault.jar"]; loseAnswer = false;
+    for (const table of ["external_server_plugins", "external_disabled_plugins", "external_server_restarts", "external_plugin_updates"]) await t.sql`DELETE FROM ${t.sql(table)}`;
+    await t.sql`INSERT INTO external_server_plugins (binding_id, file_name, plugin_name, version, sha512, site, project_id, matched_by, auto_update)
+                VALUES (${hosted}, 'EventPlugin-1.2.jar', 'EventPlugin', '1.2', 'abc', 'modrinth', 'evt', 'link', true), (${hosted}, 'Vault.jar', 'Vault', '1.7', 'def', NULL, NULL, NULL, false)`;
+  });
+
+  it("turns a plugin off and restarts, once, and on again with what was known about it", async () => {
+    const made = await owner.post(path(), body());
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ cron: null, runAt: expect.any(String), nextRunAt: made.body.runAt, restartMinutes: 5, plugins: [{ name: "EventPlugin", enabled: false }] });
+    await due(); expect(await tick()).toEqual({ done: 1, skipped: 0, failed: 0 }); await tick();
+    expect(atProvider).toEqual(["say The event is over"]);
+    expect(jars).toEqual(["EventPlugin-1.2.jar.disabled", "Vault.jar"]);
+    expect(await restarts()).toEqual([{ binding_id: hosted, reason: "plugin changes", countdown_seconds: 300, status: "pending" }]);
+    expect((await owner.get(path())).body[0]).toMatchObject({ enabled: true, nextRunAt: null });
+    expect(await plugins()).toMatchObject({ plugins: [{ name: "Vault" }], disabled: [{ name: "EventPlugin", version: "1.2" }] });
+    const [event] = await t.sql`SELECT outcome, metadata FROM audit_events WHERE action = 'provider.plugin.disable'`;
+    expect(event).toMatchObject({ outcome: "success", metadata: { plugin: "EventPlugin", schedule: "Event ends" } });
+
+    // The restart above is still counting down, and loads this too.
+    await t.sql`DELETE FROM minecraft_command_schedules`;
+    await owner.post(path(), body({ commands: [], plugins: [{ name: "eventplugin", enabled: true }] }));
+    loseAnswer = true; await due(); await tick();
+    expect(await last()).toEqual(["done", "A restart was already counting down on this server."]);
+    expect(jars).toEqual(["EventPlugin-1.2.jar", "Vault.jar"]);
+    expect(await plugins()).toMatchObject({ disabled: [], plugins: [{ name: "EventPlugin", version: "1.2", autoUpdate: true, source: { site: "modrinth", matchedBy: "link" } }, { name: "Vault" }] });
+  });
+
+  it("counts a plugin that is already off or on as done, and never leaves two versions on", async () => {
+    await owner.post(path(), body({ restartMinutes: null, commands: [] }));
+    await due(); await tick(); await due(); await tick();
+    expect(await last()).toEqual(["done", null]);
+    // Someone put a newer one on by hand.
+    jars.push("EventPlugin-1.3.jar");
+    await t.sql`INSERT INTO external_server_plugins (binding_id, file_name, plugin_name) VALUES (${hosted}, 'EventPlugin-1.3.jar', 'EventPlugin')`;
+    await t.sql`UPDATE minecraft_command_schedules SET plugin_changes = '[{"name": "EventPlugin", "enabled": true}]'`;
+    await due(); await tick();
+    expect(await last()).toEqual(["done", null]);
+    expect(jars).toEqual(["EventPlugin-1.2.jar.disabled", "Vault.jar", "EventPlugin-1.3.jar"]);
+  });
+
+  it("finds a jar that was replaced by hand since the last check", async () => {
+    jars = ["EventPlugin-1.3.jar"];
+    await owner.post(path(), body()); await due(); await tick();
+    expect(jars).toEqual(["EventPlugin-1.3.jar.disabled"]);
+  });
+
+  it("doesn't restart when a plugin couldn't be changed, and raises an alert, also for a schedule that ran once", async () => {
+    await owner.post(path(), body({ plugins: [{ name: "Vault", enabled: false }, { name: "Nothing", enabled: false }] }));
+    await due(); await tick();
+    expect(await last()).toEqual(["failed", "1 of 2 plugins were changed. Nothing wasn't found on this server. The server wasn't restarted."]);
+    expect(await restarts()).toEqual([]);
+    await evaluateAlerts(t.sql);
+    expect(await t.sql`SELECT message FROM alerts WHERE kind = 'scheduled_command_failed'`).toEqual([{ message: "A schedule failed on Survival: Event ends." }]);
+    // A run that was missed is a failure too: the plugin is still on.
+    jars = ["EventPlugin-1.2.jar"];
+    await t.sql`DELETE FROM minecraft_command_schedules`; await owner.post(path(), body());
+    await due("10 minutes"); await tick();
+    expect(await last()).toEqual(["failed", "Arcten wasn't running at the time."]);
+    expect(jars).toEqual(["EventPlugin-1.2.jar"]);
+  });
+
+  it("changes plugins on a stopped server, and doesn't wait for players", async () => {
+    await owner.post(path(), body({ onlyWithPlayers: true }));
+    await due(); await tick();
+    expect([atProvider, jars[0], (await restarts()).length]).toEqual([[], "EventPlugin-1.2.jar.disabled", 1]);
+    await t.sql`DELETE FROM external_server_restarts`;
+    await t.sql`UPDATE minecraft_command_schedules SET plugin_changes = '[{"name": "EventPlugin", "enabled": true}]'`;
+    await t.sql`UPDATE external_server_bindings SET external_status = 'offline' WHERE id = ${hosted}`;
+    await due(); await tick();
+    expect(await last()).toEqual(["done", "The server is stopped, so the plugin changes load when it next starts."]);
+    expect([atProvider, jars[0], (await restarts()).length]).toEqual([[], "EventPlugin-1.2.jar", 0]);
+  });
+
+  it("takes only schedules that make sense, from people who may do all of it", async () => {
+    for (const bad of [
+      { commands: [], plugins: [], restartMinutes: null }, { cron: "0 18 * * *" }, { runAt: null }, { runAt: "2020-01-01T00:00:00Z" }, { restartMinutes: 0 }, { restartMinutes: 61 },
+      { plugins: [{ name: "Arcten", enabled: false }] }, { plugins: [{ name: "Vault", enabled: true }, { name: "vault", enabled: false }] },
+    ]) expect((await owner.post(path(), body(bad))).status, JSON.stringify(bad)).toBe(400);
+    for (const servers of [[own], [hosted]]) for (const only of [{ commands: [], plugins: [] }, { commands: [], restartMinutes: null }]) expect((await viewer.post(path(), body({ ...only, servers }))).status).toBe(403);
+    await owner.post(path(), body({ commands: [], plugins: [] }));
+    expect((await viewer.get(path())).body).toEqual([]);
   });
 });
