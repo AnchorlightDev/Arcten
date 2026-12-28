@@ -3,6 +3,17 @@
 > Entries below the `## 1.0.0` heading are the original pre-1.0 milestone history
 > and keep their old `0.1.0` development labels.
 
+## Unreleased
+
+### Added
+- **PGM updates from dl.pgm.fyi**: link PGM, or its companion plugin Community, to
+  its download there, and Arcten offers new builds by approval or automatically.
+  These are builds of the latest code, as the site has no others. A server with a
+  PGM of its own, from a fork for example, keeps it: Arcten only offers a build that
+  has everything the server's one has.
+- **Date and time in the server console**: every line shows when it was written, in
+  your own time zone, and Copy includes it. Point at the time for the full date.
+
 ## 1.4.0 (2026-12-28)
 
 ### Added

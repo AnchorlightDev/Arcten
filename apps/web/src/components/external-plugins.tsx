@@ -10,7 +10,7 @@ import { Button, ErrorBanner, Modal, timeAgo } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 
-const SITES = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC", github: "GitHub" } as const;
+const SITES = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC", github: "GitHub", pgm: "PGM Downloads" } as const;
 const DELAYS = [1, 2, 5, 10, 15, 30];
 
 /**
@@ -27,6 +27,7 @@ const KNOWN_PAGES: Record<string, string> = {
   griefdefender: "https://www.spigotmc.org/resources/68900/",
   luckperms: "https://modrinth.com/plugin/luckperms",
   nuvotifier: "https://www.spigotmc.org/resources/13449/",
+  pgm: "https://dl.pgm.fyi/download/pgm",
   plotsquared: "https://www.spigotmc.org/resources/77506/",
   protocollib: "https://www.spigotmc.org/resources/1997/",
   vault: "https://www.spigotmc.org/resources/34315/",
@@ -91,7 +92,7 @@ function Source({ plugin: p }: { plugin: Plugin }) {
 }
 
 /**
- * The plugins on a server and the updates there are for them on Modrinth, Hangar and SpigotMC. Nothing is
+ * The plugins on a server and the updates there are for them on the sites in SITES. Nothing is
  * installed until someone ticks it and presses the button, or has set the plugin to update automatically. A plugin Arcten can't place,
  * because no site knows its file, can be linked to its page by hand.
  */
@@ -222,7 +223,7 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
               </div>
               {linking === p.file && <LinkForm bindingId={bindingId} plugin={p} onDone={(data) => { if (data) show(data); setLinking(null); }} />}
               {p.updateAvailable && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
-              {!p.updateAvailable && p.source && !p.latestVersion && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
+              {!p.updateAvailable && p.source && (!p.latestVersion || p.source.site === "pgm") && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
               {p.previous?.problem && <p className="mt-1 text-xs text-danger">{p.previous.problem} You can go back to {p.previous.version ?? "the version before"}.</p>}
               {p.error && <p className="mt-1 text-xs text-danger">{p.error}</p>}
             </li>
@@ -360,7 +361,7 @@ function LinkForm({ bindingId, plugin, onDone }: { bindingId: string; plugin: Pl
   return (
     <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); link.mutate(); }}>
       <div className="min-w-0 flex-1 basis-64">
-        <label className="label" htmlFor="plugin-page">{plugin.name}&apos;s page on Modrinth, Hangar or SpigotMC, or its GitHub repository</label>
+        <label className="label" htmlFor="plugin-page">{plugin.name}&apos;s page on Modrinth, Hangar or SpigotMC, its GitHub repository, or its download on dl.pgm.fyi</label>
         <input id="plugin-page" className="input" autoFocus required maxLength={500} placeholder="https://modrinth.com/plugin/..." value={url} onChange={(e) => setUrl(e.target.value)} />
       </div>
       <Button type="submit" variant="primary" loading={link.isPending} disabled={!url.trim()}>Link</Button>
@@ -413,7 +414,7 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
     <section className="card mb-4" aria-labelledby="plugin-updates-title">
       <div className="border-b border-line px-4 py-3">
         <h2 id="plugin-updates-title" className="text-sm font-medium">Plugin updates</h2>
-        <p className="mt-0.5 text-xs text-muted">{withUpdates > 0 ? `Newer versions on Modrinth, Hangar and SpigotMC for ${withUpdates === 1 ? "one server" : `${withUpdates} servers`}. Nothing is installed until you approve it here, except plugins set to update automatically.` : "The updates you approved."}</p>
+        <p className="mt-0.5 text-xs text-muted">{withUpdates > 0 ? `Newer versions for ${withUpdates === 1 ? "one server" : `${withUpdates} servers`}. Nothing is installed until you approve it here, except plugins set to update automatically.` : "The updates you approved."}</p>
       </div>
       <ul className="divide-y divide-line">
         {servers.map((s) => {

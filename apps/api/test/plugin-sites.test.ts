@@ -38,12 +38,13 @@ describe("plugin versions and pages", () => {
     expect(isPluginUpdate(null, "1.0")).toBe(false);
   });
 
-  it("takes only pages on the three sites", () => {
+  it("takes only pages on the sites it knows", () => {
+    for (const path of ["download/pgm", "projects/pgm/artifacts", "artifacts/pgm/pgm-e7f1de6-1798164967.jar"]) expect(pluginRefFromUrl(`https://dl.pgm.fyi/${path}`)).toEqual({ site: "pgm", projectId: "pgm" });
     expect(pluginRefFromUrl("https://modrinth.com/plugin/luckperms/versions")).toEqual({ site: "modrinth", projectId: "luckperms" });
     expect(pluginRefFromUrl("https://hangar.papermc.io/ViaVersion/ViaVersion")).toEqual({ site: "hangar", projectId: "ViaVersion" });
     expect(pluginRefFromUrl("https://www.spigotmc.org/resources/premiumvanish-stay-hidden.14404/")).toEqual({ site: "spigot", projectId: "14404" });
     expect(pluginRefFromUrl("https://www.spigotmc.org/resources/14404")).toEqual({ site: "spigot", projectId: "14404" });
-    for (const url of [null, "", "luckperms", "https://luckperms.net", "https://modrinth.com.evil.test/plugin/x", "https://modrinth.com/user/x", "https://modrinth.com/plugin/..%2f", "javascript:alert(1)", "https://hangar.papermc.io/x"]) {
+    for (const url of [null, "", "luckperms", "https://luckperms.net", "https://modrinth.com.evil.test/plugin/x", "https://modrinth.com/user/x", "https://modrinth.com/plugin/..%2f", "javascript:alert(1)", "https://hangar.papermc.io/x", "https://dl.pgm.fyi/", "https://dl.pgm.fyi/download", "https://dl.pgm.fyi/download/..%2fx", "https://pgm.fyi/download/pgm"]) {
       expect(pluginRefFromUrl(url), String(url)).toBeNull();
     }
   });

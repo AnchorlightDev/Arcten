@@ -20,6 +20,10 @@ function tone(l: ConsoleLine) {
   return "";
 }
 
+/** When a line was written, in the viewer's own time zone. The time some servers print in the line itself is the server's clock. */
+const stamp = new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const lineTime = (l: ConsoleLine) => (l.at ? stamp.format(new Date(l.at)) : null);
+
 /** Clipboard API needs a secure context; plain-HTTP panels fall back to execCommand. */
 async function copyText(text: string) {
   if (navigator.clipboard && window.isSecureContext) {
@@ -120,7 +124,7 @@ export function ServerConsole({ load, send: sendCommand, canSend, live, note, po
     const el = box.current;
     const sel = window.getSelection();
     const selected = sel && !sel.isCollapsed && el && sel.anchorNode && el.contains(sel.anchorNode) ? sel.toString() : "";
-    if (await copyText(selected || lines.map((l) => l.text).join("\n"))) {
+    if (await copyText(selected || lines.map((l) => (l.at ? `${lineTime(l)}  ${l.text}` : l.text)).join("\n"))) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     }
@@ -183,7 +187,10 @@ export function ServerConsole({ load, send: sendCommand, canSend, live, note, po
         {!loaded ? <div className="text-term-muted">Loading…</div>
           : lines.length === 0 ? <div className="text-term-muted">{emptyText}</div>
           : lines.map((l) => (
-            <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>{consoleText(l.text)}</div>
+            <div key={l.seq} className={cx("whitespace-pre-wrap break-all", tone(l))}>
+              {l.at && <time dateTime={l.at} title={new Date(l.at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" })} className="text-term-muted">{lineTime(l)}{"  "}</time>}
+              {consoleText(l.text)}
+            </div>
           ))}
       </div>
       {canSend ? <form onSubmit={send} className="flex items-center gap-2 border-t border-line bg-bg/40 p-2">

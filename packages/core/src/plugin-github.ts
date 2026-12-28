@@ -144,6 +144,15 @@ async function readReleases(repo: string, headers: Record<string, string>): Prom
   };
 }
 
+/**
+ * Whether commit `to` of a public repository has everything commit `from` has. False when `from` is on another
+ * branch or in a fork, and null when GitHub doesn't know one of them. Throws PluginSiteError.
+ */
+export async function commitIncludes(repo: string, from: string, to: string): Promise<boolean | null> {
+  const status = (await ask<{ status?: string }>(`/repos/${repo}/compare/${from}...${to}?per_page=1`, {}))?.status;
+  return status ? status === "ahead" || status === "identical" : null;
+}
+
 /** GitHub without signing in: public repositories only. */
 export const publicGitHub: GitHubReader = {
   releases: (repo) => readReleases(repo, {}),

@@ -1,5 +1,5 @@
 /**
- * Plugins on Modrinth, Hangar, SpigotMC and GitHub releases: which plugin a jar is, what its newest version is, and
+ * Plugins on Modrinth, Hangar, SpigotMC, GitHub releases and PGM's download site: which plugin a jar is, what its newest version is, and
  * fetching that version safely.
  *
  * A plugin is only matched to a project when there is proof: the site knows the jar's checksum, the jar
@@ -9,12 +9,12 @@
  */
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
-import { newestOnGitHub, publicGitHub, type GitHubReader } from "./plugin-github.js";
+import { commitIncludes, newestOnGitHub, publicGitHub, type GitHubReader } from "./plugin-github.js";
 import { pluginKey } from "./plugin-jars.js";
 
-export const PLUGIN_SITES = ["modrinth", "hangar", "spigot", "github"] as const;
+export const PLUGIN_SITES = ["modrinth", "hangar", "spigot", "github", "pgm"] as const;
 export type PluginSite = (typeof PLUGIN_SITES)[number];
-export const PLUGIN_SITE_NAMES: Record<PluginSite, string> = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC", github: "GitHub" };
+export const PLUGIN_SITE_NAMES: Record<PluginSite, string> = { modrinth: "Modrinth", hangar: "Hangar", spigot: "SpigotMC", github: "GitHub", pgm: "PGM Downloads" };
 
 /** What a server loads: Bukkit plugins (Paper, Purpur, Spigot and Folia) or Velocity ones. */
 export type PluginPlatform = "paper" | "velocity";
@@ -126,6 +126,8 @@ export function pluginRefFromUrl(address: string | null | undefined): PluginRef 
     const repo = (parts[1] ?? "").replace(/\.git$/i, "");
     return /^[\w.-]{1,100}$/.test(repo) && !/^\.+$/.test(repo) ? { site: "github", projectId: `${parts[0]}/${repo}` } : null;
   }
+  // The site has no page per project, so its download links stand for the project.
+  if (host === "dl.pgm.fyi" && ["download", "projects", "artifacts"].includes(parts[0] ?? "") && /^[a-z\d][a-z\d_-]{0,63}$/.test(parts[1] ?? "")) return { site: "pgm", projectId: parts[1]! };
   const spigot = host === "spigotmc.org" && parts[0] === "resources" ? /(?:^|\.)(\d{1,9})$/.exec(parts[1] ?? "") : null;
   return spigot ? { site: "spigot", projectId: spigot[1]! } : null;
 }
@@ -138,6 +140,7 @@ const bases = () => ({
   modrinth: (process.env.ARCTEN_MODRINTH_API ?? "https://api.modrinth.com").replace(/\/$/, ""),
   hangar: (process.env.ARCTEN_HANGAR_API ?? "https://hangar.papermc.io").replace(/\/$/, ""),
   spigot: (process.env.ARCTEN_SPIGET_API ?? "https://api.spiget.org").replace(/\/$/, ""),
+  pgm: (process.env.ARCTEN_PGM_API ?? "https://dl.pgm.fyi").replace(/\/$/, ""),
 });
 const HEADERS = { "user-agent": "Arcten (https://anchorlight.dev; self-hosted control plane)" };
 
@@ -183,9 +186,10 @@ export interface NewestPlugin {
   /** Where to fetch it, or null when Arcten can't: `note` then says why. */
   download: { url: string; fileName: string; checksum: { algorithm: "sha512" | "sha256"; value: string } | null; headers?: Record<string, string> } | null;
   note: string | null;
-  /** From GitHub: which release file the server's jar is, and whether the newest one is an update for it. */
+  /** From GitHub: which release file the server's jar is. */
   installedId?: string | null;
   installedVersion?: string | null;
+  /** From GitHub and PGM Downloads: whether the newest one is an update for the server's jar. Elsewhere the versions decide. */
   update?: boolean;
 }
 
@@ -197,7 +201,7 @@ export interface PluginTarget {
   /** The jar the server has now: a version can come with several files, and the one named most alike is taken. */
   currentFile: string;
   pluginName?: string | null;
-  /** What is known about that jar. Only GitHub needs it: builds there don't always have a version to compare. */
+  /** What is known about that jar. Only GitHub and PGM Downloads need it: builds there don't always have a version to compare. */
   installed?: { version: string | null; versionId: string | null; sha256: string | null };
 }
 
@@ -209,6 +213,7 @@ const iconOn = (url: string | null | undefined, host: string) => (url && url.len
 /** The newest finished version of a project that works on a server, or null when the project is gone. Throws PluginSiteError. */
 export async function newestPlugin(ref: PluginRef, target: PluginTarget, github: GitHubReader = publicGitHub): Promise<NewestPlugin | null> {
   if (ref.site === "github") return newestOnGitHub(github, ref.projectId, target);
+  if (ref.site === "pgm") return newestOnPgm(ref.projectId, target);
   const id = encodeURIComponent(ref.projectId);
   const gameVersion = target.platform === "paper" && /^\d+\.\d+(\.\d+)?$/.test(target.gameVersion ?? "") ? target.gameVersion! : null;
 
@@ -272,6 +277,43 @@ export async function newestPlugin(ref: PluginRef, target: PluginTarget, github:
     ...about, version, versionId: String(v.id), note,
     // SpigotMC publishes no checksums, so only the plugin's name can be checked once it is here.
     download: note ? null : { url: `${bases().spigot}/v2/resources/${id}/download`, fileName: target.currentFile, checksum: null },
+  };
+}
+
+/**
+ * The newest build on PGM's download site. Every build there has the same version and is told apart by its commit,
+ * which the jar names too: "0.16-SNAPSHOT (git-e7f1de6)". Many servers run a PGM of their own, so a build is only
+ * offered when it has everything the server's one has.
+ */
+async function newestOnPgm(project: string, target: PluginTarget): Promise<NewestPlugin | null> {
+  type Build = { commit: string; timestamp: number; filename: string; sha256: string };
+  const [projects, list] = await Promise.all([
+    ask<{ id?: string; displayName?: string; repo?: string }[]>("pgm", "/projects"),
+    ask<{ timestamp?: number; filename?: string; commitUrl?: string; sha256?: string }[]>("pgm", `/projects/${encodeURIComponent(project)}/artifacts`),
+  ]);
+  if (!Array.isArray(projects) || (list && !Array.isArray(list))) throw new PluginSiteError("PGM Downloads gave an answer Arcten couldn't read.");
+  const about = projects.find((p) => p.id === project);
+  if (!about) return null;
+  const builds = (list ?? []).flatMap((b): Build[] => {
+    const commit = /\/commit\/([0-9a-f]{40})$/.exec(b.commitUrl ?? "")?.[1];
+    return commit && Number.isFinite(b.timestamp) && /^[\w][\w.-]{0,150}\.jar$/.test(b.filename ?? "") && /^[0-9a-f]{64}$/i.test(b.sha256 ?? "")
+      ? [{ commit, timestamp: b.timestamp!, filename: b.filename!, sha256: b.sha256!.toLowerCase() }] : [];
+  }).sort((a, b) => b.timestamp - a.timestamp);
+  const page = { title: tidy(about.displayName, 120) ?? project, url: "https://dl.pgm.fyi/", icon: null };
+  const newest = builds[0];
+  if (!newest) return { ...page, version: null, versionId: null, download: null, update: false, note: "It has no build yet." };
+
+  const have = target.installed, commit = /\bgit-([0-9a-f]{7,40})\b/i.exec(have?.version ?? "")?.[1]?.toLowerCase();
+  const current = builds.find((b) => b.sha256 === have?.sha256) ?? builds.find((b) => commit && b.commit.startsWith(commit));
+  // The site only keeps the last few builds. GitHub knows whether another one is older, or somebody's own.
+  const repo = /^[\w.-]+\/[\w.-]+$/.test(about.repo ?? "") ? about.repo! : null;
+  const update = current ? current.commit !== newest.commit : commit && repo ? await commitIncludes(repo, commit, newest.commit) : null;
+  const note = !have || current || update ? null
+    : update === false ? `This server has a build of its own (${commit!.slice(0, 7)}) with changes the newest one doesn't have, so Arcten doesn't replace it.`
+    : "Arcten can't tell which build this server has, so it doesn't replace it. To move to the newest one, use Install a plugin once.";
+  return {
+    ...page, version: `build ${newest.commit.slice(0, 7)}`, versionId: newest.sha256, update: !!update, note,
+    download: note ? null : { url: `${bases().pgm}/artifacts/${encodeURIComponent(project)}/${newest.filename}`, fileName: newest.filename, checksum: { algorithm: "sha256", value: newest.sha256 } },
   };
 }
 

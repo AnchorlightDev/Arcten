@@ -156,7 +156,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get("/organizations/:orgId/providers/servers/:bindingId/plugins", {
     schema: {
-      tags: ["Hosting Providers"], summary: "The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC or its GitHub releases have a newer version",
+      tags: ["Hosting Providers"], summary: "The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version",
       params: BindingParams, response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req) => {
@@ -196,7 +196,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.put("/organizations/:orgId/providers/servers/:bindingId/plugins/link", {
     schema: {
-      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page, or GitHub repository, a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
+      tags: ["Hosting Providers"], summary: "Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from. Counts for the plugin on every server of the organisation. Audited.",
       params: BindingParams, body: z.object({ file: FileName, url: z.string().max(500) }),
       response: { 200: ServerPluginsOut, 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 502: ErrorBody },
     },
@@ -208,7 +208,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     const p = await findPlugin(b, req.body.file);
     const typed = req.body.url.trim();
     const ref = pluginRefFromUrl(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`);
-    if (!ref) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the plugin's page on modrinth.com, hangar.papermc.io or spigotmc.org, or of its repository on github.com.");
+    if (!ref) throw new ApiError(400, "invalid_plugin_page", "Paste the address of the plugin's page on modrinth.com, hangar.papermc.io or spigotmc.org, of its repository on github.com, or of its download on dl.pgm.fyi.");
     let page;
     try {
       page = await newestPlugin(ref, { platform: pluginPlatform(b.external_software) ?? "paper", gameVersion: b.game_version, currentFile: p.file_name, pluginName: p.plugin_name }, github(b.organization_id));

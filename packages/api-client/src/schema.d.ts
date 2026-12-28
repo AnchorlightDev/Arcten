@@ -33489,7 +33489,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC or its GitHub releases have a newer version */
+        /** The plugins on a server, where each comes from, and whether Hangar, Modrinth, SpigotMC, its GitHub releases or PGM Downloads have a newer version */
         get: {
             parameters: {
                 query?: never;
@@ -33516,7 +33516,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -33651,7 +33651,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -33756,7 +33756,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say which Modrinth, Hangar or SpigotMC page, or GitHub repository, a plugin comes from. Counts for the plugin on every server of the organisation. Audited. */
+        /** Say which Modrinth, Hangar or SpigotMC page, GitHub repository or dl.pgm.fyi download a plugin comes from. Counts for the plugin on every server of the organisation. Audited. */
         put: {
             parameters: {
                 query?: never;
@@ -33790,7 +33790,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -33959,7 +33959,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -34113,7 +34113,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -34247,7 +34247,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -34447,7 +34447,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;
@@ -34597,7 +34597,7 @@ export interface paths {
                                 version: string | null;
                                 source: {
                                     /** @enum {string} */
-                                    site: "modrinth" | "hangar" | "spigot" | "github";
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
                                     title: string | null;
                                     url: string | null;
                                     iconUrl: string | null;

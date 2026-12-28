@@ -111,7 +111,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
   origin = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-  process.env.ARCTEN_MODRINTH_API = process.env.ARCTEN_HANGAR_API = process.env.ARCTEN_SPIGET_API = origin;
+  process.env.ARCTEN_MODRINTH_API = process.env.ARCTEN_HANGAR_API = process.env.ARCTEN_SPIGET_API = process.env.ARCTEN_PGM_API = process.env.ARCTEN_GITHUB_API = origin;
 
   t = await setupTestApp();
   owner = client(t.app);
@@ -128,7 +128,7 @@ beforeAll(async () => {
   watch = providerPluginWatcher(t.sql, runner);
 });
 afterAll(async () => {
-  for (const k of ["MODRINTH", "HANGAR", "SPIGET"]) delete process.env[`ARCTEN_${k}_API`];
+  for (const k of ["MODRINTH", "HANGAR", "SPIGET", "PGM", "GITHUB"]) delete process.env[`ARCTEN_${k}_API`];
   await t.close();
   await new Promise((r) => upstream.close(r));
 });
@@ -568,5 +568,64 @@ describe("installing approved updates", () => {
     const across = await owner.post(`/api/v1/organizations/${other}/providers/plugins/update`, update);
     expect(across.status === 404 || across.body.results?.[0].started === false).toBe(true);
     expect(await t.sql`SELECT 1 FROM external_plugin_updates`).toHaveLength(0);
+  });
+});
+
+describe("plugins from PGM's download site", () => {
+  const sha = (c: string) => c.repeat(40);
+  const pgm = (c: string) => plugin("PGM", `0.16-SNAPSHOT (git-${sha(c).slice(0, 7)})`, "https://pgm.dev/");
+  const build = (c: string, timestamp: number, jar = pgm(c)) => ({ sha: sha(c).slice(0, 7), timestamp, filename: `pgm-${sha(c).slice(0, 7)}-${timestamp}.jar`, commitUrl: `https://github.com/PGMDev/PGM/commit/${sha(c)}`, sha256: hash("sha256", jar) });
+  const link = (url = "https://dl.pgm.fyi/download/pgm") => owner.put(`${server}/plugins/link`, { file: "PGM.jar", url });
+  beforeEach(() => {
+    site["/projects"] = [{ id: "pgm", displayName: "PGM", repo: "PGMDev/PGM" }];
+    // Not in order on purpose: the time decides.
+    site["/projects/pgm/artifacts"] = [build("b", 200), build("c", 300), { ...build("d", 400), filename: "../evil.jar" }];
+    site[`/artifacts/pgm/${build("c", 300).filename}`] = pgm("c");
+  });
+
+  it("offers a newer build of the same version, and installs it", async () => {
+    files = new Map([["PGM.jar", pgm("b")]]);
+    await check();
+    expect((await one("PGM")).source).toBeNull();
+    expect((await link()).status).toBe(200);
+    await checkNow();
+    expect(await one("PGM")).toMatchObject({ latestVersion: "build ccccccc", updateAvailable: true, installable: true, note: null, source: { site: "pgm", title: "PGM", matchedBy: "link" } });
+    await approve(["PGM"]);
+    await install();
+    expect([...files.keys()]).toEqual(["pgm-ccccccc-300.jar"]);
+    await checkNow();
+    expect(await one("PGM")).toMatchObject({ version: "0.16-SNAPSHOT (git-ccccccc)", updateAvailable: false, note: null, error: null });
+  });
+
+  it("asks GitHub about a build the site no longer lists, and never replaces somebody's own", async () => {
+    files = new Map([["PGM.jar", pgm("a")]]);
+    await check();
+    await link();
+    const compare = `/repos/PGMDev/PGM/compare/aaaaaaa...${sha("c")}`;
+    site[compare] = { status: "ahead" };
+    await checkNow();
+    expect(await one("PGM")).toMatchObject({ updateAvailable: true, installable: true });
+    // A fork with changes of its own, also with automatic updates on.
+    site[compare] = { status: "diverged" };
+    await owner.put(`${server}/plugins/auto-update`, { file: "PGM.jar", enabled: true });
+    await checkNow();
+    expect(await one("PGM")).toMatchObject({ updateAvailable: false, installable: false, note: expect.stringContaining("a build of its own (aaaaaaa)") });
+    delete site[compare];
+    await checkNow();
+    expect(await one("PGM")).toMatchObject({ updateAvailable: false, installable: false, note: expect.stringContaining("can't tell which build") });
+    expect((await state()).update).toBeNull();
+  });
+
+  it("refuses a file that isn't the one listed, and a project that isn't there", async () => {
+    files = new Map([["PGM.jar", pgm("b")]]);
+    await check();
+    expect((await link("https://dl.pgm.fyi/download/nope")).body.error.message).toBe("There is no plugin at that address.");
+    await link();
+    await checkNow();
+    site[`/artifacts/pgm/${build("c", 300).filename}`] = pgm("e");
+    await approve(["PGM"]);
+    await install();
+    expect([...files.keys()]).toEqual(["PGM.jar"]);
+    expect((await state()).update.items[0].error).toContain("doesn't match its checksum");
   });
 });
