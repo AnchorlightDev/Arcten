@@ -11,6 +11,7 @@ import { migrationWorker } from "../../worker/src/migration-worker.js";
 import { providerRestartWorker } from "../../worker/src/provider-restarts.js";
 import { providerSoftwareWorker } from "../../worker/src/provider-software.js";
 import { providerSyncWorker } from "../../worker/src/provider-sync.js";
+import { makeJar } from "./jar.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 
 // Windows has no Unix sockets in the file system: Node uses a named pipe there.
@@ -395,6 +396,13 @@ describe("Shockbyte connections", () => {
     expect(sent.body).toEqual({ path: "/plugins/New plugin.jar", size: jar.length });
     expect(uploads[put("/plugins/New plugin.jar")]!.equals(jar)).toBe(true);
     expect((await owner.post(`${url}/upload?path=/plugins/x.jar`, { not: "a file" })).body.error.code).toBe("invalid_upload");
+
+    // Known malware is turned away before it reaches the server.
+    answers[put("/plugins/Bad.jar")] = [200, { ok: true, bytes: 1 }];
+    const bad = await owner.post(`${url}/upload?path=/plugins/Bad.jar`, makeJar({ "plugin-config.bin": "x" }), { "content-type": "application/octet-stream" });
+    expect(bad.status).toBe(409);
+    expect(bad.body.error).toMatchObject({ code: "malware_found", message: expect.stringContaining("Skyrage") });
+    expect(uploads[put("/plugins/Bad.jar")]).toBeUndefined();
 
     answers[content("/plugins/New plugin.jar", 268435456)] = [200, jar];
     const got = await t.app.inject({ method: "GET", url: `${url}/download?path=${encodeURIComponent("/plugins/New plugin.jar")}`, headers: { cookie: owner.cookie } });

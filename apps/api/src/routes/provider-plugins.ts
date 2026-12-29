@@ -46,6 +46,15 @@ const PluginOut = z.object({
   }).nullable(),
   /** Whether Arcten can install the newest version itself. When it can't, `note` says why. */
   installable: z.boolean(),
+  /** What looking through the file for malware found. Null when it hasn't been looked at yet. */
+  scan: z.object({
+    /** "malware": a known kind. "suspicious": it does things malware does, but may be fine. "unread": it couldn't be opened completely. "clean": no known signs, which is no guarantee. */
+    result: z.enum(["clean", "suspicious", "malware", "unread"]),
+    /** What was found, in words. */
+    signs: z.array(z.string()),
+    /** Someone looked into this exact file and marked it as safe. */
+    trusted: z.boolean(),
+  }).nullable(),
   note: z.string().nullable(),
   error: z.string().nullable(),
 });
@@ -103,6 +112,7 @@ interface Row {
   matched_by: "checksum" | "website" | "link" | "account" | null; project_title: string | null; project_url: string | null; icon_url: string | null; latest_version: string | null; latest_version_id: string | null;
   update_available: boolean; auto_update: boolean; installable: boolean; note: string | null; error: string | null;
   kept_path: string | null; previous_version: string | null; replaced_at: Date | null; problem: string | null;
+  sha512: string | null; scan_result: "clean" | "suspicious" | "malware" | "unread" | null; scan_signs: string[]; trusted: boolean;
 }
 
 /** What people know a datapack as, for an update's items. */
@@ -110,7 +120,9 @@ const titled = (p: Row) => (p.kind === "datapack" && p.project_title ? { title: 
 
 /** Plugins together with the version Arcten can put back. */
 const pluginRows = (sql: Sql, bindingIds: string[]) => sql<Row[]>`
-  SELECT p.*, o.kept_path, o.previous_version, o.replaced_at, o.problem FROM external_server_plugins p
+  SELECT p.*, o.kept_path, o.previous_version, o.replaced_at, o.problem,
+         EXISTS (SELECT 1 FROM trusted_plugin_files f JOIN external_server_bindings b ON b.organization_id = f.organization_id WHERE b.id = p.binding_id AND f.sha512 = p.sha512) AS trusted
+  FROM external_server_plugins p
   LEFT JOIN external_plugin_previous o ON o.binding_id = p.binding_id AND o.file_name = p.file_name AND o.plugin_name = lower(p.plugin_name)
     -- Someone may have replaced a datapack by hand since, under the same name.
     AND (p.kind = 'plugin' OR o.sha512 = p.sha512)
@@ -121,7 +133,7 @@ const toPlugin = (p: Row): z.infer<typeof PluginOut> => ({
   source: p.site && p.matched_by ? { site: p.site, title: p.project_title, url: p.project_url, iconUrl: p.icon_url, matchedBy: p.matched_by } : null,
   latestVersion: p.latest_version, latestVersionId: p.latest_version_id, updateAvailable: p.update_available, autoUpdate: p.auto_update,
   previous: p.replaced_at ? { version: p.previous_version, replacedAt: p.replaced_at.toISOString(), problem: p.problem } : null,
-  installable: p.installable, note: p.note, error: p.error,
+  installable: p.installable, scan: p.scan_result && { result: p.scan_result, signs: p.scan_signs, trusted: p.trusted }, note: p.note, error: p.error,
 });
 
 export async function quietTime(sql: Sql, bindingId: string): Promise<z.infer<typeof QuietOut>> {
@@ -260,6 +272,30 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
     if (!gone.count) throw notFound("Plugin link");
     await recheck(b.organization_id, p.plugin_name);
     await auditServer(sql, req, b.organization_id, b, "provider.plugin.unlink", { plugin: p.plugin_name });
+    return state(b);
+  });
+
+  // --- Malware ---
+
+  app.put("/organizations/:orgId/providers/servers/:bindingId/plugins/trust", {
+    schema: {
+      tags: ["Hosting Providers"],
+      summary: "Mark a plugin or datapack that has signs of malware as safe, or take that back. Counts for this exact file on every server of the organisation, not for other versions of it. Audited.",
+      params: BindingParams, body: z.object({ file: FileName, trusted: z.boolean() }),
+      response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const access = await serverAccess(sql, auth, req.params.orgId);
+    const b = await findBinding(req.params.orgId, req.params.bindingId);
+    await access.requirePluginLinks(b);
+    const { file, trusted } = req.body;
+    const [p] = await sql<Row[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${file}`;
+    if (!p) throw notFound("Plugin");
+    if (!p.sha512 || (trusted && p.scan_result !== "malware" && p.scan_result !== "suspicious")) throw new ApiError(409, "nothing_to_trust", "Arcten found no signs of malware in this file.");
+    if (trusted) await sql`INSERT INTO trusted_plugin_files (organization_id, sha512, file_name, created_by) VALUES (${b.organization_id}, ${p.sha512}, ${file}, ${auth.userId}) ON CONFLICT DO NOTHING`;
+    else await sql`DELETE FROM trusted_plugin_files WHERE organization_id = ${b.organization_id} AND sha512 = ${p.sha512}`;
+    await auditServer(sql, req, b.organization_id, b, trusted ? "provider.plugin.trust" : "provider.plugin.untrust", { file, sha512: p.sha512, found: p.scan_signs });
     return state(b);
   });
 

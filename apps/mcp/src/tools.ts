@@ -369,7 +369,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
       return files.map((f) => (f.isDirectory ? `${f.path}/` : `${f.path} (${f.size ?? "?"} bytes)`)).join("\n") || "This folder is empty.";
     });
 
-  tool("list_provider_plugins", "read", "List the plugins and datapacks on a Minecraft server: version, where each comes from, whether there is an update, and how the last update went",
+  tool("list_provider_plugins", "read", "List the plugins and datapacks on a Minecraft server: version, where each comes from, whether there is an update, whether it shows signs of malware (`scan`), and how the last update went",
     { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/plugins`));
 
   tool("list_provider_plugin_updates", "read", "List every Minecraft server that has plugin or datapack updates, and how far an approved update is. Gives the `file` and `latestVersionId` that provider_update_plugins needs.",

@@ -11,6 +11,7 @@ import {
 } from "@arcten/core";
 import { Readable } from "node:stream";
 import { MAX_CONSOLE_COMMAND, MAX_PROVIDER_FILE_BYTES, MAX_PROVIDER_PATH, providerPath, ProviderRunnerClient, RUNNER_SOFTWARE_TARGETS, type RunnerSoftwareTarget } from "@arcten/core/provider-runner";
+import { MAX_PLUGIN_JAR_BYTES } from "@arcten/core/plugin-sites";
 import { SOFTWARE_PROJECT_NAMES, SOFTWARE_PROJECTS, softwareProject, softwareUpdate, type SoftwareProject } from "@arcten/core/provider-software";
 import {
   cleanRestartReason, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
@@ -19,6 +20,7 @@ import {
 import { audit } from "../audit.js";
 import { auditServer, serverAccess } from "../server-access.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
+import { isScanned, refuseMalware } from "../plugin-scan.js";
 import { Id, Timestamp } from "../schemas.js";
 import { newId } from "../security.js";
 import { MAX_PROVIDER_TEXT_BYTES, onRunner, ShockbyteAdapter } from "../providers/shockbyte.js";
@@ -1385,7 +1387,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       summary: "Upload a file to an external server (raw bytes, Content-Type: application/octet-stream, up to 256 MiB). Replaces a file with the same name. Audited.",
       params: BindingParams,
       querystring: z.object({ path: FilePath }),
-      response: { 200: z.object({ path: z.string(), size: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 413: ErrorBody },
+      response: { 200: z.object({ path: z.string(), size: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody, 413: ErrorBody },
     },
   }, async (req) => {
     const auth = requireAuth(req);
@@ -1399,7 +1401,19 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     if (length > MAX_PROVIDER_FILE_BYTES) throw new ApiError(413, "file_too_large", "That file is bigger than 256 MB, the most Arcten uploads in one go.");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    const body = req.body;
+    let body = req.body;
+    if (isScanned(req.query.path) && length <= MAX_PLUGIN_JAR_BYTES) {
+      // Read whole, so that known malware never reaches the server.
+      const chunks: Buffer[] = [];
+      let got = 0;
+      for await (const chunk of body) {
+        if ((got += (chunk as Buffer).length) > length) throw new ApiError(400, "invalid_upload", "The file is longer than its Content-Length says.");
+        chunks.push(chunk as Buffer);
+      }
+      const file = Buffer.concat(chunks);
+      await refuseMalware(sql, req.params.orgId, file);
+      body = Readable.from([file]);
+    }
     const size = await call(conn.id, () => adapter.uploadFile(conn.id, binding.external_server_id, req.query.path, body, length));
     await auditFile(req, req.params.orgId, binding, "upload", { path: req.query.path, size });
     return { path: req.query.path, size };

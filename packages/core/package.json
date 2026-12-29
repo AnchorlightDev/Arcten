@@ -74,6 +74,10 @@
       "types": "./dist/github-app.d.ts",
       "default": "./dist/github-app.js"
     },
+    "./plugin-malware": {
+      "types": "./dist/plugin-malware.d.ts",
+      "default": "./dist/plugin-malware.js"
+    },
     "./plugin-sites": {
       "types": "./dist/plugin-sites.d.ts",
       "default": "./dist/plugin-sites.js"

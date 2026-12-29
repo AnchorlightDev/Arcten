@@ -33436,6 +33436,22 @@ export interface paths {
                     };
                 };
                 /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
                 413: {
                     headers: {
                         [name: string]: unknown;
@@ -33812,6 +33828,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -33950,6 +33972,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -34092,6 +34120,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -34264,6 +34298,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -34360,6 +34400,171 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mark a plugin or datapack that has signs of malware as safe, or take that back. Counts for this exact file on every server of the organisation, not for other versions of it. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        file: string;
+                        trusted: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            supported: boolean;
+                            plugins: {
+                                file: string;
+                                /** @enum {string} */
+                                kind: "plugin" | "datapack";
+                                name: string | null;
+                                version: string | null;
+                                source: {
+                                    /** @enum {string} */
+                                    site: "modrinth" | "hangar" | "spigot" | "github" | "pgm";
+                                    title: string | null;
+                                    url: string | null;
+                                    iconUrl: string | null;
+                                    /** @enum {string} */
+                                    matchedBy: "checksum" | "website" | "link" | "account";
+                                } | null;
+                                latestVersion: string | null;
+                                latestVersionId: string | null;
+                                updateAvailable: boolean;
+                                autoUpdate: boolean;
+                                previous: {
+                                    version: string | null;
+                                    replacedAt: string;
+                                    problem: string | null;
+                                } | null;
+                                installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
+                                note: string | null;
+                                error: string | null;
+                            }[];
+                            disabled: {
+                                name: string;
+                                version: string | null;
+                                disabledAt: string;
+                            }[];
+                            autoUpdateDefault: boolean;
+                            checkedAt: string | null;
+                            checking: boolean;
+                            error: string | null;
+                            update: {
+                                /** @enum {string} */
+                                status: "queued" | "installing" | "waiting" | "done" | "failed" | "cancelled";
+                                /** @enum {string} */
+                                restart: "none" | "now" | "quiet";
+                                restartAt: string | null;
+                                requestedAt: string;
+                                requestedBy: string | null;
+                                note: string | null;
+                                items: {
+                                    file: string;
+                                    name: string;
+                                    from: string | null;
+                                    to: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "done" | "failed";
+                                    newFile: string | null;
+                                    error: string | null;
+                                    undo?: boolean;
+                                    title?: string;
+                                }[];
+                            } | null;
+                            quietTime: {
+                                at: string;
+                                averagePlayers: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/auto-update": {
         parameters: {
             query?: never;
@@ -34421,6 +34626,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -34558,6 +34769,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -34761,6 +34978,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];
@@ -34914,6 +35137,12 @@ export interface paths {
                                     problem: string | null;
                                 } | null;
                                 installable: boolean;
+                                scan: {
+                                    /** @enum {string} */
+                                    result: "clean" | "suspicious" | "malware" | "unread";
+                                    signs: string[];
+                                    trusted: boolean;
+                                } | null;
                                 note: string | null;
                                 error: string | null;
                             }[];

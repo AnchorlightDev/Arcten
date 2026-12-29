@@ -78069,6 +78069,43 @@
               }
             }
           },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "413": {
             "description": "Default Response",
             "content": {
@@ -78827,6 +78864,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -78852,6 +78925,7 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
                           "note",
                           "error"
                         ],
@@ -79317,6 +79391,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -79342,6 +79452,7 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
                           "note",
                           "error"
                         ],
@@ -79833,6 +79944,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -79858,6 +80005,7 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
                           "note",
                           "error"
                         ],
@@ -80443,6 +80591,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -80468,6 +80652,596 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
+                          "note",
+                          "error"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "disabled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "disabledAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "version",
+                          "disabledAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "autoUpdateDefault": {
+                      "type": "boolean"
+                    },
+                    "checkedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checking": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "update": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "queued",
+                                "installing",
+                                "waiting",
+                                "done",
+                                "failed",
+                                "cancelled"
+                              ]
+                            },
+                            "restart": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "now",
+                                "quiet"
+                              ]
+                            },
+                            "restartAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "requestedAt": {
+                              "type": "string"
+                            },
+                            "requestedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "file": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "from": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "to": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "waiting",
+                                      "done",
+                                      "failed"
+                                    ]
+                                  },
+                                  "newFile": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "error": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "undo": {
+                                    "type": "boolean"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "file",
+                                  "name",
+                                  "from",
+                                  "to",
+                                  "status",
+                                  "newFile",
+                                  "error"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "restart",
+                            "restartAt",
+                            "requestedAt",
+                            "requestedBy",
+                            "note",
+                            "items"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "quietTime": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "type": "string"
+                            },
+                            "averagePlayers": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "at",
+                            "averagePlayers"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "supported",
+                    "plugins",
+                    "disabled",
+                    "autoUpdateDefault",
+                    "checkedAt",
+                    "checking",
+                    "error",
+                    "update",
+                    "quietTime"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/trust": {
+      "put": {
+        "summary": "Mark a plugin or datapack that has signs of malware as safe, or take that back. Counts for this exact file on every server of the organisation, not for other versions of it. Audited.",
+        "tags": [
+          "Hosting Providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 255,
+                    "pattern": "^[^/\\\\]+\\.(jar|zip)$"
+                  },
+                  "trusted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "file",
+                  "trusted"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "bindingId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "supported": {
+                      "type": "boolean"
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "plugin",
+                              "datapack"
+                            ]
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "source": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "site": {
+                                    "type": "string",
+                                    "enum": [
+                                      "modrinth",
+                                      "hangar",
+                                      "spigot",
+                                      "github",
+                                      "pgm"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "url": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "matchedBy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "checksum",
+                                      "website",
+                                      "link",
+                                      "account"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "site",
+                                  "title",
+                                  "url",
+                                  "iconUrl",
+                                  "matchedBy"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "latestVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "latestVersionId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "updateAvailable": {
+                            "type": "boolean"
+                          },
+                          "autoUpdate": {
+                            "type": "boolean"
+                          },
+                          "previous": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "version": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "replacedAt": {
+                                    "type": "string"
+                                  },
+                                  "problem": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "version",
+                                  "replacedAt",
+                                  "problem"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "installable": {
+                            "type": "boolean"
+                          },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "kind",
+                          "name",
+                          "version",
+                          "source",
+                          "latestVersion",
+                          "latestVersionId",
+                          "updateAvailable",
+                          "autoUpdate",
+                          "previous",
+                          "installable",
+                          "scan",
                           "note",
                           "error"
                         ],
@@ -80994,6 +81768,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -81019,6 +81829,7 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
                           "note",
                           "error"
                         ],
@@ -81484,6 +82295,42 @@
                             "installable": {
                               "type": "boolean"
                             },
+                            "scan": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "result": {
+                                      "type": "string",
+                                      "enum": [
+                                        "clean",
+                                        "suspicious",
+                                        "malware",
+                                        "unread"
+                                      ]
+                                    },
+                                    "signs": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "trusted": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "result",
+                                    "signs",
+                                    "trusted"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "note": {
                               "type": [
                                 "string",
@@ -81509,6 +82356,7 @@
                             "autoUpdate",
                             "previous",
                             "installable",
+                            "scan",
                             "note",
                             "error"
                           ],
@@ -82119,6 +82967,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -82144,6 +83028,7 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
                           "note",
                           "error"
                         ],
@@ -82646,6 +83531,42 @@
                           "installable": {
                             "type": "boolean"
                           },
+                          "scan": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string",
+                                    "enum": [
+                                      "clean",
+                                      "suspicious",
+                                      "malware",
+                                      "unread"
+                                    ]
+                                  },
+                                  "signs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "trusted": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "signs",
+                                  "trusted"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "note": {
                             "type": [
                               "string",
@@ -82671,6 +83592,7 @@
                           "autoUpdate",
                           "previous",
                           "installable",
+                          "scan",
                           "note",
                           "error"
                         ],

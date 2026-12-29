@@ -3,6 +3,7 @@ import { z } from "zod";
 import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
+import { isScanned, refuseMalware } from "../plugin-scan.js";
 import { place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
@@ -677,6 +678,7 @@ export const minecraftRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     await requireServerAccess(auth, req.params.orgId, req.params.serverId, "files.upload");
     const r = await load(req.params.orgId, req.params.serverId);
+    if (isScanned(req.body.path)) await refuseMalware(sql, req.params.orgId, Buffer.from(req.body.base64, "base64"));
     const res = await runOp<{ size: number; modifiedUnixMs: number }>(r, "mc.files.write", { path: req.body.path, base64: req.body.base64 }, auth.userId, { scrub: true, timeoutS: 60 });
     await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.file.upload", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { name: r.name, path: req.body.path, size: res.size } });
     return res;

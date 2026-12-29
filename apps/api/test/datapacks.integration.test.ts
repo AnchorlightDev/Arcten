@@ -5,9 +5,10 @@ import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { datapackFolder, datapackFromUrl, isDatapack } from "@arcten/core/datapacks";
 import { RunnerError, type ProviderRunnerClient } from "@arcten/core/provider-runner";
+import { evaluateAlerts } from "../../worker/src/alerts.js";
 import { providerPluginChecker, providerPluginInstaller } from "../../worker/src/provider-plugins.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
-import { makeJar } from "./jar.js";
+import { makeClass, makeJar } from "./jar.js";
 
 const sha512 = (b: Buffer) => createHash("sha512").update(b).digest("hex");
 const pack = (text: string) => makeJar({ "pack.mcmeta": JSON.stringify({ pack: { description: text } }) });
@@ -112,7 +113,7 @@ afterAll(async () => {
   await new Promise((r) => upstream.close(r));
 });
 beforeEach(async () => {
-  for (const table of ["external_server_plugins", "external_server_plugin_checks", "external_plugin_links", "external_plugin_updates", "external_plugin_previous"]) await t.sql`DELETE FROM ${t.sql(table)}`;
+  for (const table of ["external_server_plugins", "external_server_plugin_checks", "external_plugin_links", "external_plugin_updates", "external_plugin_previous", "trusted_plugin_files", "alerts"]) await t.sql`DELETE FROM ${t.sql(table)}`;
   await t.sql`UPDATE external_server_bindings SET external_software = 'Paper', external_version = '1.21.4', plugin_auto_update = false, last_seen_at = now()`;
   disk = new Map([["/server.properties", Buffer.from("motd=Hi\r\nlevel-name=my world\r\n")], [AT, OLD], ["/plugins/Test.jar", makeJar({ "plugin.yml": "name: Test\nversion: 1.0\n" })]]);
   versions = [version("v1", "2.5.0", OLD, "2026-01-01"), version("v2", "2.6.0", NEW, "2026-02-01"), version("v3", "3.0.0-beta", NEWER, "2026-03-01", "beta")];
@@ -230,7 +231,7 @@ describe("updating a datapack", () => {
     // The old file is out and the new one isn't in yet: that is the moment a check that began earlier reads the folder.
     let look!: () => void, begin!: () => void;
     const mayLook = new Promise<void>((r) => { look = r; }), began = new Promise<void>((r) => { begin = r; });
-    onList = async (dir) => { if (dir === "/plugins") begin(); else if (dir === FOLDER) { onList = async () => {}; await mayLook; } };
+    onList = async (dir) => { if (dir === FOLDER) { onList = async () => {}; begin(); await mayLook; } };
     await t.sql`UPDATE external_server_plugin_checks SET check_after = now()`;
     const checking = check();
     await began;
@@ -321,5 +322,72 @@ describe("linking a datapack to its page", () => {
     await approve(); await install(); await checkNow();
     // Now the file is known, though the link has the project's name and not its id.
     expect(await datapack()).toMatchObject({ version: "2.6.0", updateAvailable: false, note: null });
+  });
+});
+
+describe("malware", () => {
+  const TEST = "/plugins/Test.jar", BAD = makeJar({ "plugin.yml": "name: Test\nversion: 1.0\n", "plugin-config.bin": "x" });
+  const DOUBTFUL = (text: string) => makeJar({ "pack.mcmeta": "{}", "a/B.class": makeClass({ strings: [text, "setOp"], calls: ["java/lang/reflect/Method.invoke"] }) });
+  const alerts = async () => { await evaluateAlerts(t.sql); return t.sql`SELECT severity, message FROM alerts WHERE kind = 'plugin_malware' AND status <> 'resolved'`; };
+  const trust = (file: string, trusted: boolean) => owner.put(`${server}/plugins/trust`, { file, trusted });
+
+  it("shows what was found and raises an alert until the file is gone", async () => {
+    await check();
+    expect(await datapack("Test.jar")).toMatchObject({ scan: { result: "clean", signs: [], trusted: false } });
+    expect(await alerts()).toHaveLength(0);
+    disk.set(TEST, BAD);
+    await checkNow();
+    expect(await datapack("Test.jar")).toMatchObject({ scan: { result: "malware", signs: [expect.stringContaining("Skyrage")] } });
+    expect(await alerts()).toMatchObject([{ severity: "critical", message: expect.stringContaining("Test.jar") }]);
+    disk.delete(TEST); disk.set("/plugins/Other.jar", makeJar({ "plugin.yml": "name: Other\nversion: 1\n" }));
+    await checkNow();
+    expect(await alerts()).toHaveLength(0);
+  });
+  it("looks again at files last seen by older checks, and keeps their settings", async () => {
+    await check();
+    await owner.put(`${server}/plugins/auto-update`, { file: NAME, enabled: true });
+    await t.sql`UPDATE external_server_plugins SET scan_version = NULL, scan_result = NULL`;
+    await checkNow();
+    expect(await datapack()).toMatchObject({ autoUpdate: true, scan: { result: "clean" } });
+    expect((await t.sql`SELECT 1 FROM external_server_plugins WHERE scan_version IS NULL`)).toHaveLength(0);
+  });
+  it("stops warning about the exact file someone marked as safe, and only that one", async () => {
+    disk.set(TEST, BAD);
+    await check();
+    expect((await trust(NAME, true)).status).toBe(409);
+    expect((await trust("Nothing.jar", true)).status).toBe(404);
+    expect((await trust("Test.jar", true)).status).toBe(200);
+    expect(await datapack("Test.jar")).toMatchObject({ scan: { result: "malware", trusted: true } });
+    expect(await alerts()).toHaveLength(0);
+    disk.set(TEST, makeJar({ "plugin.yml": "name: Test\nversion: 1.1\n", "plugin-config.bin": "x" }));
+    await checkNow();
+    expect(await datapack("Test.jar")).toMatchObject({ scan: { trusted: false } });
+    expect(await alerts()).toHaveLength(1);
+    disk.set(TEST, BAD);
+    await checkNow();
+    expect((await trust("Test.jar", false)).body.plugins.find((p: { file: string }) => p.file === "Test.jar").scan.trusted).toBe(false);
+    expect(await t.sql`SELECT 1 FROM audit_events WHERE action IN ('provider.plugin.trust', 'provider.plugin.untrust')`).toHaveLength(2);
+  });
+  it("never installs a new version that is malware, even an approved one", async () => {
+    served = makeJar({ "pack.mcmeta": "{}", "plugin-config.bin": "x" });
+    versions[1] = version("v2", "2.6.0", served, "2026-02-01");
+    await check(); await approve(); await install();
+    expect((await state()).update.items[0]).toMatchObject({ status: "failed", error: expect.stringContaining("contains malware") });
+    expect(disk.get(AT)).toEqual(OLD);
+    expect(leftovers()).toEqual([]);
+  });
+  it("leaves a doubtful new version to a person", async () => {
+    served = DOUBTFUL("one");
+    versions[1] = version("v2", "2.6.0", served, "2026-02-01");
+    await check();
+    await owner.put(`${server}/plugins/auto-update`, { file: NAME, enabled: true });
+    await checkNow(); await install();
+    expect((await state()).update.items[0]).toMatchObject({ status: "failed", error: expect.stringContaining("signs of malware") });
+    expect(disk.get(AT)).toEqual(OLD);
+    expect((await approve()).started).toBe(true);
+    await install();
+    expect(disk.get(AT)).toEqual(served);
+    expect(await datapack()).toMatchObject({ version: "2.6.0", scan: { result: "suspicious" } });
+    expect(await alerts()).toMatchObject([{ severity: "warning" }]);
   });
 });

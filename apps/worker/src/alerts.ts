@@ -644,6 +644,20 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
+  // Plugins and datapacks with signs of malware, until they are gone or someone marks them as safe.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'plugin_malware', CASE WHEN bool_or(p.scan_result = 'malware') THEN 'critical' ELSE 'warning' END, ${target},
+           CASE WHEN bool_or(p.scan_result = 'malware') THEN 'Malware found on ' || b.external_name || ': ' || string_agg(p.file_name, ', ' ORDER BY p.file_name) FILTER (WHERE p.scan_result = 'malware')
+                ELSE 'Possible malware on ' || b.external_name || ': ' || string_agg(p.file_name, ', ' ORDER BY p.file_name) END || '. Its plugins page says what was found.',
+           'plugin_malware:' || b.id, now()
+    FROM external_server_plugins p JOIN external_server_bindings b ON b.id = p.binding_id
+    WHERE p.scan_result IN ('malware', 'suspicious')
+      AND NOT EXISTS (SELECT 1 FROM trusted_plugin_files f WHERE f.organization_id = b.organization_id AND f.sha512 = p.sha512)
+    GROUP BY b.id
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
   // Schedules that failed on a server the last time.
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)

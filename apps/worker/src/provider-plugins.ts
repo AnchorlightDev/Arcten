@@ -16,6 +16,9 @@
  *
  * Datapacks are kept in the same list and updated the same way, where datapacks.ts doesn't say otherwise.
  *
+ * Every file the checker reads and the installer fetches is also looked through for signs of malware (see
+ * @arcten/core/plugin-malware). Known malware is never installed.
+ *
  * Both also look after the Arcten plugin and spark (see @arcten/core/companion): where a person turned that
  * on, the checker queues whichever is missing or out of date, and the installer puts it on the server.
  */
@@ -24,6 +27,7 @@ import type postgres from "postgres";
 import { COMPANION_FILE, COMPANION_VERSION, companionItems, companionJar, companionUnsupported, fetchSpark, isCompanionJar, isSparkJar } from "@arcten/core/companion";
 import { isDatapack, isDatapackFile } from "@arcten/core/datapacks";
 import { ownBuildByName, pluginGitHub, versionIn, type OwnBuilds } from "@arcten/core/plugin-github";
+import { scanPlugin, SCAN_VERSION, type ScanResult } from "@arcten/core/plugin-malware";
 import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError, type RunnerFileEntry } from "@arcten/core/provider-runner";
 import { SERVER_LOG } from "@arcten/core/provider-software";
@@ -59,7 +63,7 @@ interface PluginRow {
   file_name: string; file_size: number | string | null; file_modified: string | null; sha512: string | null; sha256: string | null;
   plugin_name: string | null; version: string | null; website: string | null;
   site: PluginRef["site"] | null; project_id: string | null; installed_version_id: string | null; matched_by: "checksum" | "website" | "link" | "account" | null;
-  auto_update: boolean;
+  auto_update: boolean; scan_version: number | null;
 }
 
 async function readJar(servers: ServerControl, connectionId: string | null, serverId: string, name: string, folder = FOLDER): Promise<Buffer> {
@@ -71,6 +75,8 @@ async function readJar(servers: ServerControl, connectionId: string | null, serv
 
 export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}, github = pluginGitHub(sql, null)) {
   const servers = new ServerControl(sql, runner, publish);
+
+  const scanned = (scan: ScanResult) => sql`scan_version = ${SCAN_VERSION}, scan_result = ${scan.result}, scan_signs = ${scan.signs}`;
 
   /** Bring the list of plugins in line with the server's folder. Returns why some jars couldn't be read, if any. */
   async function readFolder(b: Due, platform: PluginPlatform, since: Date): Promise<string | null> {
@@ -108,7 +114,7 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
     let problem: string | null = null;
     await each(jars, async (j) => {
       const old = known.get(j.name);
-      const same = old?.sha512 && Number(old.file_size) === j.size && (old.file_modified === null || old.file_modified === j.modifiedAt);
+      const same = old?.sha512 && old.scan_version === SCAN_VERSION && Number(old.file_size) === j.size && (old.file_modified === null || old.file_modified === j.modifiedAt);
       if (same) {
         if (old.file_modified !== j.modifiedAt) await sql`UPDATE external_server_plugins SET file_modified = ${j.modifiedAt} WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
         return;
@@ -122,18 +128,18 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
         }
       }
       const info = jar && describe(jar, j.name);
-      const sha512 = jar && sum("sha512", jar);
+      const sha512 = jar && sum("sha512", jar), scan = jar && await scanPlugin(jar);
       if (old && sha512 !== null && sha512 === old.sha512) {
-        await sql`UPDATE external_server_plugins SET file_size = ${j.size}, file_modified = ${j.modifiedAt} WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
+        await sql`UPDATE external_server_plugins SET file_size = ${j.size}, file_modified = ${j.modifiedAt}, ${scanned(scan!)} WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
         return;
       }
       // A jar that changed is looked at afresh: what was known was about another file.
       await sql`DELETE FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${j.name}`;
       await sql`
-        INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, error, auto_update)
+        INSERT INTO external_server_plugins (binding_id, file_name, file_size, file_modified, sha512, sha256, plugin_name, version, website, error, auto_update, scan_version, scan_result, scan_signs)
         VALUES (${b.id}, ${j.name}, ${j.size}, ${j.modifiedAt}, ${sha512}, ${jar && sum("sha256", jar)}, ${info?.name ?? null}, ${info?.version ?? null}, ${info?.website ?? null},
                 ${jar ? null : (j.size ?? 0) > MAX_PLUGIN_JAR_BYTES ? "This file is over 100 MB, so Arcten doesn't read it." : "This file couldn't be read."},
-                ${old?.auto_update ?? (kind === "plugin" && b.plugin_auto_update)})
+                ${old?.auto_update ?? (kind === "plugin" && b.plugin_auto_update)}, ${scan && SCAN_VERSION}, ${scan?.result ?? null}, ${scan?.signs ?? []})
         ON CONFLICT DO NOTHING`;
     });
     return problem;
@@ -332,6 +338,18 @@ interface OpenUpdate {
 export function providerPluginInstaller(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}, github = pluginGitHub(sql, null)) {
   const servers = new ServerControl(sql, runner, publish);
 
+  /** Look through a new version before it goes on a server. Throws when it is malware, or looks like it and nobody chose this version. */
+  async function screen(u: OpenUpdate, item: UpdateItem, file: Buffer): Promise<ScanResult> {
+    const scan = await scanPlugin(file);
+    if (scan.result !== "malware" && (scan.result !== "suspicious" || u.requested_by)) return scan;
+    const [trusted] = await sql`SELECT 1 FROM trusted_plugin_files WHERE organization_id = ${u.organization_id} AND sha512 = ${sum("sha512", file)}`;
+    if (trusted) return scan;
+    throw new PluginSiteError(scan.result === "malware"
+      ? `${item.to} contains malware, so it wasn't installed. ${scan.signs[0] ?? ""}`.trim()
+      : `${item.to} has signs of malware, so it wasn't installed automatically. ${scan.signs[0] ?? ""} Look into it first. If it is fine, approve it yourself.`);
+  }
+  const scanned = (scan: ScanResult) => sql`scan_version = ${SCAN_VERSION}, scan_result = ${scan.result}, scan_signs = ${scan.signs}`;
+
   /** Put the new version of one plugin on the server and take the old one off. Returns the new file's name, or throws with the reason it wasn't done. */
   async function install(u: OpenUpdate, item: UpdateItem, platform: PluginPlatform, jars: Set<string>): Promise<string> {
     if (item.undo) return putBack(u, item, platform, jars);
@@ -347,6 +365,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     if (newest?.versionId !== item.versionId) throw new PluginSiteError(`${newest?.version ?? "Another version"} has replaced ${item.to} since this was approved. Approve it again to install that one.`);
     if (!newest.download) throw new PluginSiteError(newest.note ?? "Arcten can't download this plugin.");
     const { jar, info } = await fetchPlugin(item.site, newest.download, platform, item.name);
+    const scan = await screen(u, item, jar);
     const wanted = newJarName(newest.download.fileName, item.file, item.to);
     const there = [...jars].find((j) => j.toLowerCase() === wanted.toLowerCase()), name = there ?? wanted;
     const kept = there ? await finish(u, there, jar, item) : await swap(u, name, jar, item.file, true);
@@ -356,7 +375,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     await sql`
       UPDATE external_server_plugins
       SET file_name = ${name}, file_size = ${jar.length}, file_modified = NULL, sha512 = ${sum("sha512", jar)}, sha256 = ${sum("sha256", jar)},
-          version = ${info.version ?? item.to}, website = ${info.website}, installed_version_id = ${item.versionId}, update_available = false, error = NULL
+          version = ${info.version ?? item.to}, website = ${info.website}, installed_version_id = ${item.versionId}, update_available = false, error = NULL, ${scanned(scan)}
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
     await remember(u, item, name, info.version ?? item.to, kept);
     return name;
@@ -381,18 +400,19 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
       await replaceDatapack(servers, u, folder, item.file, old.kept_path, aside);
       await sql`DELETE FROM external_plugin_previous WHERE binding_id = ${u.binding_id} AND plugin_name = ${plugin}`;
       await sql`
-        UPDATE external_server_plugins SET file_size = NULL, file_modified = NULL, sha512 = NULL, sha256 = NULL, version = ${item.to}, installed_version_id = NULL
+        UPDATE external_server_plugins SET file_size = NULL, file_modified = NULL, sha512 = NULL, sha256 = NULL, scan_version = NULL, scan_result = NULL, scan_signs = '{}', version = ${item.to}, installed_version_id = NULL
         WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
       // The newer one can be fetched again, so it only takes up room.
       await servers.deleteFile(u.connection_id, u.external_server_id, aside).catch(() => {});
       return item.file;
     }
     const zip = await approvedDatapack(item.projectId, u.game_version, item.versionId, item.to);
+    const scan = await screen(u, item, zip);
     await replaceDatapack(servers, u, folder, item.file, zip, aside);
     await sql`
       UPDATE external_server_plugins
       SET file_size = ${zip.length}, file_modified = NULL, sha512 = ${sum("sha512", zip)}, sha256 = ${sum("sha256", zip)},
-          version = ${item.to}, installed_version_id = ${item.versionId}, update_available = false, note = NULL, error = NULL
+          version = ${item.to}, installed_version_id = ${item.versionId}, update_available = false, note = NULL, error = NULL, ${scanned(scan)}
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
     await remember(u, item, item.file, item.to, aside, sum("sha512", zip));
     return item.file;
@@ -452,7 +472,7 @@ export function providerPluginInstaller(sql: postgres.Sql, runner = new Provider
     await sql`DELETE FROM external_server_plugins WHERE binding_id = ${u.binding_id} AND file_name = ${old.previous_file}`;
     await sql`
       UPDATE external_server_plugins
-      SET file_name = ${old.previous_file}, file_size = NULL, file_modified = NULL, sha512 = NULL, sha256 = NULL, version = ${item.to}, installed_version_id = NULL
+      SET file_name = ${old.previous_file}, file_size = NULL, file_modified = NULL, sha512 = NULL, sha256 = NULL, scan_version = NULL, scan_result = NULL, scan_signs = '{}', version = ${item.to}, installed_version_id = NULL
       WHERE binding_id = ${u.binding_id} AND file_name = ${item.file}`;
     return old.previous_file;
   }

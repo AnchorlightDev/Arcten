@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, LoaderCircle, RefreshCw, XCircle } from "lucide-react";
+import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, LoaderCircle, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { serverHref } from "@/components/external-servers";
@@ -60,6 +60,8 @@ function counted(items: readonly { kind: Plugin["kind"] }[]): string {
 }
 /** A datapack that may have been changed by hand. It isn't ticked until someone does so. */
 const unsure = (p: Plugin) => p.kind === "datapack" && !p.version;
+/** Has signs of malware, and nobody marked it as safe. */
+const flagged = (p: Plugin) => !!p.scan && !p.scan.trusted && (p.scan.result === "malware" || p.scan.result === "suspicious");
 const PackTag = () => <span className="rounded border border-line px-1.5 text-[11px] text-muted">Datapack</span>;
 
 const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -153,6 +155,12 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
     onSettled: refresh,
   });
 
+  const trust = useMutation({
+    mutationFn: (body: { file: string; trusted: boolean }) => unwrap(api.PUT("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/trust", { params: { path }, body })),
+    onSuccess: (data) => { show(data); setTrusting(null); },
+  });
+  const [trusting, setTrusting] = useState<Plugin | null>(null);
+
   const [undoing, setUndoing] = useState<Plugin | null>(null);
   const undo = useMutation({
     mutationFn: (v: { file: string; restart: "none" | "now" }) =>
@@ -184,7 +192,8 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
     if (!next.delete(file)) next.add(file);
     return next;
   });
-  const failure = check.error ?? unlink.error ?? auto.error ?? cancel.error ?? update.error;
+  const infected = s.plugins.filter((p) => flagged(p) && p.scan?.result === "malware"), doubtful = s.plugins.filter((p) => flagged(p) && p.scan?.result === "suspicious");
+  const failure = (trusting ? null : trust.error) ?? check.error ?? unlink.error ?? auto.error ?? cancel.error ?? update.error;
 
   return (
     <section className="card mt-4" aria-labelledby="plugins-title">
@@ -193,7 +202,7 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
           <h2 id="plugins-title" className="text-sm font-semibold">{s.plugins.some((p) => p.kind === "datapack") ? "Plugins and datapacks" : "Plugins"}</h2>
           <p className="mt-0.5 text-xs text-muted">
             {!s.checkedAt ? "Reading this server's plugins. The first time takes up to a minute."
-              : `${counted(s.plugins)}, ${updates.length ? `${updates.length} with an update` : "no updates found"}.`}
+              : `${counted(s.plugins)}, ${updates.length ? `${updates.length} with an update` : "no updates found"}.${s.plugins.length > 0 && s.plugins.every((p) => p.scan?.result === "clean") ? " No known malware found." : ""}`}
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-subtle">
@@ -202,11 +211,25 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
         </div>
       </div>
 
+      {(infected.length > 0 || doubtful.length > 0) && (
+        <div role="alert" className={`flex gap-2.5 border-b border-line px-4 py-3 text-sm ${infected.length ? "bg-danger-soft" : "bg-warn-soft"}`}>
+          <ShieldAlert className={`mt-0.5 h-4 w-4 shrink-0 ${infected.length ? "text-danger" : "text-warn"}`} aria-hidden />
+          <div className="min-w-0">
+            <p className="font-medium">{infected.length ? `Malware found in ${infected.map((p) => p.name ?? p.file).join(", ")}` : `Possible malware in ${doubtful.map((p) => p.name ?? p.file).join(", ")}`}</p>
+            <p className="mt-0.5 text-xs text-muted">
+              {infected.length
+                ? "Stop the server and delete the file. Some kinds copy themselves into every other plugin, so replace those with fresh downloads, and change passwords and keys stored on this server."
+                : "This is a sign, not proof: some harmless plugins do the same things. Check that it came from its official page, and mark it as safe if it did."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {u && <LastUpdate update={u} canManage={canManage} cancelling={cancel.isPending} onCancel={() => cancel.mutate()} />}
 
       {s.plugins.length > 0 && (
         <ul className="divide-y divide-line">
-          {[...updates, ...s.plugins.filter((p) => !p.updateAvailable)].map((p) => (
+          {[...infected, ...doubtful, ...updates.filter((p) => !flagged(p)), ...s.plugins.filter((p) => !p.updateAvailable && !flagged(p))].map((p) => (
             <li key={p.file} className="px-4 py-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <label className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:flex-1" title={p.file}>
@@ -234,6 +257,16 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
                   {canManage && onRemove && p.kind === "plugin" && !/^Arcten-\d/.test(p.file) && <button type="button" className="hover:text-fg hover:underline" disabled={busy} onClick={() => onRemove(p.file)}>Remove</button>}
                 </span>
               </div>
+              {flagged(p) && (
+                <div className={`mt-1 text-xs ${p.scan!.result === "malware" ? "text-danger" : "text-warn"}`}>
+                  <ul>{p.scan!.signs.map((sign) => <li key={sign}>{sign}</li>)}</ul>
+                  {canLink && <button type="button" className="mt-1 text-muted hover:text-fg hover:underline" onClick={() => { trust.reset(); setTrusting(p); }}>Mark as safe</button>}
+                </div>
+              )}
+              {p.scan?.trusted && (
+                <p className="mt-1 text-xs text-muted">Marked as safe, although it has signs of malware. {canLink && <button type="button" className="hover:text-fg hover:underline" disabled={trust.isPending} onClick={() => trust.mutate({ file: p.file, trusted: false })}>Take that back</button>}</p>
+              )}
+              {p.scan?.result === "unread" && <p className="mt-1 text-xs text-muted">Arcten couldn&apos;t open every part of this file, so it wasn&apos;t fully checked for malware.</p>}
               {linking === p.file && <LinkForm bindingId={bindingId} plugin={p} onDone={(data) => { if (data) show(data); setLinking(null); }} />}
               {(p.updateAvailable || (p.kind === "datapack" && p.source && !p.latestVersion)) && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
               {!p.updateAvailable && p.kind === "plugin" && p.source && (!p.latestVersion || p.source.site === "pgm") && p.note && <p className="mt-1 text-xs text-muted">{p.note}</p>}
@@ -272,6 +305,15 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
       )}
       {s.error && <p className="border-t border-line px-4 py-3 text-xs text-danger">{s.error}</p>}
       {failure && <div className="px-4 pb-3 pt-1"><ErrorBanner message={errorMessage(failure)} /></div>}
+      {trusting && (
+        <Modal open onOpenChange={(o) => !o && setTrusting(null)} title={`Mark ${trusting.name ?? trusting.file} as safe?`}
+          description="Arcten stops warning about this exact file on all your servers. Another version of it is looked at afresh."
+          footer={<><Button variant="ghost" onClick={() => setTrusting(null)}>Cancel</Button><Button variant="danger" loading={trust.isPending} onClick={() => trust.mutate({ file: trusting.file, trusted: true })}>Mark as safe</Button></>}>
+          <ul className="space-y-1 text-sm">{trusting.scan?.signs.map((sign) => <li key={sign}>{sign}</li>)}</ul>
+          {trusting.scan?.result === "malware" && <p className="mt-3 text-sm text-danger">This matches a known kind of malware. Only go on if you are certain that it is a mistake.</p>}
+          {trust.isError && <div className="mt-3"><ErrorBanner message={errorMessage(trust.error)} /></div>}
+        </Modal>
+      )}
       {undoing?.previous && <UndoDialog plugin={undoing} previous={undoing.previous} delay={delay} onDelay={setDelay} busy={undo.isPending} error={undo.isError ? errorMessage(undo.error) : null}
         onClose={() => setUndoing(null)} onUndo={(when) => undo.mutate({ file: undoing.file, restart: when })} />}
     </section>

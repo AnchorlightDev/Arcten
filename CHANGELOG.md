@@ -6,6 +6,12 @@
 ## Unreleased
 
 ### Added
+- **Malware checks for plugins**: Arcten looks through every plugin and datapack on Paper,
+  Purpur, Spigot, Folia and Velocity servers for signs of known Minecraft malware, such as
+  fractureiser, Skyrage and Hostflow. A find is shown on the server's plugins page and raises
+  an alert, and you can mark a false alarm as safe. Known malware is refused when you
+  upload a jar and when Arcten installs an update. Nothing is sent to anyone. No check
+  finds everything, so still only use plugins from sources you trust.
 - **Datapack updates**: Arcten finds the datapacks in a Paper, Purpur, Spigot or Folia
   server's world, matches them to Modrinth, and offers new versions beside plugin
   updates, with the same approval, quiet time restarts and undo. Automatic updates are
