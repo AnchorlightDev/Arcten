@@ -6,6 +6,12 @@
 ## Unreleased
 
 ### Added
+- **Malware checks for the whole server**: once a day Arcten also looks through mods,
+  libraries, plugins in subfolders or turned off, zips, scripts and programs, on every
+  Minecraft server. What it finds is on the server's Files page and raises an alert. Known
+  malware is refused when you upload such a file, also inside a zip. Settings, logs, map
+  pictures and what players built aren't looked at, nor are files over 100 MB (48 MB on
+  your own servers).
 - **Malware checks for plugins**: Arcten looks through every plugin and datapack on Paper,
   Purpur, Spigot, Folia and Velocity servers for signs of known Minecraft malware, such as
   fractureiser, Skyrage and Hostflow. A find is shown on the server's plugins page and raises
@@ -34,6 +40,8 @@
   once, and both ask before replacing a file.
 
 ### Changed
+- **15 minute restart warning**: players are now warned for 15 minutes, not 5, unless you pick
+  another time. A daily restart or schedule you already saved keeps its own time.
 - **Minecraft server list**: everything fits on a narrow window without scrolling
   sideways, and servers take about half the space on a phone. Plugin updates are
   shorter too.

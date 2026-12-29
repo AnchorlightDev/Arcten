@@ -6,6 +6,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { fmtBytes } from "@/components/charts";
 import { useFileUploads } from "@/components/file-uploads";
 import { ReviewChangesModal } from "@/components/line-diff";
+import { ServerFileCheck } from "@/components/server-file-check";
 import { Button, ErrorBanner, Field, Modal, Skeleton, timeAgo } from "@/components/ui";
 import { api, errorMessage, ShownError, unwrap } from "@/lib/api";
 import { useMcServer } from "@/lib/minecraft-context";
@@ -17,8 +18,10 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 export default function MinecraftFiles() {
   const { server: s } = useMcServer();
-  const { org } = useOrg();
+  const { org, can } = useOrg();
   const access = useResourceAccess("minecraft_server", s.id);
+  // A file marked as safe counts on every server.
+  const everywhere = useResourceAccess("organization", org.id);
   const qc = useQueryClient();
   const [dir, setDir] = useState("");
   const [editing, setEditing] = useState<{ path: string; text: string; original: string; modifiedUnixMs: number } | null>(null);
@@ -150,6 +153,7 @@ export default function MinecraftFiles() {
 
   return (
     <>
+      <ServerFileCheck bindingId={s.id} canCheck={access.has("mc.plugins.manage")} canTrust={can("providers.manage") || everywhere.has("mc.plugins.manage")} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <nav className="flex min-w-0 flex-1 items-center gap-1 text-[13px]" aria-label="Folder">
           <button type="button" onClick={() => setDir("")} className="inline-flex items-center gap-1 text-muted hover:text-fg"><Home className="h-3.5 w-3.5" /> server</button>

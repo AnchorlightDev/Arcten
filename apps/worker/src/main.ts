@@ -34,6 +34,7 @@ import { providerCompanionWorker } from "./provider-companions.js";
 import { providerRestartWorker } from "./provider-restarts.js";
 import { commandScheduleWorker } from "./command-schedules.js";
 import { pluginGitHub } from "@arcten/core/plugin-github";
+import { serverFileChecker } from "./server-files.js";
 import { providerPluginChecker, providerPluginInstaller, providerPluginWatcher } from "./provider-plugins.js";
 import { providerSoftwareWorker } from "./provider-software.js";
 import { ownServerSampler } from "./own-servers.js";
@@ -256,6 +257,13 @@ const JOBS: Job[] = [
     everyMs: 10_000,
     timeoutMs: 300_000,
     run: providerPluginChecker(sql, undefined, dispatch, github),
+  },
+  {
+    // One server at a time, for two minutes per run. A big file can take longer.
+    name: "check-server-files",
+    everyMs: 15_000,
+    timeoutMs: 600_000,
+    run: serverFileChecker(sql, undefined, dispatch),
   },
   {
     name: "install-provider-plugins",

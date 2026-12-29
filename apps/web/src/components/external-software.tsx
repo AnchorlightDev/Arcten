@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_RESTART_MINUTES } from "@arcten/core/provider-restarts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import Link from "next/link";
@@ -45,7 +46,7 @@ export function ExternalSoftware({ bindingId, provider, running, canManage }: {
     void qc.invalidateQueries({ queryKey: ["provider-upkeep", org.id] });
   };
 
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
   const check = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/software/check", { params: { path } })),
     onSuccess: done,
@@ -175,7 +176,7 @@ export function ExternalSoftwareUpdates({ canManage }: { canManage: boolean }) {
   const servers = useUpkeep();
   /** Servers someone unticked. Everything with an update starts ticked. */
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
   const update = useMutation({
     mutationFn: (bindingIds: string[]) => unwrap(api.POST("/api/v1/organizations/{orgId}/providers/software/update", {
       params: { path: { orgId: org.id } }, body: { bindingIds, delayMinutes: delay },

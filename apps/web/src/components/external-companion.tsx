@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_RESTART_MINUTES } from "@arcten/core/provider-restarts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download } from "lucide-react";
 import { useState } from "react";
@@ -53,7 +54,7 @@ export function ExternalCompanionSetup({ canManage }: { canManage: boolean }) {
   const install = useInstall();
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [restart, setRestart] = useState<Restart>("none");
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
   const storageKey = `arcten.companion-setup-hidden.${org.id}`;
   const [hidden, setHidden] = useState(() => typeof window !== "undefined" && window.localStorage.getItem(storageKey) === "1");
 
@@ -117,7 +118,7 @@ export function ExternalCompanion({ bindingId, canManage }: { bindingId: string;
   const list = useCompanions();
   const install = useInstall();
   const [restart, setRestart] = useState<Restart>("none");
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
   const remove = useMutation({
     mutationFn: () => unwrap(api.DELETE("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/companion", { params: { path: { orgId: org.id, bindingId } } })),
     onSettled: refresh,

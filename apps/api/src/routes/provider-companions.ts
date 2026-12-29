@@ -11,7 +11,7 @@ import { LAG_FOLDER, type LagDiagnosis } from "@arcten/core/lag-report";
 import { comparePluginVersions } from "@arcten/core/plugin-sites";
 import { ServerControl } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
-import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S } from "@arcten/core/provider-restarts";
+import { DEFAULT_RESTART_MINUTES, MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S } from "@arcten/core/provider-restarts";
 import { ApiError, ErrorBody, noContent, notFound, requireAuth } from "../http.js";
 import { Id } from "../schemas.js";
 import { auditServer, serverAccess } from "../server-access.js";
@@ -114,7 +114,7 @@ export const providerCompanionRoutes: FastifyPluginAsyncZod = async (app) => {
         /** A plugin loads when the server starts. "none": at its next restart, whenever that is. "now": restart after a warning. "quiet": restart at the server's quietest hour. */
         restart: z.enum(RESTART),
         /** How long players are warned before the restart. */
-        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(5),
+        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(DEFAULT_RESTART_MINUTES),
       }),
       response: { 200: z.object({ results: z.array(z.object({ bindingId: Id, name: z.string().nullable(), started: z.boolean(), error: z.string().nullable() })) }), 403: ErrorBody },
     },

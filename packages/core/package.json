@@ -86,6 +86,10 @@
       "types": "./dist/minecraft-nodes.d.ts",
       "default": "./dist/minecraft-nodes.js"
     },
+    "./server-files": {
+      "types": "./dist/server-files.d.ts",
+      "default": "./dist/server-files.js"
+    },
     "./server-control": {
       "types": "./dist/server-control.d.ts",
       "default": "./dist/server-control.js"

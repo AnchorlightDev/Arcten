@@ -34866,7 +34866,7 @@ export interface paths {
                         }[];
                         /** @enum {string} */
                         restart: "none" | "now" | "quiet";
-                        /** @default 5 */
+                        /** @default 15 */
                         delayMinutes?: number;
                     };
                 };
@@ -34939,7 +34939,7 @@ export interface paths {
                         files: string[];
                         /** @enum {string} */
                         restart: "none" | "now";
-                        /** @default 5 */
+                        /** @default 15 */
                         delayMinutes?: number;
                     };
                 };
@@ -35223,6 +35223,271 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/file-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the malware checks found among a server's files: mods, libraries, zips, scripts and programs. Plugins and datapacks are listed with the server's plugins. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            checkedAt: string | null;
+                            checking: boolean;
+                            complete: boolean;
+                            error: string | null;
+                            filesChecked: number;
+                            filesSkipped: number;
+                            found: {
+                                path: string;
+                                size: number | null;
+                                /** @enum {string} */
+                                result: "malware" | "suspicious";
+                                signs: string[];
+                                trusted: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Look through a server's files for malware now. This runs in the background and can take some minutes. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            checkedAt: string | null;
+                            checking: boolean;
+                            complete: boolean;
+                            error: string | null;
+                            filesChecked: number;
+                            filesSkipped: number;
+                            found: {
+                                path: string;
+                                size: number | null;
+                                /** @enum {string} */
+                                result: "malware" | "suspicious";
+                                signs: string[];
+                                trusted: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/providers/servers/{bindingId}/file-check/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mark a file that has signs of malware as safe, or take that back. Counts for this exact file on every server of the organisation, not for other versions of it. Audited. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    bindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        path: string;
+                        trusted: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            checkedAt: string | null;
+                            checking: boolean;
+                            complete: boolean;
+                            error: string | null;
+                            filesChecked: number;
+                            filesSkipped: number;
+                            found: {
+                                path: string;
+                                size: number | null;
+                                /** @enum {string} */
+                                result: "malware" | "suspicious";
+                                signs: string[];
+                                trusted: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/providers/companions": {
         parameters: {
             query?: never;
@@ -35309,7 +35574,7 @@ export interface paths {
                         bindingIds: string[];
                         /** @enum {string} */
                         restart: "none" | "now" | "quiet";
-                        /** @default 5 */
+                        /** @default 15 */
                         delayMinutes?: number;
                     };
                 };

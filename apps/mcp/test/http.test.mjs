@@ -152,7 +152,7 @@ test("updates several external servers and says what happened on each", async ()
   const some = await callTool("provider_update_software", { bindingIds: ["s-1", "s-2"] });
   assert.equal(some.isError, undefined);
   assert.equal(some.content[0].text, "Hub: updating to Paper build 9\ns-2: not started. External server not found");
-  assert.deepEqual(JSON.parse(seen.at(-1).body), { bindingIds: ["s-1", "s-2"], delayMinutes: 5 });
+  assert.deepEqual(JSON.parse(seen.at(-1).body), { bindingIds: ["s-1", "s-2"], delayMinutes: 15 });
   assert.equal((await callTool("provider_update_software", { bindingIds: ["s-2"] })).isError, true);
 });
 

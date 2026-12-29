@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_RESTART_MINUTES } from "@arcten/core/provider-restarts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpCircle, CheckCircle2, ExternalLink, Link2, LoaderCircle, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import Link from "next/link";
@@ -130,7 +131,7 @@ export function ExternalPlugins({ bindingId, canManage, canLink = canManage, onR
   const ticked = (p: Plugin) => flipped.has(p.file) === unsure(p);
   const [linking, setLinking] = useState<string | null>(null);
   const [restart, setRestart] = useState<Restart | null>(null);
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
 
   const check = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/plugins/check", { params: { path } })), onSuccess: show,
@@ -441,7 +442,7 @@ export function ExternalPluginUpdates({ canManage }: { canManage: boolean }) {
   /** What someone ticked or unticked themselves, as "server/file". */
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const [restart, setRestart] = useState<Restart | null>(null);
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
   const update = useMutation({
     mutationFn: (v: { servers: { bindingId: string; plugins: { file: string; versionId: string }[] }[]; restart: Restart }) =>
       unwrap(api.POST("/api/v1/organizations/{orgId}/providers/plugins/update", { params: { path: { orgId: org.id } }, body: { ...v, delayMinutes: delay } })),

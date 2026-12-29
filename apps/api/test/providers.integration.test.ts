@@ -403,6 +403,14 @@ describe("Shockbyte connections", () => {
     expect(bad.status).toBe(409);
     expect(bad.body.error).toMatchObject({ code: "malware_found", message: expect.stringContaining("Skyrage") });
     expect(uploads[put("/plugins/Bad.jar")]).toBeUndefined();
+    // Also inside a zip. A script that is only doubtful goes through, and has the server checked.
+    const zipped = await owner.post(`${url}/upload?path=/mods.zip`, makeJar({ "mods/Bad.jar": makeJar({ "plugin-config.bin": "x" }) }), { "content-type": "application/octet-stream" });
+    expect(zipped.body.error.code).toBe("malware_found");
+    answers[put("/start.sh")] = [200, { ok: true, bytes: 1 }];
+    const before = await t.sql`SELECT 1 FROM external_server_file_checks WHERE binding_id = ${bindingId} AND asked_at IS NOT NULL`;
+    expect((await owner.post(`${url}/upload?path=/start.sh`, Buffer.from("./xmrig"), { "content-type": "application/octet-stream" })).status).toBe(200);
+    expect(before).toHaveLength(0);
+    expect(await t.sql`SELECT 1 FROM external_server_file_checks WHERE binding_id = ${bindingId} AND asked_at IS NOT NULL`).toHaveLength(1);
 
     answers[content("/plugins/New plugin.jar", 268435456)] = [200, jar];
     const got = await t.app.inject({ method: "GET", url: `${url}/download?path=${encodeURIComponent("/plugins/New plugin.jar")}`, headers: { cookie: owner.cookie } });
@@ -435,7 +443,7 @@ describe("Shockbyte connections", () => {
     const events = await t.sql<{ action: string; metadata: Record<string, unknown> }[]>`
       SELECT action, metadata FROM audit_events WHERE action LIKE 'provider.file.%' ORDER BY occurred_at`;
     expect(events.map((e) => [e.action, e.metadata.path ?? e.metadata.newPath, e.metadata.size ?? null])).toEqual([
-      ["provider.file.write", "/server.properties", 8], ["provider.file.upload", "/plugins/New plugin.jar", jar.length],
+      ["provider.file.write", "/server.properties", 8], ["provider.file.upload", "/plugins/New plugin.jar", jar.length], ["provider.file.upload", "/start.sh", 1],
       ["provider.file.mkdir", "/old", null], ["provider.file.rename", "/old/server.properties", null], ["provider.file.delete", "/old", null],
     ]);
   });

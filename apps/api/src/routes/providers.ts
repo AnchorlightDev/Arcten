@@ -14,13 +14,13 @@ import { MAX_CONSOLE_COMMAND, MAX_PROVIDER_FILE_BYTES, MAX_PROVIDER_PATH, provid
 import { MAX_PLUGIN_JAR_BYTES } from "@arcten/core/plugin-sites";
 import { SOFTWARE_PROJECT_NAMES, SOFTWARE_PROJECTS, softwareProject, softwareUpdate, type SoftwareProject } from "@arcten/core/provider-software";
 import {
-  cleanRestartReason, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
+  cleanRestartReason, DEFAULT_RESTART_MINUTES, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
   nextDailyRestart, quietestHour, restartWarningKind,
 } from "@arcten/core/provider-restarts";
 import { audit } from "../audit.js";
 import { auditServer, serverAccess } from "../server-access.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
-import { isScanned, refuseMalware } from "../plugin-scan.js";
+import { checkFilesSoon, isScanned, refuseMalware } from "../plugin-scan.js";
 import { Id, Timestamp } from "../schemas.js";
 import { newId } from "../security.js";
 import { MAX_PROVIDER_TEXT_BYTES, onRunner, ShockbyteAdapter } from "../providers/shockbyte.js";
@@ -867,7 +867,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       last: last ? { source: last.source, status: last.status, finishedAt: isoOrNull(last.finished_at), error: last.error ?? null, update: last.action !== "restart" } : null,
       schedule: {
         ...schedule,
-        countdownMinutes: Math.round((s?.countdown_seconds ?? 300) / 60),
+        countdownMinutes: s ? Math.round(s.countdown_seconds / 60) : DEFAULT_RESTART_MINUTES,
         quietestHour: quiet,
         next: schedule.enabled ? nextDailyRestart(dailyFrom(s?.last_scheduled_at), { ...schedule, quietestHourUtc: quiet }).toISOString() : null,
       },
@@ -1401,7 +1401,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     if (length > MAX_PROVIDER_FILE_BYTES) throw new ApiError(413, "file_too_large", "That file is bigger than 256 MB, the most Arcten uploads in one go.");
 
     const { adapter, conn, binding } = await resolveBinding(req.params.orgId, req.params.bindingId);
-    let body = req.body;
+    let body = req.body, doubtful = false;
     if (isScanned(req.query.path) && length <= MAX_PLUGIN_JAR_BYTES) {
       // Read whole, so that known malware never reaches the server.
       const chunks: Buffer[] = [];
@@ -1411,10 +1411,11 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         chunks.push(chunk as Buffer);
       }
       const file = Buffer.concat(chunks);
-      await refuseMalware(sql, req.params.orgId, file);
+      doubtful = await refuseMalware(sql, req.params.orgId, req.query.path, file);
       body = Readable.from([file]);
     }
     const size = await call(conn.id, () => adapter.uploadFile(conn.id, binding.external_server_id, req.query.path, body, length));
+    if (doubtful) await checkFilesSoon(sql, binding.id);
     await auditFile(req, req.params.orgId, binding, "upload", { path: req.query.path, size });
     return { path: req.query.path, size };
   });

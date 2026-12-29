@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_RESTART_MINUTES } from "@arcten/core/provider-restarts";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import Link from "next/link";
@@ -252,7 +253,7 @@ function Editor({ schedule, choices, saving, error, onClose, onSave }: {
         </Field>
         <PluginChanges value={plugins} onChange={setPlugins} servers={chosen} />
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" className="accent-accent" checked={restart !== null} onChange={(e) => setRestart(e.target.checked ? 5 : null)} /> Restart at the end</label>
+          <label className="flex items-center gap-2"><input type="checkbox" className="accent-accent" checked={restart !== null} onChange={(e) => setRestart(e.target.checked ? DEFAULT_RESTART_MINUTES : null)} /> Restart at the end</label>
           {restart !== null && (
             <select aria-label="How long players are warned" className="input w-auto" value={restart} onChange={(e) => setRestart(Number(e.target.value))}>
               {[...new Set([...DELAYS, restart])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>Warn players for {minutes(n)}</option>)}

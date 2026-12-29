@@ -10,7 +10,7 @@ import { z } from "zod";
 import { pluginGitHub } from "@arcten/core/plugin-github";
 import { datapackFromUrl, newestDatapack } from "@arcten/core/datapacks";
 import { newestPlugin, PLUGIN_SITES, pluginPlatform, pluginRefFromUrl, PluginSiteError } from "@arcten/core/plugin-sites";
-import { MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour } from "@arcten/core/provider-restarts";
+import { DEFAULT_RESTART_MINUTES, MAX_RESTART_COUNTDOWN_S, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour } from "@arcten/core/provider-restarts";
 import type { Sql } from "../db.js";
 import { ApiError, ErrorBody, notFound, requireAuth } from "../http.js";
 import { Id } from "../schemas.js";
@@ -385,7 +385,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
         /** A plugin loads when the server starts. "none": at its next restart, whenever that is. "now": restart after a warning. "quiet": restart at the server's quietest hour. */
         restart: z.enum(RESTART),
         /** How long players are warned before the restart. */
-        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(5),
+        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(DEFAULT_RESTART_MINUTES),
       }),
       response: { 200: z.object({ results: z.array(z.object({ bindingId: Id, name: z.string().nullable(), started: z.boolean(), error: z.string().nullable() })) }), 403: ErrorBody },
     },
@@ -438,7 +438,7 @@ export const providerPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       body: z.object({
         files: z.array(FileName).min(1).max(200),
         restart: z.enum(["none", "now"]),
-        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(5),
+        delayMinutes: z.number().int().min(MIN_RESTART_COUNTDOWN_S / 60).max(MAX_RESTART_COUNTDOWN_S / 60).default(DEFAULT_RESTART_MINUTES),
       }),
       response: { 200: ServerPluginsOut, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
     },

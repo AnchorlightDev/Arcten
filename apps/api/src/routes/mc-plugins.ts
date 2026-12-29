@@ -213,7 +213,7 @@ export const mcPluginRoutes: FastifyPluginAsyncZod = async (app) => {
       const r = await load(req.params.orgId, req.params.serverId);
       if (!supportsPlugins(r.software)) throw new ApiError(400, "no_plugins", "This server software doesn't support plugins or mods.");
       const dir = pluginDir(r.software);
-      await refuseMalware(sql, req.params.orgId, Buffer.from(req.body.base64, "base64"));
+      await refuseMalware(sql, req.params.orgId, `${dir}/${req.body.filename}`, Buffer.from(req.body.base64, "base64"));
       await runOp(r, "mc.files.write", { path: `${dir}/${req.body.filename}`, base64: req.body.base64 }, auth.userId, { scrub: true, timeoutS: 60 });
       await recheck(r);
       await audit(sql, req, { organizationId: req.params.orgId, action: "minecraft.plugin.upload", targetType: "minecraft_server", targetId: r.id, outcome: "success", metadata: { filename: req.body.filename, dir } });

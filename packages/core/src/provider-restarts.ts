@@ -17,6 +17,8 @@ export const RESTART_WARNING_STEPS = [1800, 900, 600, 300, 120, 60, 30, 10] as c
 
 export const MIN_RESTART_COUNTDOWN_S = 60;
 export const MAX_RESTART_COUNTDOWN_S = 60 * 60;
+/** How long players are warned unless someone picks another time. */
+export const DEFAULT_RESTART_MINUTES = 15;
 export const MAX_RESTART_REASON = 80;
 
 /** How much player history Arcten wants before it trusts a quiet hour. */

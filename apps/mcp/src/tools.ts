@@ -291,7 +291,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
 
   const restart = z.enum(["none", "now", "quiet"]).default("none")
     .describe("Plugins load when a server starts. none: leave the restart for later. now: restart after warning players. quiet: restart at the server's quietest hour, once Arcten has three days of player counts.");
-  const delayMinutes = z.number().int().min(1).max(60).default(5).describe("How long players are warned before the restart");
+  const delayMinutes = z.number().int().min(1).max(60).default(15).describe("How long players are warned before the restart");
 
   tool("get_provider_server", "read",
     "Get one external server in full: its status from the provider (CPU, memory and uptime only where the provider gives them), its software build and updates, a running restart countdown, and its daily restart",
@@ -351,7 +351,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
       useQuietest: z.boolean().default(true).describe("Restart at the quietest hour once Arcten knows it. Until then `time` is used."),
       time: z.string().default("04:00").describe("24-hour time, such as 04:00"),
       timeZone: z.string().default("UTC").describe("Time zone of `time`, such as Australia/Melbourne"),
-      countdownMinutes: z.number().int().min(1).max(30).default(5).describe("How long players are warned"),
+      countdownMinutes: z.number().int().min(1).max(30).default(15).describe("How long players are warned"),
     },
     async ({ org, bindingId, ...settings }) => {
       const result = await api.json<{ schedule: { next: string | null } }>(`${await external(org, bindingId)}/restart/schedule`, post(settings, "PUT"));
@@ -372,8 +372,14 @@ export function createArctenServer(ctx: ApiContext): McpServer {
   tool("list_provider_plugins", "read", "List the plugins and datapacks on a Minecraft server: version, where each comes from, whether there is an update, whether it shows signs of malware (`scan`), and how the last update went",
     { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/plugins`));
 
+  tool("get_server_malware_check", "read", "See what the malware checks found among a Minecraft server's files: mods, libraries, zips, scripts and programs. Plugins and datapacks are in list_provider_plugins. Finding nothing doesn't prove that a server is safe.",
+    { org, bindingId: anyServer }, async ({ org, bindingId }) => api.json(`${await external(org, bindingId)}/file-check`));
+
   tool("list_provider_plugin_updates", "read", "List every Minecraft server that has plugin or datapack updates, and how far an approved update is. Gives the `file` and `latestVersionId` that provider_update_plugins needs.",
     { org }, async ({ org }) => api.json(`${await orgPath(org)}/providers/plugins/updates`));
+
+  tool("provider_check_malware", "write", "Have Arcten look through a Minecraft server's files for malware now. It changes nothing on the server. It can take some minutes: read the results with get_server_malware_check.",
+    { org, bindingId: anyServer }, async ({ org, bindingId }) => { await api.json(`${await external(org, bindingId)}/file-check`, post()); return "Checking the server's files."; });
 
   tool("provider_check_updates", "write", "Have Arcten look for software and plugin updates on a Minecraft server now. It changes nothing on the server. Read the results about half a minute later.",
     { org, bindingId: anyServer },

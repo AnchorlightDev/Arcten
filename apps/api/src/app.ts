@@ -54,6 +54,7 @@ import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
 import { providerCompanionRoutes } from "./routes/provider-companions.js";
 import { minecraftToolRoutes } from "./routes/minecraft-tools.js";
 import { providerPluginRoutes } from "./routes/provider-plugins.js";
+import { serverFileRoutes } from "./routes/server-files.js";
 import { providerRoutes } from "./routes/providers.js";
 import { migrationRoutes } from "./routes/migrations.js";
 import type { Bus } from "./bus.js";
@@ -313,6 +314,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(agentTunnelRoutes);
       await v1.register(providerRoutes);
       await v1.register(providerPluginRoutes);
+      await v1.register(serverFileRoutes);
       await v1.register(providerCompanionRoutes);
       await v1.register(migrationRoutes);
     },

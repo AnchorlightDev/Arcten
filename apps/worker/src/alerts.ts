@@ -658,6 +658,21 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
 
+  // The same for its other files. A datapack is in both lists, and only the one above tells of it.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), b.organization_id, 'file_malware', CASE WHEN bool_or(f.scan_result = 'malware') THEN 'critical' ELSE 'warning' END, ${target},
+           CASE WHEN bool_or(f.scan_result = 'malware') THEN 'Malware found on ' ELSE 'Possible malware on ' END || b.external_name || ': '
+             || (array_agg(f.path ORDER BY f.scan_result = 'malware' DESC, f.path))[1] || CASE WHEN count(*) > 1 THEN ' and ' || count(*) - 1 || ' more' ELSE '' END || '. Its Files page says what was found.',
+           'file_malware:' || b.id, now()
+    FROM external_server_files f JOIN external_server_bindings b ON b.id = f.binding_id
+    WHERE f.scan_result IN ('malware', 'suspicious')
+      AND NOT EXISTS (SELECT 1 FROM trusted_plugin_files t WHERE t.organization_id = b.organization_id AND t.sha512 = f.sha512)
+      AND NOT EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = f.binding_id AND p.kind = 'datapack' AND p.sha512 = f.sha512 AND right(f.path, length(p.file_name) + 11) = '/datapacks/' || p.file_name)
+    GROUP BY b.id
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), severity = EXCLUDED.severity, message = EXCLUDED.message`;
+
   // Schedules that failed on a server the last time.
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)

@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_RESTART_MINUTES } from "@arcten/core/provider-restarts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, RefreshCw, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -75,7 +76,7 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage, ca
     void qc.invalidateQueries({ queryKey: ["provider-upkeep", org.id] });
   };
 
-  const [delay, setDelay] = useState(5);
+  const [delay, setDelay] = useState<number>(DEFAULT_RESTART_MINUTES);
   const [reason, setReason] = useState("");
   const start = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/organizations/{orgId}/providers/servers/{bindingId}/restart", { params: { path }, body: { delayMinutes: delay, reason } })),
