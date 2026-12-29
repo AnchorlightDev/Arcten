@@ -86,6 +86,35 @@ fi
 if ! command -v docker >/dev/null 2>&1; then
   warn "Docker isn't installed. The node will enroll but report its runtime as unavailable."
 fi
+
+# Tools the agent uses: git fetches source for builds, xfs_quota enforces disk limits, buildx builds images.
+# A missing one only matters for that kind of work, so a failed install is a warning.
+PACKAGES_READY=0
+install_package() {
+  if command -v apt-get >/dev/null 2>&1; then
+    [ "$PACKAGES_READY" = 1 ] || apt-get update -qq || return 1
+    PACKAGES_READY=1
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$1" >/dev/null 2>&1
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y -q "$1" >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+if ! command -v git >/dev/null 2>&1; then
+  say "Installing git"
+  install_package git || warn "Couldn't install git. Install it before deploying from a repository to this node."
+fi
+if ! command -v xfs_quota >/dev/null 2>&1; then
+  say "Installing xfsprogs"
+  install_package xfsprogs || warn "Couldn't install xfsprogs. Install it so this node can enforce disk limits."
+fi
+if command -v docker >/dev/null 2>&1 && ! docker buildx version >/dev/null 2>&1; then
+  say "Installing Docker Buildx"
+  # The first name comes from Docker's own packages, the second from Ubuntu's and Debian's.
+  { install_package docker-buildx-plugin || install_package docker-buildx; } && docker buildx version >/dev/null 2>&1 \
+    || warn "Couldn't install Docker Buildx. Install it before building apps on this node."
+fi
 DOCKER_ROOT=""
 if command -v docker >/dev/null 2>&1; then
   DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"

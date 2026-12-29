@@ -65,6 +65,11 @@
   shorter too.
 
 ### Fixed
+- The first web app on a new node no longer fails because Traefik, which passes web traffic
+  to apps, isn't there. Arcten now downloads it. When its settings change, the running copy
+  is only replaced once the new one is downloaded.
+- The Linux node installer now installs `git`, `xfsprogs` and Docker Buildx if they are
+  missing. Without them, builds or disk limits failed later on.
 - **Import data** on a database's page now works. Before, every import failed. It copies an
   outside PostgreSQL, MySQL, MariaDB or Redis database, puts the old data back if loading
   fails, and deletes the saved source password when it ends. Needs the new agent.

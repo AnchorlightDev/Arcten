@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { edgeArgs, probeHost, routeConfig } from "../src/edge.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Runtime } from "../src/docker.js";
+import { Edge, edgeArgs, probeHost, routeConfig, type EdgeConfig } from "../src/edge.js";
 
 const target = { host: "ls-web-r2", port: 3000 };
 const svc = "11111111-2222-4333-8444-555555555555";
@@ -43,5 +47,43 @@ describe("edge route config", () => {
     const a = edgeArgs({ image: "t", httpPort: 80, httpsPort: 443, acmeEmail: "ops@example.com", acmeStaging: true });
     expect(a).toContain("--certificatesResolvers.le.acme.email=ops@example.com");
     expect(a.some((x) => x.includes("acme-staging-v02"))).toBe(true);
+  });
+});
+
+describe("edge proxy image", () => {
+  const edge = { image: "traefik:v3.3", httpPort: 80, httpsPort: 443, acmeEmail: null } as unknown as EdgeConfig;
+  function setup(o: { hasImage: boolean; running?: boolean; pullFails?: boolean }) {
+    const calls: string[] = [];
+    const runtime = {
+      ensureNetwork: async () => {},
+      inspect: async () => (o.running ? { id: "old", labels: { "arcten.edge.config": "older settings" }, networks: { "arcten-edge": {} }, state: { running: true } } : null),
+      imageExists: async () => o.hasImage,
+      remove: async () => { calls.push("remove old"); },
+      create: async () => { calls.push("create"); return "new"; },
+      start: async () => { calls.push("start"); },
+    } as unknown as Runtime;
+    const proxy = new Edge(runtime, mkdtempSync(path.join(tmpdir(), "arcten-edge-")), async (image) => {
+      calls.push(`pull ${image}`);
+      if (o.pullFails) throw new Error("no route to host");
+    });
+    return { calls, ensure: () => proxy.ensure(edge, () => {}) };
+  }
+
+  it("downloads the image on a node that doesn't have it", async () => {
+    const t = setup({ hasImage: false });
+    await t.ensure();
+    expect(t.calls).toEqual(["pull traefik:v3.3", "create", "start"]);
+  });
+
+  it("doesn't download an image the node already has", async () => {
+    const t = setup({ hasImage: true, running: true });
+    await t.ensure();
+    expect(t.calls).toEqual(["remove old", "create", "start"]);
+  });
+
+  it("keeps the running proxy when the download fails", async () => {
+    const t = setup({ hasImage: false, running: true, pullFails: true });
+    await expect(t.ensure()).rejects.toThrow(/Couldn't download the edge proxy image traefik:v3.3: no route to host/);
+    expect(t.calls).toEqual(["pull traefik:v3.3"]);
   });
 });

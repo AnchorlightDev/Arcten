@@ -9,6 +9,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync, readFileSync 
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
+import { run } from "./workloads.js";
 import type { Runtime } from "./docker.js";
 
 export const EDGE_NETWORK = "arcten-edge";
@@ -162,6 +163,8 @@ export class Edge {
   constructor(
     private runtime: Runtime,
     private stateDir: string,
+    private pull: (image: string, log: (s: string) => void) => Promise<unknown> =
+      (image, log) => run("docker", ["pull", image], (text) => log(text), { timeoutMs: 600_000 }),
   ) {}
 
   get dynamicDir() {
@@ -188,12 +191,15 @@ export class Edge {
       }
       return;
     }
+    // Fetch the image before removing a running proxy, so a failed download can't take this node's sites down.
+    if (!(await this.runtime.imageExists(edge.image))) {
+      log(`Pulling ${edge.image}`);
+      try { await this.pull(edge.image, log); }
+      catch (e) { throw new Error(`Couldn't download the edge proxy image ${edge.image}: ${(e as Error).message}. Check this node's internet access, or the edge image in Settings.`); }
+    }
     if (existing) {
       if (onEdgeNetwork) log("Edge proxy configuration changed; recreating");
       await this.runtime.remove(existing.id);
-    }
-    if (!(await this.runtime.imageExists(edge.image))) {
-      throw new Error(`Edge proxy image ${edge.image} isn't available on this node. Pull it (docker pull ${edge.image}) or set the edge image in Settings.`);
     }
     log(`Starting edge proxy (${edge.image}) on :${edge.httpPort} and :${edge.httpsPort}`);
     const id = await this.runtime.create({
