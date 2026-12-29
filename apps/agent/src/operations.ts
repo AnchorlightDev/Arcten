@@ -405,6 +405,14 @@ export class Executor {
         sourceKeyPrefix: typeof p.sourceKeyPrefix === "string" ? p.sourceKeyPrefix : undefined,
         backupId: String(p.backupId ?? ""), sha256: String(p.sha256 ?? ""), remote: p.backupStorage as DatabaseRestoreParams["remote"],
       }, log) };
+      case "db.import": return { message: "Database import complete", data: await db.importExternal({
+        databaseId: id, serverId: typeof p.serverId === "string" ? p.serverId : undefined, engine: p.engine as DbEngine,
+        dbName: String(p.targetDbName ?? ""), username: String(p.targetUsername ?? ""), password: String(p.password ?? ""), keyPrefix: typeof p.keyPrefix === "string" ? p.keyPrefix : undefined,
+        source: {
+          host: String(p.sourceHost ?? ""), port: Number(p.sourcePort ?? 0), dbName: String(p.sourceDbName ?? ""),
+          username: String(p.sourceUsername ?? ""), password: String(p.sourcePassword ?? ""), ssl: p.sourceSsl !== false,
+        },
+      }, log) };
       case "db.backup.delete": return { message: "Database backup deleted", data: await db.deleteBackup({ remote: p.backupStorage as DatabaseBackupDeleteParams["remote"] }) };
       case "db.start": return { message: "Started", data: await db.start(id, p.waitReady === true, log) };
       case "db.stop": return { message: "Stopped", data: await db.stop(id) };

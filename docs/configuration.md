@@ -114,6 +114,18 @@ New managed databases use one shared server per engine on each node, with a sepa
 After a promotion from an unreachable primary, Arcten marks its old server as requiring fencing and queues a stop operation when that node reconnects. Keep the external fence active until the database page or `arcten databases replication <id>` reports the old primary as confirmed stopped. A failed stop is retried after five minutes and raises a critical alert; if the old node never reconnects, the external fence must remain in place.
 
 Database connection details use the host IP reported from the agent's actual Docker port binding. For older database containers without a stored binding, an authorized connection-details request asks the online agent to inspect the container and stores the result only when it matches the configured port and is RFC1918 private. The API does not substitute a node address; the endpoint remains unavailable if verification fails. Agents reject a non-private `ARCTEN_AGENT_DATABASE_BIND_IP`, and adding a database to an existing shared server fails if its published port is bound to a public interface.
+**Import data** on a database's page copies an outside PostgreSQL, MySQL, MariaDB or Redis database into it.
+
+- The node connects to the source itself, so the source must accept connections from the node. `localhost` is refused, because on the node it means the new database.
+- The source is only read. It is copied in full before anything in Arcten changes. Tables with the same name are then replaced and other tables stay; for Redis, every key in the database is replaced.
+- If loading fails, the previous data is put back. Tables that only the import added can remain.
+- Encryption is required unless you add `?ssl=false` to the connection string. The source's certificate isn't checked.
+- A MySQL or MariaDB source user needs `SELECT`, `SHOW VIEW`, `TRIGGER` and `EVENT` on the database.
+- Views, triggers and routines are recreated as this database's own user, since the source's accounts don't exist here.
+- MySQL (not MariaDB) doesn't let that user create triggers, so importing a MySQL database that has triggers fails and the previous data is put back. Remove the triggers from a copy of the source first.
+- The copy is held on the node's system disk while the import runs. Each half of the import can take up to 3 hours.
+- The saved source password is deleted when the import ends.
+
 When a node has an active Arcten WireGuard overlay before its first shared database server is created, that server binds its published database port to the node's persistent overlay address; connection details return the bound address. Existing shared servers keep their original bind address. Application containers can route to peer-node addresses only when their agent is installed with `ARCTEN_AGENT_WIREGUARD_WORKLOAD_ROUTING=1`. That opt-in mode scopes forwarding and masquerading to Arcten Docker networks and configured WireGuard peer addresses; the node inventory shows whether its route rules are active. WireGuard routing does not replicate database contents; PostgreSQL standby replication and guarded opt-in promotion are configured separately as described above. Automatic promotion is not supported for MySQL, MariaDB, Redis, or when the primary node is unreachable.
 
 For the Docker control plane, run `bash deploy/docker/backup-control-plane.sh [destination-directory]`. The script validates a PostgreSQL custom-format dump and its bundle, includes the Compose `.env` and current master key, then encrypts the bundle with age. Manual runs can use a passphrase. For daily unattended off-host copies, install age and rclone on the host, configure `ARCTEN_AGE_RECIPIENT`, `ARCTEN_BACKUP_REMOTE`, and `ARCTEN_BACKUP_RETENTION_DAYS` through `deploy/docker/backup.env.example`, and install the supplied systemd service and timer as described in [installation](installation.md). After a new backup and any configured remote upload succeed, the timer prunes only Arcten archive files in the local backup directory and configured remote path after the retention period. Keep the age private key outside the host.
@@ -142,6 +154,7 @@ The panel provides an installable PWA manifest and a small offline page. Its ser
 | `ARCTEN_AGENT_DATABASE_BIND_IP` | first RFC1918 IPv4 address; otherwise loopback | Bind managed database ports to a private host interface. Set this to the same reachable private address advertised to application nodes; without a private interface, databases stay local to the node |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine API socket |
 | `--gateway` (enroll) | from control plane | Override the gateway address this node dials |
+| `--tunnel` (enroll) / `ARCTEN_TUNNEL` (installer) | off | Connect through the panel's own address instead of the gateway. Run the installer again with `1` or `0` to change an enrolled node |
 
 On Linux nodes, the agent reads `/proc/net/tcp` and `/proc/net/tcp6` to count established and SYN-RECV sockets. These are host-wide counts, not per-port or per-workload connection totals. Platforms without procfs report this telemetry unavailable; no firewall or mitigation action is taken from these counts.
 

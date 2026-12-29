@@ -13,7 +13,7 @@ import { request as httpsRequest } from "node:https";
 import { spawn } from "node:child_process";
 import { createGzip, createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { createInterface } from "node:readline";
 import os from "node:os";
 import { run, writableLayerQuotaSupport, type Log } from "./workloads.js";
@@ -118,6 +118,8 @@ export interface PostgresReplicaParams {
 }
 export interface DatabaseBackupParams { databaseId: string; serverId?: string; engine: DbEngine; dbName: string; username: string; password: string; keyPrefix?: string; backupId: string; remote: { key: string; uploadUrl?: string } }
 export type DatabaseRestoreParams = Omit<DatabaseBackupParams, "remote"> & { sourceKeyPrefix?: string; sha256: string; remote: { key: string; downloadUrl?: string } };
+export interface DatabaseImportSource { host: string; port: number; dbName: string; username: string; password: string; ssl: boolean }
+export interface DatabaseImportParams { databaseId: string; serverId?: string; engine: DbEngine; dbName: string; username: string; password: string; keyPrefix?: string; source: DatabaseImportSource }
 export interface DatabaseBackupDeleteParams { remote: { key: string; deleteUrl?: string } }
 
 export interface DbStatus {
@@ -635,28 +637,42 @@ export class Databases {
       log("Applying logical database restore", "system");
       if (p.engine === "redis") await restoreRedisBackup(container.id, p, file);
       else {
-        const restore = databaseRestoreArgs(container.id, p);
-        if (p.engine === "mysql" || p.engine === "mariadb") {
-          // MySQL-family DDL cannot be wrapped in one transaction. Save the
-          // current logical database so a failed import can be rolled back.
-          const safetyFile = path.join(dir, "target-before-restore.sql.gz");
-          const dump = databaseDumpArgs(container.id, p);
-          await commandToGzipFile("docker", dump.args, dump.env, safetyFile, 3_600_000);
-          try {
-            await gzipFileToCommand(file, "docker", restore.args, restore.env, 3_600_000);
-          } catch (restoreError) {
-            try {
-              await gzipFileToCommand(safetyFile, "docker", restore.args, restore.env, 3_600_000);
-            } catch (rollbackError) {
-              throw new Error(`Database restore failed and the pre-restore snapshot could not be fully reapplied: ${(rollbackError as Error).message}`);
-            }
-            throw restoreError;
-          }
-        } else {
-          await gzipFileToCommand(file, "docker", restore.args, restore.env, 3_600_000);
-        }
+        await applyLogicalDump(container.id, p, file, dir);
       }
       return { databaseId: p.databaseId, restored: true, sha256: p.sha256 };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  /**
+   * Copies an external database into this one. The source is dumped completely before the target is
+   * touched, using the client tools in the target's own container. Tables (or keys) with the same
+   * name are replaced; anything else in the target stays.
+   */
+  async importExternal(p: DatabaseImportParams, log: Log) {
+    const target: DatabaseTargetParams = { ...p, backupId: p.databaseId };
+    validateBackup(target);
+    const source = validateImportSource(p.engine, p.source);
+    if (p.engine === "redis" && p.serverId && !p.keyPrefix) throw new Error("Redis imports into a shared server require a key prefix.");
+    const container = p.serverId ? await this.sharedContainer(p.serverId) : await this.container(p.databaseId);
+    if (!container || container.state !== "running") throw new Error("The database server must be running to import data.");
+    const dir = mkdtempSync(path.join(tmpdir(), "arcten-db-import-"));
+    const file = path.join(dir, "source.gz");
+    try {
+      log(`Copying data from ${source.host}`, "system");
+      try {
+        if (p.engine === "redis") {
+          await createRedisBackup(container.id, { ...target, serverId: undefined, username: source.username, password: source.password, keyPrefix: "" }, file, redisSourceArgs(source));
+        } else {
+          const dump = importDumpArgs(container.id, p.engine, source);
+          await commandToGzipFile("docker", dump.args, dump.env, file, IMPORT_TIMEOUT_MS, p.engine === "postgres" ? undefined : stripDefiners());
+        }
+      } catch (error) {
+        throw new Error(`Could not copy the source database, so nothing was changed: ${(error as Error).message}`);
+      }
+      log("Loading the data into this database", "system");
+      if (p.engine === "redis") await restoreRedisBackup(container.id, { ...target, sourceKeyPrefix: "" } as DatabaseTargetParams, file);
+      else await applyLogicalDump(container.id, target, file, dir, IMPORT_TIMEOUT_MS);
+      return { databaseId: p.databaseId, imported: true };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 
@@ -674,8 +690,10 @@ export class Databases {
   private async waitSharedReady(containerId: string, engine: DbEngine, log: Log) {
     const checks: Record<DbEngine, string[]> = {
       postgres: ["sh", "-lc", 'until pg_isready -U "$POSTGRES_USER" -d postgres; do sleep 1; done'],
-      mysql: ["sh", "-lc", 'until mysqladmin ping --silent -uroot -p"$MYSQL_ROOT_PASSWORD"; do sleep 1; done'],
-      mariadb: ["sh", "-lc", 'until mariadb-admin ping --silent -uroot -p"$MARIADB_ROOT_PASSWORD"; do sleep 1; done'],
+      // Sign in over TCP. "ping" succeeds even when the login is refused, and first-time setup runs a
+      // temporary server on the socket only, before the root password is set.
+      mysql: ["sh", "-lc", 'until MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -e "SELECT 1" >/dev/null 2>&1; do sleep 1; done'],
+      mariadb: ["sh", "-lc", 'until MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -h127.0.0.1 -uroot -e "SELECT 1" >/dev/null 2>&1; do sleep 1; done'],
       redis: ["sh", "-lc", 'until redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG; do sleep 1; done'],
     };
     log("Waiting for shared database server readiness", "system");
@@ -828,26 +846,39 @@ function validateBackup(p: Pick<DatabaseBackupParams, "databaseId" | "serverId" 
 
 type DatabaseTargetParams = Pick<DatabaseBackupParams, "databaseId" | "serverId" | "engine" | "dbName" | "username" | "password" | "keyPrefix" | "backupId">;
 
-async function createRedisBackup(containerId: string, p: DatabaseTargetParams, file: string) {
+/** Every key that matches. "redis-cli --scan" can't be used: it prints keys raw even with --json, so a key with a line break would split. */
+async function listRedisKeys(containerId: string, username: string, pattern: string, env: Record<string, string>, connection: string[] = []): Promise<string[]> {
+  const keys = new Set<string>();
+  let cursor = "0";
+  do {
+    const raw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", ...connection, "--json", "--user", username, "SCAN", cursor, "MATCH", pattern, "COUNT", "1000"], () => {}, { capture: true, timeoutMs: 60_000, env });
+    let page: unknown;
+    try { page = JSON.parse(raw); } catch { throw new Error(`Redis couldn't list its keys: ${raw.trim().slice(0, 300) || "no answer"}`); }
+    if (!Array.isArray(page) || !Array.isArray(page[1])) throw new Error(`Redis couldn't list its keys: ${raw.trim().slice(0, 300)}`);
+    cursor = String(page[0]);
+    for (const key of page[1] as unknown[]) keys.add(String(key));
+  } while (cursor !== "0");
+  return [...keys];
+}
+
+/** Base64 of a DUMP payload: a type byte, the value, then a 10-byte version and checksum that Redis verifies on RESTORE. */
+const REDIS_DUMP = /^[A-Za-z0-9+/]{15,}={0,2}$/;
+
+async function createRedisBackup(containerId: string, p: DatabaseTargetParams, file: string, connection: string[] = []) {
   const prefix = p.keyPrefix ?? "";
   if (p.serverId && !prefix.endsWith(":")) throw new Error("Invalid Redis backup key prefix.");
   const env = { ...(process.env as Record<string, string>), REDISCLI_AUTH: p.password };
-  const scan = await run("docker", ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_USER", containerId, "redis-cli", "--json", "--user", p.username, "--scan", "--pattern", `${prefix}*`], () => {}, { capture: true, timeoutMs: 3_600_000, env: { ...env, REDIS_USER: p.username } });
-  const keys: string[] = [];
-  for (const line of scan.split(/\r?\n/).filter(Boolean)) {
-    const item = JSON.parse(line) as string | string[];
-    keys.push(...(Array.isArray(item) ? item : [item]));
-  }
+  const keys = await listRedisKeys(containerId, p.username, `${prefix}*`, env, connection);
   const rows = Readable.from((async function* () {
     for (const key of keys) {
       if (!key.startsWith(prefix)) throw new Error("Redis returned a key outside this database's namespace.");
       const keyEnv = { ...env, REDIS_KEY: key };
-      const args = ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_USER", containerId, "sh", "-lc", 'redis-cli --raw --user "$REDIS_USER" DUMP "$REDIS_KEY" | base64 | tr -d "\\n"'];
+      const args = ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_USER", containerId, "sh", "-lc", 'redis-cli "$@" -e --raw -D "" --user "$REDIS_USER" DUMP "$REDIS_KEY" | base64 | tr -d "\\n"', "sh", ...connection];
       const dump = await run("docker", args, () => {}, { capture: true, timeoutMs: 60_000, env: { ...keyEnv, REDIS_USER: p.username } });
-      const ttlRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", containerId, "redis-cli", "--raw", "--user", p.username, "PTTL", key], () => {}, { capture: true, timeoutMs: 60_000, env: keyEnv });
+      const ttlRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", containerId, "redis-cli", ...connection, "--raw", "--user", p.username, "PTTL", key], () => {}, { capture: true, timeoutMs: 60_000, env: keyEnv });
       const ttlMs = Number(ttlRaw.trim());
-      if (!dump.startsWith("UkVESVM")) throw new Error("Redis couldn't export a key in this database's namespace.");
-      if (!Number.isInteger(ttlMs) || ttlMs < -1) continue; // Key expired between SCAN and DUMP.
+      if (ttlMs === -2) continue; // Key expired between SCAN and DUMP.
+      if (!ttlRaw.trim() || !Number.isInteger(ttlMs) || ttlMs < -1 || !REDIS_DUMP.test(dump.trim())) throw new Error("Redis couldn't export a key in this database's namespace.");
       yield `${JSON.stringify({ key: Buffer.from(key).toString("base64"), ttlMs, dump: dump.trim() })}\n`;
     }
   })());
@@ -880,25 +911,20 @@ async function restoreRedisBackup(containerId: string, p: DatabaseTargetParams, 
 async function applyRedisBackup(containerId: string, p: DatabaseTargetParams, file: string, sourcePrefix: string, targetPrefix: string) {
   const env = { ...(process.env as Record<string, string>), REDISCLI_AUTH: p.password };
   await validateRedisBackupFile(file, sourcePrefix);
-  const existingRaw = await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--json", "--user", p.username, "--scan", "--pattern", `${targetPrefix}*`], () => {}, { capture: true, timeoutMs: 3_600_000, env });
-  const existing: string[] = [];
-  for (const line of existingRaw.split(/\r?\n/).filter(Boolean)) {
-    const item = JSON.parse(line) as string | string[];
-    existing.push(...(Array.isArray(item) ? item : [item]));
-  }
+  const existing = await listRedisKeys(containerId, p.username, `${targetPrefix}*`, env);
   for (const key of existing) {
     if (!key.startsWith(targetPrefix)) throw new Error("Redis returned a key outside this database's namespace.");
-    await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "--user", p.username, "DEL", key], () => {}, { timeoutMs: 60_000, env });
+    await run("docker", ["exec", "-e", "REDISCLI_AUTH", containerId, "redis-cli", "-e", "--user", p.username, "DEL", key], () => {}, { timeoutMs: 60_000, env });
   }
   const lines = createInterface({ input: createReadStream(file).pipe(createGunzip()), crlfDelay: Infinity });
   for await (const line of lines) {
     const row = JSON.parse(line) as { key: string; ttlMs: number; dump: string };
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(row.key)) throw new Error("Redis backup contains an invalid key encoding.");
     const key = Buffer.from(row.key, "base64").toString();
-    if (!key.startsWith(sourcePrefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !/^UkVESVM[A-Za-z0-9+/]*={0,2}$/.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
+    if (!key.startsWith(sourcePrefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !REDIS_DUMP.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
     const targetKey = `${targetPrefix}${key.slice(sourcePrefix.length)}`;
     const ttl = Math.max(0, row.ttlMs);
-    const args = ["exec", "-i", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_TTL", "-e", "REDIS_USER", containerId, "sh", "-lc", 'base64 -d | redis-cli --raw --user "$REDIS_USER" -x RESTORE "$REDIS_KEY" "$REDIS_TTL"'];
+    const args = ["exec", "-i", "-e", "REDISCLI_AUTH", "-e", "REDIS_KEY", "-e", "REDIS_TTL", "-e", "REDIS_USER", containerId, "sh", "-lc", 'base64 -d | redis-cli -e --raw --user "$REDIS_USER" -x RESTORE "$REDIS_KEY" "$REDIS_TTL"'];
     await run("docker", args, () => {}, { input: row.dump, timeoutMs: 60_000, env: { ...env, REDIS_KEY: targetKey, REDIS_TTL: String(ttl), REDIS_USER: p.username } });
   }
 }
@@ -909,7 +935,7 @@ async function validateRedisBackupFile(file: string, prefix: string) {
     const row = JSON.parse(line) as { key: string; ttlMs: number; dump: string };
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(row.key)) throw new Error("Redis backup contains an invalid key encoding.");
     const key = Buffer.from(row.key, "base64").toString();
-    if (!key.startsWith(prefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !/^UkVESVM[A-Za-z0-9+/]*={0,2}$/.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
+    if (!key.startsWith(prefix) || !Number.isSafeInteger(row.ttlMs) || row.ttlMs < -1 || !REDIS_DUMP.test(row.dump)) throw new Error("Redis backup contains invalid or out-of-scope key data.");
   }
 }
 
@@ -933,7 +959,100 @@ function databaseRestoreArgs(containerId: string, p: DatabaseTargetParams) {
   return { args: args[p.engine as Exclude<DbEngine, "redis">], env: { ...(process.env as Record<string, string>), [variable]: p.password } };
 }
 
-async function commandToGzipFile(command: string, args: string[], env: Record<string, string>, file: string, timeoutMs: number) {
+const IMPORT_TIMEOUT_MS = 3 * 3_600_000;
+
+/** Applies a gzipped logical dump. "dir" holds the safety copy of the current data. */
+async function applyLogicalDump(containerId: string, p: DatabaseTargetParams, file: string, dir: string, timeoutMs = 3_600_000) {
+  const restore = databaseRestoreArgs(containerId, p);
+  if (p.engine !== "mysql" && p.engine !== "mariadb") {
+    await gzipFileToCommand(file, "docker", restore.args, restore.env, timeoutMs);
+    return;
+  }
+  // MySQL-family DDL cannot be wrapped in one transaction. Save the
+  // current logical database so a failed import can be rolled back.
+  const safetyFile = path.join(dir, "target-before-restore.sql.gz");
+  const dump = databaseDumpArgs(containerId, p);
+  await commandToGzipFile("docker", dump.args, dump.env, safetyFile, timeoutMs);
+  try {
+    await gzipFileToCommand(file, "docker", restore.args, restore.env, timeoutMs);
+  } catch (restoreError) {
+    try {
+      await gzipFileToCommand(safetyFile, "docker", restore.args, restore.env, timeoutMs);
+    } catch (rollbackError) {
+      throw new Error(`Database restore failed and the pre-restore snapshot could not be fully reapplied: ${(rollbackError as Error).message}`);
+    }
+    throw restoreError;
+  }
+}
+
+/** Checks a source address before it reaches a command line. */
+export function validateImportSource(engine: DbEngine, s: DatabaseImportSource): DatabaseImportSource {
+  const host = s.host.replace(/^\[(.*)\]$/, "$1");
+  if (!/^[A-Za-z0-9_:][A-Za-z0-9._:-]{0,252}$/.test(host)) throw new Error("The source host name isn't valid.");
+  if (/^(localhost|127\..*|0\.0\.0\.0|::1|::)$/i.test(host)) {
+    throw new Error("The source can't be localhost: to the node, that means the new database itself. Use the source computer's network address.");
+  }
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) throw new Error("The source port isn't valid.");
+  if (engine === "redis" ? !/^\d{1,5}$/.test(s.dbName) : !/^[^\s\0=/\\-][^\0=/\\]{0,63}$/.test(s.dbName)) throw new Error("The source database name isn't valid.");
+  if (!/^[^\0\r\n]{1,128}$/.test(s.username)) throw new Error("The source username isn't valid.");
+  return { ...s, host };
+}
+
+/** Dump command for an external source. The password goes through the environment, never the arguments. */
+export function importDumpArgs(containerId: string, engine: Exclude<DbEngine, "redis">, s: DatabaseImportSource) {
+  const env = { ...(process.env as Record<string, string>) };
+  if (engine === "postgres") {
+    return {
+      args: ["exec", "-e", "PGPASSWORD", "-e", "PGSSLMODE", "-e", "PGCONNECT_TIMEOUT", containerId, "pg_dump", "-Fc", "--no-owner", "--no-privileges",
+        `--host=${s.host}`, `--port=${s.port}`, `--username=${s.username}`, `--dbname=${s.dbName}`],
+      env: { ...env, PGPASSWORD: s.password, PGSSLMODE: s.ssl ? "require" : "disable", PGCONNECT_TIMEOUT: "20" },
+    };
+  }
+  const common = ["--protocol=TCP", `--host=${s.host}`, `--port=${s.port}`, `--user=${s.username}`,
+    "--single-transaction", "--skip-lock-tables", "--add-drop-table", "--routines", "--events", "--hex-blob", "--no-tablespaces", "--default-character-set=utf8mb4"];
+  const tool = engine === "mysql"
+    ? ["mysqldump", ...common, "--set-gtid-purged=OFF", "--column-statistics=0", ...(s.ssl ? ["--ssl-mode=REQUIRED"] : ["--ssl-mode=DISABLED", "--get-server-public-key"])]
+    : ["mariadb-dump", ...common, ...(s.ssl ? ["--ssl", "--skip-ssl-verify-server-cert"] : ["--skip-ssl"])];
+  return { args: ["exec", "-e", "MYSQL_PWD", containerId, ...tool, s.dbName], env: { ...env, MYSQL_PWD: s.password } };
+}
+
+function redisSourceArgs(s: DatabaseImportSource) {
+  return ["-h", s.host, "-p", String(s.port), "-n", s.dbName, ...(s.ssl ? ["--tls", "--insecure"] : [])];
+}
+
+/**
+ * Removes DEFINER clauses from a MySQL dump: they name accounts that only exist on the source, and
+ * this database's user may not create objects for others. Only statement lines are changed: rows
+ * start with INSERT or "(", and line breaks inside values are escaped, so they pass through untouched.
+ */
+export function stripDefiners(): Transform {
+  const statement = /^(?:\/\*M?!|CREATE )/;
+  const clean = (line: string) => !statement.test(line) ? line : line.replace(/DEFINER=`(?:[^`]|``)*`@`(?:[^`]|``)*`/g, "");
+  let carry = "", inRow = false;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      // latin1 maps every byte to one character, so binary-safe both ways.
+      let text = carry + chunk.toString("latin1"), out = "";
+      carry = "";
+      while (text) {
+        const end = text.indexOf("\n") + 1;
+        if (!end) {
+          // Rows can be many megabytes long: pass them on instead of collecting the whole line.
+          if (inRow || text.length >= 8 && !statement.test(text)) { inRow = true; out += text; } else carry = text;
+          break;
+        }
+        const line = text.slice(0, end);
+        out += inRow ? line : clean(line);
+        inRow = false;
+        text = text.slice(end);
+      }
+      done(null, Buffer.from(out, "latin1"));
+    },
+    flush(done) { done(null, Buffer.from(clean(carry), "latin1")); },
+  });
+}
+
+async function commandToGzipFile(command: string, args: string[], env: Record<string, string>, file: string, timeoutMs: number, transform?: Transform) {
   const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
@@ -942,7 +1061,9 @@ async function commandToGzipFile(command: string, args: string[], env: Record<st
     child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`${command} failed with exit ${code}: ${stderr.trim().slice(-1000)}`)));
   });
   const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-  try { await Promise.all([pipeline(child.stdout, createGzip(), createWriteStream(file, { mode: 0o600 })), exit]); }
+  try { await Promise.all([transform
+    ? pipeline(child.stdout, transform, createGzip(), createWriteStream(file, { mode: 0o600 }))
+    : pipeline(child.stdout, createGzip(), createWriteStream(file, { mode: 0o600 })), exit]); }
   finally { clearTimeout(timer); }
 }
 

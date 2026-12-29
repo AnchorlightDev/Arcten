@@ -41,6 +41,18 @@ export function databaseReconciler(sql: postgres.Sql, dispatch: Dispatch, log: L
       if (!success) log("database restore failed", { restore: row.id, error });
     }
 
+    const imports = await sql<{ id: string; status: string; error: string | null }[]>`
+      SELECT i.id, o.status, o.error FROM database_imports i JOIN operations o ON o.id = i.operation_id
+      WHERE i.status = 'running' AND o.status IN ('succeeded', 'failed', 'timed_out', 'cancelled')`;
+    for (const row of imports) {
+      const success = row.status === "succeeded";
+      const error = success ? null : row.status === "timed_out" ? "The node didn't report back in time; check the data before importing again." : row.error ?? "Database import failed.";
+      // The source password is only needed while the import runs.
+      await sql`UPDATE database_imports SET status = ${success ? "succeeded" : "failed"}, error = ${error}, finished_at = now(), source_password_cipher = ''::bytea
+                WHERE id = ${row.id} AND status = 'running'`;
+      if (!success) log("database import failed", { import: row.id, error });
+    }
+
     const done = await sql<{ id: string; action: string; status: string; error: string | null; desired_state: string; shared_redis_acl_version: string | null }[]>`
       SELECT d.id, d.pending_action AS action, o.status, o.error, d.desired_state, o.params->>'sharedRedisAclVersion' AS shared_redis_acl_version
       FROM managed_databases d JOIN operations o ON o.id = d.pending_operation_id

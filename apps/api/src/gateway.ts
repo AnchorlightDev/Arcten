@@ -591,7 +591,7 @@ export class AgentGateway {
       } else if (completed?.kind === "db.shared.replication.promote") {
         await this.finishPostgresReplicaPromotion(completed.params, r.success, r.message);
       } else if (completed?.kind === "db.shared.provision" && r.success) {
-        const data = result && typeof result === "object" ? (result as { data?: { bindIp?: unknown } }).data : undefined;
+        const data = result as { bindIp?: unknown } | null;
         const bindIp = typeof data?.bindIp === "string" ? data.bindIp : "";
         const serverId = String(completed.params.serverId ?? "");
         if (isDatabaseBindAddress(bindIp) && /^[0-9a-f-]{36}$/.test(serverId)) {
@@ -615,7 +615,7 @@ export class AgentGateway {
           });
         }
       } else if (completed?.kind === "db.provision" && r.success) {
-        const data = result && typeof result === "object" ? (result as { data?: { bindIp?: unknown } }).data : undefined;
+        const data = result as { bindIp?: unknown } | null;
         const bindIp = typeof data?.bindIp === "string" ? data.bindIp : "";
         const databaseId = String(completed.params.databaseId ?? "");
         if (isDatabaseBindAddress(bindIp) && /^[0-9a-f-]{36}$/.test(databaseId)) {

@@ -1,5 +1,6 @@
+import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { Databases, dbContainerName, dbVolumeName, engineConfig } from "../src/database.js";
+import { Databases, dbContainerName, dbVolumeName, engineConfig, importDumpArgs, stripDefiners, validateImportSource } from "../src/database.js";
 import type { Runtime } from "../src/docker.js";
 
 const creds = { dbName: "app", username: "app", password: "s3cret-pw" };
@@ -102,5 +103,34 @@ describe("resizeSharedServer", () => {
     const missing = setup([]);
     await expect(missing.db.resizeSharedServer(serverId, 1000, 512 * MiB, () => {})).rejects.toThrow("was not found");
     expect(missing.calls.some((call) => (call as string[])[0] === "update")).toBe(false);
+  });
+});
+
+describe("database imports", () => {
+  const source = { host: "192.168.1.20", port: 3306, dbName: "shop", username: "reader", password: "s0urce-pw", ssl: true };
+
+  it("never puts the source password in the command", () => {
+    for (const engine of ["mysql", "mariadb", "postgres"] as const) {
+      expect(importDumpArgs("abc", engine, source).args.join(" ")).not.toContain("s0urce-pw");
+    }
+  });
+
+  it("refuses addresses and names that could be read as options or mean the container itself", () => {
+    for (const host of ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0", "-oProxy=x", "a b", ""]) expect(() => validateImportSource("mysql", { ...source, host })).toThrow();
+    for (const dbName of ["--all-databases", "host=evil", "postgres://x", ""]) expect(() => validateImportSource("postgres", { ...source, dbName })).toThrow();
+    expect(validateImportSource("mysql", { ...source, dbName: "my shop-2" }).dbName).toBe("my shop-2");
+  });
+
+  it("removes definers from statements only, however the dump is split into chunks", async () => {
+    const dump = "/*!50013 DEFINER=`root`@`%` SQL SECURITY DEFINER */\nCREATE DEFINER=`a``b`@`h` PROCEDURE `p`()\n"
+      + "INSERT INTO `t` VALUES (1,'DEFINER=`root`@`%` é\\n');\nINSERT INTO `t` VALUES\n(2,'DEFINER=`root`@`%`'),\n(3,'CREATE x');\n/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER x */;;";
+    const expected = dump.replace("DEFINER=`root`@`%` SQL", " SQL").replace("DEFINER=`a``b`@`h`", "").replace("DEFINER=`root`@`localhost`", "");
+    for (const size of [1, 3, 7, 50, 4096]) {
+      const bytes = Buffer.from(dump);
+      const chunks = Array.from({ length: Math.ceil(bytes.length / size) }, (_, i) => bytes.subarray(i * size, (i + 1) * size));
+      const out: Buffer[] = [];
+      for await (const c of Readable.from(chunks).pipe(stripDefiners())) out.push(c as Buffer);
+      expect(Buffer.concat(out).toString()).toBe(expected);
+    }
   });
 });

@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { answerPortChecks, client, NODE_SUPPORT, OWNER, setupTestApp } from "./helpers.js";
+import { databaseReconciler } from "../../worker/src/databases.js";
+import { expand } from "../src/inject.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 let owner: ReturnType<typeof client>;
@@ -225,5 +227,33 @@ describe("shared server limits", () => {
       await t.sql`UPDATE nodes SET connection_state = 'connected' WHERE id = ${row!.node_id}`;
     }
     expect(await stored()).toEqual({ server: [2000, 512 * MiB], reserved: [2000, 512 * MiB] });
+  });
+});
+
+describe("database imports", () => {
+  it("sends the source to the node, then records the result and forgets the source password", async () => {
+    const db = (await create({ name: "Import target", engine: "mysql" })).body;
+    expect(db.id).toBeTruthy();
+    await t.sql`UPDATE operations SET status = 'succeeded', finished_at = now() WHERE params->>'databaseId' = ${db.id}`;
+    await t.sql`UPDATE managed_databases SET observed_state = 'running', pending_action = NULL, pending_operation_id = NULL WHERE id = ${db.id}`;
+
+    for (const outcome of ["succeeded", "failed"] as const) {
+      const r = await owner.post(`${base()}/databases/${db.id}/import`, { connectionString: "mysql://reader:p%40ss%3Aword@192.168.1.20:3307/shop?ssl=false", confirm: true });
+      expect(r.status).toBe(202);
+      const [op] = await t.sql<{ id: string; kind: string; node_id: string; params: Record<string, unknown> }[]>`
+        SELECT o.id, o.kind, o.node_id, o.params FROM operations o JOIN database_imports i ON i.operation_id = o.id WHERE i.id = ${r.body.id}`;
+      expect(op).toMatchObject({ kind: "db.import", node_id: db.node.id });
+      expect(JSON.stringify(op!.params)).not.toContain("p@ss:word");
+      expect(await expand(t.sql, t.mk, op!.params)).toMatchObject({
+        databaseId: db.id, engine: "mysql", targetDbName: db.dbName, targetUsername: db.username,
+        sourceHost: "192.168.1.20", sourcePort: 3307, sourceDbName: "shop", sourceUsername: "reader", sourcePassword: "p@ss:word", sourceSsl: false,
+      });
+
+      await t.sql`UPDATE operations SET status = ${outcome}, error = ${outcome === "failed" ? "Access denied" : null}, finished_at = now() WHERE id = ${op!.id}`;
+      await databaseReconciler(t.sql, async () => {}, () => {})();
+      const [row] = await t.sql`SELECT status, error, finished_at, length(source_password_cipher) AS secret FROM database_imports WHERE id = ${r.body.id}`;
+      expect(row).toMatchObject({ status: outcome, error: outcome === "failed" ? "Access denied" : null, secret: 0 });
+      expect(row!.finished_at).toBeTruthy();
+    }
   });
 });

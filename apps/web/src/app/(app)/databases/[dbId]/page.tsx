@@ -350,7 +350,7 @@ export default function DatabasePage() {
         <Field label="Connection string" htmlFor="imp-conn" hint={d?.engine === "redis" ? "redis://user:pass@host:6379/0" : `${d?.engine === "postgres" ? "postgresql" : d?.engine}://user:pass@host:port/dbname`}>
           <input id="imp-conn" className="input font-mono text-xs" value={importConn} onChange={(e) => setImportConn(e.target.value)} placeholder={d?.engine === "redis" ? "redis://user:pass@host:6379/0" : `${d?.engine === "postgres" ? "postgresql" : d?.engine}://user:pass@host:port/dbname`} autoFocus />
         </Field>
-        <p className="mt-3 text-xs text-muted">The import runs in the background. Existing data in this database is not removed; use this for initial population or to merge data from another source.</p>
+        <p className="mt-3 text-xs text-muted">{d?.engine === "redis" ? "Every key already in this database is replaced." : "Tables with the same name are replaced. Other tables stay."} The source is only read, so it doesn't change. Stop the app that uses the source first, or newer changes won't be copied.{d?.engine !== "redis" && " If the source has no encryption, add ?ssl=false to the end."}</p>
       </Modal>}
 
       {d && (canManageBackups || canRestoreBackups) && <section className="card mt-4">

@@ -33,6 +33,11 @@
 - **Project logos**: upload an image under Edit on a project's page. It takes the
   place of the initials on the overview, the Projects list and the project itself.
   Large images are made smaller for you.
+- **Storage setup for nodes**: `deploy/linux/prepare-node-storage.sh` gives a node disks
+  that can enforce limits, so Arcten can place apps on it. It also works in WSL.
+- **Tunnel option in the node installers**: add `ARCTEN_TUNNEL=1` on Linux, or `-Tunnel` on
+  Windows, and a node that can't reach port 8443 connects through the panel's address.
+  On Linux it also works when you run the installer again on an existing node.
 - **Graphs on the Resources page**: CPU, memory and network use over the last hour,
   day, week or 30 days, with a CPU and memory trend for each service.
 - **Drag and drop in Files**: drop one or more files anywhere on a Minecraft server's
@@ -56,6 +61,17 @@
   shorter too.
 
 ### Fixed
+- **Import data** on a database's page now works. Before, every import failed. It copies an
+  outside PostgreSQL, MySQL, MariaDB or Redis database, puts the old data back if loading
+  fails, and deletes the saved source password when it ends. Needs the new agent.
+- Backups and restores of Redis databases with keys in them no longer fail.
+- Creating the first MySQL or MariaDB database on a slower node no longer fails with "Access
+  denied for user 'root'". Arcten now waits until the server has finished setting itself up.
+- A new database can be linked to a service straight away. Before, Arcten said it had "no
+  verified private endpoint" until someone had opened its connection details.
+- Setting up a node on Windows no longer shuts down WSL, which stopped Docker Desktop and
+  every container on the PC. It also keeps your other settings in `/etc/wsl.conf`.
+- The update guide no longer says that the installer changes a node's gateway address.
 - **"Insufficient disk" on a node with plenty of space**: Arcten now looks at the disk that
   holds your programs' data, not always the system disk, and no longer counts the space a
   program has used twice. The system disk still raises an alert when it fills up. Needs the
