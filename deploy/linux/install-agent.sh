@@ -14,6 +14,8 @@
 #   ARCTEN_URL            Panel URL (required)
 #   ARCTEN_ENROLL_TOKEN   One-time enrollment token (required unless already enrolled)
 #   ARCTEN_GATEWAY        Override the gateway host:port returned by the control plane
+#   ARCTEN_TUNNEL=1       Connect through the panel's own address instead of gateway port 8443, for nodes that
+#                         can't reach the gateway. Also works on an enrolled node; 0 switches back to the gateway
 #   ARCTEN_NO_SYSTEMD=1   Install and enroll only; don't create the service
 #   ARCTEN_PREFIX         Install directory (default /opt/arcten-agent)
 #   ARCTEN_STATE          State directory (default /var/lib/arcten-agent)
@@ -26,6 +28,7 @@ URL="${ARCTEN_URL:-}"
 TOKEN="${ARCTEN_ENROLL_TOKEN:-}"
 PREFIX="${ARCTEN_PREFIX:-/opt/arcten-agent}"
 STATE="${ARCTEN_STATE:-/var/lib/arcten-agent}"
+TUNNEL="${ARCTEN_TUNNEL:-}"
 SVC_USER="arcten-agent"
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -35,6 +38,7 @@ die()  { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Run as root (sudo)."
 [ -n "$URL" ] || die "Set ARCTEN_URL to your Arcten panel URL."
 URL="${URL%/}"
+case "$TUNNEL" in ""|0|1) ;; *) die "ARCTEN_TUNNEL must be 1 (use the tunnel) or 0 (use the gateway)." ;; esac
 [ "$(uname -s)" = "Linux" ] || die "The Arcten Agent currently supports Linux hosts only."
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
@@ -173,12 +177,25 @@ chmod 0755 /usr/local/bin/arcten-agent
 install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$STATE"
 if [ -f "$STATE/node.json" ] && [ -z "$TOKEN" ]; then
   say "Already enrolled; keeping the existing identity"
+  # Leave the connection method alone unless ARCTEN_TUNNEL was given.
+  if [ -n "$TUNNEL" ]; then
+    sudo -u "$SVC_USER" "$NODE_BIN" -e '
+      const fs = require("node:fs");
+      const [file, tunnel] = process.argv.slice(1);
+      const identity = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (tunnel === "1") identity.tunnel = true; else delete identity.tunnel;
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(identity, null, 2), { mode: 0o600 });
+      fs.renameSync(`${file}.tmp`, file);
+    ' "$STATE/node.json" "$TUNNEL" || die "Couldn't update the connection method in $STATE/node.json."
+    if [ "$TUNNEL" = "1" ]; then say "This node will connect through the panel (tunnel)"; else say "This node will connect to the gateway directly"; fi
+  fi
 else
   [ -n "$TOKEN" ] || die "Set ARCTEN_ENROLL_TOKEN (generate one in Arcten → Nodes → Add node)."
   say "Enrolling this node"
-  GW_ARGS=()
-  [ -n "${ARCTEN_GATEWAY:-}" ] && GW_ARGS=(--gateway "$ARCTEN_GATEWAY")
-  sudo -u "$SVC_USER" "$NODE_BIN" "$PREFIX/arcten-agent.mjs" enroll --url "$URL" --token "$TOKEN" --state-dir "$STATE" "${GW_ARGS[@]}" \
+  ENROLL_ARGS=()
+  [ -n "${ARCTEN_GATEWAY:-}" ] && ENROLL_ARGS+=(--gateway "$ARCTEN_GATEWAY")
+  [ "$TUNNEL" = "1" ] && ENROLL_ARGS+=(--tunnel)
+  sudo -u "$SVC_USER" "$NODE_BIN" "$PREFIX/arcten-agent.mjs" enroll --url "$URL" --token "$TOKEN" --state-dir "$STATE" "${ENROLL_ARGS[@]}" \
     || die "Enrollment failed. Tokens are single-use and expire after an hour; create a new one if needed."
 fi
 

@@ -22,6 +22,9 @@ Open **PowerShell as Administrator** on the Windows machine and run:
 .\install-agent.ps1 -PanelUrl "http://172.16.18.10:3000" -EnrollToken "lse_..."
 ```
 
+If this machine can't reach the gateway on port 8443, add `-Tunnel` to the second
+command. The agent then connects through the panel's own address.
+
 Leave the **Public IP** field blank in the Add-a-node dialog — Arcten detects it
 automatically from where the agent connects.
 
@@ -29,7 +32,8 @@ automatically from where the agent connects.
 
 1. Installs **WSL2** and an Ubuntu distro (default `Ubuntu-24.04`).
 2. Installs **Docker Desktop** via `winget` (if not already present).
-3. Enables **systemd** inside the distro (needed for the agent service).
+3. Enables **systemd** inside the distro if it isn't running (needed for the agent
+   service). Only that distro restarts, so Docker Desktop and other containers keep going.
 4. With `-PanelUrl`/`-EnrollToken`: installs **Node.js 22** and the Arcten agent
    inside WSL, then enrols the node over mutual TLS.
 
@@ -40,12 +44,26 @@ automatically from where the agent connects.
   distro so `docker` works inside WSL.
 - **Reboot** once after WSL is first enabled, then re-run the script.
 
+## Let Arcten place apps on it
+
+Docker Desktop can't enforce disk limits, so Arcten won't place apps on the node until
+Ubuntu has its own Docker with a suitable disk. After enrolling:
+
+1. In Docker Desktop, open **Settings → Resources → WSL integration**, turn your distro
+   off and apply. Containers in Docker Desktop stay there, but may restart.
+2. Copy [`prepare-node-storage.sh`](../linux/prepare-node-storage.sh) to this machine and
+   run it as root in the distro. The options are at the top of the file.
+
+Ports published inside WSL normally can't be reached from other machines. To publish
+websites, run a Cloudflare Tunnel connector inside the distro.
+
 ## Networking notes
 
 - The **panel URL must be reachable from this machine** — use a LAN address
   (e.g. `http://172.16.18.10:3000`), not `localhost`.
 - The agent dials the control plane's **gateway** (returned at enrolment) over
-  mutual TLS; make sure that host:port is reachable through any firewall.
+  mutual TLS; make sure that host:port is reachable through any firewall, or use
+  `-Tunnel` to connect through the panel URL instead.
 - For **public services** (e.g. a Minecraft server for players outside your LAN),
   set the node's Public IP to your external address and port-forward to this
   machine — a `172.16.x` address is only reachable on the local network.

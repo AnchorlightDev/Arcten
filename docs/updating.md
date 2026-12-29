@@ -35,7 +35,10 @@ The control plane runs from a Git checkout (default `/opt/arcten`) owned by the 
    curl -fsSL https://<panel>/api/v1/agent/install.sh | sudo ARCTEN_URL=https://<panel> bash
    ```
 
-   The installer rewrites the gateway address in `/var/lib/arcten-agent/node.json` from `ARCTEN_AGENT_GATEWAY_ADDRESS`. A node that runs on the control-plane host itself can use `127.0.0.1:8443` instead; reapply that and restart `arcten-agent` after reinstalling.
+   The installer also keeps the way the node connects. It doesn't pick up a changed `ARCTEN_AGENT_GATEWAY_ADDRESS`, so a node with an old or wrong address stays offline after an update. `arcten-agent status` shows the address it uses. To fix it, do one of these:
+
+   - **Connect through the panel's own address**, which needs no gateway port. Add `ARCTEN_TUNNEL=1` to the command above, after `sudo`. `ARCTEN_TUNNEL=0` switches back.
+   - **Change the gateway address**: edit `gatewayAddress` in `/var/lib/arcten-agent/node.json`, then run `sudo systemctl restart arcten-agent`. A node on the control-plane host itself can use `127.0.0.1:8443`; other nodes can't.
 
 ## Panel update (self-updater)
 

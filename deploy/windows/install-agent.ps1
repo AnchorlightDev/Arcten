@@ -24,6 +24,10 @@
 .PARAMETER EnrollToken
   A one-time enrollment token from Arcten -> Nodes -> Add a node.
 
+.PARAMETER Tunnel
+  Connect through the panel's own address instead of gateway port 8443. Use it
+  when this machine can't reach the gateway.
+
 .PARAMETER Distro
   WSL distro to use (default: Ubuntu-24.04).
 
@@ -37,17 +41,31 @@
 param(
   [string]$PanelUrl,
   [string]$EnrollToken,
-  [string]$Distro = "Ubuntu-24.04"
+  [string]$Distro = "Ubuntu-24.04",
+  [switch]$Tunnel
 )
 $ErrorActionPreference = "Stop"
 function Info($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Warn($m) { Write-Host "Warning: $m" -ForegroundColor Yellow }
+# Run a bash script as root inside the distro. It goes through a temp file because
+# passing a multi-line string via bash -c breaks on PowerShell 5.1.
+function Invoke-DistroScript([string]$Script) {
+  $tmpWin = [System.IO.Path]::GetTempFileName()
+  try {
+    [System.IO.File]::WriteAllText($tmpWin, $Script.Replace("`r`n", "`n"))
+    $tmpWsl = (wsl.exe -d $Distro wslpath ($tmpWin -replace '\\', '/')) | Select-Object -First 1
+    wsl.exe -d $Distro -u root bash $tmpWsl
+  } finally {
+    Remove-Item $tmpWin -ErrorAction SilentlyContinue
+  }
+}
 
 # 1. WSL2 + distro ----------------------------------------------------------------
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
   throw "wsl.exe not found. This needs Windows 10 2004+ or Windows 11."
 }
-$installed = ((wsl.exe -l -q) 2>$null) -join "`n"
+# wsl.exe lists distros in UTF-16, which PowerShell 5.1 reads with a NUL after every letter.
+$installed = (((wsl.exe -l -q) 2>$null) -join "`n") -replace "`0", ""
 if ($installed -notmatch [regex]::Escape($Distro)) {
   Info "Installing WSL2 and $Distro ..."
   wsl.exe --install -d $Distro
@@ -71,9 +89,27 @@ if (-not (Get-Command docker.exe -ErrorAction SilentlyContinue)) {
 }
 
 # 3. systemd inside WSL -----------------------------------------------------------
-Info "Enabling systemd inside $Distro ..."
-wsl.exe -d $Distro -u root bash -c "printf '[boot]\nsystemd=true\n' > /etc/wsl.conf"
-wsl.exe --shutdown
+$init = (wsl.exe -d $Distro -u root ps -p 1 -o comm=) -join ""
+if ($init -match "systemd") {
+  Info "systemd is already running inside $Distro."
+} else {
+  Info "Enabling systemd inside $Distro ..."
+  # Keep any other settings already in wsl.conf.
+  Invoke-DistroScript @'
+set -e
+conf=/etc/wsl.conf
+touch "$conf"
+sed -i '/^[[:space:]]*systemd[[:space:]]*=/d' "$conf"
+if grep -q '^[[:space:]]*\[boot\]' "$conf"; then
+  sed -i '/^[[:space:]]*\[boot\]/a systemd=true' "$conf"
+else
+  printf '\n[boot]\nsystemd=true\n' >> "$conf"
+fi
+'@
+  # Restart this distro only. "wsl --shutdown" would also stop Docker Desktop and
+  # every container on this machine.
+  wsl.exe --terminate $Distro | Out-Null
+}
 
 # 4. Install + enrol the agent inside WSL -----------------------------------------
 if ($PanelUrl -and $EnrollToken) {
@@ -84,8 +120,6 @@ if ($PanelUrl -and $EnrollToken) {
     return
   }
 
-  # Write the install script to a temp file inside WSL, then run it.
-  # Passing a multi-line string via bash -c breaks on PowerShell 5.1.
   $template = @'
 #!/bin/bash
 set -e
@@ -96,15 +130,13 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.spli
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y nodejs
 fi
-curl -fsSL __URL__/api/v1/agent/install.sh | ARCTEN_URL=__URL__ ARCTEN_ENROLL_TOKEN=__TOKEN__ bash
+curl -fsSL __URL__/api/v1/agent/install.sh | ARCTEN_URL=__URL__ ARCTEN_ENROLL_TOKEN=__TOKEN__ ARCTEN_TUNNEL=__TUNNEL__ bash
 '@
-  $bash = $template.Replace('__URL__', $PanelUrl).Replace('__TOKEN__', $EnrollToken)
-  $tmpWin = [System.IO.Path]::GetTempFileName()
-  [System.IO.File]::WriteAllText($tmpWin, $bash.Replace("`r`n", "`n"))
-  $tmpWsl = (wsl.exe -d $Distro wslpath ($tmpWin -replace '\\', '/')) | Select-Object -First 1
+  $tunnelFlag = if ($Tunnel) { "1" } else { "" }
+  $bash = $template.Replace('__URL__', $PanelUrl).Replace('__TOKEN__', $EnrollToken).Replace('__TUNNEL__', $tunnelFlag)
   Info "Installing Node.js 22 and the Arcten agent inside $Distro ..."
-  wsl.exe -d $Distro -u root bash $tmpWsl
-  Remove-Item $tmpWin -ErrorAction SilentlyContinue
+  Invoke-DistroScript $bash
+  if ($LASTEXITCODE -ne 0) { throw "The agent install inside $Distro failed (exit $LASTEXITCODE). See the messages above." }
   Info "Done. The node should appear as connected in Arcten (Nodes). Its public IP is detected automatically."
 } else {
   Info "Prerequisites are set up."

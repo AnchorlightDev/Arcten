@@ -69,7 +69,7 @@ $probe = (wsl.exe -d $Distro -u root -- bash -c "echo ready") 2>$null
 if (($probe -join "") -notmatch "ready") {
   Stop-WithRerun "WSL distro $Distro isn't usable yet. If WSL was just installed, REBOOT Windows (and finish the Ubuntu first-run user setup)."
 }
-# install-agent.ps1 restarts WSL (wsl --shutdown); give Docker Desktop a minute to reconnect.
+# install-agent.ps1 may have restarted the distro; give Docker Desktop a minute to reconnect.
 $dockerOk = ""
 for ($i = 0; $i -lt 12; $i++) {
   $dockerOk = (wsl.exe -d $Distro -u root -- bash -c "docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && echo ok") 2>$null

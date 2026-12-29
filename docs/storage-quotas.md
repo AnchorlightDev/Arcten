@@ -6,6 +6,10 @@ A node can give out its free disk space, less a safety margin, less the part of 
 
 The agent reports the disk that holds workloads (see `--disk-path` in [configuration](configuration.md)). When the system disk is a different one, it is watched separately and raises the same low disk alert.
 
+## Set up the storage
+
+On a machine whose disk isn't XFS with project quotas, run [`prepare-node-storage.sh`](../deploy/linux/prepare-node-storage.sh) as root after enrolling the node. It installs Docker Engine if it is missing, creates two XFS disk images for Docker's data and the agent's state, and checks that limits work. It stops without changes if Docker already has containers.
+
 ## Minecraft
 
 The server's configured **Disk reservation** also sets the hard byte limit for its persistent `data/` directory. Arcten additionally caps that directory at 10,000,000 inodes. The container writable layer has its own Docker storage limit. Backup archives are stored beside `data/`, outside the world-data quota.
