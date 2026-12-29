@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge, Button, ErrorBanner, Field, Modal, Skeleton } from "@/components/ui";
+import { TransferDatabase } from "@/components/transfer-database";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
 import { useResourceAccess } from "@/lib/resource-access";
@@ -26,6 +27,7 @@ export default function DatabasePage() {
   const replicaTargets = useQuery({ queryKey: ["database-replica-targets", org.id, dbId], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases/{dbId}/replica-targets", { params: { path } })), enabled: !!q.data && q.data.engine === "postgres" && q.data.serverMode === "shared" && access.has("service.deploy") });
   const backups = useQuery({ queryKey: ["database-backups", org.id, dbId], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases/{dbId}/backups", { params: { path } })), enabled: !!q.data && access.has("service.view"), refetchInterval: 5000 });
   const recoveryBackups = useQuery({ queryKey: ["organization-database-backups", org.id], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/database-backups", { params: { path: { orgId: org.id } } })), enabled: !!q.data && access.has("backups.restore") });
+  const imports = useQuery({ queryKey: ["database-imports", org.id, dbId], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases/{dbId}/imports", { params: { path } })), enabled: !!q.data && access.has("service.deploy"), refetchInterval: 5000 });
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -77,7 +79,6 @@ export default function DatabasePage() {
   const canDeploy = access.has("service.deploy");
   const canManageBackups = access.has("backups.manage");
   const canRestoreBackups = access.has("backups.restore");
-  const imports = useQuery({ queryKey: ["database-imports", org.id, dbId], queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/databases/{dbId}/imports", { params: { path } })), enabled: !!d && canDeploy, refetchInterval: 5000 });
 
   async function action(a: "start" | "stop" | "restart") {
     setBusy(a); setErr(null);
@@ -405,6 +406,7 @@ export default function DatabasePage() {
         <p className="text-xs text-muted">Both nodes must be connected so Arcten can remove the standby data and revoke its access on the primary. After cleanup, you can create a fresh standby.</p>
         <label className="mt-3 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={discardConfirmed} onChange={(e) => setDiscardConfirmed(e.target.checked)} /><span>I understand this permanently deletes the failed standby copy. The primary remains intact.</span></label>
       </Modal>}
+      {d && access.has("service.delete") && <TransferDatabase database={{ id: d.id, name: d.name, slug: d.slug }} />}
       {d && access.has("service.delete") && <DeleteModal open={confirmDel} onOpenChange={setConfirmDel} orgId={org.id} dbId={dbId} slug={d.slug} onDone={() => { qc.invalidateQueries({ queryKey: ["databases", org.id] }); router.replace("/databases"); }} />}
     </>
   );

@@ -257,3 +257,112 @@ describe("database imports", () => {
     }
   });
 });
+
+describe("transfer to another organisation", () => {
+  let target: string;
+  let targetProject: string;
+  const ready = async (name: string) => {
+    const db = (await create({ name })).body;
+    await t.sql`UPDATE operations SET status = 'succeeded', finished_at = now() WHERE params->>'databaseId' = ${db.id}`;
+    await t.sql`UPDATE managed_databases SET observed_state = 'running', pending_action = NULL, pending_operation_id = NULL WHERE id = ${db.id}`;
+    return db as { id: string; name: string; slug: string; port: number };
+  };
+  const service = async (name: string, ...dbs: { id: string }[]) => {
+    const id = crypto.randomUUID();
+    await t.sql`INSERT INTO services (id, project_id, organization_id, kind, name, slug, source_type, image_ref, port)
+                VALUES (${id}, ${projectId}, ${orgId}, 'web_application', ${name}, ${name}, 'image', 'nginx', 80)`;
+    for (const [i, db] of dbs.entries()) await t.sql`INSERT INTO service_database_bindings (id, service_id, env_key, database_id, needs_redeploy) VALUES (${crypto.randomUUID()}, ${id}, ${`DATABASE_URL_${i}`}, ${db.id}, false)`;
+    return { id, name };
+  };
+  const move = (id: string, over: object = {}, as = owner) => as.post(`${base()}/databases/${id}/transfer`, { targetOrganizationId: target, targetProjectId: targetProject, ...over });
+  const orgOf = async (table: "services" | "managed_databases", id: string) => (await t.sql<{ o: string }[]>`SELECT organization_id AS o FROM ${t.sql(table)} WHERE id = ${id}`)[0]!.o;
+
+  beforeAll(async () => {
+    const made = await owner.post("/api/v1/organizations", { name: "Anchorlight Two" });
+    expect(made.status).toBeLessThan(300);
+    target = made.body.id;
+    targetProject = (await owner.post(`/api/v1/organizations/${target}/projects`, { name: "Target", environment: "development" })).body.id;
+  });
+
+  it("moves the database and every linked service, and changes nothing about how they run", async () => {
+    const db = await ready("Chat");
+    const api = await service("chat-api", db), ws = await service("chat-ws", db), other = await service("unrelated");
+    const secret = async () => (await t.sql`SELECT password_cipher, node_id, server_id, port, db_name, username, desired_state FROM managed_databases WHERE id = ${db.id}`)[0];
+    const before = await secret(), ops = (await t.sql`SELECT count(*)::int AS n FROM operations`)[0]!.n;
+    const url = (await owner.get(`${base()}/databases/${db.id}/connection`)).body.connectionString;
+    expect((await owner.get(`${base()}/databases/${db.id}/transfer`)).body).toEqual({ services: [api, ws] });
+
+    const r = await move(db.id);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ organizationId: target, projectId: targetProject, databaseId: db.id, services: [api, ws] });
+    expect([await orgOf("managed_databases", db.id), await orgOf("services", api.id), await orgOf("services", ws.id)]).toEqual([target, target, target]);
+    expect(await orgOf("services", other.id)).toBe(orgId);
+    expect(await secret()).toEqual(before);
+    expect((await owner.get(`/api/v1/organizations/${target}/databases/${db.id}/connection`)).body.connectionString).toBe(url);
+    // Still linked, with no restart asked for, and nothing sent to the node.
+    expect(await t.sql`SELECT enabled, needs_redeploy FROM service_database_bindings WHERE database_id = ${db.id}`).toEqual([{ enabled: true, needs_redeploy: false }, { enabled: true, needs_redeploy: false }]);
+    expect((await t.sql`SELECT count(*)::int AS n FROM operations`)[0]!.n).toBe(ops);
+    expect((await owner.get(`${base()}/databases/${db.id}`)).status).toBe(404);
+    const log = await t.sql<{ organization_id: string; action: string }[]>`SELECT organization_id, action FROM audit_events WHERE target_id = ${db.id} AND action LIKE 'database.transfer%' ORDER BY action`;
+    expect(log.map((e) => [e.organization_id, e.action])).toEqual([[target, "database.transfer_in"], [orgId, "database.transfer_out"]]);
+  });
+
+  it("moves nothing when a linked service can't go", async () => {
+    const db = await ready("Shop"), stays = await ready("Stock");
+    const a = await service("shop-a", db), b = await service("shop-b", db, stays);
+    const both = await move(db.id);
+    expect(both.status).toBe(409);
+    expect(both.body.error).toMatchObject({ code: "database_bindings", message: expect.stringContaining("Stock (DATABASE_URL_1)") });
+    await t.sql`DELETE FROM service_database_bindings WHERE service_id = ${b.id} AND database_id = ${stays.id}`;
+    await t.sql`INSERT INTO deployments (id, service_id, number, trigger, status) VALUES (${crypto.randomUUID()}, ${b.id}, 1, 'manual', 'building')`;
+    expect((await move(db.id)).body.error.code).toBe("deployment_active");
+    expect([await orgOf("managed_databases", db.id), await orgOf("services", a.id), await orgOf("services", b.id)]).toEqual([orgId, orgId, orgId]);
+    await t.sql`UPDATE deployments SET status = 'succeeded' WHERE service_id = ${b.id}`;
+    expect((await move(db.id)).status).toBe(200);
+  });
+
+  it("points a service with a database to the database", async () => {
+    const db = await ready("Blog"), s = await service("blog", db);
+    const r = await owner.post(`${base()}/services/${s.id}/transfer`, { targetOrganizationId: target, targetProjectId: targetProject });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatchObject({ code: "database_bindings", message: expect.stringContaining("Transfer the database instead") });
+    const plain = await service("plain");
+    expect((await owner.post(`${base()}/services/${plain.id}/transfer`, { targetOrganizationId: target, targetProjectId: targetProject })).status).toBe(200);
+    expect(await orgOf("services", plain.id)).toBe(target);
+  });
+
+  it("takes away access that was given in the old organisation", async () => {
+    const db = await ready("Wiki"), s = await service("wiki", db);
+    const m = await addMember("wiki@anchorlight.dev");
+    const [user] = await t.sql<{ id: string }[]>`SELECT id FROM users WHERE email = 'wiki@anchorlight.dev'`;
+    const grant = await owner.post(`${base()}/access/grants`, { subject: { kind: "user", id: user!.id }, roleKey: "viewer", scopeType: "service", scopeId: s.id });
+    expect(grant.status).toBeLessThan(300);
+    expect((await move(db.id, {}, m)).status).toBe(403);
+    const r = await move(db.id);
+    expect(r.body.removedGrants).toBe(1);
+    expect((await m.get(`/api/v1/organizations/${target}/databases/${db.id}`)).status).toBe(404);
+  });
+
+  it("refuses while the database is busy, on a name clash, and without the target's say", async () => {
+    const db = await ready("Busy");
+    await t.sql`UPDATE managed_databases SET pending_action = 'restart' WHERE id = ${db.id}`;
+    expect((await move(db.id)).body.error.code).toBe("operation_in_progress");
+    await t.sql`UPDATE managed_databases SET pending_action = NULL WHERE id = ${db.id}`;
+    expect((await move(db.id, { targetOrganizationId: orgId, targetProjectId: projectId })).body.error.code).toBe("same_organization");
+    expect((await move(db.id, { targetProjectId: projectId })).status).toBe(404); // a project of another organisation
+    await t.sql`UPDATE projects SET environment = 'production' WHERE id = ${targetProject}`;
+    expect((await move(db.id)).body.error.code).toBe("confirmation_required");
+    expect((await move(db.id, { confirmed: true })).status).toBe(200);
+    await t.sql`UPDATE projects SET environment = 'development' WHERE id = ${targetProject}`;
+    const twin = await ready("Busy");
+    expect((await move(twin.id)).body.error.code).toBe("slug_taken");
+
+    // An admin here who isn't in the target organisation can't push things into it.
+    const admin = await addMember("admin@anchorlight.dev");
+    await t.sql`UPDATE organization_memberships SET role = 'org_admin' WHERE organization_id = ${orgId} AND user_id = (SELECT id FROM users WHERE email = 'admin@anchorlight.dev')`;
+    const free = await ready("Free");
+    expect((await admin.get(`${base()}/databases/${free.id}/transfer`)).status).toBe(200);
+    expect((await move(free.id, {}, admin)).status).toBe(404);
+    expect(await orgOf("managed_databases", free.id)).toBe(orgId);
+  });
+});

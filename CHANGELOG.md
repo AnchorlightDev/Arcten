@@ -6,6 +6,10 @@
 ## Unreleased
 
 ### Added
+- **Move a database to another organisation**: a database's page can transfer it, and every
+  service linked to it moves at the same time. Nothing is copied or restarted. Backups and
+  connection details stay the same. Services without a database already had this, and
+  trying to transfer one that has a database now points you to the database.
 - **Malware checks for the whole server**: once a day Arcten also looks through mods,
   libraries, plugins in subfolders or turned off, zips, scripts and programs, on every
   Minecraft server. What it finds is on the server's Files page and raises an alert. Known

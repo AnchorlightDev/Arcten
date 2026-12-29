@@ -50,7 +50,7 @@ export function TransferService({ service }: { service: { id: string; name: stri
       <h2 className="text-[13px] font-semibold">Transfer to another organisation</h2>
       <p className="mt-1 text-sm text-muted">
         Moves {service.name} with its deployments, revisions, domains, environment variables and data. It keeps running on the same node.
-        Access granted on this service and its SFTP logins are removed; linked databases must be unbound first, as they stay in this organisation.
+        Access granted on this service and its SFTP logins are removed; if it uses a database, transfer the database instead, from its own page, and this service moves with it.
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <Field label="Organisation" htmlFor="tr-org">

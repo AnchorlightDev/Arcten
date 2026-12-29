@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { hasAccess } from "../access.js";
 import { audit } from "../audit.js";
-import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
+import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth, requireProductionConfirmation, type AuthContext } from "../http.js";
 import { allocatable, diskSafetyReserveBytes, place } from "../scheduler.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { newId, slugify } from "../security.js";
@@ -11,6 +11,7 @@ import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
 import { emitDatabaseUpdate } from "../event-bus.js";
+import { lockMovingServices, moveServiceToOrganization, type MovingService } from "../organization-transfer.js";
 import { requireStepUp } from "../step-up.js";
 import { toCapacity } from "./nodes.js";
 
@@ -1140,6 +1141,95 @@ export const databaseRoutes: FastifyPluginAsyncZod = async (app) => {
       FROM database_imports i LEFT JOIN operations o ON o.id = i.operation_id
       WHERE i.database_id = ${r.id} ORDER BY i.created_at DESC`;
     return { items: rows.map((row) => ({ id: row.id, databaseId: row.database_id, status: row.status as "running", engine: row.engine, sourceHost: row.source_host, error: row.error, createdAt: isoReq(row.created_at), finishedAt: iso(row.finished_at) })) };
+  });
+
+  // ── Transfer to another organisation ─────────────────────────────────────────
+  const linkedServices = (db: typeof sql | import("postgres").TransactionSql, dbId: string) => db<(MovingService & { organization_id: string })[]>`
+    SELECT s.id, s.name, s.slug, s.github_installation_id, s.organization_id FROM services s
+    WHERE s.deleted_at IS NULL AND EXISTS (SELECT 1 FROM service_database_bindings b WHERE b.service_id = s.id AND b.database_id = ${dbId} AND b.enabled)
+    ORDER BY s.name, s.id`;
+
+  // Moving something out takes the permission to delete it.
+  async function requireTransferOut(auth: AuthContext, orgId: string, r: Row, services: MovingService[]) {
+    await requireDatabaseAccess(auth, orgId, r, "service.delete");
+    for (const s of services) {
+      const subject = await orgSubject(sql, auth, orgId);
+      if ((subject.platformRole !== "none" || subject.orgRole === "org_admin") && (!subject.tokenScopes?.length || subject.tokenScopes.includes("service.delete"))) continue;
+      if (!await hasAccess(sql, { userId: auth.userId, platformRole: auth.platformRole, tokenScopes: auth.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId, orgId, target: { type: "service", id: s.id }, permission: "service.delete" })) throw forbidden("service.delete");
+    }
+  }
+
+  app.get("/organizations/:orgId/databases/:dbId/transfer", {
+    schema: { tags: ["Databases"], summary: "List the services that would move with a database", params: DbParams,
+      response: { 200: z.object({ services: z.array(z.object({ id: Id, name: z.string() })) }), 403: ErrorBody, 404: ErrorBody } },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const r = await load(req.params.orgId, req.params.dbId);
+    const services = await linkedServices(sql, r.id);
+    await requireTransferOut(auth, req.params.orgId, r, services);
+    return { services: services.map((s) => ({ id: s.id, name: s.name })) };
+  });
+
+  app.post("/organizations/:orgId/databases/:dbId/transfer", {
+    schema: {
+      tags: ["Databases"],
+      summary: "Move a database, and every service linked to it, to another organisation without copying data or restarting anything",
+      params: DbParams,
+      body: z.object({ targetOrganizationId: Id, targetProjectId: Id, confirmed: z.boolean().optional() }),
+      response: { 200: z.object({ organizationId: Id, projectId: Id, databaseId: Id, services: z.array(z.object({ id: Id, name: z.string() })), removedGrants: z.number(), revokedSftpCredentials: z.number() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody, 409: ErrorBody },
+    },
+  }, async (req) => {
+    const auth = requireAuth(req);
+    const { orgId } = req.params;
+    const r = await load(orgId, req.params.dbId);
+    const target = req.body.targetOrganizationId;
+    if (target === orgId) throw new ApiError(400, "same_organization", "The database is already in that organisation.");
+    const services = await linkedServices(sql, r.id);
+    await requireTransferOut(auth, orgId, r, services);
+    // Joining the target takes what creating a database there does, and for its services what moving one there does.
+    await requireProjectAccess(auth, target, req.body.targetProjectId, "service.deploy");
+    if (services.length) await requireProjectAccess(auth, target, req.body.targetProjectId, "service.settings.edit");
+    const [project] = await sql<{ id: string; name: string; environment: string | null }[]>`
+      SELECT id, name, environment FROM projects WHERE id = ${req.body.targetProjectId} AND organization_id = ${target} AND archived_at IS NULL`;
+    if (!project) throw new ApiError(404, "not_found", "Project not found in the target organisation.");
+    const moving = [r.name, ...services.map((s) => s.name)].join(", ");
+    requireProductionConfirmation(project.environment, req.body.confirmed, `Move ${moving} into the production project ${project.name}?`);
+
+    const result = await sql.begin(async (tx) => {
+      await lockMovingServices(tx, services.map((s) => s.id));
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${`arcten-db-backup:${r.id}`}))`;
+      const [locked] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases WHERE id = ${r.id} AND organization_id = ${orgId} AND deleted_at IS NULL FOR UPDATE`;
+      if (!locked) throw notFound("Database");
+      if (locked.pending_action) throw new ApiError(409, "operation_in_progress", `Wait for the current ${locked.pending_action} operation to finish, then transfer.`);
+      const [busy] = await tx`
+        SELECT 1 FROM database_backups WHERE database_id = ${r.id} AND status IN ('running', 'deleting')
+        UNION ALL SELECT 1 FROM database_restores WHERE database_id = ${r.id} AND status = 'pending'
+        UNION ALL SELECT 1 FROM database_imports WHERE database_id = ${r.id} AND status = 'running' LIMIT 1`;
+      if (busy) throw new ApiError(409, "operation_in_progress", "Wait for the running backup, restore or import to finish, then transfer.");
+      // Only what was checked and locked above may move.
+      const now = await linkedServices(tx, r.id);
+      if (now.map((s) => s.id).join() !== services.map((s) => s.id).join()) throw new ApiError(409, "database_links_changed", "The services linked to this database changed a moment ago. Check them and try again.");
+      const [clash] = await tx`SELECT 1 FROM managed_databases WHERE project_id = ${project.id} AND slug = ${r.slug} AND deleted_at IS NULL AND id <> ${r.id}`;
+      if (clash) throw new ApiError(409, "slug_taken", `${project.name} already has a database called ${r.slug}. Choose another project.`);
+
+      // The container, volume, port, password and backups all belong to the database itself, so they stay as they are.
+      await tx`UPDATE managed_databases SET organization_id = ${target}, project_id = ${project.id}, resource_version = resource_version + 1, updated_at = now() WHERE id = ${r.id}`;
+      const total = { removedGrants: 0, revokedSftpCredentials: 0 };
+      const to = { fromOrganization: orgId, toOrganization: target, toProject: project.id };
+      for (const s of now) {
+        const moved = await moveServiceToOrganization(tx, s, orgId, { organizationId: target, project }, auth.userId);
+        total.removedGrants += moved.removedGrants;
+        total.revokedSftpCredentials += moved.revokedSftpCredentials;
+        for (const [organizationId, action] of [[orgId, "service.transfer_out"], [target, "service.transfer_in"]] as const) {
+          await audit(tx, req, { organizationId, action, targetType: "service", targetId: s.id, outcome: "success", metadata: { name: s.name, withDatabase: r.id, ...to, ...moved } });
+        }
+      }
+      for (const [organizationId, action] of [[orgId, "database.transfer_out"], [target, "database.transfer_in"]] as const) {
+        await audit(tx, req, { organizationId, action, targetType: "managed_database", targetId: r.id, outcome: "success", metadata: { name: r.name, services: now.map((s) => s.id), ...to } });
+      }
+      return total;
+    });
+    return { organizationId: target, projectId: project.id, databaseId: r.id, services: services.map((s) => ({ id: s.id, name: s.name })), ...result };
   });
 
   app.delete(

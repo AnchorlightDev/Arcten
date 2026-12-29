@@ -16,6 +16,7 @@ import { newId, slugify } from "../security.js";
 import { firstFreePort, livePortsInUse, portConflict } from "../port-finder.js";
 import { openValue, sealValue } from "../secrets.js";
 import { getBackupStorage } from "../backup-storage.js";
+import { lockMovingServices, moveServiceToOrganization } from "../organization-transfer.js";
 import { toCapacity } from "./nodes.js";
 import { getTunnelSettings, publishThroughTunnel, repairTunnelRule, unpublishFromTunnel } from "../cloudflare-tunnel.js";
 import { allCloudflareAddresses, Cloudflare, getCloudflareConfig, proxiedRecordTargets } from "../cloudflare.js";
@@ -1226,27 +1227,8 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       requireProductionConfirmation(targetProject.environment ?? undefined, req.body.confirmed, `Move ${s.name} into the production project ${targetProject.name}?`);
 
       const result = await sql.begin(async (tx) => {
-        await tx`SELECT id FROM services WHERE id = ${s.id} FOR UPDATE`;
-        const [active] = await tx`SELECT 1 FROM deployments WHERE service_id = ${s.id} AND status IN ('queued', 'building', 'deploying') LIMIT 1`;
-        if (active) throw new ApiError(409, "deployment_active", "Wait for the running deployment to finish (or cancel it), then transfer.");
-        // A database stays in its organisation: an app can't keep credentials to another organisation's database.
-        const crossOrg = await tx<{ env_key: string; name: string }[]>`
-          SELECT b.env_key, md.name FROM service_database_bindings b JOIN managed_databases md ON md.id = b.database_id
-          WHERE b.service_id = ${s.id} AND b.enabled AND md.organization_id <> ${target}`;
-        if (crossOrg.length) {
-          throw new ApiError(409, "database_bindings", `Unbind ${crossOrg.map((b) => `${b.env_key} (${b.name})`).join(", ")} first: databases stay in their organisation.`);
-        }
-        const [clash] = await tx`SELECT 1 FROM services WHERE project_id = ${targetProject.id} AND slug = ${s.slug} AND deleted_at IS NULL AND id <> ${s.id}`;
-        if (clash) throw new ApiError(409, "slug_taken", `${targetProject.name} already has a service called ${s.slug}. Rename one of them first.`);
-        await tx`UPDATE services SET organization_id = ${target}, project_id = ${targetProject.id}, resource_version = resource_version + 1, updated_at = now() WHERE id = ${s.id}`;
-        // Keep builds and push deploys working: the target organisation can use the same GitHub account.
-        if (s.github_installation_id) await tx`INSERT INTO github_installation_orgs (installation_id, organization_id, linked_by) VALUES (${s.github_installation_id}, ${target}, ${auth.userId}) ON CONFLICT DO NOTHING`;
-        // Access granted on this service belongs to people in the old organisation.
-        const grants = await tx`DELETE FROM role_grants WHERE scope_type = 'service' AND scope_id = ${s.id} RETURNING id`;
-        // SFTP logins were issued to members of the old organisation: revoke them.
-        const sftp = await tx`UPDATE service_sftp_credentials SET revoked_at = now() WHERE service_id = ${s.id} AND revoked_at IS NULL RETURNING id`;
-        await tx`UPDATE service_sftp_credentials SET organization_id = ${target} WHERE service_id = ${s.id}`;
-        return { removedGrants: grants.length, revokedSftpCredentials: sftp.length };
+        await lockMovingServices(tx, [s.id]);
+        return moveServiceToOrganization(tx, s, req.params.orgId, { organizationId: target, project: targetProject }, auth.userId);
       });
       const metadata = { name: s.name, fromOrganization: req.params.orgId, toOrganization: target, toProject: targetProject.id, ...result };
       await audit(sql, req, { organizationId: req.params.orgId, action: "service.transfer_out", targetType: "service", targetId: s.id, outcome: "success", metadata });
@@ -1790,6 +1772,9 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
       const [lockedDatabase] = await tx<{ pending_action: string | null }[]>`SELECT pending_action FROM managed_databases
         WHERE id = ${database.id} AND organization_id = ${req.params.orgId} AND deleted_at IS NULL FOR UPDATE`;
       if (!lockedDatabase) throw notFound("Database");
+      // The service may have moved to another organisation while this waited.
+      const [lockedService] = await tx`SELECT 1 FROM services WHERE id = ${s.id} AND organization_id = ${req.params.orgId} AND deleted_at IS NULL`;
+      if (!lockedService) throw notFound("Service");
       if (lockedDatabase.pending_action === "delete") throw new ApiError(409, "database_deletion_pending", "This database is being deleted and cannot be bound to a service.");
       const envConflicts = await tx`SELECT key FROM service_env_vars WHERE service_id = ${s.id} AND key = ANY(${[req.params.envKey, prefixKey]}::text[])`;
       if (envConflicts.length) throw new ApiError(409, "database_binding_env_conflict", `Remove the existing environment key ${req.params.envKey} before creating this database binding.`);

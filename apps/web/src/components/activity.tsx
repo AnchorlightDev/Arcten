@@ -96,6 +96,8 @@ const VERB: Record<string, string> = {
   // Databases
   "database.create": "created database",
   "database.delete": "deleted database",
+  "database.transfer_out": "transferred database out",
+  "database.transfer_in": "transferred database in",
   "database.connection.reveal": "revealed database connection string",
   "database.backup.create": "created database backup",
   "database.backup.restore": "restored database from backup",
