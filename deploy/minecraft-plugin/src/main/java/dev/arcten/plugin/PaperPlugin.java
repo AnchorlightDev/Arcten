@@ -22,6 +22,7 @@ public final class PaperPlugin extends JavaPlugin {
         try {
             lag = new LagWatch(this);
             getServer().getPluginManager().registerEvents(lag, this);
+            lag.start();
         } catch (LinkageError notPaper) {
             lag = null;
         }
@@ -35,6 +36,7 @@ public final class PaperPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         if (countdown != null) countdown.hide();
+        if (lag != null) lag.stop();
         Status.clear();
     }
 

@@ -243,7 +243,7 @@ describe("on servers", () => {
     expect(body[0]).toMatchObject({ kind: "freeze", headline: "Shop caused the lag", worstMs: 4000, profilePath: `/plugins/Arcten/lag/${id}.sparkprofile`, causes: [{ kind: "plugin", name: "Shop", method: "com.shop.Sync.run" }] });
     await evaluateAlerts(t.sql);
     const alert = () => t.sql`SELECT message, status FROM alerts WHERE kind = 'server_lag'`;
-    expect(await alert()).toEqual([{ message: "lobby froze for 4.0 seconds. Shop caused the lag.", status: "active" }]);
+    expect(await alert()).toEqual([{ message: "lobby froze for 4.0 seconds. Shop caused the lag, in Sync.run.", status: "active" }]);
     await t.sql`UPDATE external_lag_reports SET happened_at = now() - interval '1 hour'`;
     await new Promise((r) => setTimeout(r, 5));
     await evaluateAlerts(t.sql);
@@ -254,5 +254,26 @@ describe("on servers", () => {
     report("lobby", { plugin: "1.0.0" }); await due(); await read();
     expect((await owner.post(url, {})).body.error.code).toBe("plugin_outdated");
     expect((await owner.get(`${base}/providers/servers/${crypto.randomUUID()}/lag-reports`)).status).toBe(404);
+  });
+
+  it("looks for the cause outside the servers when two at one provider froze together", async () => {
+    await enable([paper]); await install();
+    const now = Date.now();
+    const freeze = async (happened: number, diagnosis: object) => {
+      await t.sql`DELETE FROM external_lag_reports`;
+      await t.sql`INSERT INTO external_lag_reports (organization_id, binding_id, report_key, kind, happened_at, worst_ms, average_ms, players_online, entities, has_profile, headline, diagnosis)
+        SELECT organization_id, id, '1', 'freeze', ${new Date(happened)}, 3000, 3000, 0, 0, true, 'x', ${t.sql.json(diagnosis as never)} FROM external_server_bindings WHERE id = ${proxy}`;
+      const id = String(happened);
+      disk("lobby").set(`/plugins/Arcten/lag/${id}.json`, Buffer.from(JSON.stringify({ v: 1, id, kind: "freeze", at: now - 9000, end: now - 5000, worstMs: 4000, averageMs: 4000, profile: false, note: "spark isn't on this server." })));
+      report("lobby", { lag: [id] });
+      await due(); expect((await read()).lagReports).toBe(1);
+      return Object.fromEntries((await t.sql`SELECT binding_id, headline FROM external_lag_reports`).map((r) => [r.binding_id, r.headline]));
+    };
+    const unsure = { headline: "x", detail: "", causes: [], places: [], sure: false }, machine = "The machine under the server held it up";
+    expect(await freeze(now - 6500, unsure)).toEqual({ [paper]: machine, [proxy]: machine });
+    // A plugin that is known to be the cause on one stays the cause there.
+    expect(await freeze(now - 6400, { ...unsure, sure: true, causes: [{ kind: "plugin" }] })).toEqual({ [paper]: machine, [proxy]: "x" });
+    // A minute apart is no coincidence worth a mention.
+    expect(await freeze(now - 60_000, unsure)).toEqual({ [paper]: "No cause found", [proxy]: "x" });
   });
 });

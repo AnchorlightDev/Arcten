@@ -17,6 +17,7 @@ import {
   cleanRestartReason, DEFAULT_RESTART_MINUTES, isRestartTime, isTimeZone, MAX_RESTART_COUNTDOWN_S, MAX_RESTART_REASON, MIN_RESTART_COUNTDOWN_S,
   nextDailyRestart, quietestHour, restartWarningKind,
 } from "@arcten/core/provider-restarts";
+import { dailyRetries } from "@arcten/core/restart-retries";
 import { audit } from "../audit.js";
 import { auditServer, serverAccess } from "../server-access.js";
 import { ApiError, demand, ErrorBody, forbidden, noContent, notFound, orgSubject, requireAuth } from "../http.js";
@@ -511,12 +512,16 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
   /** Works out each server's next restart, from rows with the columns above. */
   async function nextRestarts(rows: any[]): Promise<(row: any) => z.infer<typeof ExternalServerOut>["nextRestart"]> {
-    const quiet = await quietHours(rows.filter((r) => r.daily && r.use_quietest).map((r) => r.id));
+    const daily = rows.filter((r) => r.daily).map((r) => r.id);
+    const [quiet, retries] = await Promise.all([quietHours(rows.filter((r) => r.daily && r.use_quietest).map((r) => r.id)), daily.length ? dailyRetries(sql, daily) : null]);
     return (r) => {
       const planned: { at: Date; kind: "countdown" | "updates" | "daily" }[] = [];
       if (r.countdown_at) planned.push({ at: r.countdown_at, kind: "countdown" });
       if (r.updates_at) planned.push({ at: r.updates_at, kind: "updates" });
       if (r.daily) planned.push({ at: nextDailyRestart(dailyFrom(r.last_scheduled_at), { useQuietest: r.use_quietest, quietestHourUtc: quiet.get(r.id) ?? null, time: r.restart_time, timeZone: r.time_zone }), kind: "daily" });
+      // One that failed today is tried again before the next daily one.
+      const retry = retries?.get(r.id);
+      if (retry) planned.push({ at: new Date(Math.max(retry.at.getTime(), Date.now()) + retry.countdownSeconds * 1000), kind: "daily" });
       const [first] = planned.sort((a, b) => a.at.getTime() - b.at.getTime());
       return first ? { at: first.at.toISOString(), kind: first.kind } : null;
     };
@@ -820,6 +825,8 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
     last: z.object({
       source: z.enum(["manual", "daily"]), status: z.enum(["cancelled", "done", "failed"]), finishedAt: z.string().nullable(), error: z.string().nullable(),
       update: z.boolean(),
+      /** When Arcten starts the warning for another try, after a daily restart failed. In the past while it waits for the server to be reachable. Null when there won't be one. */
+      retryAt: z.string().nullable(),
     }).nullable(),
     schedule: z.object({
       enabled: z.boolean(), useQuietest: z.boolean(), time: z.string(), timeZone: z.string(), countdownMinutes: z.number(),
@@ -856,7 +863,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE binding_id = ${b.id} AND status IN ('cancelled', 'done', 'failed') ORDER BY finished_at DESC NULLS LAST LIMIT 1`;
     const [s] = await sql<{ enabled: boolean; use_quietest: boolean; restart_time: string; time_zone: string; countdown_seconds: number; last_scheduled_at: Date | null }[]>`
       SELECT enabled, use_quietest, restart_time, time_zone, countdown_seconds, last_scheduled_at FROM external_server_restart_schedules WHERE binding_id = ${b.id}`;
-    const quiet = (await quietHours([b.id])).get(b.id) ?? null;
+    const quiet = (await quietHours([b.id])).get(b.id) ?? null, retry = (await dailyRetries(sql, [b.id])).get(b.id);
     const schedule = { enabled: s?.enabled ?? false, useQuietest: s?.use_quietest ?? true, time: s?.restart_time ?? "04:00", timeZone: s?.time_zone ?? "UTC" };
     return {
       warnings: restartWarningKind({ gameType: b.game_type ?? "minecraft", edition: b.external_edition ?? "unknown", software: b.external_software, companion: b.companion }),
@@ -864,7 +871,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
         id: open.id, source: open.source, reason: open.reason, restartAt: open.restart_at.toISOString(), countdownSeconds: open.countdown_seconds,
         status: open.status, requestedBy: open.display_name ?? null, update: open.action !== "restart", warningError: open.error ?? null,
       } : null,
-      last: last ? { source: last.source, status: last.status, finishedAt: isoOrNull(last.finished_at), error: last.error ?? null, update: last.action !== "restart" } : null,
+      last: last ? { source: last.source, status: last.status, finishedAt: isoOrNull(last.finished_at), error: last.error ?? null, update: last.action !== "restart", retryAt: retry?.at.toISOString() ?? null } : null,
       schedule: {
         ...schedule,
         countdownMinutes: s ? Math.round(s.countdown_seconds / 60) : DEFAULT_RESTART_MINUTES,

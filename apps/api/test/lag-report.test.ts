@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diagnoseLag, lagReportIds, parseLagScene, type LagScene } from "@arcten/core/lag-report";
+import { diagnoseLag, lagReportIds, parseLagScene, sharedFreeze, type LagScene } from "@arcten/core/lag-report";
 import { readSparkProfile } from "@arcten/core/spark-profile";
 import { sparkFile, type Call } from "./spark-file.js";
 
@@ -54,6 +54,57 @@ describe("finding the cause of lag", () => {
     expect(diagnoseLag(scene({ kind: "asked" }), quiet).headline).toBe("The server is running well");
     const spread = profile([1, 2, 3, 4, 5].map((n) => ({ at: `com.p${n}.Main.run`, ms: Array(5).fill(9000 + n) as number[] })), Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`com.p${n}.Main`, `P${n}`])));
     expect(diagnoseLag(scene({ kind: "slow" }), spread)).toMatchObject({ headline: "No single cause stands out", sure: false });
+  });
+  describe("with the plugin's own look at the main thread", () => {
+    type Node = [number, number, Node[]];
+    const F = [[`${MC}MinecraftServer`, "tickServer", null], ["com.shop.Sync", "lambda$load$3", "Shop"], ["com.shop.libs.hikari.HikariPool", "getConnection", "Shop"], ["java.net.SocketInputStream", "read", null],
+      [`${MC}level.ServerLevel`, "tickNonPassenger", null], ["net.minecraft.world.entity.LivingEntity", "aiStep", null], ["net.minecraft.world.entity.npc.Villager", "customServerAiStep", null],
+      [`${MC}players.PlayerList`, "placeNewPlayer", null], [`${MC}MinecraftServer`, "waitUntilNextTick", null], ["java.util.concurrent.locks.LockSupport", "park", null]];
+    const seen = (tree: Node[], more: Record<string, unknown> = {}, stalledMs = 0) => parseLagScene("1798000250000", JSON.stringify({
+      v: 1, id: "1798000250000", kind: "freeze", at: T + 250_000, end: T + 256_000, worstMs: 3000, averageMs: 3000, profile: false, note: "spark's profile was too big to use.",
+      busiest: [], players: [], ...more, stacks: { ms: tree.reduce((n, t) => n + t[1], 0), stalledMs, frames: F, tree },
+    }))!;
+
+    it("names the plugin and the method that called its database, without spark", () => {
+      const s = seen([[0, 2850, [[1, 2800, [[2, 2800, [[3, 2790, []]]]]]]]]);
+      const d = diagnoseLag(s, null);
+      expect(d).toMatchObject({ headline: "Shop caused the lag", sure: true, culprit: "Sync.load" });
+      expect(d.causes[0]).toMatchObject({ name: "Shop", method: "com.shop.Sync.lambda$load$3", waiting: "database" });
+      // spark's minute, in which nothing stands out, changes nothing.
+      expect(diagnoseLag(s, profile([mobs([100, 100, 100, 100, 100])])).headline).toBe("Shop caused the lag");
+    });
+    it("says which mob it was, or which part of the game", () => {
+      const d = diagnoseLag(seen([[0, 2850, [[4, 2800, [[5, 2800, [[6, 2700, []]]]]]]]]), null);
+      expect(d).toMatchObject({ headline: "Mobs and other entities", sure: true });
+      expect(d.detail).toContain("Most of that was villager.");
+      expect(diagnoseLag(seen([[0, 2850, [[7, 2800, []], [1, 40, []]]]]), null)).toMatchObject({ headline: "The game itself caused the lag", culprit: "PlayerList.placeNewPlayer" });
+    });
+    it("knows a machine that stood still from a server that was busy", () => {
+      const d = diagnoseLag(seen([[0, 100, []]], {}, 2800), null);
+      expect(d).toMatchObject({ headline: "The machine under the server held it up", sure: true, causes: [{ kind: "machine", ms: 2800 }] });
+      expect(diagnoseLag(seen([[0, 100, []]], { gcMs: 2700 }, 2800), null).headline).toBe("The server stopped to free up memory");
+      // Too little was seen, so spark goes first.
+      expect(diagnoseLag(seen([[0, 100, []]]), null)).toMatchObject({ headline: "No cause found", detail: "spark's profile was too big to use." });
+      expect(diagnoseLag(seen([[8, 2800, [[9, 2800, []]]]]), null).headline).toBe("No cause found");
+    });
+    it("explains slowness from what was seen only when spark's file is missing", () => {
+      const slow = seen([[0, 12_000, [[1, 9000, []]]]], { kind: "slow", worstMs: 90 });
+      expect(diagnoseLag(slow, null)).toMatchObject({ headline: "Shop caused the lag", culprit: "Sync.load" });
+      expect(diagnoseLag(slow, profile([mobs([9000, 9000, 9000, 9000, 45_000])])).headline).toBe("Mobs and other entities");
+    });
+    it("blames what servers share when they froze together, unless the cause is known", () => {
+      const unknown = diagnoseLag(scene(), profile([mobs([100, 100, 100, 100, 100])]));
+      const shared = sharedFreeze(unknown)!;
+      expect(shared).toMatchObject({ headline: "The machine under the server held it up", sure: true });
+      expect(sharedFreeze(shared)).toBeNull();
+      expect(sharedFreeze(diagnoseLag(seen([[0, 2850, [[1, 2800, []]]]]), null))).toBeNull();
+    });
+    it("copes with anything in place of the stacks", () => {
+      for (const stacks of [null, 5, {}, { frames: [], tree: 1 }, { ms: 1e99, stalledMs: "x", frames: [5, null, []], tree: [[0], [1, -5, 7], [99, 1, []], "x", [2, 1e99, [[2, 1, [[]]]]]] }]) {
+        const s = parseLagScene("1798000250000", JSON.stringify({ v: 1, id: "1798000250000", kind: "freeze", at: T, end: T + 5, worstMs: 1500, stacks }))!;
+        expect(() => diagnoseLag(s, null)).not.toThrow();
+      }
+    });
   });
   it("takes nothing in the files on trust", () => {
     expect(lagReportIds(JSON.stringify({ lag: ["1798000250000", "../../x", 5] }))).toEqual(["1798000250000"]);

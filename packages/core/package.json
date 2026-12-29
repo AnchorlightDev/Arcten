@@ -90,6 +90,10 @@
       "types": "./dist/server-files.d.ts",
       "default": "./dist/server-files.js"
     },
+    "./restart-retries": {
+      "types": "./dist/restart-retries.d.ts",
+      "default": "./dist/restart-retries.js"
+    },
     "./server-control": {
       "types": "./dist/server-control.d.ts",
       "default": "./dist/server-control.js"

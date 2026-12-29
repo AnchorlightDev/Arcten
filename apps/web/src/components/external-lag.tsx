@@ -60,7 +60,7 @@ export function ExternalLag({ bindingId, canManage }: { bindingId: string; canMa
       <div className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
         <div className="min-w-0 max-w-3xl">
           <h2 id="lag-title" className="text-sm font-semibold">Lag</h2>
-          <p className="mt-0.5 text-xs text-muted">When the server freezes for a second or runs below about 16 ticks a second, Arcten looks into spark&apos;s profile to find the cause.</p>
+          <p className="mt-0.5 text-xs text-muted">When the server freezes for a second or runs below about 16 ticks a second, Arcten looks for the plugin or the part of the game that caused it.</p>
         </div>
         {canManage && <Button size="sm" icon={<Activity className="h-3.5 w-3.5" />} loading={ask.isPending || waiting} disabled={!server.running} onClick={() => ask.mutate()}>{waiting ? "Checking" : "Check now"}</Button>}
       </div>

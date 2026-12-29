@@ -74295,6 +74295,12 @@
                             },
                             "update": {
                               "type": "boolean"
+                            },
+                            "retryAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -74302,7 +74308,8 @@
                             "status",
                             "finishedAt",
                             "error",
-                            "update"
+                            "update",
+                            "retryAt"
                           ],
                           "additionalProperties": false
                         },
@@ -74613,6 +74620,12 @@
                             },
                             "update": {
                               "type": "boolean"
+                            },
+                            "retryAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -74620,7 +74633,8 @@
                             "status",
                             "finishedAt",
                             "error",
-                            "update"
+                            "update",
+                            "retryAt"
                           ],
                           "additionalProperties": false
                         },
@@ -74943,6 +74957,12 @@
                             },
                             "update": {
                               "type": "boolean"
+                            },
+                            "retryAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -74950,7 +74970,8 @@
                             "status",
                             "finishedAt",
                             "error",
-                            "update"
+                            "update",
+                            "retryAt"
                           ],
                           "additionalProperties": false
                         },
@@ -75275,6 +75296,12 @@
                             },
                             "update": {
                               "type": "boolean"
+                            },
+                            "retryAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -75282,7 +75309,8 @@
                             "status",
                             "finishedAt",
                             "error",
-                            "update"
+                            "update",
+                            "retryAt"
                           ],
                           "additionalProperties": false
                         },
@@ -84952,7 +84980,8 @@
                               "enum": [
                                 "plugin",
                                 "game",
-                                "memory"
+                                "memory",
+                                "machine"
                               ]
                             },
                             "name": {

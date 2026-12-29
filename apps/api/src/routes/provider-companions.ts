@@ -58,7 +58,7 @@ const LagReportOut = z.object({
   /** False when the evidence doesn't point at one thing. */
   sure: z.boolean(),
   causes: z.array(z.object({
-    kind: z.enum(["plugin", "game", "memory"]), name: z.string(), /** From 0 to 1. */ share: z.number(), ms: z.number(),
+    kind: z.enum(["plugin", "game", "memory", "machine"]), name: z.string(), /** From 0 to 1. */ share: z.number(), ms: z.number(),
     method: z.string().nullable(), waiting: z.enum(["database", "web", "disk", "chunks"]).nullable(),
   })),
   /** Where in the world to look, with the players who were near. */

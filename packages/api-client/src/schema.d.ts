@@ -31892,6 +31892,7 @@ export interface paths {
                                 finishedAt: string | null;
                                 error: string | null;
                                 update: boolean;
+                                retryAt: string | null;
                             } | null;
                             schedule: {
                                 enabled: boolean;
@@ -31992,6 +31993,7 @@ export interface paths {
                                 finishedAt: string | null;
                                 error: string | null;
                                 update: boolean;
+                                retryAt: string | null;
                             } | null;
                             schedule: {
                                 enabled: boolean;
@@ -32099,6 +32101,7 @@ export interface paths {
                                 finishedAt: string | null;
                                 error: string | null;
                                 update: boolean;
+                                retryAt: string | null;
                             } | null;
                             schedule: {
                                 enabled: boolean;
@@ -32213,6 +32216,7 @@ export interface paths {
                                 finishedAt: string | null;
                                 error: string | null;
                                 update: boolean;
+                                retryAt: string | null;
                             } | null;
                             schedule: {
                                 enabled: boolean;
@@ -35662,7 +35666,7 @@ export interface paths {
                             sure: boolean;
                             causes: {
                                 /** @enum {string} */
-                                kind: "plugin" | "game" | "memory";
+                                kind: "plugin" | "game" | "memory" | "machine";
                                 name: string;
                                 share: number;
                                 ms: number;

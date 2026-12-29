@@ -12,7 +12,8 @@ It does three things:
   The plugin never restarts anything itself.
 - **Lag reports (Paper and Purpur).** When a tick takes a second or longer, or ticks average 62.5 ms
   (16 a second) over 200 ticks, it writes `plugins/Arcten/lag/<id>.json`: where players are, and the
-  chunks with the most entities and block entities. Then it runs `spark profiler stop --save-to-file`,
+  chunks with the most entities and block entities, and what the main thread was doing. For that a thread of
+  its own looks at the main thread every 25 ms, but only once a tick has taken 150 ms. Then it runs `spark profiler stop --save-to-file`,
   which saves spark's background profile of the last hour, and moves that file next to it. Nothing is
   uploaded to spark's website. One report every 20 minutes at most, none in the first 3 minutes, and the
   last 5 are kept. `arcten report` makes one now. A profile someone started by hand is left alone.

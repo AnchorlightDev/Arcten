@@ -6,7 +6,7 @@
  */
 import type postgres from "postgres";
 import { COMPANION_STATUS_FILE, parseCompanionStatus } from "@arcten/core/companion";
-import { diagnoseLag, LAG_FOLDER, lagReportIds, MAX_LAG_PROFILE_BYTES, MAX_LAG_SCENE_BYTES, parseLagScene, type LagDiagnosis, type LagScene } from "@arcten/core/lag-report";
+import { diagnoseLag, LAG_FOLDER, lagReportIds, MAX_LAG_PROFILE_BYTES, MAX_LAG_SCENE_BYTES, parseLagScene, sharedFreeze, type LagDiagnosis, type LagScene } from "@arcten/core/lag-report";
 import { readSparkProfile, type SparkProfile } from "@arcten/core/spark-profile";
 import { ServerControl } from "@arcten/core/server-control";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
@@ -34,6 +34,25 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
     return Buffer.concat(chunks);
   };
 
+  /** When other servers at the same place froze at the same moment, that says more than anything seen on one of them. */
+  async function compareFreezes(b: Server, id: string) {
+    const together = await sql<{ id: string; diagnosis: LagDiagnosis }[]>`
+      WITH mine AS (SELECT * FROM external_lag_reports WHERE binding_id = ${b.id} AND report_key = ${id}),
+      others AS (
+        SELECT r.* FROM external_lag_reports r JOIN external_server_bindings o ON o.id = r.binding_id
+        LEFT JOIN minecraft_servers theirs ON theirs.id = r.binding_id LEFT JOIN minecraft_servers own ON own.id = ${b.id}, mine
+        WHERE r.binding_id <> ${b.id} AND r.organization_id = ${b.organization_id} AND r.kind = 'freeze'
+          AND (o.connection_id = ${b.connection_id} OR theirs.node_id = own.node_id)
+          -- One began before the other was over, give or take the plugin's timing.
+          AND r.happened_at <= mine.happened_at + make_interval(secs => mine.worst_ms / 1000 + 2)
+          AND mine.happened_at <= r.happened_at + make_interval(secs => r.worst_ms / 1000 + 2))
+      SELECT id, diagnosis FROM others UNION ALL SELECT id, diagnosis FROM mine WHERE EXISTS (SELECT 1 FROM others)`;
+    for (const r of together) {
+      const shared = sharedFreeze(r.diagnosis);
+      if (shared) await sql`UPDATE external_lag_reports SET headline = ${shared.headline}, diagnosis = ${sql.json(shared as never)} WHERE id = ${r.id}`;
+    }
+  }
+
   /** Fetch the newest report that Arcten doesn't have. The next look gets the one after it. */
   async function readLagReport(b: Server, ids: string[]) {
     if (!ids.length) return 0;
@@ -58,6 +77,7 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
       INSERT INTO external_lag_reports (organization_id, binding_id, report_key, kind, happened_at, worst_ms, average_ms, players_online, entities, has_profile, headline, diagnosis)
       VALUES (${b.organization_id}, ${b.id}, ${id}, ${scene.kind}, ${scene.kind === "asked" ? scene.end : scene.at}, ${scene.worstMs}, ${scene.averageMs}, ${scene.online}, ${scene.entities}, ${profile !== null}, ${diagnosis.headline}, ${sql.json(diagnosis as never)})
       ON CONFLICT DO NOTHING`;
+    if (added.count && scene.kind === "freeze") await compareFreezes(b, id);
     return added.count;
   }
 

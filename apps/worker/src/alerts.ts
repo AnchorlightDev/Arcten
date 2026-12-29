@@ -4,7 +4,7 @@
  * longer true. Idempotent: running it repeatedly converges.
  */
 import type postgres from "postgres";
-import { RESTART_WHILE_STOPPED } from "./provider-restarts.js";
+import { DAILY_RETRY_MINUTES, dailyRetries, RESTART_WHILE_STOPPED } from "@arcten/core/restart-retries";
 
 type S = postgres.Sql;
 
@@ -589,13 +589,16 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), message = EXCLUDED.message`;
 
+  const retrying = [...(await dailyRetries(sql)).keys()];
   // A restart that failed, until a later one works, the server starts some other way, or a day has passed.
   // One that found the server already stopped isn't news.
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT gen_random_uuid(), b.organization_id, 'server_restart_failed', 'warning', ${target},
            CASE WHEN r.action <> 'restart' THEN 'The software update of ' WHEN r.source = 'daily' THEN 'The daily restart of ' ELSE 'The restart of ' END
-             || b.external_name || ' failed. ' || coalesce(r.error, ''),
+             || b.external_name || ' failed. ' || coalesce(r.error, '')
+             || CASE WHEN r.source <> 'daily' THEN '' WHEN r.attempt > ${DAILY_RETRY_MINUTES.length} THEN ' It was tried ' || r.attempt || ' times. The next try is at tomorrow''s daily restart.'
+                     WHEN b.id = ANY(${retrying}) THEN ' Arcten tries again by itself.' ELSE '' END,
            'server_restart_failed:' || b.id, now()
     FROM external_server_bindings b
     JOIN LATERAL (SELECT * FROM external_server_restarts x WHERE x.binding_id = b.id AND x.status IN ('done', 'failed') ORDER BY x.finished_at DESC LIMIT 1) r ON true
@@ -690,7 +693,7 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT DISTINCT ON (b.id) gen_random_uuid(), b.organization_id, 'server_lag', 'warning', ${target},
-           b.external_name || CASE r.kind WHEN 'freeze' THEN ' froze for ' || round((r.worst_ms / 1000)::numeric, 1)::text || ' seconds. ' ELSE ' is running slowly. ' END || r.headline || '.',
+           b.external_name || CASE r.kind WHEN 'freeze' THEN ' froze for ' || round((r.worst_ms / 1000)::numeric, 1)::text || ' seconds. ' ELSE ' is running slowly. ' END || r.headline || coalesce(', in ' || (r.diagnosis->>'culprit'), '') || '.',
            'server_lag:' || b.id, now()
     FROM external_lag_reports r JOIN external_server_bindings b ON b.id = r.binding_id
     WHERE r.kind <> 'asked' AND r.happened_at > now() - interval '30 minutes'

@@ -4,6 +4,7 @@
  * Every moment the server's main thread was busy is given to the plugin whose code was running, or to
  * the part of the game that was. spark keeps one total per minute, and a freeze is over in seconds, so
  * for a freeze the ordinary minutes before it are taken off first: what remains is what was unusual.
+ * Since 1.5 the plugin also looks at the main thread itself during a freeze. That is exact, so it goes first.
  */
 import type { ProfileNode, SparkProfile } from "./spark-profile.js";
 
@@ -18,16 +19,18 @@ export interface LagScene {
   id: string; kind: "freeze" | "slow" | "asked"; at: Date; end: Date;
   worstMs: number; averageMs: number; gcMs: number; online: number; entities: number; chunks: number;
   players: LagPlayer[]; busiest: LagSpot[]; profile: boolean; note: string | null;
+  /** What the main thread was doing during the lag, as the plugin saw it. Older plugins don't look. */
+  seen?: { profile: SparkProfile; ms: number; /** Time in which nothing in the whole server ran. */ stalledMs: number } | null;
 }
 
 export interface LagCause {
-  kind: "plugin" | "game" | "memory";
+  kind: "plugin" | "game" | "memory" | "machine";
   /** The plugin's name, or the part of the game. */
   name: string;
   /** How much of the lag this was, from 0 to 1. */
   share: number;
   ms: number;
-  /** The plugin's method that took the longest. */
+  /** The method that took the longest: the plugin's own, or the part of the game. */
   method: string | null;
   /** What it was held up by, when that shows. */
   waiting: "database" | "web" | "disk" | "chunks" | null;
@@ -42,6 +45,8 @@ export interface LagDiagnosis {
   places: LagPlace[];
   /** False when the evidence doesn't point at one thing. */
   sure: boolean;
+  /** The method to blame in short, such as "Sync.onJoin". Goes in alerts. */
+  culprit?: string | null;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -56,6 +61,32 @@ export function lagReportIds(status: string): string[] {
     const j = JSON.parse(status) as { lag?: unknown } | null;
     return Array.isArray(j?.lag) ? j.lag.filter((v): v is string => typeof v === "string" && /^\d{13}$/.test(v)).slice(0, 5) : [];
   } catch { return []; }
+}
+
+/** The main thread as the plugin saw it, in the shape of a spark profile with one window. */
+function parseSeen(v: unknown, at: number, end: number): LagScene["seen"] {
+  if (!isObject(v) || !Array.isArray(v.frames) || !Array.isArray(v.tree)) return null;
+  const classSources = new Map<string, string>(), methodSources = new Map<string, string>();
+  const frames = v.frames.slice(0, 20_000).map((f) => {
+    const [className, method, plugin] = Array.isArray(f) ? [text(f[0], 300), text(f[1], 200), text(f[2], 80)] : ["", "", ""];
+    if (plugin) methodSources.set(`${className};${method};`, plugin);
+    return { className, method };
+  });
+  const nodes: ProfileNode[] = [], roots: number[] = [];
+  const todo: { calls: any[]; into: number[] }[] = [{ calls: v.tree, into: roots }];
+  while (todo.length) {
+    const { calls, into } = todo.pop()!;
+    for (const c of calls) {
+      const frame = Array.isArray(c) ? frames[c[0]] : undefined;
+      if (!frame || nodes.length >= 50_000) continue;
+      const node: ProfileNode = { ...frame, desc: "", line: 0, times: [num(c[1], 1e8)], children: [] };
+      into.push(nodes.length);
+      nodes.push(node);
+      if (Array.isArray(c[2])) todo.push({ calls: c[2], into: node.children });
+    }
+  }
+  const window = { id: 0, start: at, end, ticks: 1, tps: 0, msptMedian: 0, msptMax: 0, players: 0 };
+  return { ms: num(v.ms, 1e8), stalledMs: num(v.stalledMs, 1e8), profile: { threads: [{ name: "Server thread", nodes, roots }], windows: [window], classSources, methodSources, lineSources: new Map() } };
 }
 
 /** Read a report's own file. It comes from the server, so nothing in it is taken on trust. Null when it isn't one. */
@@ -73,7 +104,7 @@ export function parseLagScene(id: string, raw: string): LagScene | null {
       world: text(b.world, 100), x: Math.round(num(b.x, EDGE, -EDGE)), z: Math.round(num(b.z, EDGE, -EDGE)), entities: Math.round(num(b.entities, 1e7)), blockEntities: Math.round(num(b.blockEntities, 1e7)),
       types: Object.entries(isObject(b.types) ? b.types : {}).slice(0, 4).map(([type, count]) => ({ type: text(type, 60).toLowerCase().replaceAll("_", " "), count: Math.round(num(count, 1e7)) })),
     })),
-    profile: j.profile === true, note: text(j.note, 200) || null,
+    profile: j.profile === true, note: text(j.note, 200) || null, seen: parseSeen(j.stacks, at, end),
   };
 }
 
@@ -115,6 +146,17 @@ interface Owner { key: string; kind: "plugin" | "game"; name: string; part: Part
 interface Tally { owner: Owner; times: Float64Array; methods: Map<string, Float64Array>; waits: Map<string, Float64Array> }
 
 const readable = (n: ProfileNode) => `${n.className.replace(/\$\$Lambda.*|\/0x[0-9a-f]+.*/, "")}.${n.method}`.slice(0, 200);
+/** "com.shop.Sync.lambda$load$3" as "Sync.load". */
+const short = (method: string) => {
+  const [name = "", at = ""] = method.split(".").reverse();
+  return `${at.replace(/\$\d+$/, "").replaceAll("$", ".")}.${name.replace(/^lambda\$(\w+?)\$\d+$/, "$1")}`;
+};
+/** Sorts of mob and block, as opposed to the classes they are all built on. */
+const SORT_OF = /^net\.minecraft\.world\.(?:entity\.(?!ai\.)(?:[a-z_.]+\.)?|level\.block\.entity\.)([A-Z]\w+)$/;
+const BASE = /^(Entity\w*|LivingEntity|Mob|PathfinderMob|AgeableMob|Animal|TamableAnimal|Monster|WaterAnimal|FlyingMob|Projectile|AbstractArrow|BlockEntity\w*|\w*Ticker|\w*Container\w*)$/;
+/** Code that only passes the work on, so it says nothing about what the game was doing. */
+const PASSES_ON = /^(java|jdk|sun)\.|\.(MinecraftServer|DedicatedServer|Level|ServerLevel|BlockableEventLoop|ReentrantBlockableEventLoop|TickTask|Main)(\$\w+)*\.|\.Server\w*Level\.tick$|Lambda/;
+const sortOf = (n: ProfileNode) => { const s = SORT_OF.exec(n.className.replace(/\$.*/, ""))?.[1]; return s && !BASE.test(s) ? s : null; };
 
 /** Give each moment of the main thread to one owner, per time window. */
 function tally(p: SparkProfile): { owners: Map<string, Tally>; busy: Float64Array } | null {
@@ -129,10 +171,11 @@ function tally(p: SparkProfile): { owners: Map<string, Tally>; busy: Float64Arra
     for (let i = 0; i < size; i++) sum[i]! += times[i]!;
   };
   const visited = new Uint8Array(nodes.length);
-  const stack: { i: number; owner: Owner; method: string | null; waiting: string | null; idle: boolean }[] =
-    thread.roots.map((i) => ({ i, owner: other, method: null, waiting: null, idle: false }));
+  // `exact` once the method names a sort of mob or block, which nothing deeper can improve on.
+  const stack: { i: number; owner: Owner; method: string | null; waiting: string | null; idle: boolean; exact: boolean }[] =
+    thread.roots.map((i) => ({ i, owner: other, method: null, waiting: null, idle: false, exact: false }));
   while (stack.length) {
-    let { i, owner, method, waiting, idle } = stack.pop()!;
+    let { i, owner, method, waiting, idle, exact } = stack.pop()!;
     const n = nodes[i];
     // A damaged file could send this round in circles.
     if (!n || visited[i]) continue;
@@ -144,13 +187,18 @@ function tally(p: SparkProfile): { owners: Map<string, Tally>; busy: Float64Arra
     const plugin = p.classSources.get(n.className) ?? p.methodSources.get(`${n.className};${n.method};${n.desc}`) ?? p.lineSources.get(`${n.className}:${n.line}`);
     if (plugin) {
       const key = `plugin:${plugin}`;
-      if (owner.key !== key) { owner = { key, kind: "plugin", name: plugin.slice(0, 80), part: null }; waiting = null; }
-      method = readable(n);
+      if (owner.key !== key) { owner = { key, kind: "plugin", name: plugin.slice(0, 80), part: null }; waiting = null; method = null; }
+      // A plugin often brings its own copy of a database driver. The method that called it says more.
+      const library = WAITING.find(([, re]) => re.test(at))?.[0];
+      if (library && method) waiting = waiting ?? library;
+      else if (!waiting) method = readable(n);
     } else {
       // The game's own work inside a plugin's call still belongs to the plugin.
       if (owner.kind === "game") {
         const part = PART_OF.find(([, re]) => re.test(at))?.[0];
-        if (part && part !== owner.part) { owner = { key: `game:${part}`, kind: "game", name: PARTS[part].name, part }; waiting = null; }
+        if (part && part !== owner.part) { owner = { key: `game:${part}`, kind: "game", name: PARTS[part].name, part }; waiting = null; method = readable(n); exact = false; }
+        else if (owner.part === "other" && !method && !PASSES_ON.test(at)) method = readable(n);
+        if (!exact && sortOf(n)) { method = readable(n); exact = true; }
       }
       waiting = waiting ?? WAITING.find(([, re]) => re.test(at) || re.test(n.className))?.[0] ?? null;
     }
@@ -165,16 +213,32 @@ function tally(p: SparkProfile): { owners: Map<string, Tally>; busy: Float64Arra
       let t = owners.get(owner.key);
       if (!t) owners.set(owner.key, (t = { owner, times: new Float64Array(size), methods: new Map(), waits: new Map() }));
       for (let w = 0; w < size; w++) t.times[w]! += own[w]!;
-      if (method && owner.kind === "plugin") add(t.methods, method, own);
+      if (method) add(t.methods, method, own);
       if (waiting) add(t.waits, waiting, own);
     }
-    for (const c of n.children) stack.push({ i: c, owner, method, waiting, idle });
+    for (const c of n.children) stack.push({ i: c, owner, method, waiting, idle, exact });
   }
   return { owners, busy };
 }
 
 const near = (spot: { world: string; x: number; z: number }, players: LagPlayer[]) => players.filter((p) => p.world === spot.world)
   .map((p) => ({ name: p.name, distance: Math.round(Math.hypot(p.x - spot.x, p.z - spot.z)) })).filter((p) => p.distance <= 160).sort((a, b) => a.distance - b.distance).slice(0, 5);
+
+const MACHINE = "The machine under the server held it up";
+
+/**
+ * Two servers that freeze at the same moment have the same cause, and it isn't a plugin on one of them.
+ * Null when this server's own code is known to be the cause.
+ */
+export function sharedFreeze(d: LagDiagnosis): LagDiagnosis | null {
+  if (d.sure && d.causes[0]?.kind !== "machine") return null;
+  const why = "Another of your servers froze at the same moment.";
+  if (d.detail.startsWith(why)) return null;
+  return {
+    ...d, headline: MACHINE, sure: true,
+    detail: `${why} ${d.causes[0]?.kind === "machine" ? d.detail : "That points to the machine or disk they share, not to a plugin. If it keeps happening, tell your hosting provider when it did."}`,
+  };
+}
 
 /** Where in the world to look for a part of the game. */
 function placesFor(part: Part, scene: LagScene): LagPlace[] {
@@ -200,8 +264,12 @@ const top = (m: Map<string, Float64Array>, value: (t: Float64Array) => number) =
   return best;
 };
 
-/** Put what is known into words. `profile` is null when there is none. */
-export function diagnoseLag(scene: LagScene, profile: SparkProfile | null): LagDiagnosis {
+/** Put what is known into words. `profile` is spark's, or null when there is none. */
+export function diagnoseLag(scene: LagScene, spark: SparkProfile | null): LagDiagnosis {
+  const { seen } = scene;
+  // What the plugin saw of a freeze beats spark's minutes. For slowness spark has seen more, if its profile is there.
+  const exact = !!seen && (scene.kind === "freeze" ? seen.ms + seen.stalledMs >= scene.worstMs * 0.5 : !spark && seen.ms > 0);
+  const profile = exact ? seen.profile : spark;
   const freeze = scene.kind === "freeze";
   const nothing = (headline: string, detail: string, causes: LagCause[] = []): LagDiagnosis => ({ headline, detail, causes, places: [], sure: false });
   const gcShare = scene.worstMs > 0 && freeze ? Math.min(1, scene.gcMs / scene.worstMs) : scene.kind === "slow" ? Math.min(1, scene.gcMs / 10_000) : 0;
@@ -210,6 +278,14 @@ export function diagnoseLag(scene: LagScene, profile: SparkProfile | null): LagD
       headline: "The server stopped to free up memory", sure: true, places: [],
       detail: `${percent(gcShare)} of ${freeze ? `the ${seconds(scene.worstMs).replace("seconds", "second")} freeze` : "the time"} went to clearing memory. The server may need more memory, or a plugin may be using too much of it.`,
       causes: [{ kind: "memory", name: "Freeing up memory", share: gcShare, ms: scene.gcMs, method: null, waiting: null }],
+    };
+  }
+  const stood = exact && freeze && scene.worstMs > 0 ? Math.min(1, Math.max(0, seen.stalledMs - scene.gcMs) / scene.worstMs) : 0;
+  if (stood >= 0.5) {
+    return {
+      headline: MACHINE, sure: true, places: [],
+      detail: `For ${percent(stood)} of the ${seconds(scene.worstMs).replace("seconds", "second")} freeze nothing on this server could run, not only the game. No plugin does that: the machine was too busy, or the server used up its share of the processor. If it keeps happening, ask your hosting provider.`,
+      causes: [{ kind: "machine", name: "The machine it runs on", share: stood, ms: Math.round(seen!.stalledMs - scene.gcMs), method: null, waiting: null }],
     };
   }
   const found = profile ? tally(profile) : null;
@@ -227,37 +303,47 @@ export function diagnoseLag(scene: LagScene, profile: SparkProfile | null): LagD
   const busy = sumOver(found.busy, during);
   // A freeze is measured against its own length, anything else against all the work the server did.
   const whole = freeze ? scene.worstMs : busy;
-  const causes: LagCause[] = [...found.owners.values()].map((t) => {
-    const ms = value(t.times), wait = top(t.waits, value);
+  const ranked = [...found.owners.values()].map((t) => {
+    const ms = value(t.times), wait = top(t.waits, value), method = top(t.methods, value);
     return {
+      methodShare: method && ms > 0 ? method[1] / ms : 0,
       kind: t.owner.kind, name: t.owner.name, ms: Math.max(0, Math.round(ms)), share: whole > 0 ? Math.min(1, Math.max(0, ms / whole)) : 0,
-      method: top(t.methods, value)?.[0] ?? null, waiting: wait && wait[1] >= ms * 0.5 ? (wait[0] as LagCause["waiting"]) : null,
+      method: method?.[0] ?? null, waiting: wait && wait[1] >= ms * 0.5 ? (wait[0] as LagCause["waiting"]) : null,
     };
   }).filter((c) => c.share >= 0.02).sort((a, b) => b.ms - a.ms).slice(0, 6);
+  const listed: LagCause[] = ranked.map(({ methodShare: _, ...c }) => c);
   const partOf = (c: LagCause) => (Object.keys(PARTS) as Part[]).find((k) => c.kind === "game" && PARTS[k].name === c.name) ?? null;
 
   const load = length(during) > 0 ? busy / length(during) : 0;
   if (scene.kind === "asked" && load < 0.5) {
-    return { ...nothing("The server is running well", `It was busy ${percent(load)} of the time${causes[0] ? `. ${causes[0].name} used the most of that, ${percent(causes[0].share)}` : ""}.`, causes), sure: true };
+    return { ...nothing("The server is running well", `It was busy ${percent(load)} of the time${ranked[0] ? `. ${ranked[0].name} used the most of that, ${percent(ranked[0].share)}` : ""}.`, listed), sure: true };
   }
-  if (freeze && causes.reduce((sum, c) => sum + c.share, 0) < 0.3) {
+  if (!exact && freeze && ranked.reduce((sum, c) => sum + c.share, 0) < 0.3) {
     return nothing("Something outside the server's code held it up",
-      `The server stood still for ${seconds(scene.worstMs)}, but spark saw very little of its code running then. That usually means the machine it runs on was busy, or its disk was slow. If it keeps happening, ask your hosting provider.`, causes);
+      `The server stood still for ${seconds(scene.worstMs)}, but spark saw very little of its code running then. That usually means the machine it runs on was busy, or its disk was slow. If it keeps happening, ask your hosting provider.`, listed);
   }
-  const first = causes.find((c) => partOf(c) !== "other") ?? causes[0];
-  if (!first) return nothing("No cause found", "spark's profile doesn't show what the server was doing.");
+  // "The rest of the game" is a last resort in spark's totals, but in what the plugin saw it is an answer.
+  const first = (exact && freeze ? null : ranked.find((c) => partOf(c) !== "other")) ?? ranked[0];
+  if (!first) return nothing("No cause found", "Nothing shows what the server was doing.");
   const of = freeze ? `${percent(first.share)} of the ${seconds(scene.worstMs).replace("seconds", "second")} freeze` : `${percent(first.share)} of the server's working time`;
   const part = partOf(first);
+  const sort = first.method && SORT_OF.exec(first.method.replace(/\.[^.]*$/, "").replace(/\$.*/, ""))?.[1];
+  // Only worth saying when it is a good part of it.
+  const mostly = first.kind === "game" && sort && !BASE.test(sort) && first.methodShare >= 0.3 ? ` Most of that was ${sort.replace(/BlockEntity$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()}.` : "";
+  if (exact && part === "other" && first.share >= 0.4 && first.method) {
+    return { headline: "The game itself caused the lag", sure: true, causes: listed, places: [], culprit: short(first.method), detail: `Minecraft's own code used ${of}, in the method below. No plugin was running then.` };
+  }
   if (first.share < 0.25 || part === "other") {
-    return { ...nothing("No single cause stands out", `${first.name} used the most, ${of}. The load is spread over many things, so the server may simply have too much to do.`, causes), places: part ? placesFor(part, scene) : [] };
+    return { ...nothing("No single cause stands out", `${first.name} used the most, ${of}. The load is spread over many things, so the server may simply have too much to do.`, listed), places: part ? placesFor(part, scene) : [] };
   }
   const sure = first.share >= 0.4;
   if (first.kind === "plugin") {
     return {
-      headline: `${sure ? "" : "Probably "}${first.name}${sure ? " caused the lag" : ""}`, sure, causes,
+      headline: `${sure ? "" : "Probably "}${first.name}${sure ? " caused the lag" : ""}`, sure, causes: listed,
+      culprit: first.method && short(first.method),
       detail: `This plugin used ${of}${first.waiting ? `, mostly ${HELD_UP[first.waiting]}` : ""}. Look for an update, or show its author the method below.`,
       places: first.waiting === "chunks" ? placesFor("chunks", scene) : [],
     };
   }
-  return { headline: `${sure ? "" : "Probably "}${sure ? first.name : first.name.toLowerCase()}`, sure, causes, detail: `This took ${of}. ${PARTS[part!].advice}`, places: placesFor(part!, scene) };
+  return { headline: `${sure ? "" : "Probably "}${sure ? first.name : first.name.toLowerCase()}`, sure, causes: listed, detail: `This took ${of}.${mostly} ${PARTS[part!].advice}`, places: placesFor(part!, scene) };
 }

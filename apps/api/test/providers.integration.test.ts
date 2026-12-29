@@ -4,7 +4,8 @@ import { rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { evaluateAlerts } from "../../worker/src/alerts.js";
 import { ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { clearSoftwareCache } from "@arcten/core/provider-software";
 import { migrationWorker } from "../../worker/src/migration-worker.js";
@@ -865,6 +866,93 @@ describe("Shockbyte connections", () => {
       expect(await next()).toBeNull();
       await schedule({ enabled: false });
       expect((await owner.get(url)).body.schedule).toMatchObject({ enabled: false, next: null });
+    });
+
+    describe("a daily restart that fails", () => {
+      const ROUTE = "POST /shockbyte/:c/servers/:s/restart";
+      const tries = () => t.sql`SELECT attempt, status, countdown_seconds FROM external_server_restarts ORDER BY created_at`;
+      const last = async () => (await owner.get(url)).body.last;
+      const next = async () => (await owner.get(`${base}/providers/servers`)).body[0].nextRestart;
+      const later = (interval: string) => t.sql`UPDATE external_server_restarts SET finished_at = finished_at - ${interval}::interval, created_at = created_at - ${interval}::interval`;
+      const alert = async () => { await evaluateAlerts(t.sql); return (await t.sql`SELECT message FROM alerts WHERE kind = 'server_restart_failed' AND status <> 'resolved'`)[0]?.message; };
+      const fail = async () => { await leave("-1 second"); await run(); };
+      let works: unknown;
+
+      beforeEach(async () => {
+        works ??= answers[ROUTE];
+        answers[ROUTE] = error("provider_error", "getaddrinfo EAI_AGAIN");
+        await t.sql`DELETE FROM external_server_restarts`; await t.sql`DELETE FROM alerts`;
+        await owner.put(`${url}/schedule`, { enabled: true, useQuietest: false, time: new Date(Date.now() + 3 * 60_000).toISOString().slice(11, 16), timeZone: "UTC", countdownMinutes: 5 });
+        await t.sql`UPDATE external_server_restart_schedules SET last_scheduled_at = NULL`;
+        expect(await run()).toMatchObject({ scheduled: 1 });
+        await fail();
+      });
+      afterEach(async () => { answers[ROUTE] = works as never; await owner.put(`${url}/schedule`, { enabled: false, useQuietest: false, time: "04:00", timeZone: "UTC", countdownMinutes: 5 }); await t.sql`DELETE FROM external_server_restarts`; await t.sql`DELETE FROM alerts`; });
+
+      it("is tried again with longer waits and the full warning, and then given up", async () => {
+        for (const [i, wait] of [15, 30, 60, 120].entries()) {
+          const l = await last();
+          expect(l.status).toBe("failed");
+          expect(Math.round((new Date(l.retryAt).getTime() - new Date(l.finishedAt).getTime()) / 60_000)).toBe(wait);
+          expect(new Date((await next()).at).getTime()).toBe(new Date(l.retryAt).getTime() + 5 * 60_000);
+          expect(await alert()).toMatch(/failed\. getaddrinfo EAI_AGAIN Arcten tries again by itself\.$/);
+          await later(`${wait - 1} minutes`);
+          expect(await run()).toMatchObject({ retried: 0 });
+          await later("1 minute");
+          expect(await run()).toMatchObject({ scheduled: 0, retried: 1, warned: 1 });
+          expect(sent()[0]).toBe("say Server restarting in 5 minutes. Reason: daily restart");
+          expect((await tries()).at(-1)).toEqual({ attempt: i + 2, status: "pending", countdown_seconds: 300 });
+          await fail();
+        }
+        expect((await last()).retryAt).toBeNull();
+        expect(await alert()).toMatch(/It was tried 5 times\./);
+        await later("3 hours");
+        expect(await run()).toMatchObject({ retried: 0 });
+      }, 30_000);
+
+      it("stops once a try works", async () => {
+        answers[ROUTE] = works as never;
+        await later("15 minutes"); await run(); await fail();
+        expect(await last()).toMatchObject({ status: "done", retryAt: null });
+        expect(await alert()).toBeUndefined();
+        await later("3 hours");
+        expect(await run()).toMatchObject({ retried: 0 });
+      });
+
+      it("stops when someone cancels a try, restarts the server, or turns the daily restart off", async () => {
+        await later("15 minutes"); await run();
+        await owner.del(url); await run(); await later("3 hours");
+        expect(await run()).toMatchObject({ retried: 0 });
+
+        await t.sql`UPDATE external_server_restarts SET status = 'failed', finished_at = now() - interval '1 hour' WHERE attempt = 2`;
+        expect((await last()).retryAt).not.toBeNull();
+        await owner.put(`${url}/schedule`, { enabled: false, useQuietest: false, time: "04:00", timeZone: "UTC", countdownMinutes: 5 });
+        expect((await last()).retryAt).toBeNull();
+        await t.sql`UPDATE external_server_restart_schedules SET enabled = true`;
+        answers[ROUTE] = works as never;
+        await owner.post(url, { delayMinutes: 1 }); await fail();
+        expect((await tries()).at(-1)).toMatchObject({ attempt: 1, status: "done" });
+        await t.sql`UPDATE external_server_bindings SET external_status = 'online' WHERE id = ${bindingId}`;
+        expect(await run()).toMatchObject({ retried: 0 });
+      });
+
+      it("waits for a server that can't be reached, but not into the day", async () => {
+        await later("20 minutes");
+        await t.sql`UPDATE external_server_bindings SET last_seen_at = now() - interval '1 hour' WHERE id = ${bindingId}`;
+        expect(await run()).toMatchObject({ retried: 0 });
+        await t.sql`UPDATE external_server_bindings SET last_seen_at = now(), external_status = 'offline' WHERE id = ${bindingId}`;
+        expect(await run()).toMatchObject({ retried: 0 });
+        await t.sql`UPDATE external_server_bindings SET external_status = 'online' WHERE id = ${bindingId}`;
+        await t.sql`UPDATE external_server_restart_schedules SET last_scheduled_at = now() - interval '7 hours'`;
+        expect(await run()).toMatchObject({ retried: 0 });
+        await t.sql`UPDATE external_server_restart_schedules SET last_scheduled_at = now() - interval '1 hour'`;
+        expect(await run()).toMatchObject({ retried: 1 });
+      });
+
+      it("isn't tried again when the server had been stopped", async () => {
+        await t.sql`UPDATE external_server_restarts SET error = 'The server was stopped, so it wasn''t restarted.'`;
+        expect((await last()).retryAt).toBeNull();
+      });
     });
   });
 

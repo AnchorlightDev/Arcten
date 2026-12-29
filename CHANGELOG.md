@@ -40,6 +40,15 @@
   once, and both ask before replacing a file.
 
 ### Changed
+- **Lag reports name the plugin and its method**: the Arcten plugin now watches the
+  server's main thread during a freeze, instead of relying on spark's totals per minute.
+  It also covers servers whose spark file is too big to read. A freeze of the whole
+  machine is told apart from one in the server, also by comparing servers that froze at
+  the same moment. Alerts name the method, and reports say which mob or block took the
+  most. Servers get the new plugin with the next release.
+- **A failed daily restart is tried again**: after 15 minutes, then 30 minutes, 1 hour and
+  2 hours, with the full warning to players each time. Cancel the countdown or restart the
+  server yourself and it stops trying until the next day.
 - **15 minute restart warning**: players are now warned for 15 minutes, not 5, unless you pick
   another time. A daily restart or schedule you already saved keeps its own time.
 - **Minecraft server list**: everything fits on a narrow window without scrolling

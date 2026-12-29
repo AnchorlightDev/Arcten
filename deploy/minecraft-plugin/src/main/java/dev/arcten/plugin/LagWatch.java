@@ -31,12 +31,13 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
  * Watches for lag on Paper. When it finds some, it writes down where players, entities and block entities
- * are, and has spark save its profile of the last hour. Both go in plugins/Arcten/lag, where Arcten fetches
- * them. spark's upload to its website is never used, so nothing leaves the server.
+ * are and what the main thread was doing, and has spark save its profile of the last hour. Both go in
+ * plugins/Arcten/lag, where Arcten fetches them. spark's upload to its website is never used, so nothing leaves the server.
  */
 final class LagWatch implements Listener {
     private static final Path FOLDER = Paths.get("plugins", "Arcten", "lag");
@@ -53,7 +54,10 @@ final class LagWatch implements Listener {
     private long lastStart, gcAtStart, gcTenSecondsAgo, gcLately;
     private double lastDuration;
     private boolean playersOn;
-    private boolean busy;
+    private volatile boolean busy;
+    private final MainThreadWatch watch = new MainThreadWatch(Thread.currentThread());
+    /** What the main thread was doing during the lag that is being reported. */
+    private StackTree stacks;
 
     private static final class Seen {
         final Location at;
@@ -79,6 +83,14 @@ final class LagWatch implements Listener {
         gcTenSecondsAgo = gcMillis();
     }
 
+    void start() {
+        watch.start();
+    }
+
+    void stop() {
+        watch.stop();
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onTickEnd(ServerTickEndEvent e) {
         lastDuration = e.getTickDuration();
@@ -88,14 +100,15 @@ final class LagWatch implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onTickStart(ServerTickStartEvent e) {
         long now = System.nanoTime(), gc = gcMillis();
+        StackTree seen = watch.nextTick();
         boolean on = !plugin.getServer().getOnlinePlayers().isEmpty();
         if (lastStart != 0) {
             // Work done between ticks counts too. An empty server may be paused, which isn't lag.
             double ms = on && playersOn ? Math.max(lastDuration, (now - lastStart) / 1e6 - 50) : lastDuration;
             double average = detector.average(), worst = Math.max(ms, detector.worst());
             LagDetector.Kind kind = detector.tick(ms, System.currentTimeMillis());
-            if (kind == LagDetector.Kind.FREEZE) report("freeze", ms, ms, (long) ms, gc - gcAtStart, 60);
-            else if (kind == LagDetector.Kind.SLOW) report("slow", worst, Math.max(average, LagDetector.SLOW_MS), 10_000, gcLately, 400);
+            if (kind == LagDetector.Kind.FREEZE) report("freeze", ms, ms, (long) ms, gc - gcAtStart, 60, seen);
+            else if (kind == LagDetector.Kind.SLOW) report("slow", worst, Math.max(average, LagDetector.SLOW_MS), 10_000, gcLately, 400, null);
         }
         lastStart = now;
         gcAtStart = gc;
@@ -107,17 +120,20 @@ final class LagWatch implements Listener {
     String ask() {
         if (busy) return "A lag report is already being made.";
         detector.quiet(System.currentTimeMillis());
-        report("asked", 0, plugin.getServer().getAverageTickTime(), 5 * 60_000, 0, 1);
+        report("asked", 0, plugin.getServer().getAverageTickTime(), 5 * 60_000, 0, 1, null);
         return "Making a lag report. It takes up to a minute.";
     }
 
     /**
      * @param lasted how long ago the lag began, in milliseconds
      * @param wait ticks to wait before spark is asked, so that its profile has all of it
+     * @param seen what the main thread was doing, or null to look at it from now until spark is asked
      */
-    private void report(String kind, double worst, double average, long lasted, long gc, int wait) {
+    private void report(String kind, double worst, double average, long lasted, long gc, int wait, StackTree seen) {
         if (busy) return;
         busy = true;
+        stacks = seen;
+        if (seen == null) watch.record();
         long now = System.currentTimeMillis();
         String id = Long.toString(now);
         String scene;
@@ -137,6 +153,7 @@ final class LagWatch implements Listener {
     private void askSpark(String id, StringBuilder report) {
         // Lag that is still going on counts up to here.
         report.append(",\"end\":").append(System.currentTimeMillis());
+        if (stacks == null) stacks = watch.recorded();
         StringBuffer answer = new StringBuffer();
         CommandSender sender = plugin.getServer().createCommandSender(line -> answer.append(PlainTextComponentSerializer.plainText().serialize(line)).append('\n'));
         if (!spark(sender, "info")) {
@@ -210,8 +227,10 @@ final class LagWatch implements Listener {
 
     private void finish(String id, StringBuilder report, String problem) {
         report.append(",\"profile\":").append(problem == null).append(",\"note\":").append(problem == null ? "null" : Status.quote(problem)).append('}');
+        StackTree seen = stacks;
         plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
+                if (seen != null && !seen.isEmpty()) report.insert(report.length() - 1, ",\"stacks\":" + seen.json(plugins()));
                 Files.createDirectories(FOLDER);
                 Path tmp = FOLDER.resolve(id + ".tmp");
                 Files.write(tmp, report.toString().getBytes(StandardCharsets.UTF_8));
@@ -226,6 +245,16 @@ final class LagWatch implements Listener {
             }
             busy = false;
         });
+    }
+
+    /** Every plugin's name by the name of its class loader, which Paper names after the jar. */
+    private Map<String, String> plugins() {
+        Map<String, String> names = new HashMap<>();
+        for (Plugin p : plugin.getServer().getPluginManager().getPlugins()) {
+            String loader = p.getClass().getClassLoader().getName();
+            if (loader != null) names.put(loader, p.getName());
+        }
+        return names;
     }
 
     /** The reports there are, newest first. */

@@ -3,7 +3,7 @@
  * countdown can also end in a software update, which is applied by restarting the server.
  *
  * Each run does four things:
- *   1. starts a countdown for every daily restart that is now due,
+ *   1. starts a countdown for every daily restart that is now due, and for one that failed and is tried again,
  *   2. tells players about countdowns that were cancelled,
  *   3. notes restarts that a node reported as failed,
  *   4. moves each running countdown along: the next warning, or the restart itself.
@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { ProviderRunnerClient, RunnerError } from "@arcten/core/provider-runner";
+import { dailyRetries, RESTART_WHILE_STOPPED } from "@arcten/core/restart-retries";
 import { ServerControl, serverAudit } from "@arcten/core/server-control";
 import {
   dueRestartWarning, MIN_RESTART_COUNTDOWN_S, nextDailyRestart, quietestHour, restartCancelCommands, restartNowCommands,
@@ -34,9 +35,6 @@ interface OpenRestart {
 
 /** How late the first warning may be and still name the full countdown. The job runs every five seconds. */
 const FIRST_WARNING_SLACK_S = 20;
-
-/** Why a restart did nothing when its server had been stopped in the meantime. Nobody needs an alert about that (see alerts.ts). */
-export const RESTART_WHILE_STOPPED = "The server was stopped, so it wasn't restarted.";
 
 /** A restart the worker took on but never finished (it was stopped part way) is given up on after this long. */
 const STUCK_AFTER = "5 minutes";
@@ -105,6 +103,22 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
         await sql`UPDATE external_server_restart_schedules SET last_scheduled_at = now() WHERE binding_id = ${s.binding_id}`;
         started++;
       }
+    }
+    return started;
+  }
+
+  /** Try failed daily restarts again once their wait is over, with the full warning. One whose server can't be seen now waits until it can. */
+  async function retryDaily(): Promise<number> {
+    let started = 0;
+    for (const [bindingId, retry] of await dailyRetries(sql)) {
+      if (retry.at.getTime() > Date.now()) continue;
+      const added = await sql`
+        INSERT INTO external_server_restarts (binding_id, organization_id, source, reason, countdown_seconds, restart_at, attempt)
+        SELECT b.id, b.organization_id, 'daily', 'daily restart', ${retry.countdownSeconds}, now() + make_interval(secs => ${retry.countdownSeconds}), ${retry.attempt}
+        FROM external_server_bindings b LEFT JOIN hosting_provider_connections c ON c.id = b.connection_id
+        WHERE b.id = ${bindingId} AND (b.connection_id IS NULL OR c.status = 'connected') AND b.external_status = 'online' AND b.last_seen_at > now() - interval '10 minutes'
+        ON CONFLICT DO NOTHING`;
+      started += added.count;
     }
     return started;
   }
@@ -182,7 +196,7 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
   }
 
   return async function restartProviderServers(): Promise<Record<string, number>> {
-    const scheduled = await scheduleDaily();
+    const scheduled = await scheduleDaily(), retried = await retryDaily();
 
     const stuck = await sql`
       UPDATE external_server_restarts SET status = 'failed', error = 'Arcten stopped part way through this restart. Check the server.', finished_at = now()
@@ -217,6 +231,6 @@ export function providerRestartWorker(sql: postgres.Sql, runner = new ProviderRu
       const due = justBegun ? r.countdown_seconds : dueRestartWarning(r.remaining, r.warned_at_seconds);
       if (due !== null) { await warn(r, due); warned++; }
     }));
-    return { scheduled, warned, restarted, cancelled, stuck: stuck.count, failed: failed.count };
+    return { scheduled, retried, warned, restarted, cancelled, stuck: stuck.count, failed: failed.count };
   };
 }

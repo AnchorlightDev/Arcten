@@ -146,6 +146,9 @@ export function ExternalRestarts({ bindingId, serverName, running, canManage, ca
           Last {last.source === "daily" ? "daily restart" : last.update ? "update" : "restart"}: {last.status === "done" ? (last.update ? "applied" : "restarted") : last.status}
           {last.finishedAt && <> on {new Date(last.finishedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</>}.
           {last.error && <span className="text-danger"> {last.error}</span>}
+          {last.retryAt && (new Date(last.retryAt).getTime() > Date.now()
+            ? ` Arcten tries again at ${new Date(last.retryAt).toLocaleTimeString([], { timeStyle: "short" })}, and warns players first.`
+            : " Arcten tries again as soon as the server is online and can be reached.")}
         </p>
       )}
 
