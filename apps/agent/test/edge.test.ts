@@ -28,7 +28,7 @@ describe("edge route config", () => {
   it("tells apps behind a Cloudflare Tunnel that visitors use HTTPS", () => {
     const c = routeConfig({ serviceId: svc, target, domains: [{ hostname: "a.example.com", https: false, tunnel: true }, { hostname: "b.example.com", https: false }], healthPath: "/" }, { acmeEmail: null }) as any;
     const name = `svc-${svc}-a-example-com-forwarded-https`;
-    expect(c.http.middlewares[name]).toEqual({ headers: { customRequestHeaders: { "X-Forwarded-Proto": "https" } } });
+    expect(c.http.middlewares[name]).toEqual({ headers: { customRequestHeaders: { "X-Forwarded-Proto": "https", "X-Forwarded-Port": "443" } } });
     expect(c.http.routers[`svc-${svc}-a-example-com`].middlewares).toEqual([name]);
     expect(c.http.routers[`svc-${svc}-b-example-com`].middlewares).toEqual([]);
   });

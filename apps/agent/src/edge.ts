@@ -95,9 +95,9 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" 
       mw.push(`${key}-redirect`);
     }
     if (d.tunnel) {
-      // Traefik would tell the app that the visitor used HTTP, so it would build http:// links and
+      // Traefik would tell the app that the visitor used HTTP on port 80, so it would build wrong links and
       // redirects, and leave its cookies unprotected.
-      middlewares[`${key}-forwarded-https`] = { headers: { customRequestHeaders: { "X-Forwarded-Proto": "https" } } };
+      middlewares[`${key}-forwarded-https`] = { headers: { customRequestHeaders: { "X-Forwarded-Proto": "https", "X-Forwarded-Port": "443" } } };
       mw.push(`${key}-forwarded-https`);
     }
     if (tlsEnabled && d.https) {
