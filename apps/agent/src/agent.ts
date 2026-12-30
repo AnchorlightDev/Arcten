@@ -55,6 +55,16 @@ class TunnelStream implements StreamLike {
   closeCode = 0;
   closeReason = "";
   constructor(private ws: WebSocket) {
+    // A connection can die without either end being told. Ask for an answer every 20 seconds and
+    // give up after one goes missing, so that the agent reconnects. gRPC does the same by itself.
+    let answered = true;
+    ws.on("pong", () => { answered = true; });
+    const keepalive = setInterval(() => {
+      if (!answered) return ws.terminate();
+      answered = false;
+      if (ws.readyState === WebSocket.OPEN) ws.ping();
+    }, 20_000);
+    ws.on("close", () => clearInterval(keepalive));
     ws.on("message", (raw) => {
       try {
         const msg = JSON.parse(typeof raw === "string" ? raw : (raw as Buffer).toString());
@@ -125,6 +135,8 @@ export async function runAgent(o: AgentOptions): Promise<void> {
 
   let pendingRenew: { keyPem: string; resolve: (serial: string) => void; reject: (e: Error) => void } | null = null;
   let stream: StreamLike | null = null;
+  // The connection the control plane has accepted. An operation can outlast the connection it arrived on.
+  let live: StreamLike | null = null;
   let reportedFacts: Record<string, unknown> | null = null;
   let forceReconnect = false;
 
@@ -271,6 +283,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
       const finish = (r: "retry" | "reenroll" | "stopped") => {
         clearInterval(heartbeat);
         stream = null;
+        live = null;
         try { s.cancel(); } catch { /* already closed */ }
         client?.close();
         resolve(r);
@@ -402,6 +415,7 @@ export async function runAgent(o: AgentOptions): Promise<void> {
             lastRollbackJson: updater.lastRollback() ? JSON.stringify(updater.lastRollback()) : "", sftpPort: sftp ? sftpPort : 0, sftpFingerprint: sftp ? sftp.fingerprint() : "" };
           reportedFacts = f;
           s.write({ hello: { agentVersion: AGENT_VERSION, facts: f, completedOperationIds: executor.completedIds().slice(-100) } });
+          if (stream === s) live = s;
           for (const b of consoleBacklog.splice(0)) s.write({ consoleOutput: b });
           await sendHeartbeat();
           heartbeat = setInterval(() => void sendHeartbeat().catch(() => {}), Math.max(2, m.welcome.heartbeatIntervalSeconds) * 1000);
@@ -414,7 +428,13 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           const flush = () => {
             clearTimeout(timer);
             timer = undefined;
-            if (buf.length && stream === s) s.write({ operationLog: { operationId: opId, lines: buf } });
+            if (!buf.length) return;
+            if (!live) { // Between connections: keep the newest lines until the next one.
+              buf = buf.slice(-5000);
+              timer = setTimeout(flush, 1000);
+              return;
+            }
+            for (let i = 0; i < buf.length; i += 200) live.write({ operationLog: { operationId: opId, lines: buf.slice(i, i + 200) } });
             buf = [];
           };
           const emit = (text: string, st: "stdout" | "stderr" | "system" = "stdout") => {
@@ -425,17 +445,18 @@ export async function runAgent(o: AgentOptions): Promise<void> {
           const r = await executor.execute(m.operation, emit);
           flush();
           if (r) {
-            s.write({ operationResult: r });
+            // While disconnected this isn't sent; the control plane asks again after reconnecting and gets the stored result.
+            live?.write({ operationResult: r });
             log("operation finished", { id: r.operationId, success: r.success, message: r.message });
-            if (r.success && m.operation.kind === "network.wireguard.apply" && reportedFacts && stream === s) {
+            if (r.success && m.operation.kind === "network.wireguard.apply" && reportedFacts && live) {
               reportedFacts = { ...reportedFacts, ...await wireguard.facts() };
-              s.write({ hello: { agentVersion: AGENT_VERSION, facts: reportedFacts, completedOperationIds: executor.completedIds().slice(-100) } });
+              live?.write({ hello: { agentVersion: AGENT_VERSION, facts: reportedFacts, completedOperationIds: executor.completedIds().slice(-100) } });
             }
             // Only restart for a fresh install (a replayed result after the restart must not loop).
             if (m.operation.kind === "agent.update" && r.success && JSON.parse(r.resultJson || "{}").version !== AGENT_VERSION) {
               // Give the result time to reach the control plane, then hand over to the launcher.
               log("restarting into the new version", { version: JSON.parse(r.resultJson || "{}").version });
-              setTimeout(() => { try { s.end(); } catch { /* closed */ } restart(RESTART_EXIT_CODE); }, 750);
+              setTimeout(() => { try { (stream ?? s).end(); } catch { /* closed */ } restart(RESTART_EXIT_CODE); }, 750);
               return;
             }
             if (m.operation.kind.startsWith("container.") || /^mc\.(provision|start|stop|restart|kill|restore|remove)$/.test(m.operation.kind)) void sendHeartbeat().catch(() => {});

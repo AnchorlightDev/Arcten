@@ -72,6 +72,13 @@
   shorter too.
 
 ### Fixed
+- A node that connects through the panel's own address no longer drops its connection every
+  90 seconds. That cut build logs short and failed commands run from the console.
+- If a node does lose its connection during a build or another job, the rest of the log and
+  the result now arrive once it's back. Needs the new agent.
+- Apps on a Cloudflare Tunnel address are told that visitors use HTTPS. Before, some sent
+  people to `http://` pages and left sign-in cookies unprotected. Needs the new agent, and
+  reaches each app the next time it's deployed.
 - The first web app on a new node no longer fails because Traefik, which passes web traffic
   to apps, isn't there. Arcten now downloads it. When its settings change, the running copy
   is only replaced once the new one is downloaded.

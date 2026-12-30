@@ -25,6 +25,14 @@ describe("edge route config", () => {
     expect(c.http.middlewares[`svc-${svc}-app-example-com-https`]).toEqual({ redirectScheme: { scheme: "https", permanent: true } });
   });
 
+  it("tells apps behind a Cloudflare Tunnel that visitors use HTTPS", () => {
+    const c = routeConfig({ serviceId: svc, target, domains: [{ hostname: "a.example.com", https: false, tunnel: true }, { hostname: "b.example.com", https: false }], healthPath: "/" }, { acmeEmail: null }) as any;
+    const name = `svc-${svc}-a-example-com-forwarded-https`;
+    expect(c.http.middlewares[name]).toEqual({ headers: { customRequestHeaders: { "X-Forwarded-Proto": "https" } } });
+    expect(c.http.routers[`svc-${svc}-a-example-com`].middlewares).toEqual([name]);
+    expect(c.http.routers[`svc-${svc}-b-example-com`].middlewares).toEqual([]);
+  });
+
   it("adds a revision-unique probe router so a reload can be verified", () => {
     const c = routeConfig({ serviceId: svc, target, domains: [{ hostname: "a.example.com", https: false }], healthPath: "/" }, { acmeEmail: null }) as any;
     expect(c.http.routers[`svc-${svc}-probe`].rule).toBe(`Host(\`${probeHost("ls-web-r2")}\`)`);

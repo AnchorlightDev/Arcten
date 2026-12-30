@@ -66,8 +66,8 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
 
   async function startDeploy(d: DepRow, revisionId: string) {
     const [rev] = await sql<{ number: number; image_ref: string; image_digest: string }[]>`SELECT number, image_ref, image_digest FROM service_revisions WHERE id = ${revisionId}`;
-    const domains = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean }[]>`
-      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
+    const domains = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean; exposure: string }[]>`
+      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested, exposure FROM domains WHERE service_id = ${d.service_id} ORDER BY created_at`;
     const [cloudflareRangeSetting] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
     const cfRanges = cloudflareRangeSetting?.value.fetchedAt != null && cloudflareRangeSetting.value.fetchedAt <= Date.now() && Date.now() - cloudflareRangeSetting.value.fetchedAt < 24 * 60 * 60_000
       ? cloudflareRangeSetting.value.ranges ?? [] : [];
@@ -87,7 +87,7 @@ export function deploymentOrchestrator(sql: Sql, publish: Publish, log: Log) {
       healthPath: d.health_path, healthTimeoutSeconds: d.health_timeout_s,
       strategy: d.deploy_strategy, stabilisationSeconds: d.stabilisation_s, scanPolicy: d.scan_override ? "warn" : d.image_scan_policy,
       ports, detectPort: d.port_auto && (d.kind === "web_application" || d.kind === "static_site"),
-      domains: domains.map((x) => ({ id: x.id, hostname: x.hostname, https: x.https, redirectTo: x.redirect_to,
+      domains: domains.map((x) => ({ id: x.id, hostname: x.hostname, https: x.https, redirectTo: x.redirect_to, tunnel: x.exposure === "tunnel",
         cloudflareProxied: x.cloudflare_proxy_requested, cloudflareSourceRanges: x.cloudflare_proxy_requested ? cfRanges : [] })),
       edge: { ...(edge!.value as Record<string, unknown>), trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null },
       $inject: { ...(d.kind === "scheduled_job" ? {} : { env: { serviceId: d.service_id, revisionId } }), ...(d.source_type === "image" && rev!.image_ref.includes("@sha256:") ? { registry: { host: rev!.image_ref.split("/")[0]!, serviceId: d.service_id } } : {}) },

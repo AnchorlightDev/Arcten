@@ -6,6 +6,8 @@
  * JSON-encoded messages as the gRPC gateway.
  */
 import { createVerify } from "node:crypto";
+import { ServerResponse, type IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import forge from "node-forge";
 import { WebSocketServer } from "ws";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -13,6 +15,24 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, agent: { ca } } = app.deps;
   const wss = new WebSocketServer({ noServer: true });
+  const upgrades = new WeakMap<IncomingMessage, { res: ServerResponse; head: Buffer }>();
+
+  // Without this listener Node treats the tunnel as an ordinary request that never finishes, and
+  // closes it after 60 to 90 seconds (headersTimeout). With it, Node hands the connection over.
+  // Every request that asks for an upgrade arrives here, so all of them still go through the router.
+  app.server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy()); // Node removed its own handler; without one, a reset would crash the API
+    if (req.method !== "GET") {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    const res = new ServerResponse(req);
+    res.shouldKeepAlive = false;
+    res.assignSocket(socket as never);
+    res.on("finish", () => socket.end());
+    upgrades.set(req, { res, head });
+    app.routing(req, res);
+  });
 
   app.get("/agent/tunnel", {
     schema: { tags: ["Agent"], summary: "WebSocket tunnel for agent connections", hide: true },
@@ -24,13 +44,15 @@ export const agentTunnelRoutes: FastifyPluginAsyncZod = async (app) => {
     }
 
     const rawReq = req.raw;
-    const socket = (rawReq as any).socket;
-    if (!rawReq.headers.upgrade || rawReq.headers.upgrade.toLowerCase() !== "websocket") {
+    const socket = rawReq.socket;
+    const upgrade = upgrades.get(rawReq);
+    if (!upgrade || !rawReq.headers.upgrade || rawReq.headers.upgrade.toLowerCase() !== "websocket") {
       return reply.code(426).send({ error: { code: "upgrade_required", message: "WebSocket upgrade required" } });
     }
 
     reply.hijack();
-    wss.handleUpgrade(rawReq, socket, Buffer.alloc(0), (ws) => {
+    upgrade.res.detachSocket(socket);
+    wss.handleUpgrade(rawReq, socket, upgrade.head, (ws) => {
       req.log.info("tunnel WebSocket upgrade accepted");
       const authTimeout = setTimeout(() => {
         req.log.warn("tunnel auth timeout");

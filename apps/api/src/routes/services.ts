@@ -260,13 +260,13 @@ export const serviceRoutes: FastifyPluginAsyncZod = async (app) => {
   }
 
   async function domainsFor(serviceId: string) {
-    const rows = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean }[]>`
-      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
-    if (!rows.some((row) => row.cloudflare_proxy_requested)) return rows.map((row) => ({ id: row.id, hostname: row.hostname, https: row.https, redirectTo: row.redirect_to, cloudflareProxied: false, cloudflareSourceRanges: [] as string[] }));
+    const rows = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean; exposure: string }[]>`
+      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested, exposure FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
+    if (!rows.some((row) => row.cloudflare_proxy_requested)) return rows.map((row) => ({ id: row.id, hostname: row.hostname, https: row.https, redirectTo: row.redirect_to, tunnel: row.exposure === "tunnel", cloudflareProxied: false, cloudflareSourceRanges: [] as string[] }));
     const [stored] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
     const ranges = stored?.value.ranges ?? [];
     const fresh = stored?.value.fetchedAt != null && stored.value.fetchedAt <= Date.now() && Date.now() - stored.value.fetchedAt < 24 * 60 * 60_000;
-    return rows.map((row) => ({ id: row.id, hostname: row.hostname, https: row.https, redirectTo: row.redirect_to, cloudflareProxied: row.cloudflare_proxy_requested,
+    return rows.map((row) => ({ id: row.id, hostname: row.hostname, https: row.https, redirectTo: row.redirect_to, tunnel: row.exposure === "tunnel", cloudflareProxied: row.cloudflare_proxy_requested,
       cloudflareSourceRanges: row.cloudflare_proxy_requested && fresh ? ranges : [] }));
   }
 

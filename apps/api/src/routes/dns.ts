@@ -40,14 +40,14 @@ export const dnsRoutes: FastifyPluginAsyncZod = async (app) => {
     const [service] = await sql<{ node_id: string | null; health_path: string; node_connected: boolean | null }[]>`
       SELECT s.node_id, s.health_path, (n.connection_state = 'connected') AS node_connected FROM services s LEFT JOIN nodes n ON n.id = s.node_id WHERE s.id = ${serviceId} AND s.deleted_at IS NULL`;
     if (!service?.node_id || !service.node_connected) throw new ApiError(409, "service_node_offline", "Place this service on a connected node before changing its Cloudflare proxy state.");
-    const domains = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean }[]>`
-      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
+    const domains = await sql<{ id: string; hostname: string; https: boolean; redirect_to: string | null; cloudflare_proxy_requested: boolean; exposure: string }[]>`
+      SELECT id, hostname, https, redirect_to, cloudflare_proxy_requested, exposure FROM domains WHERE service_id = ${serviceId} ORDER BY created_at`;
     const [stored] = await sql<{ value: { ranges?: string[]; fetchedAt?: number } }[]>`SELECT value FROM platform_settings WHERE key = 'cloudflare_source_ranges'`;
     const freshRanges = stored?.value.ranges && stored.value.fetchedAt != null && stored.value.fetchedAt <= Date.now() && Date.now() - stored.value.fetchedAt < 24 * 60 * 60_000 ? stored.value.ranges : [];
     const [edge] = await sql<{ value: Record<string, unknown> }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const params = {
       serviceId, healthPath: service.health_path,
-      domains: domains.map((domain) => ({ id: domain.id, hostname: domain.hostname, https: domain.https, redirectTo: domain.redirect_to,
+      domains: domains.map((domain) => ({ id: domain.id, hostname: domain.hostname, https: domain.https, redirectTo: domain.redirect_to, tunnel: domain.exposure === "tunnel",
         cloudflareProxied: domain.cloudflare_proxy_requested, cloudflareSourceRanges: domain.cloudflare_proxy_requested ? freshRanges : [] })),
       edge: { ...(edge?.value ?? {}), trustedIngressIp: process.env.ARCTEN_INGRESS_SOURCE_IP?.trim() || null },
     };

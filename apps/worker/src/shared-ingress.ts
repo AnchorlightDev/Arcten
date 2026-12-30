@@ -113,7 +113,7 @@ export function sharedIngressReconciler(sql: Sql, publish: (nodeId: string) => P
     const [edgeSetting] = await sql<{ value: { image: string; httpPort: number; httpsPort: number; acmeEmail: string | null; acmeStaging: boolean } }[]>`SELECT value FROM platform_settings WHERE key = 'edge'`;
     const pending = await sql<{ service_id: string; node_id: string; health_path: string; domains: { id: string; hostname: string; https: boolean; redirectTo: string | null; cloudflareProxied: boolean }[] }[]>`
       SELECT s.id AS service_id, s.node_id, s.health_path,
-             (SELECT json_agg(json_build_object('id', d.id, 'hostname', d.hostname, 'https', d.https, 'redirectTo', d.redirect_to, 'cloudflareProxied', d.cloudflare_proxy_requested) ORDER BY d.created_at)
+             (SELECT json_agg(json_build_object('id', d.id, 'hostname', d.hostname, 'https', d.https, 'redirectTo', d.redirect_to, 'cloudflareProxied', d.cloudflare_proxy_requested, 'tunnel', d.exposure = 'tunnel') ORDER BY d.created_at)
               FROM domains d WHERE d.service_id = s.id) AS domains
       FROM services s JOIN nodes n ON n.id = s.node_id
       WHERE s.deleted_at IS NULL AND s.internal_only = false AND s.desired_state = 'running' AND s.current_revision_id IS NOT NULL

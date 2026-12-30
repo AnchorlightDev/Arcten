@@ -32,6 +32,8 @@ export interface RouteDomain {
   https: boolean;
   redirectTo?: string | null;
   cloudflareProxied?: boolean;
+  /** Published through a Cloudflare Tunnel: Cloudflare handles HTTPS and the request arrives here as plain HTTP. */
+  tunnel?: boolean;
   cloudflareSourceRanges?: string[];
 }
 
@@ -91,6 +93,12 @@ export function routeConfig(spec: RouteSpec, edge: Pick<EdgeConfig, "acmeEmail" 
         redirectRegex: { regex: `^https?://${d.hostname.replace(/\./g, "\\.")}/(.*)`, replacement: `${tlsEnabled && d.https ? "https" : "http"}://${redirect}/\${1}`, permanent: true },
       };
       mw.push(`${key}-redirect`);
+    }
+    if (d.tunnel) {
+      // Traefik would tell the app that the visitor used HTTP, so it would build http:// links and
+      // redirects, and leave its cookies unprotected.
+      middlewares[`${key}-forwarded-https`] = { headers: { customRequestHeaders: { "X-Forwarded-Proto": "https" } } };
+      mw.push(`${key}-forwarded-https`);
     }
     if (tlsEnabled && d.https) {
       // HTTP → HTTPS, then serve over TLS with a Let's Encrypt certificate.
