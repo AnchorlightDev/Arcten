@@ -22,6 +22,8 @@ export interface ClassFacts {
   classes: Set<string>;
   /** Methods it calls, as in "java/lang/Runtime.exec". */
   calls: Set<string>;
+  /** It calls setOp, but only ever with a plain "false": it takes operator rights away and never gives them. */
+  onlyDeops: boolean;
 }
 
 interface Budget { bytes: number; entries: number; complete: boolean }
@@ -107,11 +109,17 @@ export function readClass(data: Buffer): ClassFacts | null {
     if (tag === 7 && text[v]) { className[i] = text[v]!; classes.add(text[v]!); }
     if (tag === 12) names[i] = Math.floor(v / 65536);
   }
-  for (const [tag, v] of refs) if (tag === 10 || tag === 11) calls.add(`${className[Math.floor(v / 65536)] ?? ""}.${text[names[v % 65536] ?? 0] ?? ""}`);
+  const setOp: number[] = [];
+  for (const [tag, v, i] of refs) {
+    if (tag !== 10 && tag !== 11) continue;
+    const method = text[names[v % 65536] ?? 0] ?? "";
+    calls.add(`${className[Math.floor(v / 65536)] ?? ""}.${method}`);
+    if (method === "setOp") setOp.push(i);
+  }
   // An array of numbers is filled in as: dup, position, value, store. The values may spell out text.
   const hidden = hiddenText(data, at);
   for (const s of hidden) strings.add(s);
-  return { strings, hidden, classes, calls };
+  return { strings, hidden, classes, calls, onlyDeops: setOp.length > 0 && setOp.every((method) => alwaysFalse(data, at, method)) };
 }
 
 /** A small number pushed by the code at `at`, and where the next instruction is. */
@@ -122,6 +130,24 @@ function pushed(code: Buffer, at: number): [value: number, next: number] | null 
   if (op === 0x10 && at + 2 <= code.length) return [code.readInt8(at + 1), at + 2];
   if (op === 0x11 && at + 3 <= code.length) return [code.readInt16BE(at + 1), at + 3];
   return null;
+}
+
+/**
+ * Whether every call of a method that takes one yes or no is made with "false", on a variable or on what another call returned. Any other shape,
+ * such as "true", a variable or a choice between the two, counts as not. So does a chance match elsewhere in the class.
+ */
+function alwaysFalse(code: Buffer, from: number, method: number): boolean {
+  let any = false;
+  for (let at = from + 3; at + 3 <= code.length; at++) {
+    // invokevirtual or invokeinterface
+    if ((code[at] !== 0xb6 && code[at] !== 0xb9) || code.readUInt16BE(at + 1) !== method) continue;
+    const variable = (code[at - 2]! >= 0x2a && code[at - 2]! <= 0x2d) || code[at - 3] === 0x19;
+    // invokevirtual, invokespecial and invokestatic, or invokeinterface, which ends in a count and a zero.
+    const returned = (code[at - 4]! >= 0xb6 && code[at - 4]! <= 0xb8) || (code[at - 6] === 0xb9 && code[at - 2] === 0);
+    if (code[at - 1] !== 3 || !(variable || returned)) return false;
+    any = true;
+  }
+  return any;
 }
 
 /** Text written as a byte or char array, one value at a time. */

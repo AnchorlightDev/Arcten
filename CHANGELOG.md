@@ -55,6 +55,13 @@
   machine is told apart from one in the server, also by comparing servers that froze at
   the same moment. Alerts name the method, and reports say which mob or block took the
   most. Servers get the new plugin with the next release.
+- **Readable alert messages**: Discord and email alerts now have a plain title, say how long
+  a problem lasted once it is over, and link to the right page in the panel. Lag alerts show
+  what used the time and the method. When no cause is found, they say why. Malware alerts
+  name the files, what was found in them and what to do. Generic webhooks get the same as
+  extra fields: `data.url`, `data.lag` and `data.found`.
+- **Fewer false alarms in malware checks**: a plugin that only takes operator rights away is
+  no longer flagged for handling them. Every plugin and file is checked again once.
 - **A failed daily restart is tried again**: after 15 minutes, then 30 minutes, 1 hour and
   2 hours, with the full warning to players each time. Cancel the countdown or restart the
   server yourself and it stops trying until the next day.

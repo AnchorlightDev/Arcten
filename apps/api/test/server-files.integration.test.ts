@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { RunnerError, type ProviderRunnerClient } from "@arcten/core/provider-runner";
 import { evaluateAlerts } from "../../worker/src/alerts.js";
+import { alertNotificationDelivery } from "../../worker/src/notifications.js";
 import { serverFileChecker } from "../../worker/src/server-files.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 import { makeJar } from "./jar.js";
@@ -87,6 +88,12 @@ it("shows what it found and raises an alert, until the file is gone or marked as
     { path: "/run.sh", size: MINER.length, result: "suspicious", signs: [expect.stringContaining("cryptocurrency")], trusted: false },
   ]);
   expect(await alerts()).toMatchObject([{ severity: "critical", message: "Malware found on Survival: /plugins/sub/Inner.jar and 1 more. Its Files page says what was found." }]);
+  // The notification says what was found. The address can't be opened, so nothing is sent.
+  await t.sql`INSERT INTO alert_webhooks (id, name, channel_type, url_cipher, signing_cipher, key_version, created_at) VALUES (gen_random_uuid(), 'x', 'discord', '\\x00', '\\x00', 1, now() - interval '1 day')`;
+  await alertNotificationDelivery(t.sql, Buffer.alloc(32))();
+  const [sent] = await t.sql`SELECT payload FROM alert_deliveries`;
+  expect(sent!.payload).toMatchObject({ foundCount: 2, found: [{ file: "/plugins/sub/Inner.jar", result: "malware", signs: [expect.stringContaining("fractureiser")] }, { file: "/run.sh", result: "suspicious" }] });
+  await t.sql`DELETE FROM alert_webhooks`;
   disk.delete("/plugins/sub/Inner.jar");
   await again();
   expect(await alerts()).toMatchObject([{ severity: "warning", message: expect.stringContaining("Possible malware on Survival: /run.sh.") }]);

@@ -58,7 +58,7 @@ const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), worker: workerId, msg, ...extra }));
 const notificationKey = notificationMasterKey(process.env.ARCTEN_MASTER_KEY);
 const github = pluginGitHub(sql, notificationKey);
-const deliverNotifications = alertNotificationDelivery(sql, notificationKey);
+const deliverNotifications = alertNotificationDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL);
 const deliverBrowserPush = browserPushDelivery(sql, notificationKey, process.env.ARCTEN_VAPID_PUBLIC_KEY, process.env.ARCTEN_VAPID_PRIVATE_KEY, process.env.ARCTEN_VAPID_SUBJECT);
 const deliverPasswordResets = passwordResetDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
 const deliverInvitations = invitationEmailDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");

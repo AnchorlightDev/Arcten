@@ -5,6 +5,7 @@ import { request } from "node:https";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import { createDecipheriv, createECDH, createHmac, createPrivateKey, sign as signJwt } from "node:crypto";
 import type postgres from "postgres";
+import { alertEmail, alertUrl, discordBody } from "./alert-message.js";
 import { graphMailer, sendViaGraph } from "./graph-mail.js";
 
 type Sql = postgres.Sql;
@@ -81,25 +82,8 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
     new Promise<never>((_, reject) => { lookupTimer = setTimeout(() => reject(new Error("Webhook DNS lookup timed out.")), 5_000); }),
   ]).finally(() => { if (lookupTimer) clearTimeout(lookupTimer); });
   if (!addresses.length || addresses.some((x) => !publicAddress(x.address))) throw new Error("Webhook hostname resolves to a private or reserved address.");
-  const payloadData = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const content = { id: eventId, type: event, occurredAt: new Date().toISOString(), data: payload };
-  const discord = {
-    content: `**${event}** · ${String(payloadData.message ?? payloadData.targetLabel ?? "Arcten alert").slice(0, 1500)}`,
-    allowed_mentions: { parse: [] },
-    embeds: [{
-      title: event,
-      description: String(payloadData.message ?? "Arcten alert event").slice(0, 4000),
-      color: payloadData.status === "resolved" ? 0x2ecc71 : payloadData.severity === "critical" ? 0xe74c3c : 0xf39c12,
-      fields: [
-        ...(payloadData.severity ? [{ name: "Severity", value: String(payloadData.severity), inline: true }] : []),
-        ...(payloadData.status ? [{ name: "Status", value: String(payloadData.status), inline: true }] : []),
-        ...(payloadData.targetLabel ? [{ name: "Target", value: String(payloadData.targetLabel).slice(0, 1000), inline: true }] : []),
-      ],
-      footer: { text: `Arcten event ${eventId}` },
-      timestamp: new Date().toISOString(),
-    }],
-  };
-  const body = Buffer.from(JSON.stringify(channelType === "discord" ? discord : content));
+  const body = Buffer.from(JSON.stringify(channelType === "discord" ? discordBody(event, payload) : content));
   const signature = createHmac("sha256", signingSecret).update(body).digest("hex");
   await new Promise<void>((resolve, reject) => {
     const address = addresses[0]!;
@@ -120,6 +104,7 @@ async function postWebhook(raw: string, signingSecret: string, eventId: string, 
 
 /** Subject and plain-text body for an email event. */
 function composeEmail(eventId: string, event: string, payload: unknown): { subject: string; message: string } {
+  if (event.startsWith("alert.")) { const mail = alertEmail(event, payload); return { ...mail, subject: mail.subject.replace(/[\r\n]/g, " ") }; }
   const data = payload && typeof payload === "object" ? payload as Record<string, unknown> : { payload };
   const resetUrl = typeof data.resetUrl === "string" ? data.resetUrl : "";
   const subject = (event === "auth.password_reset" ? "Reset your Arcten password" : event === "auth.invitation" ? `You're invited to ${String(data.organizationName ?? "Arcten")}` : event === "email.test" ? "Arcten test email" : `Arcten: ${event}`).replace(/[\r\n]/g, " ");
@@ -211,12 +196,38 @@ async function sendSmtpEmail(to: string, eventId: string, event: string, payload
   } finally { clearTimeout(deadline); socket.destroy(); }
 }
 
-export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
+/** What a lag report or malware check found, to go with its alert. Players and places in a lag report stay in the panel. */
+async function alertDetails(tx: postgres.TransactionSql, alertId: string): Promise<Record<string, unknown>> {
+  const [a] = await tx<{ kind: string; status: string; target_id: string; organization_id: string; last_seen_at: Date }[]>`
+    SELECT kind, status, target_id, organization_id, last_seen_at FROM alerts WHERE id = ${alertId}`;
+  if (a?.kind === "server_lag") {
+    const [lag] = await tx`
+      SELECT kind, worst_ms AS "worstMs", players_online AS online, headline, diagnosis->'detail' AS detail, diagnosis->'causes' AS causes
+      FROM external_lag_reports WHERE binding_id = ${a.target_id} AND kind <> 'asked' AND happened_at <= ${a.last_seen_at}
+      ORDER BY happened_at DESC LIMIT 1`;
+    return lag ? { lag } : {};
+  }
+  if ((a?.kind !== "plugin_malware" && a?.kind !== "file_malware") || a.status === "resolved") return {};
+  // The same files as in evaluateAlerts. A datapack is only in the alert about plugins.
+  const from = a.kind === "plugin_malware"
+    ? tx`SELECT file_name AS file, scan_result, scan_signs, sha512 FROM external_server_plugins WHERE binding_id = ${a.target_id}`
+    : tx`SELECT path AS file, scan_result, scan_signs, sha512 FROM external_server_files f WHERE binding_id = ${a.target_id}
+           AND NOT EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = f.binding_id AND p.kind = 'datapack' AND p.sha512 = f.sha512 AND right(f.path, length(p.file_name) + 11) = '/datapacks/' || p.file_name)`;
+  const found = await tx<{ file: string; result: string; signs: string[] }[]>`
+    SELECT file, scan_result AS result, scan_signs AS signs FROM (${from}) x
+    WHERE scan_result IN ('malware', 'suspicious') AND NOT EXISTS (SELECT 1 FROM trusted_plugin_files t WHERE t.organization_id = ${a.organization_id} AND t.sha512 = x.sha512)
+    ORDER BY scan_result = 'malware' DESC, file`;
+  // Worst first.
+  return found.length ? { foundCount: found.length, found: found.slice(0, 3) } : {};
+}
+
+export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null, publicUrl = "") {
   return async function tick(): Promise<Record<string, number>> {
     if (!masterKey) return { skipped: 1, reason: 1 };
     // Create one durable event per alert/channel. Repeated evaluation is safe because
     // event_id is unique per endpoint and lifecycle transition.
-    const enqueued = await sql`
+    const enqueued = await sql.begin(async (tx) => {
+      const added = await tx<{ id: string; alert_id: string; event: string }[]>`
       INSERT INTO alert_deliveries (id, webhook_id, alert_id, event_id, event, payload)
       SELECT gen_random_uuid(), w.id, a.id, a.id::text || ':' || e.event, e.event,
              jsonb_build_object('alertId', a.id, 'kind', a.kind, 'severity', a.severity,
@@ -226,7 +237,18 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
       FROM alerts a CROSS JOIN alert_webhooks w
       CROSS JOIN LATERAL (VALUES (CASE WHEN a.status = 'resolved' THEN 'alert.resolved' ELSE 'alert.firing' END)) e(event)
       WHERE w.enabled AND w.created_at <= a.first_seen_at
-      ON CONFLICT (webhook_id, event_id) DO NOTHING`;
+        AND NOT EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.webhook_id = w.id AND d.event_id = a.id::text || ':' || e.event)
+      ON CONFLICT (webhook_id, event_id) DO NOTHING RETURNING id, alert_id, event`;
+      // Looked up apart, for new events only: in one query this takes seconds, and it runs all the time.
+      const details = new Map<string, Record<string, unknown>>();
+      for (const d of added) {
+        const key = `${d.alert_id}:${d.event}`;
+        if (!details.has(key)) details.set(key, await alertDetails(tx, d.alert_id));
+        const more = details.get(key)!;
+        if (Object.keys(more).length) await tx`UPDATE alert_deliveries SET payload = payload || ${tx.json(more as never)} WHERE id = ${d.id}`;
+      }
+      return added;
+    });
 
     const due = await sql.begin(async (tx) => tx<{ id: string; webhook_id: string; event_id: string; event: string; payload: unknown; channel_type: "webhook" | "discord" | "email"; url_cipher: Buffer; signing_cipher: Buffer; key_version: number }[]>`
       WITH claimed AS (
@@ -259,8 +281,10 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
         try {
           const url = openSecret(masterKey, d.url_cipher, d.key_version, `alert-webhook:${d.webhook_id}`);
           const signingSecret = openSecret(masterKey, d.signing_cipher, d.key_version, `alert-webhook-signature:${d.webhook_id}`);
-          if (d.channel_type === "email") await sendEmail(sql, masterKey, url, d.event_id, d.event, d.payload);
-          else await postWebhook(url, signingSecret, d.event_id, d.event, d.payload, d.channel_type);
+          const data = d.payload && typeof d.payload === "object" ? d.payload as Record<string, unknown> : {};
+          const payload = { ...data, url: alertUrl(publicUrl, data) };
+          if (d.channel_type === "email") await sendEmail(sql, masterKey, url, d.event_id, d.event, payload);
+          else await postWebhook(url, signingSecret, d.event_id, d.event, payload, d.channel_type);
           await sql`UPDATE alert_deliveries SET status = 'delivered', delivered_at = now(), last_error = NULL WHERE id = ${d.id}`;
           delivered++;
         } catch (err) {
@@ -272,7 +296,7 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null) {
         }
       }
     }));
-    return { enqueued: enqueued.count, delivered, retried };
+    return { enqueued: enqueued.length, delivered, retried };
   };
 }
 

@@ -19,9 +19,9 @@ export function makeJar(files: Record<string, string | Buffer>, pack?: (b: Buffe
 
 /**
  * A class file that mentions the given things, for tests of what is read from one. It holds just enough to be read, and no server could load it.
- * `bytes` is text the code spells out as an array, one byte at a time.
+ * `bytes` is text the code spells out as an array, one byte at a time. `call` is the code before a call of the last of `calls`.
  */
-export function makeClass({ strings = [], calls = [], classes = [], bytes }: { strings?: string[]; calls?: string[]; classes?: string[]; bytes?: string }): Buffer {
+export function makeClass({ strings = [], calls = [], classes = [], bytes, call }: { strings?: string[]; calls?: string[]; classes?: string[]; bytes?: string; call?: number[] }): Buffer {
   const pool: Buffer[] = [];
   const add = (...parts: Buffer[]) => pool.push(Buffer.concat(parts));
   const u2 = (n: number) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
@@ -35,5 +35,5 @@ export function makeClass({ strings = [], calls = [], classes = [], bytes }: { s
   }
   // dup, bipush position, bipush value, bastore
   const code = [...Buffer.from(bytes ?? "")].flatMap((value, i) => [0x59, ...(i <= 5 ? [3 + i] : [0x10, i]), 0x10, value, 0x54]);
-  return Buffer.concat([Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 61]), u2(pool.length + 1), ...pool, Buffer.from(code)]);
+  return Buffer.concat([Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 61]), u2(pool.length + 1), ...pool, Buffer.from(code), ...(call ? [Buffer.from([0, 0, 0, ...call, 0xb6]), u2(pool.length)] : [])]);
 }

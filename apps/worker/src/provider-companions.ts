@@ -6,6 +6,7 @@
  */
 import type postgres from "postgres";
 import { COMPANION_STATUS_FILE, parseCompanionStatus } from "@arcten/core/companion";
+import { comparePluginVersions } from "@arcten/core/plugin-sites";
 import { diagnoseLag, LAG_FOLDER, lagReportIds, MAX_LAG_PROFILE_BYTES, MAX_LAG_SCENE_BYTES, parseLagScene, sharedFreeze, type LagDiagnosis, type LagScene } from "@arcten/core/lag-report";
 import { readSparkProfile, type SparkProfile } from "@arcten/core/spark-profile";
 import { ServerControl } from "@arcten/core/server-control";
@@ -19,6 +20,8 @@ const FRESH_MS = 3 * 60_000;
 const MAX_BYTES = 16 * 1024;
 /** Reports older than this aren't news. */
 const LAG_REPORT_AGE_MS = 7 * 86_400_000;
+/** The first version that looks at the main thread itself during a freeze. */
+const SEES_FREEZES = "1.5.0";
 
 export function providerCompanionWorker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}) {
   const servers = new ServerControl(sql, runner, publish);
@@ -54,7 +57,7 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
   }
 
   /** Fetch the newest report that Arcten doesn't have. The next look gets the one after it. */
-  async function readLagReport(b: Server, ids: string[]) {
+  async function readLagReport(b: Server, ids: string[], plugin: string) {
     if (!ids.length) return 0;
     const known = new Set((await sql<{ report_key: string }[]>`SELECT report_key FROM external_lag_reports WHERE binding_id = ${b.id} AND report_key IN ${sql(ids)}`).map((r) => r.report_key));
     let id = "", scene: LagScene | null = null;
@@ -73,6 +76,9 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
       }
     }
     const diagnosis: LagDiagnosis = diagnoseLag(scene, profile);
+    if (scene.kind === "freeze" && !scene.seen && !diagnosis.sure && (comparePluginVersions(plugin, SEES_FREEZES) ?? 0) < 0) {
+      diagnosis.detail += ` This server runs version ${plugin} of the Arcten plugin, which can't look at a freeze while it happens. Version ${SEES_FREEZES} can, and names the plugin or part of the game behind it.`;
+    }
     const added = await sql`
       INSERT INTO external_lag_reports (organization_id, binding_id, report_key, kind, happened_at, worst_ms, average_ms, players_online, entities, has_profile, headline, diagnosis)
       VALUES (${b.organization_id}, ${b.id}, ${id}, ${scene.kind}, ${scene.kind === "asked" ? scene.end : scene.at}, ${scene.worstMs}, ${scene.averageMs}, ${scene.online}, ${scene.entities}, ${profile !== null}, ${diagnosis.headline}, ${sql.json(diagnosis as never)})
@@ -108,7 +114,7 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
             ${status ? sql`, reported_at = ${status.at}, version = ${status.plugin}, spark = ${status.spark}, tps = ${status.tps?.[0] ?? null}, mspt = ${status.mspt}` : sql``}
         WHERE binding_id = ${b.id}`;
       // The plugin deletes old reports, so one that is gone was simply too old.
-      await readLagReport(b, reports).then((n) => { lagReports += n; }, (err) => { if (!(err instanceof RunnerError)) throw err; });
+      await readLagReport(b, reports, status?.plugin ?? "").then((n) => { lagReports += n; }, (err) => { if (!(err instanceof RunnerError)) throw err; });
     }));
     return { read: due.length, running, lagReports };
   };

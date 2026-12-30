@@ -10,6 +10,7 @@ import { providerCompanionWorker } from "../../worker/src/provider-companions.js
 import { providerPluginChecker, providerPluginInstaller } from "../../worker/src/provider-plugins.js";
 import { providerRestartWorker } from "../../worker/src/provider-restarts.js";
 import { evaluateAlerts } from "../../worker/src/alerts.js";
+import { alertNotificationDelivery } from "../../worker/src/notifications.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
 import { makeJar } from "./jar.js";
 import { sparkFile } from "./spark-file.js";
@@ -243,11 +244,27 @@ describe("on servers", () => {
     expect(body[0]).toMatchObject({ kind: "freeze", headline: "Shop caused the lag", worstMs: 4000, profilePath: `/plugins/Arcten/lag/${id}.sparkprofile`, causes: [{ kind: "plugin", name: "Shop", method: "com.shop.Sync.run" }] });
     await evaluateAlerts(t.sql);
     const alert = () => t.sql`SELECT message, status FROM alerts WHERE kind = 'server_lag'`;
+    // What was found goes along with the notification, but not who was playing. The address can't be opened, so nothing is sent.
+    await t.sql`INSERT INTO alert_webhooks (id, name, channel_type, url_cipher, signing_cipher, key_version, created_at) VALUES (gen_random_uuid(), 'x', 'discord', '\\x00', '\\x00', 1, now() - interval '1 day')`;
+    expect(await alertNotificationDelivery(t.sql, Buffer.alloc(32))()).toMatchObject({ enqueued: 1, delivered: 0 });
+    expect(await alertNotificationDelivery(t.sql, Buffer.alloc(32))()).toMatchObject({ enqueued: 0 });
+    const [queued] = await t.sql`SELECT payload FROM alert_deliveries`;
+    expect(queued!.payload.lag).toMatchObject({ kind: "freeze", worstMs: 4000, online: 1, headline: "Shop caused the lag", causes: [{ name: "Shop", method: "com.shop.Sync.run" }] });
+    expect(JSON.stringify(queued!.payload)).not.toContain("Alex");
     expect(await alert()).toEqual([{ message: "lobby froze for 4.0 seconds. Shop caused the lag, in Sync.run.", status: "active" }]);
     await t.sql`UPDATE external_lag_reports SET happened_at = now() - interval '1 hour'`;
     await new Promise((r) => setTimeout(r, 5));
     await evaluateAlerts(t.sql);
     expect((await alert())[0]!.status).toBe("resolved");
+
+    // Without an answer the alert says why, and that a newer plugin sees more.
+    const later = String(now - 1000);
+    disk("lobby").set(`/plugins/Arcten/lag/${later}.json`, Buffer.from(JSON.stringify({ v: 1, id: later, kind: "freeze", at: now - 7700, end: now - 1000, worstMs: 6700, averageMs: 6700, profile: false, note: "spark didn't save a profile." })));
+    report("lobby", { plugin: "1.3.0", lag: [later] });
+    await due(); expect((await read()).lagReports).toBe(1);
+    await evaluateAlerts(t.sql);
+    expect((await t.sql`SELECT message FROM alerts WHERE kind = 'server_lag' AND status = 'active'`)[0]!.message)
+      .toMatch(/^lobby froze for 6\.7 seconds\. No cause found\. spark didn't save a profile\. This server runs version 1\.3\.0 of the Arcten plugin/);
 
     // It gets as far as the provider's service, which isn't there in tests.
     expect((await owner.post(url, {})).status).toBe(502);

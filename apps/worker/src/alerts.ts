@@ -693,7 +693,9 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
   await sql`
     INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
     SELECT DISTINCT ON (b.id) gen_random_uuid(), b.organization_id, 'server_lag', 'warning', ${target},
-           b.external_name || CASE r.kind WHEN 'freeze' THEN ' froze for ' || round((r.worst_ms / 1000)::numeric, 1)::text || ' seconds. ' ELSE ' is running slowly. ' END || r.headline || coalesce(', in ' || (r.diagnosis->>'culprit'), '') || '.',
+           b.external_name || CASE r.kind WHEN 'freeze' THEN ' froze for ' || round((r.worst_ms / 1000)::numeric, 1)::text || ' seconds. ' ELSE ' is running slowly. ' END || r.headline || coalesce(', in ' || (r.diagnosis->>'culprit'), '') || '.'
+             -- Without a sure answer, say what is known and why there isn't more.
+             || CASE WHEN r.diagnosis->>'sure' = 'false' THEN coalesce(' ' || nullif(r.diagnosis->>'detail', ''), '') ELSE '' END,
            'server_lag:' || b.id, now()
     FROM external_lag_reports r JOIN external_server_bindings b ON b.id = r.binding_id
     WHERE r.kind <> 'asked' AND r.happened_at > now() - interval '30 minutes'
