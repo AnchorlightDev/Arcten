@@ -75,6 +75,8 @@ async function readJar(servers: ServerControl, connectionId: string | null, serv
 
 export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRunnerClient(process.env.ARCTEN_PROVIDER_RUNNER_SOCKET), publish: (nodeId: string) => Promise<unknown> = async () => {}, github = pluginGitHub(sql, null)) {
   const servers = new ServerControl(sql, runner, publish);
+  /** A panel update restarts the worker, and may bring a new version of the Arcten plugin. */
+  const started = new Date();
 
   const scanned = (scan: ScanResult) => sql`scan_version = ${SCAN_VERSION}, scan_result = ${scan.result}, scan_signs = ${scan.signs}`;
 
@@ -241,13 +243,14 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
     const plugins = await sql<PluginRow[]>`SELECT * FROM external_server_plugins WHERE binding_id = ${b.id}`;
     const items = companionItems({ software: b.external_software, version: b.game_version }, plugins);
     if (!items.length) return;
-    // Not again straight after a try that failed or was cancelled.
+    // Not again straight after a try that failed or was cancelled. A newer version of the Arcten plugin is a first try.
+    const tried = items.some((i) => i.site === "arcten") ? [{ site: "arcten", versionId: COMPANION_VERSION }] : [{ site: "spark" }];
     await sql`
       INSERT INTO external_plugin_updates (binding_id, organization_id, items, restart)
       SELECT ${b.id}, ${b.organization_id}, ${sql.json(items as never)}, 'none'
       WHERE NOT EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = ${b.id} AND u.created_at > now() - interval '5 hours'
                           AND u.created_at >= (SELECT enabled_at FROM external_server_companions a WHERE a.binding_id = u.binding_id)
-                          AND (u.items @> '[{"site": "arcten"}]' OR u.items @> '[{"site": "spark"}]'))
+                          AND u.items @> ${sql.json(tried)})
       ON CONFLICT DO NOTHING`;
   }
 
@@ -285,7 +288,11 @@ export function providerPluginChecker(sql: postgres.Sql, runner = new ProviderRu
       LEFT JOIN external_server_software s ON s.binding_id = b.id
       WHERE (b.connection_id IS NULL OR c.status = 'connected') AND b.last_seen_at > now() - interval '10 minutes'
         AND b.external_software ~* 'paper|purpur|spigot|bukkit|folia|velocity'
-        AND (k.binding_id IS NULL OR k.check_after <= now())
+        AND (k.binding_id IS NULL OR k.check_after <= now()
+          -- Not looked at since Arcten started, and without the Arcten plugin it comes with. That can't wait for the next
+          -- check: a restart before then would load the old version again.
+          OR (k.checked_at < ${started} AND EXISTS (SELECT 1 FROM external_server_companions a WHERE a.binding_id = b.id)
+              AND NOT EXISTS (SELECT 1 FROM external_server_plugins p WHERE p.binding_id = b.id AND p.file_name = ${COMPANION_FILE})))
         AND NOT EXISTS (SELECT 1 FROM external_plugin_updates u WHERE u.binding_id = b.id AND u.status = 'installing')
       ORDER BY k.check_after NULLS FIRST LIMIT ${BATCH}`;
     let checked = 0, failed = 0;

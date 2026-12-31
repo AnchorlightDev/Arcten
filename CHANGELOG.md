@@ -60,6 +60,10 @@
   the same moment. Alerts name the method, and reports say which mob or block took the
   most. This is version 1.5.0 of the plugin, which loads at each server's next restart.
   It was first sent out as 1.4.0 too, so servers that had the old 1.4.0 never got it.
+- **New Arcten plugin versions arrive sooner**: servers get the new version within minutes of a
+  panel update, not up to 6 hours later, so the next restart loads it. When a lag alert has
+  no cause because the server runs an old version, it says whether the new one still has to
+  be installed or only needs a restart.
 - **Readable alert messages**: Discord and email alerts now have a plain title, say how long
   a problem lasted once it is over, and link to the right page in the panel. Lag alerts show
   what used the time and the method. When no cause is found, they say why. Malware alerts

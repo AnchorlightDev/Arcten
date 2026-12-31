@@ -5,7 +5,7 @@
  * report, that is fetched too and its cause worked out (see packages/core/src/lag-report.ts).
  */
 import type postgres from "postgres";
-import { COMPANION_STATUS_FILE, parseCompanionStatus } from "@arcten/core/companion";
+import { COMPANION_FILE, COMPANION_STATUS_FILE, COMPANION_VERSION, parseCompanionStatus } from "@arcten/core/companion";
 import { comparePluginVersions } from "@arcten/core/plugin-sites";
 import { diagnoseLag, LAG_FOLDER, lagReportIds, MAX_LAG_PROFILE_BYTES, MAX_LAG_SCENE_BYTES, parseLagScene, sharedFreeze, type LagDiagnosis, type LagScene } from "@arcten/core/lag-report";
 import { readSparkProfile, type SparkProfile } from "@arcten/core/spark-profile";
@@ -56,6 +56,20 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
     }
   }
 
+  /** What still has to happen before a server runs the version of the plugin that Arcten comes with. */
+  async function pendingVersion(b: Server): Promise<string> {
+    const [there] = await sql`SELECT 1 FROM external_server_plugins WHERE binding_id = ${b.id} AND file_name = ${COMPANION_FILE}`;
+    const [last] = await sql<{ status: string; item: string }[]>`
+      SELECT u.status, i->>'status' AS item FROM external_plugin_updates u, jsonb_array_elements(u.items) i
+      WHERE u.binding_id = ${b.id} AND i->>'site' = 'arcten' AND i->>'to' = ${COMPANION_VERSION} ORDER BY u.created_at DESC LIMIT 1`;
+    const version = `Version ${COMPANION_VERSION}`;
+    // The list of plugins is a moment behind an install.
+    if (there || last?.item === "done") return `${version} is installed and loads when the server restarts.`;
+    if (last?.item === "failed" || last?.status === "failed") return `${version} couldn't be installed. The server's Plugins page says why.`;
+    if (last?.status === "queued" || last?.status === "installing") return `${version} is being installed. Restart the server after that to load it.`;
+    return `${version} isn't installed yet. Arcten does that by itself, and it loads at the restart after that.`;
+  }
+
   /** Fetch the newest report that Arcten doesn't have. The next look gets the one after it. */
   async function readLagReport(b: Server, ids: string[], plugin: string) {
     if (!ids.length) return 0;
@@ -77,7 +91,7 @@ export function providerCompanionWorker(sql: postgres.Sql, runner = new Provider
     }
     const diagnosis: LagDiagnosis = diagnoseLag(scene, profile);
     if (scene.kind === "freeze" && !scene.seen && !diagnosis.sure && (comparePluginVersions(plugin, SEES_FREEZES) ?? 0) < 0) {
-      diagnosis.detail += ` This server runs version ${plugin} of the Arcten plugin, which can't look at a freeze while it happens. Version ${SEES_FREEZES} can, and names the plugin or part of the game behind it.`;
+      diagnosis.detail += ` This server runs version ${plugin} of the Arcten plugin, which can't look at a freeze while it happens. ${await pendingVersion(b)}`;
     }
     const added = await sql`
       INSERT INTO external_lag_reports (organization_id, binding_id, report_key, kind, happened_at, worst_ms, average_ms, players_online, entities, has_profile, headline, diagnosis)

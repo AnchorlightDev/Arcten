@@ -142,6 +142,33 @@ describe("on servers", () => {
     expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0);
   });
 
+  it("brings a new version soon after a panel update, also when the old one was only just installed", async () => {
+    await enable([paper]);
+    await install(); await checkAll();
+    const updates = () => t.sql`SELECT 1 FROM external_plugin_updates`;
+    // Up to date: a restart of Arcten is no reason to look again.
+    await t.sql`UPDATE external_server_plugin_checks SET check_after = now() + interval '6 hours'`;
+    const checked = () => t.sql`SELECT checked_at FROM external_server_plugin_checks WHERE binding_id = ${paper}`;
+    const before = await checked();
+    await providerPluginChecker(t.sql, runner)();
+    expect(await checked()).toEqual(before);
+
+    // The same server as an older Arcten left it.
+    disk("lobby").delete(`/plugins/${COMPANION_FILE}`);
+    disk("lobby").set("/plugins/Arcten-0.9.0.jar", makeJar({ "plugin.yml": "name: Arcten\nversion: 0.9.0\n" }));
+    await t.sql`UPDATE external_server_plugins SET file_name = 'Arcten-0.9.0.jar', version = '0.9.0' WHERE file_name = ${COMPANION_FILE}`;
+    await t.sql`UPDATE external_plugin_updates SET items = replace(items::text, ${COMPANION_VERSION}, '0.9.0')::jsonb`;
+    await check(); // running since before the last check
+    expect(await updates()).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 5));
+    const updated = providerPluginChecker(t.sql, runner);
+    await updated();
+    expect(await updates()).toHaveLength(2);
+    await install();
+    expect(jars("lobby")).toEqual([`/plugins/${COMPANION_FILE}`, "/plugins/Other.jar"].sort());
+    expect(await t.sql`SELECT 1 FROM external_server_restarts`).toHaveLength(0);
+  });
+
   it("installs again when it is turned back on, although the list of plugins is out of date", async () => {
     await enable([paper]);
     await install(); await checkAll();
@@ -257,14 +284,28 @@ describe("on servers", () => {
     await evaluateAlerts(t.sql);
     expect((await alert())[0]!.status).toBe("resolved");
 
-    // Without an answer the alert says why, and that a newer plugin sees more.
+    // Without an answer the alert says why, and what a newer plugin that sees more is waiting for.
     const later = String(now - 1000);
     disk("lobby").set(`/plugins/Arcten/lag/${later}.json`, Buffer.from(JSON.stringify({ v: 1, id: later, kind: "freeze", at: now - 7700, end: now - 1000, worstMs: 6700, averageMs: 6700, profile: false, note: "spark didn't save a profile." })));
     report("lobby", { plugin: "1.3.0", lag: [later] });
-    await due(); expect((await read()).lagReports).toBe(1);
-    await evaluateAlerts(t.sql);
-    expect((await t.sql`SELECT message FROM alerts WHERE kind = 'server_lag' AND status = 'active'`)[0]!.message)
-      .toMatch(/^lobby froze for 6\.7 seconds\. No cause found\. spark didn't save a profile\. This server runs version 1\.3\.0 of the Arcten plugin/);
+    const message = async () => {
+      await t.sql`DELETE FROM external_lag_reports WHERE report_key = ${later}`;
+      await due(); expect((await read()).lagReports).toBe(1);
+      await evaluateAlerts(t.sql);
+      return (await t.sql`SELECT message FROM alerts WHERE kind = 'server_lag' AND status = 'active'`)[0]!.message as string;
+    };
+    const known = "lobby froze for 6.7 seconds. No cause found. spark didn't save a profile. This server runs version 1.3.0 of the Arcten plugin, which can't look at a freeze while it happens. ";
+    const loads = `${known}Version ${COMPANION_VERSION} is installed and loads when the server restarts.`;
+    expect(await message()).toBe(loads); // just installed, and not in the list of plugins yet
+    await checkAll();
+    await t.sql`UPDATE external_plugin_updates SET status = 'failed', items = jsonb_set(items, '{0,status}', '"failed"')`;
+    expect(await message()).toBe(loads); // the list has it
+    await t.sql`DELETE FROM external_server_plugins`;
+    expect(await message()).toBe(`${known}Version ${COMPANION_VERSION} couldn't be installed. The server's Plugins page says why.`);
+    await t.sql`UPDATE external_plugin_updates SET status = 'queued', items = jsonb_set(items, '{0,status}', '"waiting"')`;
+    expect(await message()).toBe(`${known}Version ${COMPANION_VERSION} is being installed. Restart the server after that to load it.`);
+    await t.sql`DELETE FROM external_plugin_updates`;
+    expect(await message()).toBe(`${known}Version ${COMPANION_VERSION} isn't installed yet. Arcten does that by itself, and it loads at the restart after that.`);
 
     // It gets as far as the provider's service, which isn't there in tests.
     expect((await owner.post(url, {})).status).toBe(502);
