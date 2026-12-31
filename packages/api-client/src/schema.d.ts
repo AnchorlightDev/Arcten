@@ -27811,6 +27811,8 @@ export interface paths {
                                 /** @enum {string} */
                                 channelType: "webhook" | "discord" | "email";
                                 hostname: string;
+                                organizationId: string | null;
+                                organizationName: string | null;
                                 enabled: boolean;
                                 createdAt: string;
                                 failedDeliveries: number;
@@ -27863,6 +27865,8 @@ export interface paths {
                          */
                         channelType?: "webhook" | "discord" | "email";
                         url: string;
+                        /** @default null */
+                        organizationId?: string | null;
                     };
                 };
             };
@@ -27897,6 +27901,22 @@ export interface paths {
                 };
                 /** @description Default Response */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -28000,6 +28020,7 @@ export interface paths {
                         name?: string;
                         url?: string;
                         enabled?: boolean;
+                        organizationId?: string | null;
                     };
                 };
             };

@@ -25,6 +25,9 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     if (auth.platformRole === "none") throw new ApiError(403, "forbidden", "Platform administrators only.");
     return auth;
   };
+  const requireOrganization = async (id: string | null) => {
+    if (id && !(await sql`SELECT 1 FROM organizations WHERE id = ${id}`).length) throw notFound("Organisation");
+  };
 
   app.get("/settings/notifications/push", {
     schema: {
@@ -81,15 +84,15 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get("/settings/notifications/webhooks", {
     schema: {
       tags: ["Monitoring"], summary: "List configured alert notification channels",
-      response: { 200: z.object({ items: z.array(z.object({ id: z.string(), name: z.string(), channelType: z.enum(["webhook", "discord", "email"]), hostname: z.string(), enabled: z.boolean(), createdAt: z.string(), failedDeliveries: z.number(), lastDelivery: z.object({ status: z.enum(["pending", "delivered", "failed"]), attempts: z.number(), lastError: z.string().nullable(), deliveredAt: z.string().nullable(), createdAt: z.string() }).nullable() })) }), 403: ErrorBody },
+      response: { 200: z.object({ items: z.array(z.object({ id: z.string(), name: z.string(), channelType: z.enum(["webhook", "discord", "email"]), hostname: z.string(), organizationId: z.string().nullable(), organizationName: z.string().nullable(), enabled: z.boolean(), createdAt: z.string(), failedDeliveries: z.number(), lastDelivery: z.object({ status: z.enum(["pending", "delivered", "failed"]), attempts: z.number(), lastError: z.string().nullable(), deliveredAt: z.string().nullable(), createdAt: z.string() }).nullable() })) }), 403: ErrorBody },
     },
   }, async (req) => {
     admin(req);
-    const rows = await sql<{ id: string; name: string; channel_type: "webhook" | "discord" | "email"; url_cipher: Buffer; key_version: number; enabled: boolean; created_at: Date; failed_deliveries: number; delivery_status: "pending" | "delivered" | "failed" | null; attempts: number | null; last_error: string | null; delivered_at: Date | null; delivery_created_at: Date | null }[]>`
-      SELECT w.id, w.name, w.channel_type, w.url_cipher, w.key_version, w.enabled, w.created_at,
+    const rows = await sql<{ id: string; name: string; channel_type: "webhook" | "discord" | "email"; url_cipher: Buffer; key_version: number; organization_id: string | null; organization_name: string | null; enabled: boolean; created_at: Date; failed_deliveries: number; delivery_status: "pending" | "delivered" | "failed" | null; attempts: number | null; last_error: string | null; delivered_at: Date | null; delivery_created_at: Date | null }[]>`
+      SELECT w.id, w.name, w.channel_type, w.url_cipher, w.key_version, w.organization_id, o.name AS organization_name, w.enabled, w.created_at,
              (SELECT count(*)::int FROM alert_deliveries f WHERE f.webhook_id = w.id AND f.status = 'failed') AS failed_deliveries,
              d.status AS delivery_status, d.attempts, d.last_error, d.delivered_at, d.created_at AS delivery_created_at
-      FROM alert_webhooks w LEFT JOIN LATERAL (
+      FROM alert_webhooks w LEFT JOIN organizations o ON o.id = w.organization_id LEFT JOIN LATERAL (
         SELECT status, attempts, last_error, delivered_at, created_at FROM alert_deliveries WHERE webhook_id = w.id ORDER BY created_at DESC LIMIT 1
       ) d ON true ORDER BY w.created_at`;
     return { items: rows.map((r) => {
@@ -99,7 +102,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
         hostname = r.channel_type === "email" ? decrypted : new URL(decrypted).hostname;
       } catch { hostname = "unknown"; }
       return {
-      id: r.id, name: r.name, channelType: r.channel_type, hostname, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
+      id: r.id, name: r.name, channelType: r.channel_type, hostname, organizationId: r.organization_id, organizationName: r.organization_name, enabled: r.enabled, createdAt: r.created_at.toISOString(), failedDeliveries: r.failed_deliveries,
       lastDelivery: r.delivery_status ? { status: r.delivery_status, attempts: r.attempts!, lastError: r.last_error, deliveredAt: r.delivered_at?.toISOString() ?? null, createdAt: r.delivery_created_at!.toISOString() } : null,
     }; }) };
   });
@@ -107,8 +110,10 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post("/settings/notifications/webhooks", {
     schema: {
       tags: ["Monitoring"], summary: "Create an encrypted alert notification channel",
-      body: z.object({ name: z.string().trim().min(1).max(80), channelType: z.enum(["webhook", "discord", "email"]).default("webhook"), url: z.string().max(2048) }),
-      response: { 201: z.object({ id: z.string(), signingSecret: z.string().nullable() }), 400: ErrorBody, 403: ErrorBody },
+      body: z.object({ name: z.string().trim().min(1).max(80), channelType: z.enum(["webhook", "discord", "email"]).default("webhook"), url: z.string().max(2048),
+        /** Only send this organisation's alerts. Without one, every alert is sent, those about nodes included. */
+        organizationId: Id.nullable().default(null) }),
+      response: { 201: z.object({ id: z.string(), signingSecret: z.string().nullable() }), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
     const auth = admin(req);
@@ -119,19 +124,20 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       const u = new URL(req.body.url);
       if (!/^(?:discord\.com|discordapp\.com)$/i.test(u.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(u.pathname)) throw new ApiError(400, "invalid_discord_webhook", "Use a Discord webhook URL from discord.com or discordapp.com.");
     }
+    await requireOrganization(req.body.organizationId);
     const id = newId();
     const sealed = sealValue(mk, req.body.url, `alert-webhook:${id}`);
     const signingSecret = req.body.channelType === "email" ? null : randomBytes(32).toString("base64url");
     const signing = sealValue(mk, signingSecret ?? "email-channel", `alert-webhook-signature:${id}`);
-    await sql`INSERT INTO alert_webhooks(id, name, channel_type, url_cipher, signing_cipher, key_version) VALUES (${id}, ${req.body.name}, ${req.body.channelType}, ${sealed.cipher}, ${signing.cipher}, ${sealed.version})`;
-    await audit(sql, req, { action: "alert.webhook.create", targetType: "alert_webhook", targetId: id, outcome: "success", metadata: { name: req.body.name, channelType: req.body.channelType } });
+    await sql`INSERT INTO alert_webhooks(id, name, channel_type, url_cipher, signing_cipher, key_version, organization_id) VALUES (${id}, ${req.body.name}, ${req.body.channelType}, ${sealed.cipher}, ${signing.cipher}, ${sealed.version}, ${req.body.organizationId})`;
+    await audit(sql, req, { action: "alert.webhook.create", targetType: "alert_webhook", targetId: id, outcome: "success", metadata: { name: req.body.name, channelType: req.body.channelType, organizationId: req.body.organizationId } });
     return reply.code(201).send({ id, signingSecret });
   });
 
   app.patch("/settings/notifications/webhooks/:webhookId", {
     schema: {
       tags: ["Monitoring"], summary: "Update an alert webhook channel",
-      params: z.object({ webhookId: z.string().uuid() }), body: z.object({ name: z.string().trim().min(1).max(80).optional(), url: z.string().min(1).max(2048).optional(), enabled: z.boolean().optional() }).refine((b) => Object.keys(b).length > 0),
+      params: z.object({ webhookId: z.string().uuid() }), body: z.object({ name: z.string().trim().min(1).max(80).optional(), url: z.string().min(1).max(2048).optional(), enabled: z.boolean().optional(), organizationId: Id.nullable().optional() }).refine((b) => Object.keys(b).length > 0),
       response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
     },
   }, async (req, reply) => {
@@ -145,10 +151,20 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!/^(?:discord\.com|discordapp\.com)$/i.test(u.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(u.pathname)) throw new ApiError(400, "invalid_discord_webhook", "Use a Discord webhook URL from discord.com or discordapp.com.");
     }
     const sealed = req.body.url ? sealValue(mk, req.body.url, `alert-webhook:${req.params.webhookId}`) : null;
-    await sql`UPDATE alert_webhooks SET name = coalesce(${req.body.name ?? null}, name),
-      url_cipher = coalesce(${sealed?.cipher ?? null}, url_cipher), key_version = coalesce(${sealed?.version ?? null}, key_version),
-      enabled = coalesce(${req.body.enabled ?? null}, enabled), updated_at = now() WHERE id = ${req.params.webhookId}`;
-    await audit(sql, req, { action: "alert.webhook.update", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success", metadata: { name: req.body.name, enabled: req.body.enabled, urlChanged: !!req.body.url } });
+    const { organizationId } = req.body;
+    if (organizationId) await requireOrganization(organizationId);
+    await sql.begin(async (tx) => {
+      await tx`UPDATE alert_webhooks SET name = coalesce(${req.body.name ?? null}, name),
+        url_cipher = coalesce(${sealed?.cipher ?? null}, url_cipher), key_version = coalesce(${sealed?.version ?? null}, key_version),
+        enabled = coalesce(${req.body.enabled ?? null}, enabled), updated_at = now() WHERE id = ${req.params.webhookId}`;
+      if (organizationId === undefined) return;
+      // From every alert to one organisation's leaves nothing new to send. Any other change does, and only counts from now.
+      await tx`UPDATE alert_webhooks SET organization_id = ${organizationId}, alerts_from = CASE WHEN organization_id IS NULL THEN alerts_from ELSE now() END
+        WHERE id = ${req.params.webhookId} AND organization_id IS DISTINCT FROM ${organizationId}::uuid`;
+      if (organizationId) await tx`DELETE FROM alert_deliveries d USING alerts a
+        WHERE a.id = d.alert_id AND d.webhook_id = ${req.params.webhookId} AND d.status <> 'delivered' AND a.organization_id IS DISTINCT FROM ${organizationId}::uuid`;
+    });
+    await audit(sql, req, { action: "alert.webhook.update", targetType: "alert_webhook", targetId: req.params.webhookId, outcome: "success", metadata: { name: req.body.name, enabled: req.body.enabled, urlChanged: !!req.body.url, organizationId } });
     return reply.code(204).send(null);
   });
 

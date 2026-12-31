@@ -236,7 +236,8 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null, pu
                'firstSeenAt', a.first_seen_at, 'resolvedAt', a.resolved_at)
       FROM alerts a CROSS JOIN alert_webhooks w
       CROSS JOIN LATERAL (VALUES (CASE WHEN a.status = 'resolved' THEN 'alert.resolved' ELSE 'alert.firing' END)) e(event)
-      WHERE w.enabled AND w.created_at <= a.first_seen_at
+      WHERE w.enabled AND greatest(w.created_at, w.alerts_from) <= a.first_seen_at
+        AND (w.organization_id IS NULL OR w.organization_id = a.organization_id)
         AND NOT EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.webhook_id = w.id AND d.event_id = a.id::text || ':' || e.event)
       ON CONFLICT (webhook_id, event_id) DO NOTHING RETURNING id, alert_id, event`;
       // Looked up apart, for new events only: in one query this takes seconds, and it runs all the time.

@@ -3,8 +3,8 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>dev.arcten</groupId>
   <artifactId>Arcten</artifactId>
-  <!-- The same version as the panel. Arcten replaces a jar whose version differs. -->
-  <version>1.4.0</version>
+  <!-- The plugin's own version, apart from the panel's. Raise it with every change: Arcten only replaces a jar whose version differs. -->
+  <version>1.5.0</version>
   <packaging>jar</packaging>
 
   <properties>

@@ -81,7 +81,7 @@ export default function AlertsPage() {
   });
 
   const createChannel = useMutation({
-    mutationFn: (body: { name: string; channelType: "webhook" | "discord" | "email"; url: string }) =>
+    mutationFn: (body: { name: string; channelType: "webhook" | "discord" | "email"; url: string; organizationId: string | null }) =>
       unwrap(api.POST("/api/v1/settings/notifications/webhooks", { body })),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["notification-channels"] }); setShowCreateChannel(false); },
   });
@@ -215,6 +215,7 @@ export default function AlertsPage() {
                       <div className="flex items-center gap-2">
                         <span className={cx("text-sm font-medium", !ch.enabled && "text-zinc-400 line-through")}>{ch.name}</span>
                         <span className="text-xs text-zinc-400">{ch.channelType}</span>
+                        <span className="text-xs text-zinc-400">{ch.organizationName ?? "all organisations"}</span>
                         {!ch.enabled && <span className="text-xs text-zinc-400">paused</span>}
                       </div>
                       <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
@@ -317,14 +318,16 @@ function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolea
   );
 }
 
-function CreateChannelModal({ open, onOpenChange, onSubmit, error }: { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (data: { name: string; channelType: "webhook" | "discord" | "email"; url: string }) => void; error: string | null }) {
+function CreateChannelModal({ open, onOpenChange, onSubmit, error }: { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (data: { name: string; channelType: "webhook" | "discord" | "email"; url: string; organizationId: string | null }) => void; error: string | null }) {
+  const { orgs } = useOrg();
+  const [organizationId, setOrganizationId] = useState("");
   const [name, setName] = useState("");
   const [channelType, setChannelType] = useState<"webhook" | "discord" | "email">("webhook");
   const [url, setUrl] = useState("");
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    onSubmit({ name, channelType, url });
+    onSubmit({ name, channelType, url, organizationId: organizationId || null });
   }
 
   const urlLabel = channelType === "email" ? "Email address" : channelType === "discord" ? "Discord webhook URL" : "Webhook URL";
@@ -352,6 +355,15 @@ function CreateChannelModal({ open, onOpenChange, onSubmit, error }: { open: boo
         <label className="block">
           <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{urlLabel}</span>
           <input className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={url} onChange={(e) => setUrl(e.target.value)} required placeholder={urlPlaceholder} />
+        </label>
+
+        <label className="block">
+          <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Alerts from</span>
+          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={organizationId} onChange={(e) => setOrganizationId(e.target.value)}>
+            <option value="">All organisations</option>
+            {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+          <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">Alerts about nodes don&apos;t belong to an organisation. Only a channel for all organisations gets them.</span>
         </label>
 
         <div className="flex justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-zinc-700">

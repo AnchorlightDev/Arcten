@@ -6,6 +6,10 @@
 ## Unreleased
 
 ### Added
+- **Alerts for one organisation**: each Discord, email or webhook destination can be limited
+  to the alerts of one organisation, under Settings, Notifications. Existing destinations
+  keep getting every alert until you change them. Alerts about nodes only go to
+  destinations for all organisations.
 - **Move a database to another organisation**: a database's page can transfer it, and every
   service linked to it moves at the same time. Nothing is copied or restarted. Backups and
   connection details stay the same. Services without a database already had this, and
@@ -54,7 +58,8 @@
   It also covers servers whose spark file is too big to read. A freeze of the whole
   machine is told apart from one in the server, also by comparing servers that froze at
   the same moment. Alerts name the method, and reports say which mob or block took the
-  most. Servers get the new plugin with the next release.
+  most. This is version 1.5.0 of the plugin, which loads at each server's next restart.
+  It was first sent out as 1.4.0 too, so servers that had the old 1.4.0 never got it.
 - **Readable alert messages**: Discord and email alerts now have a plain title, say how long
   a problem lasted once it is over, and link to the right page in the panel. Lag alerts show
   what used the time and the method. When no cause is found, they say why. Malware alerts
