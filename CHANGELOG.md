@@ -6,6 +6,10 @@
 ## Unreleased
 
 ### Added
+- **Connect Claude to all your organisations**: when you connect an app, choose All my
+  organisations instead of one. It covers the ones you join later too, and never more than
+  your own role in each. Apps you already connected keep their one organisation until you
+  connect them again.
 - **Alerts for one organisation**: each Discord, email or webhook destination can be limited
   to the alerts of one organisation, under Settings, Notifications. Existing destinations
   keep getting every alert until you change them. Alerts about nodes only go to

@@ -123,6 +123,10 @@ test("a tool calls the API with the caller's token and address", async () => {
   assert.match(call.headers["x-forwarded-for"], /^203\.0\.113\.7, /);
 });
 
+test("lists the organisations a connection can use", async () => {
+  assert.deepEqual(JSON.parse((await callTool("list_organizations", {})).content[0].text), [ORG]);
+});
+
 test("a write tool sends its body", async () => {
   seen.length = 0;
   const result = await callTool("minecraft_send_command", { serverId: "mc-1", command: "say hi" });

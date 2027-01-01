@@ -4,7 +4,7 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { createApiClient, post, type ApiContext } from "./api.js";
+import { createApiClient, post, type ApiContext, type Organization } from "./api.js";
 
 export const VERSION = "1.4.0";
 
@@ -17,7 +17,7 @@ export const VERSION = "1.4.0";
 type ToolKind = "read" | "write" | "destructive";
 
 const LEVELS = ["debug", "info", "warn", "error", "fatal"] as const;
-const org = z.string().optional().describe("Organisation slug or ID. Only needed when the token can see more than one.");
+const org = z.string().optional().describe("Organisation slug or ID (see list_organizations). Only needed when the connection covers more than one.");
 const id = (what: string) => z.string().min(1).describe(`${what} ID`);
 const enc = encodeURIComponent;
 const bindingId = id("Server at a hosting provider (the `id` from list_provider_servers)");
@@ -61,6 +61,13 @@ export function createArctenServer(ctx: ApiContext): McpServer {
 
   /** The API path of an organisation, e.g. `/organizations/abc`. */
   const orgPath = async (slug?: string) => `/organizations/${enc((await api.organization(slug)).id)}`;
+
+  // ── Organisations ────────────────────────────────────────────────────────
+
+  tool("list_organizations", "read", "List the organisations this connection can use. With more than one, pass its slug as `org` to the other tools.", {}, async () => {
+    const { organizations } = await api.json<{ organizations: Organization[] }>("/auth/me");
+    return organizations.map(({ id, slug, name }) => ({ id, slug, name }));
+  });
 
   // ── Projects and services ────────────────────────────────────────────────
 

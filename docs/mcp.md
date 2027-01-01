@@ -14,8 +14,8 @@ There are two ways to connect. Both use the same tools and the same permissions.
 ## What Claude is allowed to do
 
 The MCP server has no login or permissions of its own. Every call goes to the Arcten API as
-**you**, limited to one organisation and to the access you chose, and never more than your own
-role allows. Each action shows up in the audit log under your name.
+**you**, limited to the organisations and the access you chose, and never more than your own
+role in each organisation allows. It never gets platform administrator powers. Each action shows up in the audit log under your name.
 
 ## Remote: connect by URL
 
@@ -31,7 +31,7 @@ must be reachable from the internet over HTTPS for claude.ai to connect to it.
    In Claude Code: `claude mcp add --transport http arcten https://arcten.example.com/mcp`, then
    `/mcp` to sign in.
 2. Your browser opens Arcten's **Connect** page. Sign in if you aren't already.
-3. Choose the organisation and what the app may do:
+3. Choose **All my organisations** or just one, and what the app may do:
    - **Read only**: see services, Minecraft servers, databases, logs, metrics, backups and the
      audit log.
    - **Read and manage**: also start, stop, restart and deploy, run console commands, take
@@ -46,6 +46,11 @@ yourself and recognise that address.
 Connected apps are listed in the panel under **Settings > Security > Connected apps**. Choose
 **Disconnect** to end one straight away. A connection also ends when it hasn't been used for 60
 days, when you reset your password, or when you leave the organisation.
+
+A connection for all organisations covers every organisation you are a member of, including ones you
+join later. Leaving one only takes that one away. When there is more than one, tell Claude which you
+mean: it finds them with `list_organizations` and passes the choice on as `org`. To change which
+organisations a connection covers, connect the app again. The new choice replaces the old one.
 
 ### Or use an API token
 
@@ -122,6 +127,7 @@ are marked destructive, so a client can ask you before running them.
 
 | Area | Read | Change |
 |---|---|---|
+| Organisations | `list_organizations` | |
 | Projects and services | `list_projects`, `list_services`, `service_logs` | `service_action` (start, stop, restart, deploy) |
 | Deployments | `list_deployments`, `get_deployment` (with build and deploy logs) | `cancel_deployment` |
 | Logs | `search_logs` | |

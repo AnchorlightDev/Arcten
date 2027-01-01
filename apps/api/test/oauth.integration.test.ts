@@ -240,6 +240,63 @@ describe("OAuth sign-in for MCP clients", () => {
     expect((await owner.get("/api/v1/auth/oauth-grants")).body.items).toEqual([]);
   });
 
+  it("connects to all organisations at once, and follows the person's memberships", async () => {
+    const api = client(t.app);
+    const second = await owner.post("/api/v1/organizations", { name: "Second" });
+    expect(second.status).toBe(201);
+    const connectTo = async (choice: object) => {
+      const { verifier, challenge } = pkce();
+      const res = await owner.post("/api/v1/oauth/authorize/decision", { ...request(challenge), approve: true, access: "read", password: OWNER.password, ...choice });
+      expect(res.status).toBe(200);
+      const code = new URL(res.body.redirectTo).searchParams.get("code")!;
+      return (await form("/api/v1/oauth/token", { grant_type: "authorization_code", client_id: clientId, code, redirect_uri: REDIRECT, code_verifier: verifier })).json();
+    };
+    const visible = async (token: string) => (await api.get("/api/v1/auth/me", bearer(token))).body.organizations.map((o: { id: string }) => o.id).sort();
+    const projects = async (org: string, token: string) => (await api.get(`/api/v1/organizations/${org}/projects`, bearer(token))).status;
+
+    // All organisations has to be chosen: leaving the organisation out, or sending both, is refused.
+    for (const choice of [{}, { allOrganizations: false }, { allOrganizations: true, organizationId: orgId }]) {
+      const res = await owner.post("/api/v1/oauth/authorize/decision", { ...request(pkce().challenge), approve: true, access: "read", password: OWNER.password, ...choice });
+      expect([res.status, res.body.error.code]).toEqual([400, "oauth_invalid_request"]);
+    }
+
+    const one = await connectTo({ organizationId: orgId });
+    const all = await connectTo({ allOrganizations: true });
+    // The wider connection replaces the one for a single organisation.
+    expect((await api.get("/api/v1/auth/me", bearer(one.access_token))).status).toBe(401);
+    expect(await visible(all.access_token)).toEqual([orgId, second.body.id].sort());
+    expect(await projects(second.body.id, all.access_token)).toBe(200);
+    const grants = (await owner.get("/api/v1/auth/oauth-grants")).body.items;
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({ organizationId: null, organizationName: null });
+    const [audited] = await t.sql`SELECT count(DISTINCT organization_id)::int AS n FROM audit_events WHERE action = 'oauth.grant.create' AND metadata->>'allOrganizations' = 'true'`;
+    expect(audited!.n).toBe(2);
+
+    // The owner runs the platform, but the app doesn't: no platform role, no new or foreign organisations.
+    expect((await api.get("/api/v1/auth/me", bearer(all.access_token))).body.user.platformRole).toBe("none");
+    expect((await api.post("/api/v1/organizations", { name: "Nope" }, bearer(all.access_token))).status).toBe(403);
+    expect((await api.get("/api/v1/nodes", bearer(all.access_token))).status).toBe(403);
+    const foreign = randomUUID();
+    await t.sql`INSERT INTO organizations (id, slug, name) VALUES (${foreign}, 'foreign', 'Foreign')`;
+    expect(await projects(foreign, all.access_token)).toBe(404);
+    expect(await visible(all.access_token)).not.toContain(foreign);
+
+    // Leaving an organisation takes it away at once. The connection lives on for the others.
+    await t.sql`DELETE FROM organization_memberships WHERE organization_id = ${second.body.id}`;
+    expect(await projects(second.body.id, all.access_token)).toBe(404);
+    const refreshed = (await form("/api/v1/oauth/token", { grant_type: "refresh_token", client_id: clientId, refresh_token: all.refresh_token })).json();
+    expect(await visible(refreshed.access_token)).toEqual([orgId]);
+    // Joining one later adds it, without connecting again.
+    await t.sql`INSERT INTO organization_memberships (organization_id, user_id, role) SELECT ${second.body.id}, id, 'org_admin' FROM users WHERE email = ${OWNER.email}`;
+    expect(await visible(refreshed.access_token)).toEqual([orgId, second.body.id].sort());
+
+    // Going back to one organisation ends the wide connection.
+    const narrowed = await connectTo({ organizationId: orgId });
+    expect((await api.get("/api/v1/auth/me", bearer(refreshed.access_token))).status).toBe(401);
+    expect(await visible(narrowed.access_token)).toEqual([orgId]);
+    await t.sql`DELETE FROM organizations WHERE id = ANY(${[second.body.id, foreign]})`;
+  });
+
   it("lets the client end its own connection", async () => {
     const tokens = await connect("read");
     expect((await form("/api/v1/oauth/revoke", { token: tokens.refresh_token })).statusCode).toBe(200);

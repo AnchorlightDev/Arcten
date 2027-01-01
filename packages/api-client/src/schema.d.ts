@@ -2337,6 +2337,7 @@ export interface paths {
                         approve: boolean;
                         /** Format: uuid */
                         organizationId?: string;
+                        allOrganizations?: boolean;
                         /** @enum {string} */
                         access?: "read" | "manage";
                         password?: string;
@@ -2613,9 +2614,8 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 clientName: string;
-                                /** Format: uuid */
-                                organizationId: string;
-                                organizationName: string;
+                                organizationId: string | null;
+                                organizationName: string | null;
                                 /** @enum {string} */
                                 access: "read" | "manage";
                                 createdAt: string;

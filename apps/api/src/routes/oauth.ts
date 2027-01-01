@@ -9,15 +9,16 @@
  *
  * Only public clients with PKCE (S256) are supported: there are no client secrets to leak.
  *
- * The access token is an ordinary Arcten API token that lasts an hour, bound to one organisation and
- * a fixed list of permission scopes. Nothing else in the API needs to know about OAuth.
+ * The access token is an ordinary Arcten API token that lasts an hour, with a fixed list of permission
+ * scopes. It is for one organisation, or (with no organisation set) for every organisation the person
+ * is a member of when it is used. It never carries platform administrator powers.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { FastifyReply } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
-import { audit } from "../audit.js";
+import { audit, type AuditInput } from "../audit.js";
 import { ApiError, ErrorBody, forbidden, noContent, notFound, requireAuth } from "../http.js";
 import { Id, iso, isoReq } from "../schemas.js";
 import { burnVerify, hashToken, newId, newToken, verifyPassword } from "../security.js";
@@ -154,8 +155,16 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
     };
   }
 
+  /** Write an audit event about a connection: in its organisation, or in each of the person's when it is for all of them. */
+  async function auditConnection(req: FastifyRequest, userId: string, organizationId: string | null, event: Omit<AuditInput, "organizationId">) {
+    const ids = organizationId
+      ? [organizationId]
+      : (await sql<{ id: string }[]>`SELECT organization_id AS id FROM organization_memberships WHERE user_id = ${userId}`).map((m) => m.id);
+    for (const id of ids.length ? ids : [null]) await audit(sql, req, { ...event, organizationId: id });
+  }
+
   /** Give a grant a fresh access token and retire its old ones. */
-  async function issueAccessToken(tx: TransactionSql, grant: { id: string; userId: string; organizationId: string; scopes: string[]; clientName: string }) {
+  async function issueAccessToken(tx: TransactionSql, grant: { id: string; userId: string; organizationId: string | null; scopes: string[]; clientName: string }) {
     const token = newToken("lsat_");
     await tx`UPDATE api_tokens SET revoked_at = now() WHERE oauth_grant_id = ${grant.id} AND revoked_at IS NULL`;
     await tx`INSERT INTO api_tokens (id, user_id, organization_id, name, token_hash, scopes, expires_at, oauth_grant_id)
@@ -271,6 +280,8 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
         body: AuthorizeRequest.extend({
           approve: z.boolean(),
           organizationId: Id.optional(),
+          /** Every organisation the person belongs to, now and later. Send this or `organizationId`. */
+          allOrganizations: z.boolean().optional(),
           access: z.enum(["read", "manage"]).optional(),
           password: z.string().min(1).max(256).optional(),
           totp: z.string().min(6).max(20).optional(),
@@ -292,16 +303,21 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
         return { redirectTo: back.toString() };
       }
 
-      const { organizationId, access, password, totp } = req.body;
-      if (!organizationId || !access || !password) throw invalidRequest("Choose an organisation and an access level, and confirm your password.");
-      const [membership] = await sql`SELECT 1 FROM organization_memberships WHERE organization_id = ${organizationId} AND user_id = ${auth.userId}`;
+      const { allOrganizations, access, password, totp } = req.body;
+      // All organisations has to be asked for. A missing organisation alone is a mistake, not a wider choice.
+      if (!!req.body.organizationId === !!allOrganizations || !access || !password) {
+        throw invalidRequest("Choose one organisation or all of them, and an access level, and confirm your password.");
+      }
+      const organizationId = req.body.organizationId ?? null;
+      const [membership] = await sql`SELECT 1 FROM organization_memberships
+        WHERE user_id = ${auth.userId} AND (${organizationId}::uuid IS NULL OR organization_id = ${organizationId}::uuid) LIMIT 1`;
       if (!membership) throw new ApiError(403, "organization_access_denied", "Choose an organisation you belong to.");
 
       // Connecting an app hands out a token, so it needs the same proof as creating one by hand.
       const [user] = await sql<{ password_hash: string }[]>`SELECT password_hash FROM users WHERE id = ${auth.userId} AND disabled_at IS NULL`;
       if (!user || !(await verifyPassword(user.password_hash, password))) {
         await burnVerify(password);
-        await audit(sql, req, { organizationId, action: "oauth.grant.create", targetType: "oauth_client", targetId: client.id, outcome: "denied", metadata: { reason: "bad_password", client: client.name } });
+        await auditConnection(req, auth.userId, organizationId, { action: "oauth.grant.create", targetType: "oauth_client", targetId: client.id, outcome: "denied", metadata: { reason: "bad_password", client: client.name } });
         throw new ApiError(403, "reauthentication_failed", "That password isn't right.");
       }
       if (await hasConfirmedMfa(sql, auth.userId)) {
@@ -315,7 +331,7 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
       await sql`INSERT INTO oauth_authorization_codes (code_hash, client_id, user_id, organization_id, redirect_uri, code_challenge, access, expires_at)
         VALUES (${code.hash}, ${client.id}, ${auth.userId}, ${organizationId}, ${req.body.redirect_uri}, ${codeChallenge}, ${access},
           now() + ${`${CODE_SECONDS} seconds`}::interval)`;
-      await audit(sql, req, { organizationId, action: "oauth.grant.create", targetType: "oauth_client", targetId: client.id, outcome: "success", metadata: { client: client.name, access, redirectTo: back.host } });
+      await auditConnection(req, auth.userId, organizationId, { action: "oauth.grant.create", targetType: "oauth_client", targetId: client.id, outcome: "success", metadata: { client: client.name, access, allOrganizations: !organizationId, redirectTo: back.host } });
       back.searchParams.set("code", code.raw);
       return { redirectTo: back.toString() };
     },
@@ -346,7 +362,7 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
       if (body.grant_type === "authorization_code") {
         if (!body.code || !body.code_verifier || !body.redirect_uri) return oauthError(reply, 400, "invalid_request", "Send code, code_verifier and redirect_uri.");
         // Deleting the code as it is read means it can only ever be used once.
-        const [code] = await sql<{ client_id: string; user_id: string; organization_id: string; redirect_uri: string; code_challenge: string; access: OAuthAccess; live: boolean }[]>`
+        const [code] = await sql<{ client_id: string; user_id: string; organization_id: string | null; redirect_uri: string; code_challenge: string; access: OAuthAccess; live: boolean }[]>`
           DELETE FROM oauth_authorization_codes WHERE code_hash = ${hashToken(body.code)}
           RETURNING client_id, user_id, organization_id, redirect_uri, code_challenge, access, expires_at > now() AS live`;
         if (!code || !code.live || code.client_id !== body.client_id || code.redirect_uri !== body.redirect_uri || !pkceMatches(body.code_verifier, code.code_challenge)) {
@@ -355,13 +371,15 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
         const refresh = newToken("lsrt_");
         const scopes = OAUTH_SCOPES[code.access].permissions;
         const accessToken = await sql.begin(async (tx) => {
-          const [person] = await tx<{ id: string }[]>`SELECT u.id FROM users u JOIN organization_memberships m ON m.user_id = u.id
-            WHERE u.id = ${code.user_id} AND u.disabled_at IS NULL AND m.organization_id = ${code.organization_id} FOR UPDATE OF u`;
+          const [person] = await tx<{ id: string }[]>`SELECT u.id FROM users u WHERE u.id = ${code.user_id} AND u.disabled_at IS NULL
+            AND EXISTS (SELECT 1 FROM organization_memberships m WHERE m.user_id = u.id
+              AND (${code.organization_id}::uuid IS NULL OR m.organization_id = ${code.organization_id}::uuid)) FOR UPDATE OF u`;
           if (!person) return null;
           const [client] = await tx<{ name: string }[]>`SELECT name FROM oauth_clients WHERE id = ${code.client_id}`;
-          // Reconnecting the same app to the same organisation replaces the old connection.
+          // Reconnecting the same app to the same organisation replaces the old connection. So does going
+          // from one organisation to all of them or back, so that choosing less really gives the app less.
           await tx`UPDATE oauth_grants SET revoked_at = now() WHERE user_id = ${code.user_id} AND client_id = ${code.client_id}
-            AND organization_id = ${code.organization_id} AND revoked_at IS NULL`;
+            AND (organization_id IS NULL OR ${code.organization_id}::uuid IS NULL OR organization_id = ${code.organization_id}::uuid) AND revoked_at IS NULL`;
           await tx`UPDATE api_tokens t SET revoked_at = now() FROM oauth_grants g
             WHERE t.oauth_grant_id = g.id AND g.user_id = ${code.user_id} AND g.revoked_at IS NOT NULL AND t.revoked_at IS NULL`;
           const [count] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM oauth_grants WHERE user_id = ${code.user_id} AND revoked_at IS NULL AND expires_at > now()`;
@@ -381,12 +399,13 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
         const next = newToken("lsrt_");
         const result = await sql.begin(async (tx) => {
           // Checked again on every refresh: a disabled account or a lost membership ends the connection.
-          const [grant] = await tx<{ id: string; user_id: string; organization_id: string; access: OAuthAccess; scopes: string[]; client_name: string }[]>`
+          const [grant] = await tx<{ id: string; user_id: string; organization_id: string | null; access: OAuthAccess; scopes: string[]; client_name: string }[]>`
             SELECT g.id, g.user_id, g.organization_id, g.access, g.scopes, c.name AS client_name
             FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id JOIN users u ON u.id = g.user_id
-            JOIN organization_memberships m ON m.user_id = g.user_id AND m.organization_id = g.organization_id
             WHERE g.refresh_token_hash = ${hashToken(body.refresh_token!)} AND g.client_id = ${body.client_id!}
-              AND g.revoked_at IS NULL AND g.expires_at > now() AND u.disabled_at IS NULL FOR UPDATE OF g`;
+              AND g.revoked_at IS NULL AND g.expires_at > now() AND u.disabled_at IS NULL
+              AND EXISTS (SELECT 1 FROM organization_memberships m WHERE m.user_id = g.user_id
+                AND (g.organization_id IS NULL OR m.organization_id = g.organization_id)) FOR UPDATE OF g`;
           if (!grant) return null;
           // A refresh token works once. The client gets a new one each time.
           await tx`UPDATE oauth_grants SET refresh_token_hash = ${next.hash}, last_used_at = now(), expires_at = now() + ${`${GRANT_DAYS} days`}::interval WHERE id = ${grant.id}`;
@@ -434,7 +453,8 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         tags: ["OAuth"], summary: "List the apps you have connected",
         response: { 200: z.object({ items: z.array(z.object({
-          id: Id, clientName: z.string(), organizationId: Id, organizationName: z.string(), access: z.enum(["read", "manage"]),
+          /** No organisation means the app is connected to all of yours. */
+          id: Id, clientName: z.string(), organizationId: Id.nullable(), organizationName: z.string().nullable(), access: z.enum(["read", "manage"]),
           createdAt: z.string(), lastUsedAt: z.string().nullable(), expiresAt: z.string(),
         })) }) },
       },
@@ -442,9 +462,9 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const auth = requireAuth(req);
       if (auth.apiTokenId) throw forbidden("api.token.manage");
-      const rows = await sql<{ id: string; client_name: string; organization_id: string; organization_name: string; access: OAuthAccess; created_at: Date; last_used_at: Date | null; expires_at: Date }[]>`
+      const rows = await sql<{ id: string; client_name: string; organization_id: string | null; organization_name: string | null; access: OAuthAccess; created_at: Date; last_used_at: Date | null; expires_at: Date }[]>`
         SELECT g.id, c.name AS client_name, g.organization_id, o.name AS organization_name, g.access, g.created_at, g.last_used_at, g.expires_at
-        FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id JOIN organizations o ON o.id = g.organization_id
+        FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id LEFT JOIN organizations o ON o.id = g.organization_id
         WHERE g.user_id = ${auth.userId} AND g.revoked_at IS NULL AND g.expires_at > now() ORDER BY g.created_at DESC`;
       return { items: rows.map((r) => ({
         id: r.id, clientName: r.client_name, organizationId: r.organization_id, organizationName: r.organization_name, access: r.access,
@@ -460,13 +480,13 @@ export const oauthRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = requireAuth(req);
       if (auth.apiTokenId) throw forbidden("api.token.manage");
       const revoked = await sql.begin(async (tx) => {
-        const rows = await tx<{ organization_id: string }[]>`UPDATE oauth_grants SET revoked_at = now()
+        const rows = await tx<{ organization_id: string | null }[]>`UPDATE oauth_grants SET revoked_at = now()
           WHERE id = ${req.params.grantId} AND user_id = ${auth.userId} AND revoked_at IS NULL RETURNING organization_id`;
         if (rows.length) await tx`UPDATE api_tokens SET revoked_at = now() WHERE oauth_grant_id = ${req.params.grantId} AND revoked_at IS NULL`;
         return rows[0];
       });
       if (!revoked) throw notFound("Connected app");
-      await audit(sql, req, { organizationId: revoked.organization_id, action: "oauth.grant.revoke", targetType: "oauth_grant", targetId: req.params.grantId, outcome: "success" });
+      await auditConnection(req, auth.userId, revoked.organization_id, { action: "oauth.grant.revoke", targetType: "oauth_grant", targetId: req.params.grantId, outcome: "success" });
       return noContent(reply);
     },
   );

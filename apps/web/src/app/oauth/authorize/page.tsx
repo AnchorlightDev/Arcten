@@ -10,7 +10,7 @@ import { api, ArctenApiError, errorMessage, unwrap, useMe } from "@/lib/api";
 
 /**
  * The consent page for apps that connect to Arcten with OAuth, such as Claude through MCP.
- * The app sends the person here. They choose an organisation and how much the app may do, confirm
+ * The app sends the person here. They choose one organisation or all of theirs, and how much the app may do, confirm
  * their password, and are sent back to the app with a one-time code.
  */
 
@@ -20,6 +20,8 @@ const SAVED_REQUEST = "arcten.oauth.request";
 const REQUEST_FIELDS = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "scope", "resource", "state"] as const;
 type AuthorizeRequest = { client_id: string; redirect_uri: string } & Partial<Record<(typeof REQUEST_FIELDS)[number], string>>;
 type Access = "read" | "manage";
+/** The organisation choice that stands for all of them. */
+const ALL_ORGANIZATIONS = "all";
 
 const ACCESS_LEVELS: { value: Access; icon: typeof Eye; title: string; body: string }[] = [
   { value: "read", icon: Eye, title: "Read only", body: "See services, Minecraft servers, databases, logs, metrics, backups and the audit log. It can't change anything." },
@@ -82,7 +84,7 @@ export default function OAuthAuthorizePage() {
     if (!details.data) return;
     window.sessionStorage.removeItem(SAVED_REQUEST);
     setAccess(details.data.requestedAccess);
-    setOrganizationId((current) => current || details.data.organizations[0]?.id || "");
+    setOrganizationId((current) => current || (details.data.organizations.length > 1 ? ALL_ORGANIZATIONS : details.data.organizations[0]?.id) || "");
   }, [details.data]);
 
   async function decide(approve: boolean, event?: FormEvent) {
@@ -93,7 +95,7 @@ export default function OAuthAuthorizePage() {
     try {
       const result = await unwrap(api.POST("/api/v1/oauth/authorize/decision", {
         body: approve
-          ? { ...request, approve: true, organizationId, access, password, ...(totp.trim() ? { totp: totp.trim() } : {}) }
+          ? { ...request, approve: true, ...(organizationId === ALL_ORGANIZATIONS ? { allOrganizations: true } : { organizationId }), access, password, ...(totp.trim() ? { totp: totp.trim() } : {}) }
           : { ...request, approve: false },
       }));
       leaveTo(result.redirectTo);
@@ -140,8 +142,9 @@ export default function OAuthAuthorizePage() {
         {error && <ErrorBanner message={error} />}
 
         {organizations.length > 1 ? (
-          <Field label="Organisation" htmlFor="organization" hint="The app only sees this organisation.">
+          <Field label="Organisation" htmlFor="organization" hint={organizationId === ALL_ORGANIZATIONS ? "The app sees every organisation you are a member of, including ones you join later." : "The app only sees this organisation."}>
             <select id="organization" className="input h-10" value={organizationId} onChange={(e) => setOrganizationId(e.target.value)}>
+              <option value={ALL_ORGANIZATIONS}>All my organisations</option>
               {organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
           </Field>
@@ -162,7 +165,7 @@ export default function OAuthAuthorizePage() {
               </label>
             ))}
           </div>
-          <p className="mt-1.5 text-xs text-subtle">It never gets more than your own role in the organisation allows.</p>
+          <p className="mt-1.5 text-xs text-subtle">It never gets more than your own role in {organizationId === ALL_ORGANIZATIONS ? "each" : "the"} organisation allows.</p>
         </fieldset>
 
         <Field label="Confirm your password" htmlFor="password">
