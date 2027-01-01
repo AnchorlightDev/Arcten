@@ -15,7 +15,7 @@ See ADR 0001 §8–9 for the design. This page lists the controls in place and t
 - **Bootstrap:** a one-time token printed to the console, consumed atomically under a table lock. There are no default credentials.
 - **Invitations:** one-time, hashed, expiring, revocable. One open invite per email per organisation.
 - **Invitation delivery:** invite links are emailed through a durable worker outbox. The token is encrypted only until delivery, retried with backoff, and cleared when an invitation is accepted, revoked, expired, or delivered.
-- **Audit:** sign-ins (including failures), sessions, setup, projects, members and roles. Each entry records actor, IP, correlation ID and outcome. Keys that look like secrets are redacted.
+- **Audit:** sign-ins (including failures), sessions, setup, projects, members and roles. Each entry records actor, IP, correlation ID and outcome, and the connected app or API token the action came through, if any. An app chooses its own name when it registers, so the name shows which connection was used and doesn't prove who made the app. Keys that look like secrets are redacted.
 - **Headers:** Helmet on the API. In production, the panel sends a per-request nonce Content-Security-Policy (`default-src 'self'`, scripts limited to the nonce, no plugins or framing, and same-origin forms/connections). When optional Sentry reporting is configured, the policy also allows connections to that HTTPS origin only. The panel allows inline style attributes because React-rendered components use them; script execution remains nonce-gated. API responses are `no-store`.
 - **Errors:** a consistent JSON shape with a correlation ID. Stack traces are never returned.
 

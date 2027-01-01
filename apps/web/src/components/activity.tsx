@@ -13,6 +13,7 @@ export type AuditEvent = {
   outcome: "success" | "failure" | "denied";
   ipAddress: string | null;
   correlationId: string | null;
+  via: { kind: "app" | "token"; name: string } | null;
   metadata: Record<string, unknown>;
 };
 
@@ -245,6 +246,12 @@ export function OutcomeIcon({ outcome }: { outcome: AuditEvent["outcome"] }) {
   return <XCircle className="h-3.5 w-3.5 text-danger" aria-label="Failed" />;
 }
 
+/** Says when someone's action came through a connected app, such as Claude, or an API token. */
+export function Via({ via }: { via: AuditEvent["via"] }) {
+  if (!via) return null;
+  return <span className="text-muted"> through {via.kind === "app" ? "the connected app" : "the API token"} <span className="font-medium text-fg">{via.name}</span></span>;
+}
+
 export function ActivityList({ items }: { items: AuditEvent[] }) {
   return (
     <ul className="divide-y divide-line">
@@ -256,6 +263,7 @@ export function ActivityList({ items }: { items: AuditEvent[] }) {
             <div className="min-w-0 flex-1 text-[13px]">
               <span className="font-medium">{e.actor}</span> <span className="text-muted">{d.verb}</span>
               {d.object && <span className="font-medium"> {d.object}</span>}
+              <Via via={e.via} />
             </div>
             <time className="shrink-0 text-xs text-subtle" dateTime={e.occurredAt} title={new Date(e.occurredAt).toLocaleString("en-AU")}>
               {timeAgo(e.occurredAt)}

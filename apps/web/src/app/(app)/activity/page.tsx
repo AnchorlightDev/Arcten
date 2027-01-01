@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, ScrollText, Search, X } from "lucide-react";
 import { useState, useMemo } from "react";
-import { ACTION_CATEGORIES, describe, OutcomeIcon } from "@/components/activity";
+import { ACTION_CATEGORIES, describe, OutcomeIcon, Via } from "@/components/activity";
 import { Button, cx, EmptyState, ErrorBanner, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, ArctenApiError, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
@@ -84,7 +84,7 @@ export default function ActivityPage() {
             <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
             <input
               className="input pl-9 text-xs"
-              placeholder="Search by actor, action, or target..."
+              placeholder="Search by person, app, action or target..."
               aria-label="Search activity"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -159,6 +159,7 @@ export default function ActivityPage() {
                       <div>
                         <span className="font-medium">{e.actor}</span> <span className="text-muted">{d.verb}</span>
                         {d.object && <span className="font-medium"> {d.object}</span>}
+                        <Via via={e.via} />
                       </div>
                       {isExpanded && metaEntries.length > 0 && (
                         <div className="mt-2 rounded border border-line bg-surface p-2">
@@ -186,7 +187,7 @@ export default function ActivityPage() {
         )}
         {q.data && q.data.total > 0 && (
           <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-xs text-muted">
-            <span>{offset + 1}\u2013{Math.min(offset + PAGE, q.data.total)} of {q.data.total}</span>
+            <span>{offset + 1} to {Math.min(offset + PAGE, q.data.total)} of {q.data.total}</span>
             <div className="flex gap-1">
               <Button size="sm" variant="ghost" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} aria-label="Previous page"><ChevronLeft className="h-4 w-4" /></Button>
               <Button size="sm" variant="ghost" disabled={offset + PAGE >= q.data.total} onClick={() => setOffset(offset + PAGE)} aria-label="Next page"><ChevronRight className="h-4 w-4" /></Button>

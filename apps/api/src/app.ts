@@ -50,6 +50,7 @@ import { streamRoutes } from "./routes/streams.js";
 import { logRoutes } from "./routes/logs.js";
 import { eventRoutes } from "./routes/events.js";
 import { uptimeRoutes } from "./routes/uptime.js";
+import { operationRoutes } from "./routes/operations.js";
 import { agentTunnelRoutes } from "./routes/agent-tunnel.js";
 import { providerCompanionRoutes } from "./routes/provider-companions.js";
 import { minecraftToolRoutes } from "./routes/minecraft-tools.js";
@@ -171,17 +172,19 @@ export async function buildApp(deps: Deps) {
       const tokenMatch = /^lsat_[A-Za-z0-9_-]{40,60}$/.test(raw);
       if (!tokenMatch) return;
       const rows = await sql<
-        { token_id: string; user_id: string; email: string; display_name: string; platform_role: "owner" | "admin" | "none"; organization_id: string | null; oauth_grant_id: string | null; scopes: string[]; stale: boolean }[]
-      >`SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.platform_role, t.organization_id, t.oauth_grant_id, t.scopes,
+        { token_id: string; user_id: string; email: string; display_name: string; platform_role: "owner" | "admin" | "none"; organization_id: string | null; oauth_grant_id: string | null; token_name: string; app_name: string | null; scopes: string[]; stale: boolean }[]
+      >`SELECT t.id AS token_id, u.id AS user_id, u.email, u.display_name, u.platform_role, t.organization_id, t.oauth_grant_id, t.name AS token_name, c.name AS app_name, t.scopes,
                t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute' AS stale
         FROM api_tokens t JOIN users u ON u.id = t.user_id
+        LEFT JOIN oauth_grants g ON g.id = t.oauth_grant_id LEFT JOIN oauth_clients c ON c.id = g.client_id
         WHERE t.token_hash = ${hashToken(raw)} AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL`;
       const t = rows[0];
       if (!t) return;
       // A connected app never gets platform administrator powers, also when it is for all organisations.
       const scoped = !!t.organization_id || !!t.oauth_grant_id;
       req.auth = { userId: t.user_id, sessionId: t.token_id, apiTokenId: t.token_id, email: t.email, displayName: t.display_name,
-        platformRole: scoped ? "none" : t.platform_role, tokenOrganizationId: t.organization_id, tokenScopes: t.scopes };
+        platformRole: scoped ? "none" : t.platform_role, tokenOrganizationId: t.organization_id, tokenScopes: t.scopes,
+        via: t.app_name !== null ? { kind: "app", name: t.app_name } : { kind: "token", name: t.token_name } };
       if (t.stale) await sql`UPDATE api_tokens SET last_used_at = now() WHERE id = ${t.token_id}`;
       return;
     }
@@ -312,6 +315,7 @@ export async function buildApp(deps: Deps) {
       await v1.register(logRoutes);
       await v1.register(eventRoutes);
       await v1.register(uptimeRoutes);
+      await v1.register(operationRoutes);
       await v1.register(agentTunnelRoutes);
       await v1.register(providerRoutes);
       await v1.register(providerPluginRoutes);

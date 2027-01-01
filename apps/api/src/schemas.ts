@@ -75,6 +75,8 @@ export const AuditEvent = z.object({
   outcome: z.enum(["success", "failure", "denied"]),
   ipAddress: z.string().nullable(),
   correlationId: z.string().nullable(),
+  /** What the person's action came through, when it wasn't their own session: an app they connected (such as Claude) or an API token. */
+  via: z.object({ kind: z.enum(["app", "token"]), name: z.string() }).nullable(),
   metadata: z.record(z.string(), z.unknown()),
 });
 

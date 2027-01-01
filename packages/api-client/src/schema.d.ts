@@ -2966,6 +2966,11 @@ export interface paths {
                                 outcome: "success" | "failure" | "denied";
                                 ipAddress: string | null;
                                 correlationId: string | null;
+                                via: {
+                                    /** @enum {string} */
+                                    kind: "app" | "token";
+                                    name: string;
+                                } | null;
                                 metadata: {
                                     [key: string]: unknown;
                                 };
@@ -3048,6 +3053,11 @@ export interface paths {
                                 outcome: "success" | "failure" | "denied";
                                 ipAddress: string | null;
                                 correlationId: string | null;
+                                via: {
+                                    /** @enum {string} */
+                                    kind: "app" | "token";
+                                    name: string;
+                                } | null;
                                 metadata: {
                                     [key: string]: unknown;
                                 };
@@ -30850,6 +30860,74 @@ export interface paths {
                 };
                 /** @description Default Response */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/operations/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a queued action on a service, database or Minecraft server is going */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    operationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            kind: string;
+                            /** @enum {string} */
+                            status: "queued" | "dispatched" | "succeeded" | "failed" | "timed_out" | "cancelled";
+                            /** @enum {string} */
+                            targetType: "service" | "database" | "minecraft_server";
+                            /** Format: uuid */
+                            targetId: string;
+                            error: string | null;
+                            createdAt: string;
+                            finishedAt: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };

@@ -36,6 +36,8 @@ export interface AuthContext {
   /** Empty/absent scopes are legacy unrestricted tokens; new tokens always carry explicit scopes. */
   tokenScopes?: string[];
   tokenOrganizationId?: string | null;
+  /** What the request came through when it isn't the person's own session: a connected app, or an API token. */
+  via?: { kind: "app" | "token"; name: string };
   email: string;
   displayName: string;
   platformRole: PlatformRole;

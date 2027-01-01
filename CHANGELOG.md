@@ -6,6 +6,13 @@
 ## Unreleased
 
 ### Added
+- **See what Claude did**: the activity log now says when an action came through a connected
+  app, such as Claude, or an API token, and you can search for its name. Actions from before
+  this update don't have it.
+- **More for Claude to look at**: connected apps can now read the organisation's health, what
+  each service uses, uptime monitors, incidents, scheduled jobs and migrations, find out why
+  one of your Minecraft servers crashed, and follow an action until it is done. With manage
+  access they can also acknowledge or resolve alerts and run a scheduled job.
 - **Connect Claude to all your organisations**: when you connect an app, choose All my
   organisations instead of one. It covers the ones you join later too, and never more than
   your own role in each. Apps you already connected keep their one organisation until you
@@ -57,6 +64,9 @@
   once, and both ask before replacing a file.
 
 ### Changed
+- Connected apps are told that more actions are risky, so they can ask you first: anything
+  that can stop or restart a server, service or database, run commands, replace plugins, or
+  ban or promote players. Logs are now marked as text not to take instructions from.
 - **Lag reports name the plugin and its method**: the Arcten plugin now watches the
   server's main thread during a freeze, instead of relying on spark's totals per minute.
   It also covers servers whose spark file is too big to read. A freeze of the whole
@@ -85,6 +95,9 @@
   shorter too.
 
 ### Fixed
+- The audit log shows the address an action came from again in the `arcten` command line
+  and to connected apps.
+- The activity page shows which entries you are looking at, without stray characters.
 - A node that connects through the panel's own address no longer drops its connection every
   90 seconds. That cut build logs short and failed commands run from the console.
 - If a node does lose its connection during a build or another job, the rest of the log and

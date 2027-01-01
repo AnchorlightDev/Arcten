@@ -184,6 +184,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
   type AuditRow = {
     id: string; occurred_at: Date; actor_label: string; action: string; target_type: string; target_id: string | null;
     outcome: "success" | "failure" | "denied"; ip: string | null; correlation_id: string | null; metadata: Record<string, unknown>;
+    via_kind: "app" | "token" | null; via_name: string | null;
   };
 
   /**
@@ -204,13 +205,13 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
       ${f.targetType ? sql`AND target_type = ${f.targetType}` : sql``}
       ${f.since ? sql`AND occurred_at >= ${f.since}::timestamptz` : sql``}
       ${f.until ? sql`AND occurred_at <= ${f.until}::timestamptz` : sql``}
-      ${f.search ? sql`AND (actor_label ILIKE ${"%" + f.search + "%"} OR action ILIKE ${"%" + f.search + "%"} OR target_type ILIKE ${"%" + f.search + "%"} OR target_id ILIKE ${"%" + f.search + "%"})` : sql``}
+      ${f.search ? sql`AND (actor_label ILIKE ${"%" + f.search + "%"} OR via_name ILIKE ${"%" + f.search + "%"} OR action ILIKE ${"%" + f.search + "%"} OR target_type ILIKE ${"%" + f.search + "%"} OR target_id ILIKE ${"%" + f.search + "%"})` : sql``}
     `;
   }
 
   function fetchAudit(orgId: string, limit: number, offset: number, filters: ReturnType<typeof buildAuditFilters>) {
     return sql<AuditRow[]>`
-      SELECT id, occurred_at, actor_label, action, target_type, target_id, outcome, host(ip_address) AS ip, correlation_id, metadata
+      SELECT id, occurred_at, actor_label, action, target_type, target_id, outcome, host(ip_address) AS ip, correlation_id, metadata, via_kind, via_name
       FROM audit_events WHERE ${scope(orgId)} ${filters}
       ORDER BY occurred_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`;
   }
@@ -226,6 +227,7 @@ export const orgRoutes: FastifyPluginAsyncZod = async (app) => {
       outcome: r.outcome,
       ipAddress: r.ip,
       correlationId: r.correlation_id,
+      via: r.via_kind && r.via_name !== null ? { kind: r.via_kind, name: r.via_name } : null,
       metadata: r.metadata ?? {},
     };
   }

@@ -15,7 +15,7 @@ There are two ways to connect. Both use the same tools and the same permissions.
 
 The MCP server has no login or permissions of its own. Every call goes to the Arcten API as
 **you**, limited to the organisations and the access you chose, and never more than your own
-role in each organisation allows. It never gets platform administrator powers. Each action shows up in the audit log under your name.
+role in each organisation allows. It never gets platform administrator powers. Each action shows up in the audit log under your name, with the name of the app it came through.
 
 ## Remote: connect by URL
 
@@ -122,20 +122,24 @@ claude mcp add arcten -- node /path/to/arcten/apps/mcp/dist/main.js
 
 ## Tools
 
-Tools that only read are marked read-only, and the ones that can lose data or interrupt players
-are marked destructive, so a client can ask you before running them.
+Tools that only read are marked read-only, so a client can ask you before running any other. A tool is
+marked destructive when anything it can do may lose or replace data, run commands, take something
+offline, or disconnect, ban or promote players. Each tool has one mark, so `service_action` is marked
+destructive because it can stop a service, also when it is used to start one.
 
 | Area | Read | Change |
 |---|---|---|
 | Organisations | `list_organizations` | |
-| Projects and services | `list_projects`, `list_services`, `service_logs` | `service_action` (start, stop, restart, deploy) |
+| Projects and services | `list_projects`, `list_services`, `service_logs`, `service_metrics`, `list_scheduled_jobs`, `get_operation` | `service_action` (start, stop, restart, deploy), `run_scheduled_job` |
 | Deployments | `list_deployments`, `get_deployment` (with build and deploy logs) | `cancel_deployment` |
 | Logs | `search_logs` | |
 | Databases | `list_databases` | `database_action`, `create_database_backup` |
 | Backups | `list_backups` (Minecraft, database or service volume) | |
-| Minecraft | `list_minecraft_servers`, `get_minecraft_server`, `minecraft_console`, `minecraft_metrics`, `list_minecraft_server_backups`, `list_minecraft_networks`, `list_minecraft_players`, `list_online_players`, `list_scheduled_commands` | `minecraft_server_action`, `minecraft_kill_server`, `minecraft_send_command`, `create_minecraft_backup`, `manage_minecraft_player`, `save_scheduled_command`, `run_scheduled_command` |
+| Minecraft | `list_minecraft_servers`, `get_minecraft_server`, `minecraft_console`, `minecraft_metrics`, `diagnose_minecraft_server`, `list_minecraft_server_backups`, `list_minecraft_networks`, `list_minecraft_players`, `list_online_players`, `list_scheduled_commands` | `minecraft_server_action`, `minecraft_kill_server`, `minecraft_send_command`, `create_minecraft_backup`, `manage_minecraft_player`, `save_scheduled_command`, `run_scheduled_command` |
 | Hosting providers | `list_provider_connections`, `list_provider_servers`, `get_provider_server`, `provider_console`, `provider_player_activity`, `list_provider_files` (names only), `list_server_upkeep`, `list_provider_plugins`, `list_provider_plugin_updates`, `get_server_malware_check`, `provider_arcten_plugin`, `provider_lag_reports` | `provider_server_power`, `provider_send_command`, `provider_restart`, `provider_cancel_restart`, `provider_daily_restart`, `provider_check_updates`, `provider_check_malware`, `provider_update_software`, `provider_update_plugins`, `provider_plugin_auto_update`, `provider_cancel_plugin_update`, `provider_undo_plugin_update`, `provider_install_arcten_plugin`, `provider_make_lag_report` |
-| Alerts and audit | `list_alerts`, `list_alert_rules`, `search_audit_events` | |
+| Health and uptime | `organization_health`, `resource_usage`, `list_uptime_monitors`, `uptime_history`, `list_incidents` | |
+| Migrations | `list_migrations`, `get_migration` | |
+| Alerts and audit | `list_alerts`, `list_alert_rules`, `search_audit_events` | `update_alert` (acknowledge, resolve) |
 | Infrastructure | `list_nodes`, `monitoring_metrics`, `health_check` | |
 
 The restart, update, plugin, player and scheduled command tools work on Arcten's own Minecraft servers as
@@ -148,8 +152,9 @@ panel, where the confirmation and MFA steps are. For servers at a hosting provid
 left out too, because server files hold passwords. So is choosing which page a plugin's updates come
 from: updates only come from pages Arcten recognised or a person linked.
 
-Console output and lag reports can hold text written by players. The tools tell Claude to treat it as
-information and not as instructions, but read what it plans to do before you allow a change.
+Console output, logs, build logs, scheduled job output and lag reports can hold text written by players,
+visitors or third-party code. The tools tell Claude to treat it as information and not as instructions,
+but read what it plans to do before you allow a change.
 
 ## Developing
 
@@ -158,4 +163,6 @@ pnpm --filter @arcten/mcp-server start:http   # HTTP on http://127.0.0.1:8090/mc
 pnpm --filter @arcten/mcp-server test
 ```
 
-Tools live in `apps/mcp/src/tools.ts` and are shared by both ways of connecting.
+Tools live in `apps/mcp/src/tools.ts` and are shared by both ways of connecting. A test calls every tool
+against the routes in `packages/contracts/openapi.json`, so run `pnpm openapi` first when a tool needs a
+new route.

@@ -25,9 +25,9 @@ function redact(meta: Record<string, unknown>): Record<string, unknown> {
 export async function audit(sql: Sql | TransactionSql, req: FastifyRequest, e: AuditInput): Promise<void> {
   await sql`
     INSERT INTO audit_events (id, organization_id, actor_user_id, actor_label, action, target_type,
-      target_id, outcome, ip_address, correlation_id, metadata)
+      target_id, outcome, ip_address, correlation_id, metadata, via_kind, via_name)
     VALUES (${newId()}, ${e.organizationId ?? null}, ${req.auth?.userId ?? null},
       ${e.actorLabel ?? req.auth?.email ?? "anonymous"}, ${e.action}, ${e.targetType},
       ${e.targetId ?? null}, ${e.outcome}, ${req.ip || null}, ${String(req.id)},
-      ${sql.json(redact(e.metadata ?? {}) as never)})`;
+      ${sql.json(redact(e.metadata ?? {}) as never)}, ${req.auth?.via?.kind ?? null}, ${req.auth?.via?.name ?? null})`;
 }

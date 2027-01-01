@@ -1276,10 +1276,10 @@ async function audit() {
   params.set("limit", limit);
   if (flag("offset")) params.set("offset", flag("offset")!);
   const suffix = params.size ? `?${params}` : "";
-  const result = await api<{ items: { id: string; occurredAt: string; actor: string; action: string; targetType: string; targetId: string | null; outcome: string; ip: string | null; metadata: Record<string, unknown> }[]; total: number }>(`/organizations/${org.id}/audit-events${suffix}`);
+  const result = await api<{ items: { id: string; occurredAt: string; actor: string; action: string; targetType: string; targetId: string | null; outcome: string; ipAddress: string | null; via: { name: string } | null; metadata: Record<string, unknown> }[]; total: number }>(`/organizations/${org.id}/audit-events${suffix}`);
   console.log(`Audit log · ${org.name} · ${result.total} total`);
   for (const event of result.items) {
-    console.log(`${event.occurredAt}\t${event.outcome.toUpperCase()}\t${event.actor}\t${event.action}\t${event.targetType}${event.targetId ? ` ${event.targetId}` : ""}\t${event.ip ?? ""}`);
+    console.log(`${event.occurredAt}\t${event.outcome.toUpperCase()}\t${event.actor}${event.via ? ` (through ${event.via.name})` : ""}\t${event.action}\t${event.targetType}${event.targetId ? ` ${event.targetId}` : ""}\t${event.ipAddress ?? ""}`);
   }
   if (!result.items.length) console.log("No audit events match the query.");
   return 0;
