@@ -6,6 +6,9 @@
 ## Unreleased
 
 ### Added
+- **Alerts for uptime monitors**: when an address is down twice in a row, Arcten raises an
+  alert, sends it to your Discord, email and webhook destinations and as a browser
+  notification, and tells you when the address is back. It also shows on the Overview page.
 - **See what Claude did**: the activity log now says when an action came through a connected
   app, such as Claude, or an API token, and you can search for its name. Actions from before
   this update don't have it.

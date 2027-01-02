@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { evaluateAlerts } from "../../worker/src/alerts.js";
+import { alertNotificationDelivery } from "../../worker/src/notifications.js";
 import { pruneUptimeChecks, uptimeChecker } from "../../worker/src/uptime.js";
 import { checkUptime, internet, isPublicAddress, type UptimeNetwork } from "../../worker/src/uptime-request.js";
 import { client, OWNER, setupTestApp } from "./helpers.js";
@@ -209,6 +211,79 @@ describe("checking monitors", () => {
     await t.sql`INSERT INTO uptime_checks (monitor_id, status, checked_at) SELECT ${id}, 'up', now() - make_interval(days => d) FROM unnest(ARRAY[1, 29, 31, 40, 50]) d`;
     expect(await pruneUptimeChecks(t.sql, 2)).toEqual({ deleted: 3 });
     expect(await checks(id)).toHaveLength(2);
+  });
+});
+
+describe("alerts", () => {
+  const c = () => uptimeChecker(t.sql, (err) => { throw err; }, local);
+  const check = async () => { await t.sql`UPDATE uptime_monitors SET next_check_at = now()`; const one = c(); await one.start(); await one.settled(); await evaluateAlerts(t.sql); };
+  const open = async () => (await owner.get(`${base()}/alerts`)).body.items;
+  const create = async (path: string, more: object = {}) => (await owner.post(`${base()}/uptime-monitors`, { name: "Shop", url: `${origin}${path}`, ...more })).body.id as string;
+  beforeEach(async () => { await evaluateAlerts(t.sql); await t.sql`DELETE FROM alerts`; });
+
+  it("raises one after two failures in a row, and clears it when the address is back", async () => {
+    const id = await create("/broken?key=secret");
+    await t.sql`UPDATE uptime_monitors SET expected_status = 404`;
+    await check();
+    expect(await open()).toEqual([]);
+    await check(); await check();
+    const [alert, ...more] = await open();
+    expect(more).toEqual([]);
+    expect(alert).toMatchObject({ kind: "uptime_down", severity: "critical", targetType: "uptime_monitor", targetId: id, targetLabel: "Shop", platformWide: false });
+    expect(alert.message).toBe("Shop is down. It answered with status 200 instead of 404.");
+
+    const health = (await owner.get(`${base()}/overview/health`)).body;
+    expect(health.alerts).toEqual({ active: 1, critical: 1 });
+    expect(health.attention).toMatchObject([{ kind: "uptime", title: "Shop is down", reason: "It answered with status 200 instead of 404.", href: "/status" }]);
+    expect((await owner.get(`${base()}/monitoring/overview`)).body.alerts).toMatchObject({ active: 1 });
+    expect((await owner.post(`${base()}/alerts/${alert.id}/acknowledge`, {})).status).toBe(204);
+
+    await owner.patch(`${base()}/uptime-monitors/${id}`, { expectedStatus: 200 });
+    await check();
+    expect(await open()).toEqual([]);
+    expect((await owner.get(`${base()}/alerts?status=resolved`)).body.items).toHaveLength(1);
+  });
+
+  it("starts counting again after a check that worked", async () => {
+    const id = await create("/", { expectedStatus: 404 });
+    await check();
+    await owner.patch(`${base()}/uptime-monitors/${id}`, { expectedStatus: 200 }); await check();
+    await owner.patch(`${base()}/uptime-monitors/${id}`, { expectedStatus: 404 }); await check();
+    expect(await open()).toEqual([]);
+  });
+
+  it("looks again soon after the first failure, and keeps to the interval after that", async () => {
+    const wait = async () => (await t.sql<[{ s: number }]>`SELECT extract(epoch FROM next_check_at - now())::float8 AS s FROM uptime_monitors`)[0].s;
+    await create("/broken", { intervalSeconds: 3600 });
+    await check();
+    expect(await wait()).toBeLessThanOrEqual(30);
+    await check();
+    expect(await wait()).toBeGreaterThan(3500);
+  });
+
+  it("clears when the monitor is paused or deleted", async () => {
+    const paused = await create("/broken"), deleted = await create("/broken");
+    await check(); await check();
+    expect(await open()).toHaveLength(2);
+    await owner.patch(`${base()}/uptime-monitors/${paused}`, { enabled: false });
+    await owner.del(`${base()}/uptime-monitors/${deleted}`);
+    await evaluateAlerts(t.sql);
+    expect(await open()).toEqual([]);
+  });
+
+  it("goes to the organisation's destinations, and only its own members see it", async () => {
+    const other = (await owner.post("/api/v1/organizations", { name: "Elsewhere" })).body.id;
+    const hook = (org: string) => t.sql`INSERT INTO alert_webhooks (id, name, url_cipher, signing_cipher, key_version, organization_id, created_at)
+      VALUES (${randomUUID()}, ${org}, ${Buffer.from("x")}, ${Buffer.from("x")}, 1, ${org}, now() - interval '1 minute')`;
+    await hook(orgId); await hook(other);
+    await create("/broken");
+    await check(); await check();
+    await alertNotificationDelivery(t.sql, Buffer.alloc(32))();
+    const sent = await t.sql`SELECT w.name, d.event, d.payload->>'kind' AS kind FROM alert_deliveries d JOIN alert_webhooks w ON w.id = d.webhook_id`;
+    expect(sent.map((row) => ({ ...row }))).toEqual([{ name: orgId, event: "alert.firing", kind: "uptime_down" }]);
+    expect((await owner.get(`/api/v1/organizations/${other}/alerts`)).body.items).toEqual([]);
+    const [alert] = await open();
+    expect((await owner.post(`/api/v1/organizations/${other}/alerts/${alert.id}/resolve`, {})).status).toBe(404);
   });
 });
 

@@ -37,6 +37,7 @@ describe("alert messages", () => {
     expect(alertUrl("https://panel.example.com", lag)).toBe(`https://panel.example.com/minecraft/external/${id}/upkeep`);
     expect(alertUrl("https://panel.example.com/", node)).toBe(`https://panel.example.com/nodes/${id}`);
     expect(alertUrl("https://panel.example.com", { targetType: "static_site", targetId: id })).toBe("https://panel.example.com/monitoring");
+    expect(alertUrl("https://panel.example.com", { targetType: "uptime_monitor", targetId: id })).toBe("https://panel.example.com/status");
     for (const none of ["", "http://localhost:3000", "nope"]) expect(alertUrl(none, node)).toBeNull();
   });
   it("says what a malware check found, and that it may be harmless", () => {
@@ -49,6 +50,11 @@ describe("alert messages", () => {
     expect(e.fields).toMatchObject([{ name: file, value: "It mines." }, { name: "More", value: "4 more in Arcten." }, { name: "Server", value: "Hub" }, { name: "Severity" }]);
     expect(alertUrl("https://panel.example.com", payload)).toBe(`https://panel.example.com/minecraft/external/${id}/files`);
     expect(embed("alert.firing", { ...payload, found: [{ file, result: "malware", signs: [] }] })).toMatchObject({ title: "Malware found on Hub", description: expect.stringContaining("Stop the server") });
+  });
+  it("names the uptime monitor that is down", () => {
+    const monitor = { kind: "uptime_down", severity: "critical", targetType: "uptime_monitor", targetId: id, targetLabel: "Shop", message: "Shop is down. The connection was refused.", firstSeenAt: "2026-12-29T09:50:00Z", resolvedAt: "2026-12-29T09:58:00Z" };
+    expect(alertEmail("alert.firing", monitor).subject).toBe("Arcten: Uptime monitor down (Shop)");
+    expect(embed("alert.resolved", monitor)).toMatchObject({ title: "Resolved: Uptime monitor down", fields: [{ name: "Where", value: "Shop" }, { name: "Lasted", value: "8 minutes" }] });
   });
   it("writes a readable email", () => {
     const mail = alertEmail("alert.firing", { ...node, url: "https://panel.example.com/nodes/1" });

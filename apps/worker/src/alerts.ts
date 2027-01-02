@@ -717,6 +717,16 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), kind = EXCLUDED.kind, message = EXCLUDED.message`;
 
+  // An uptime monitor's address. Once can be a hiccup, so it takes two failed checks in a row. The address itself
+  // is left out, as it can hold a key and alerts also go to email and chat.
+  await sql`
+    INSERT INTO alerts (id, organization_id, kind, severity, target_type, target_id, target_label, message, dedupe_key, last_seen_at)
+    SELECT gen_random_uuid(), m.organization_id, 'uptime_down', 'critical', 'uptime_monitor', m.id, m.name,
+           m.name || ' is down. ' || coalesce(m.last_error, ''), 'uptime_down:' || m.id, now()
+    FROM uptime_monitors m WHERE m.enabled AND m.last_status = 'down' AND m.consecutive_failures >= 2
+    ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
+    DO UPDATE SET last_seen_at = now(), target_label = EXCLUDED.target_label, message = EXCLUDED.message`;
+
   // Anything not re-seen this pass has recovered.
   const resolved = await sql`
     UPDATE alerts SET status = 'resolved', resolved_at = now()

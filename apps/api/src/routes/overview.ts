@@ -104,8 +104,8 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
         SELECT DISTINCT ON (database_id) database_id, status, error, created_at, finished_at
         FROM database_backups WHERE database_id = ANY(${databaseIds}) AND status IN ('running', 'succeeded', 'failed')
         ORDER BY database_id, created_at DESC` : [],
-      sql<{ severity: string; status: string; target_type: string; target_id: string; organization_id: string | null }[]>`
-        SELECT severity, status, target_type, target_id, organization_id FROM alerts WHERE (organization_id = ${org} OR organization_id IS NULL) AND status <> 'resolved'`,
+      sql<{ severity: string; status: string; target_type: string; target_id: string; target_label: string; message: string; first_seen_at: Date; organization_id: string | null }[]>`
+        SELECT severity, status, target_type, target_id, target_label, message, first_seen_at, organization_id FROM alerts WHERE (organization_id = ${org} OR organization_id IS NULL) AND status <> 'resolved'`,
     ]);
 
     const [resourceRows] = await Promise.all([
@@ -147,6 +147,9 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     for (const d of databases) {
       if (d.observed_state === "failed") push({ id: `db-${d.id}`, severity: "critical", kind: "database", title: `Database ${d.name} has failed`, reason: "Applications using this database may be erroring.", href: `/databases/${d.id}`, since: sinceOf(d.updated_at) });
     }
+    for (const a of alertRows) {
+      if (a.target_type === "uptime_monitor") push({ id: `uptime-${a.target_id}`, severity: "critical", kind: "uptime", title: `${a.target_label} is down`, reason: a.message.replace(`${a.target_label} is down. `, ""), href: "/status", since: sinceOf(a.first_seen_at) });
+    }
     const platform = subject.platformRole !== "none";
     let degradedNodes = 0;
     for (const n of nodeRows) {
@@ -182,7 +185,7 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     attention.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.since ?? "").localeCompare(a.since ?? ""));
 
-    const visibleAlerts = alertRows.filter((a) => a.organization_id === null ? platform : (ids as Record<string, Set<string>>)[a.target_type]?.has(a.target_id));
+    const visibleAlerts = alertRows.filter((a) => a.organization_id === null ? platform : a.target_type === "uptime_monitor" || (ids as Record<string, Set<string>>)[a.target_type]?.has(a.target_id));
     const tally = (rows: Wl[], failed: string[], degraded: string[]) => ({ total: rows.length, failed: rows.filter((r) => failed.includes(r.observed_state)).length, degraded: rows.filter((r) => degraded.includes(r.observed_state)).length });
     const mc = tally(servers, ["crashed", "failed"], ["unknown", "node_offline"]);
     return {

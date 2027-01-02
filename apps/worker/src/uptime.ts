@@ -31,7 +31,9 @@ export function uptimeChecker(sql: postgres.Sql, onError: (err: Error) => void, 
     await sql`
       WITH monitor AS (
         UPDATE uptime_monitors SET last_checked_at = now(), last_status = ${result.status}, last_latency_ms = ${result.latencyMs},
-          last_error = ${result.error}, consecutive_failures = CASE WHEN ${result.status === "up"} THEN 0 ELSE consecutive_failures + 1 END
+          last_error = ${result.error}, consecutive_failures = CASE WHEN ${result.status === "up"} THEN 0 ELSE consecutive_failures + 1 END,
+          -- The second failure in a row raises an alert (alerts.ts). Ask again soon, as the interval can be an hour.
+          next_check_at = CASE WHEN ${result.status === "down"} AND consecutive_failures = 0 THEN least(next_check_at, now() + interval '30 seconds') ELSE next_check_at END
         WHERE id = ${monitor.id} AND enabled AND updated_at = ${monitor.updated_at}::text::timestamptz
         RETURNING id)
       INSERT INTO uptime_checks (monitor_id, status, latency_ms, status_code, error)

@@ -42,6 +42,9 @@ function promFamily(name: string, help: string, type: "gauge" | "counter", sampl
 
 /** What alerts about a hosting provider and the servers there are about. People who may see providers see them. */
 const PROVIDER_TARGETS = ["external_server", "provider_connection"];
+/** Alerts about something that isn't a workload, and the permission to see what they are about. */
+const canSeeTarget = (subject: Awaited<ReturnType<typeof orgSubject>>, type: string) =>
+  PROVIDER_TARGETS.includes(type) ? can(subject, "providers.view") : type === "uptime_monitor" && can(subject, "org.read");
 
 export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk } = app.deps;
@@ -56,12 +59,11 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
     if (alert.organization_id === null) return subject.platformRole !== "none";
     if (alert.target_type === "service") return canReadResource(auth, orgId, subject, { type: "service", id: alert.target_id });
     if (alert.target_type === "minecraft_server") return canReadResource(auth, orgId, subject, { type: "minecraft_server", id: alert.target_id });
-    if (PROVIDER_TARGETS.includes(alert.target_type)) return can(subject, "providers.view");
     if (alert.target_type === "database") {
       const [database] = await sql<{ project_id: string }[]>`SELECT project_id FROM managed_databases WHERE id = ${alert.target_id} AND organization_id = ${orgId} AND deleted_at IS NULL`;
       return database ? canReadResource(auth, orgId, subject, { type: "project", id: database.project_id }) : false;
     }
-    return false;
+    return canSeeTarget(subject, alert.target_type);
   }
 
   app.get("/organizations/:orgId/monitoring/thresholds", {
@@ -170,8 +172,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         if (row.target_type === "service") return visibleServiceIds.has(row.target_id) ? row : null;
         if (row.target_type === "minecraft_server") return visibleMinecraftIds.has(row.target_id) ? row : null;
         if (row.target_type === "database") return visibleDatabaseIds.has(row.target_id) ? row : null;
-        if (PROVIDER_TARGETS.includes(row.target_type)) return can(subject, "providers.view") ? row : null;
-        return null;
+        return canSeeTarget(subject, row.target_type) ? row : null;
       }));
       const visibleNodeIds = [...new Set([...visibleServices, ...visibleMinecraft, ...visibleDatabases].flatMap((row) => row.node_id ? [row.node_id] : []))];
       const nodeRows = visibleNodeIds.length ? await sql<{ connection_state: string }[]>`SELECT connection_state FROM nodes WHERE id = ANY(${visibleNodeIds}) AND removed_at IS NULL` : [];
@@ -535,7 +536,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         : row.target_type === "service" ? visibleServiceIds.has(row.target_id)
           : row.target_type === "minecraft_server" ? visibleMinecraftIds.has(row.target_id)
             : row.target_type === "database" ? visibleDatabaseIds.has(row.target_id)
-              : PROVIDER_TARGETS.includes(row.target_type) && can(subject, "providers.view"));
+              : canSeeTarget(subject, row.target_type));
       const alertCounts = new Map<string, number>();
       for (const row of visibleAlertRows) alertCounts.set(`${row.severity}\0${row.status}`, (alertCounts.get(`${row.severity}\0${row.status}`) ?? 0) + 1);
       const alerts = [...alertCounts].map(([key, count]) => { const [severity, status] = key.split("\0"); return { severity: severity!, status: status!, count }; });
@@ -644,7 +645,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
                  (target_type = 'service' AND target_id = ANY(${visibleServiceIds})) OR
                  (target_type = 'minecraft_server' AND target_id = ANY(${visibleMinecraftIds})) OR
                  (target_type = 'database' AND target_id = ANY(${visibleDatabaseIds})) OR
-                 (${can(subject, "providers.view")} AND target_type = ANY(${PROVIDER_TARGETS}))))
+                 target_type = ANY(${[...PROVIDER_TARGETS, "uptime_monitor"].filter((type) => canSeeTarget(subject, type))})))
                OR (organization_id IS NULL AND ${subject.platformRole !== "none"}))
           ${status === "all" ? sql`` : status === "resolved" ? sql`AND status = 'resolved'` : sql`AND status <> 'resolved'`}
         ORDER BY (severity = 'critical') DESC, last_seen_at DESC, id DESC LIMIT 200`;

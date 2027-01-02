@@ -18,7 +18,7 @@ const TITLES: Record<string, string> = {
   node_tcp_syn_received_high: "Many half-open connections on a node", node_network_traffic_spike: "Traffic spike on a node", wireguard_peer_stale: "WireGuard peer not answering",
   minecraft_down: "Minecraft server down", minecraft_tick_performance: "Minecraft server running slowly", server_lag: "Server lag",
   plugin_update_broken: "Plugins not working after an update", plugin_malware: "Malware check: plugins", file_malware: "Malware check: files",
-  provider_signed_out: "Signed out of a hosting provider", provider_unreachable: "Hosting provider can't be reached", database_retired_primary_unstopped: "Old database primary still running",
+  uptime_down: "Uptime monitor down", provider_signed_out: "Signed out of a hosting provider", provider_unreachable: "Hosting provider can't be reached", database_retired_primary_unstopped: "Old database primary still running",
 };
 const WAITING: Record<string, string> = { database: "waiting for its database", web: "waiting for the internet", disk: "reading or writing files", chunks: "waiting for chunks" };
 
@@ -48,7 +48,7 @@ export function alertUrl(publicUrl: string, data: Data): string | null {
   const page = kind === "plugin_malware" || kind.startsWith("plugin_update") ? "/plugins" : kind === "file_malware" ? "/files" : kind === "server_lag" ? "/upkeep" : "";
   const path = !id ? "/monitoring" : ({
     node: `/nodes/${id}`, service: `/services/${id}`, database: `/databases/${id}`,
-    minecraft_server: `/minecraft/${id}${page}`, external_server: `/minecraft/external/${id}${page}`, provider_connection: "/providers",
+    minecraft_server: `/minecraft/${id}${page}`, external_server: `/minecraft/external/${id}${page}`, provider_connection: "/providers", uptime_monitor: "/status",
   } as Record<string, string>)[str(data.targetType)] ?? "/monitoring";
   return `${base.origin}${base.pathname.replace(/\/$/, "")}${path}`;
 }
