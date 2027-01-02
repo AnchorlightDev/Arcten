@@ -108,8 +108,18 @@ export function BrowserAlertNotifications() {
     retry: false,
   });
 
+  const prefs = useQuery({
+    queryKey: ["notification-prefs", org.id],
+    queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/notification-preferences", { params: { path: { orgId: org.id } } })),
+    enabled: enabled && !backgroundPushEnabled(),
+    refetchInterval: 5 * 60_000,
+    retry: false,
+  });
+
   useEffect(() => {
-    if (!enabled || backgroundPushEnabled() || permission !== "granted" || !alerts.data) return;
+    // Waits for the preferences, so nothing that is turned off slips through. If they can't be read, everything shows.
+    if (!enabled || backgroundPushEnabled() || permission !== "granted" || !alerts.data || prefs.isPending) return;
+    const muted = new Set<string>(prefs.data?.items.filter((p) => !p.inAppEnabled).map((p) => p.category));
     const key = `arcten.browser-alert-notifications.seen.${org.id}`;
     const active = alerts.data.items.filter((alert) => alert.status !== "resolved");
     const seen = readSeen(key);
@@ -121,6 +131,7 @@ export function BrowserAlertNotifications() {
     for (const alert of active) {
       if (seenIds.has(alert.id)) continue;
       seenIds.add(alert.id);
+      if (muted.has(alert.category)) continue;
       const options: NotificationOptions = {
         body: `${alert.severity}: ${alert.targetLabel} needs attention. Open Arcten to review the alert.`,
         icon: "/arcten-symbol.svg",
@@ -133,7 +144,7 @@ export function BrowserAlertNotifications() {
       }).catch(() => {});
     }
     localStorage.setItem(key, JSON.stringify([...seenIds].slice(-500)));
-  }, [alerts.data, enabled, org.id, permission]);
+  }, [alerts.data, prefs.data, prefs.isPending, enabled, org.id, permission]);
 
   return null;
 }

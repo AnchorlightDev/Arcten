@@ -185,7 +185,7 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     attention.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (b.since ?? "").localeCompare(a.since ?? ""));
 
-    const visibleAlerts = alertRows.filter((a) => a.organization_id === null ? platform : a.target_type === "uptime_monitor" || (ids as Record<string, Set<string>>)[a.target_type]?.has(a.target_id));
+    const visibleAlerts = alertRows.filter((a) => a.organization_id === null ? platform : a.target_type === "uptime_monitor" || (a.target_type === "node" && platform) || (ids as Record<string, Set<string>>)[a.target_type]?.has(a.target_id));
     const tally = (rows: Wl[], failed: string[], degraded: string[]) => ({ total: rows.length, failed: rows.filter((r) => failed.includes(r.observed_state)).length, degraded: rows.filter((r) => degraded.includes(r.observed_state)).length });
     const mc = tally(servers, ["crashed", "failed"], ["unknown", "node_offline"]);
     return {

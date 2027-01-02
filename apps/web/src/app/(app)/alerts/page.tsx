@@ -1,14 +1,12 @@
 "use client";
 
+import { CONDITION_LIMITS, CONDITION_TARGETS, ruleNeedsNodes, type RuleCondition as ConditionType, type RuleTarget as TargetType } from "@arcten/core/alert-rules";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, BellPlus, Mail, MessageSquare, Plus, Power, PowerOff, Trash2, Webhook, Zap } from "lucide-react";
 import { useState } from "react";
 import { Button, cx, EmptyState, ErrorBanner, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { useOrg } from "@/lib/org";
-
-type ConditionType = "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
-type TargetType = "all" | "service" | "node" | "database" | "minecraft_server";
 
 const CONDITION_LABELS: Record<ConditionType, string> = {
   service_down: "Service down",
@@ -23,12 +21,47 @@ const CONDITION_LABELS: Record<ConditionType, string> = {
 };
 
 const TARGET_LABELS: Record<TargetType, string> = {
-  all: "All resources",
-  service: "Specific service",
-  node: "Specific node",
-  database: "Specific database",
-  minecraft_server: "Specific Minecraft server",
+  all: "Everything",
+  service: "Services",
+  node: "Nodes",
+  database: "Databases",
+  minecraft_server: "Minecraft servers",
 };
+
+const LIMIT_LABELS: Partial<Record<ConditionType, string>> = {
+  cpu_threshold: "Alert from this % of the CPU limit",
+  memory_threshold: "Alert from this % of the memory limit",
+  error_log_rate: "Errors in five minutes",
+  minecraft_tps_low: "Alert below this TPS",
+};
+
+type NewRule = { name: string; conditionType: ConditionType; targetType: TargetType; targetId?: string; threshold?: { value?: number }; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number; notifyChannels?: string[] };
+
+/** What a rule can be about, one type at a time. Ids are looked up when the form or the list needs their names. */
+function useTargets(type: TargetType) {
+  const { org } = useOrg();
+  const path = { orgId: org.id };
+  return useQuery({
+    queryKey: ["alert-rule-targets", org.id, type],
+    enabled: type !== "all",
+    queryFn: async (): Promise<{ id: string; name: string }[]> => {
+      const pick = (items: { id: string; name: string }[]) => items.map(({ id, name }) => ({ id, name }));
+      if (type === "service") return pick((await unwrap(api.GET("/api/v1/organizations/{orgId}/services", { params: { path } }))).items);
+      if (type === "database") return pick((await unwrap(api.GET("/api/v1/organizations/{orgId}/databases", { params: { path } }))).items);
+      if (type === "node") return pick((await unwrap(api.GET("/api/v1/nodes"))).items);
+      const own = pick((await unwrap(api.GET("/api/v1/organizations/{orgId}/minecraft/servers", { params: { path, query: {} } }))).items);
+      // Not everyone may see the servers at a hosting provider.
+      const hosted = await unwrap(api.GET("/api/v1/organizations/{orgId}/providers/servers", { params: { path } })).catch(() => null);
+      return [...own, ...(hosted ?? []).filter((s) => !own.some((o) => o.id === s.id)).map((s) => ({ id: s.id, name: s.name ?? "Unnamed server" }))];
+    },
+  });
+}
+
+function RuleTarget({ type, id }: { type: TargetType; id: string | null }) {
+  const targets = useTargets(id ? type : "all");
+  if (!id) return <>{type === "all" ? "everything" : `all ${type === "minecraft_server" ? "Minecraft servers" : TARGET_LABELS[type].toLowerCase()}`}</>;
+  return <>{targets.data ? targets.data.find((t) => t.id === id)?.name ?? "something that no longer exists" : "..."}</>;
+}
 
 const SEVERITY_STYLES: Record<string, string> = {
   info: "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
@@ -56,7 +89,7 @@ export default function AlertsPage() {
   });
 
   const createRule = useMutation({
-    mutationFn: (body: { name: string; conditionType: ConditionType; targetType: TargetType; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number }) =>
+    mutationFn: (body: NewRule) =>
       unwrap(api.POST("/api/v1/organizations/{orgId}/alert-rules", { params: { path: { orgId: org.id } }, body })),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["alert-rules", org.id] }); setShowCreate(false); },
   });
@@ -130,7 +163,10 @@ export default function AlertsPage() {
             )}
           </div>
 
+          <p className="text-xs text-muted">Arcten already alerts on common problems by itself. Rules add to that, with your own limits, severity and channels.</p>
+
           {rules.error && <ErrorBanner message={errorMessage(rules.error)} />}
+          {(toggleRule.error || deleteRule.error) && <ErrorBanner message={errorMessage(toggleRule.error ?? deleteRule.error)} />}
 
           {rules.isLoading ? (
             <div className="space-y-2">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-16 w-full rounded-md" />)}</div>
@@ -154,7 +190,8 @@ export default function AlertsPage() {
                     </div>
                     <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
                       {CONDITION_LABELS[rule.conditionType] ?? rule.conditionType}
-                      {" on "}{TARGET_LABELS[rule.targetType] ?? rule.targetType}
+                      {CONDITION_LIMITS[rule.conditionType] && ` (${Number(rule.threshold.value ?? CONDITION_LIMITS[rule.conditionType]!.default)}${rule.conditionType.endsWith("_threshold") ? "%" : ""})`}
+                      {" on "}<RuleTarget type={rule.targetType} id={rule.targetId} />
                       {rule.notifyChannels.length > 0 && ` \u00b7 ${rule.notifyChannels.length} channel${rule.notifyChannels.length === 1 ? "" : "s"}`}
                       {` \u00b7 ${rule.cooldownMinutes}m cooldown`}
                     </div>
@@ -177,7 +214,7 @@ export default function AlertsPage() {
             </div>
           )}
 
-          <CreateRuleModal open={showCreate} onOpenChange={setShowCreate} onSubmit={(data) => createRule.mutate(data)} error={createRule.error ? errorMessage(createRule.error) : null} />
+          <CreateRuleModal channels={(channels.data?.items ?? []).filter((c) => !c.organizationId || c.organizationId === org.id)} open={showCreate} onOpenChange={setShowCreate} onSubmit={(data) => createRule.mutate(data)} error={createRule.error ? errorMessage(createRule.error) : null} />
         </>
       )}
 
@@ -255,18 +292,34 @@ export default function AlertsPage() {
   );
 }
 
-function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (data: { name: string; conditionType: ConditionType; targetType: TargetType; severity?: "info" | "warning" | "critical"; cooldownMinutes?: number }) => void; error: string | null }) {
+function CreateRuleModal({ open, onOpenChange, onSubmit, error, channels }: { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (data: NewRule) => void; error: string | null; channels: { id: string; name: string; enabled: boolean }[] }) {
+  const { user } = useOrg();
+  const admin = user.platformRole !== "none";
   const [name, setName] = useState("");
   const [conditionType, setConditionType] = useState<ConditionType>("service_down");
   const [targetType, setTargetType] = useState<TargetType>("all");
+  const [targetId, setTargetId] = useState("");
+  const [value, setValue] = useState("");
   const [severity, setSeverity] = useState("warning");
   const [cooldown, setCooldown] = useState("15");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const targets = useTargets(open ? targetType : "all");
+  const limit = CONDITION_LIMITS[conditionType];
+  const input = "mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
+
+  function chooseCondition(next: ConditionType) {
+    setConditionType(next);
+    setValue("");
+    if (!CONDITION_TARGETS[next].includes(targetType)) { setTargetType("all"); setTargetId(""); }
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     onSubmit({
       name, conditionType, targetType,
-      severity: severity as "warning", cooldownMinutes: Number(cooldown),
+      ...(targetId ? { targetId } : {}),
+      ...(limit && value ? { threshold: { value: Number(value) } } : {}),
+      severity: severity as "warning", cooldownMinutes: Number(cooldown), notifyChannels: chosen,
     });
   }
 
@@ -282,17 +335,35 @@ function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolea
 
         <label className="block">
           <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Condition</span>
-          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={conditionType} onChange={(e) => setConditionType(e.target.value as ConditionType)}>
-            {Object.entries(CONDITION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={conditionType} onChange={(e) => chooseCondition(e.target.value as ConditionType)}>
+            {Object.entries(CONDITION_LABELS).filter(([k]) => admin || !ruleNeedsNodes(k as ConditionType, "all")).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
 
         <label className="block">
           <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Applies to</span>
-          <select className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={targetType} onChange={(e) => setTargetType(e.target.value as TargetType)}>
-            {Object.entries(TARGET_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          <select className={input} value={targetType} onChange={(e) => { setTargetType(e.target.value as TargetType); setTargetId(""); }}>
+            {CONDITION_TARGETS[conditionType].filter((t) => admin || t !== "node").map((t) => <option key={t} value={t}>{TARGET_LABELS[t]}</option>)}
           </select>
         </label>
+
+        {targetType !== "all" && (
+          <label className="block">
+            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Which one</span>
+            <select className={input} value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+              <option value="">All of them</option>
+              {targets.data?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            {targets.error && <span className="mt-1 block text-xs text-red-500">{errorMessage(targets.error)}</span>}
+          </label>
+        )}
+
+        {limit && (
+          <label className="block">
+            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{LIMIT_LABELS[conditionType]}</span>
+            <input type="number" step="any" min={limit.min} max={limit.max} className={input} value={value} onChange={(e) => setValue(e.target.value)} placeholder={String(limit.default)} />
+          </label>
+        )}
 
         <div className="grid grid-cols-2 gap-4">
           <label className="block">
@@ -308,6 +379,22 @@ function CreateRuleModal({ open, onOpenChange, onSubmit, error }: { open: boolea
             <input type="number" min={1} max={1440} className="mt-1 block w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" value={cooldown} onChange={(e) => setCooldown(e.target.value)} />
           </label>
         </div>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">After raising an alert, the rule waits this long before raising another about the same thing.</p>
+
+        {channels.length > 0 && (
+          <fieldset>
+            <legend className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Send to</legend>
+            <div className="mt-1 space-y-1">
+              {channels.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="accent-accent" checked={chosen.includes(c.id)} onChange={(e) => setChosen((prev) => e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id))} />
+                  {c.name}{!c.enabled && " (paused)"}
+                </label>
+              ))}
+            </div>
+            <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">Choose none to send to all of them.</span>
+          </fieldset>
+        )}
 
         <div className="flex justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-zinc-700">
           <Button variant="ghost" onClick={() => onOpenChange(false)} type="button">Cancel</Button>

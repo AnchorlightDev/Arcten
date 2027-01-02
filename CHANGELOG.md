@@ -6,6 +6,16 @@
 ## Unreleased
 
 ### Added
+- **Alert rules that work**: rules on the Alerts page used to be saved and then ignored. They
+  now raise alerts. You can choose one service, database, server or node, set the limit for
+  CPU, memory, log errors or TPS, and pick which channels hear about it. Rules you already
+  made start working with this update. Rules about nodes are for platform administrators.
+- **Notification preferences that work**: what you choose on your Account page now decides which
+  alerts reach you by email, as a push notification and while the panel is open. Email is
+  new: it is off until you turn it on, and only covers what you may see. If you saved your
+  preferences before with Email ticked, you will start to get those emails. Minecraft
+  servers, uptime monitors and hosting providers have their own line. Deployment succeeded
+  and the two about incidents are gone, as Arcten never sent those.
 - **Alerts for uptime monitors**: when an address is down twice in a row, Arcten raises an
   alert, sends it to your Discord, email and webhook destinations and as a browser
   notification, and tells you when the address is back. It also shows on the Overview page.

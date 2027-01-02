@@ -15,7 +15,7 @@ import { pruneServiceLogs } from "./service-logs.js";
 import { rolloutDriver } from "./rollouts.js";
 import { deploymentOrchestrator } from "./deployments.js";
 import { scheduledMinecraftBackups } from "./scheduled-backups.js";
-import { alertNotificationDelivery, browserPushDelivery, invitationEmailDelivery, notificationMasterKey, passwordResetDelivery } from "./notifications.js";
+import { alertNotificationDelivery, browserPushDelivery, invitationEmailDelivery, notificationMasterKey, personalEmailDelivery, passwordResetDelivery } from "./notifications.js";
 import { databaseReconciler } from "./databases.js";
 import { databaseReplicationMonitor } from "./database-replication-monitor.js";
 import { databaseAutoFailover } from "./database-auto-failover.js";
@@ -60,6 +60,7 @@ const log = (msg: string, extra: Record<string, unknown> = {}) =>
 const notificationKey = notificationMasterKey(process.env.ARCTEN_MASTER_KEY);
 const github = pluginGitHub(sql, notificationKey);
 const deliverNotifications = alertNotificationDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL);
+const deliverPersonalEmails = personalEmailDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL);
 const deliverBrowserPush = browserPushDelivery(sql, notificationKey, process.env.ARCTEN_VAPID_PUBLIC_KEY, process.env.ARCTEN_VAPID_PRIVATE_KEY, process.env.ARCTEN_VAPID_SUBJECT);
 const deliverPasswordResets = passwordResetDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
 const deliverInvitations = invitationEmailDelivery(sql, notificationKey, process.env.ARCTEN_PUBLIC_URL ?? "http://localhost:3000");
@@ -129,6 +130,12 @@ const JOBS: Job[] = [
     everyMs: 10_000,
     timeoutMs: 30_000,
     run: deliverNotifications,
+  },
+  {
+    name: "deliver-personal-alert-emails",
+    everyMs: 10_000,
+    timeoutMs: 120_000,
+    run: deliverPersonalEmails,
   },
   {
     name: "deliver-browser-push-notifications",

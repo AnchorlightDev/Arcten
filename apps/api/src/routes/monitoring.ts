@@ -1,12 +1,12 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../audit.js";
-import { hasAccess, type Scope } from "../access.js";
+import { canReadAlert as mayReadAlert, canSeeTarget, hasAccess, PROVIDER_TARGETS, type Scope } from "../access.js";
+import { CONDITION_LIMITS, CONDITION_TARGETS, RULE_CONDITIONS, RULE_TARGETS, ruleNeedsNodes, type RuleCondition, type RuleTarget } from "@arcten/core/alert-rules";
 import { Cloudflare, getCloudflareConfig, zoneForDomain } from "../cloudflare.js";
-import { demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
+import { ApiError, demand, ErrorBody, noContent, notFound, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { Id, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
-import { can } from "../rbac.js";
 
 const OrgParams = z.object({ orgId: Id });
 
@@ -21,7 +21,7 @@ const DEFAULT_ALERT_THRESHOLDS = { minecraftTpsMin: 18, minecraftMsptMeanMax: 50
 
 const Count = z.object({ total: z.number(), unhealthy: z.number() });
 const Alert = z.object({
-  id: Id, kind: z.string(), severity: z.enum(["info", "warning", "critical"]), status: z.enum(["active", "acknowledged", "resolved"]),
+  id: Id, kind: z.string(), /** Which of the notification preferences it falls under. */ category: z.string(), severity: z.enum(["info", "warning", "critical"]), status: z.enum(["active", "acknowledged", "resolved"]),
   targetType: z.string(), targetId: Id, targetLabel: z.string(), message: z.string(), platformWide: z.boolean(),
   firstSeenAt: z.string(), lastSeenAt: z.string(), acknowledgedAt: z.string().nullable(),
 });
@@ -40,12 +40,6 @@ function promFamily(name: string, help: string, type: "gauge" | "counter", sampl
   return [`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, ...samples].join("\n");
 }
 
-/** What alerts about a hosting provider and the servers there are about. People who may see providers see them. */
-const PROVIDER_TARGETS = ["external_server", "provider_connection"];
-/** Alerts about something that isn't a workload, and the permission to see what they are about. */
-const canSeeTarget = (subject: Awaited<ReturnType<typeof orgSubject>>, type: string) =>
-  PROVIDER_TARGETS.includes(type) ? can(subject, "providers.view") : type === "uptime_monitor" && can(subject, "org.read");
-
 export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
   const { sql, mk } = app.deps;
 
@@ -55,16 +49,8 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       tokenOrganizationId: auth.tokenOrganizationId, orgId, target, permission });
   }
 
-  async function canReadAlert(auth: AuthContext, orgId: string, subject: Awaited<ReturnType<typeof orgSubject>>, alert: { target_type: string; target_id: string; organization_id: string | null }) {
-    if (alert.organization_id === null) return subject.platformRole !== "none";
-    if (alert.target_type === "service") return canReadResource(auth, orgId, subject, { type: "service", id: alert.target_id });
-    if (alert.target_type === "minecraft_server") return canReadResource(auth, orgId, subject, { type: "minecraft_server", id: alert.target_id });
-    if (alert.target_type === "database") {
-      const [database] = await sql<{ project_id: string }[]>`SELECT project_id FROM managed_databases WHERE id = ${alert.target_id} AND organization_id = ${orgId} AND deleted_at IS NULL`;
-      return database ? canReadResource(auth, orgId, subject, { type: "project", id: database.project_id }) : false;
-    }
-    return canSeeTarget(subject, alert.target_type);
-  }
+  const canReadAlert = (auth: AuthContext, orgId: string, subject: Awaited<ReturnType<typeof orgSubject>>, alert: { target_type: string; target_id: string; organization_id: string | null }) =>
+    mayReadAlert(sql, { userId: auth.userId, platformRole: subject.platformRole, orgRole: subject.orgRole, tokenScopes: subject.tokenScopes, tokenOrganizationId: auth.tokenOrganizationId }, orgId, alert);
 
   app.get("/organizations/:orgId/monitoring/thresholds", {
     schema: { tags: ["Monitoring"], summary: "Read organisation Minecraft alert thresholds", params: OrgParams,
@@ -638,20 +624,20 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const visibleMinecraftIds = visibleMinecraft.filter((id): id is string => id !== null);
       const visibleDatabaseIds = visibleDatabases.filter((id): id is string => id !== null);
       const rows = await sql<
-        { id: string; kind: string; severity: "info" | "warning" | "critical"; status: "active" | "acknowledged" | "resolved"; target_type: string; target_id: string; target_label: string; message: string; organization_id: string | null; first_seen_at: Date; last_seen_at: Date; acknowledged_at: Date | null }[]
-      >`SELECT id, kind, severity, status, target_type, target_id, target_label, message, organization_id, first_seen_at, last_seen_at, acknowledged_at
+        { id: string; kind: string; category: string; severity: "info" | "warning" | "critical"; status: "active" | "acknowledged" | "resolved"; target_type: string; target_id: string; target_label: string; message: string; organization_id: string | null; first_seen_at: Date; last_seen_at: Date; acknowledged_at: Date | null }[]
+      >`SELECT id, kind, category, severity, status, target_type, target_id, target_label, message, organization_id, first_seen_at, last_seen_at, acknowledged_at
         FROM alerts
         WHERE ((organization_id = ${req.params.orgId} AND (
                  (target_type = 'service' AND target_id = ANY(${visibleServiceIds})) OR
                  (target_type = 'minecraft_server' AND target_id = ANY(${visibleMinecraftIds})) OR
                  (target_type = 'database' AND target_id = ANY(${visibleDatabaseIds})) OR
-                 target_type = ANY(${[...PROVIDER_TARGETS, "uptime_monitor"].filter((type) => canSeeTarget(subject, type))})))
+                 target_type = ANY(${[...PROVIDER_TARGETS, "uptime_monitor", "node"].filter((type) => canSeeTarget(subject, type))})))
                OR (organization_id IS NULL AND ${subject.platformRole !== "none"}))
           ${status === "all" ? sql`` : status === "resolved" ? sql`AND status = 'resolved'` : sql`AND status <> 'resolved'`}
         ORDER BY (severity = 'critical') DESC, last_seen_at DESC, id DESC LIMIT 200`;
       return {
         items: rows.map((r) => ({
-          id: r.id, kind: r.kind, severity: r.severity, status: r.status, targetType: r.target_type, targetId: r.target_id,
+          id: r.id, kind: r.kind, category: r.category, severity: r.severity, status: r.status, targetType: r.target_type, targetId: r.target_id,
           targetLabel: r.target_label, message: r.message, platformWide: r.organization_id === null,
           firstSeenAt: isoReq(r.first_seen_at), lastSeenAt: isoReq(r.last_seen_at), acknowledgedAt: r.acknowledged_at ? isoReq(r.acknowledged_at) : null,
         })),
@@ -691,17 +677,44 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
 
   // ── Alert rules ───────────────────────────────────────────────────────────
 
-  const CONDITION_TYPES = ["service_down", "service_unhealthy", "node_offline", "cpu_threshold", "memory_threshold", "error_log_rate", "deployment_failed", "database_unhealthy", "minecraft_tps_low"] as const;
-  const TARGET_TYPES = ["service", "node", "database", "minecraft_server", "all"] as const;
   const SEVERITIES = ["info", "warning", "critical"] as const;
 
   const AlertRuleSchema = z.object({
     id: Id, name: z.string(), enabled: z.boolean(),
-    conditionType: z.enum(CONDITION_TYPES), targetType: z.enum(TARGET_TYPES), targetId: z.string().nullable(),
+    conditionType: z.enum(RULE_CONDITIONS), targetType: z.enum(RULE_TARGETS), targetId: z.string().nullable(),
     threshold: z.record(z.string(), z.unknown()), severity: z.enum(SEVERITIES),
     cooldownMinutes: z.number().int(), notifyChannels: z.array(z.string()),
     lastTriggeredAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string(),
   });
+
+  const Threshold = z.object({
+    /** For CPU and memory the percentage of the limit, for error logs how many in five minutes, for Minecraft the TPS it must stay above. */
+    value: z.number().optional(),
+  });
+  const invalidRule = (message: string) => new ApiError(400, "invalid_alert_rule", message);
+
+  /** Turns down rules that could never raise an alert, or would tell people about nodes they can't see. */
+  async function checkRule(s: Awaited<ReturnType<typeof orgSubject>>, orgId: string, rule: { conditionType: RuleCondition; targetType: RuleTarget; targetId: string | null; threshold: Record<string, unknown>; notifyChannels: string[] }) {
+    const { conditionType: condition, targetType: target, targetId: id } = rule;
+    if (!CONDITION_TARGETS[condition].includes(target)) throw invalidRule(`The condition ${condition} can't be about ${target}. Choose one of: ${CONDITION_TARGETS[condition].join(", ")}.`);
+    if (ruleNeedsNodes(condition, target) && s.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can make alert rules about nodes.");
+    if (target === "all" && id) throw invalidRule("A rule for everything can't also name one resource.");
+    const limit = CONDITION_LIMITS[condition], value = rule.threshold.value;
+    if (limit && value !== undefined && (typeof value !== "number" || value < limit.min || value > limit.max)) throw invalidRule(`The limit for ${condition} must be between ${limit.min} and ${limit.max}.`);
+    if (id) {
+      const found = target === "node" ? await sql`SELECT 1 FROM nodes WHERE id = ${id} AND removed_at IS NULL`
+        : target === "service" ? await sql`SELECT 1 FROM services WHERE id = ${id} AND organization_id = ${orgId} AND deleted_at IS NULL`
+        : target === "database" ? await sql`SELECT 1 FROM managed_databases WHERE id = ${id} AND organization_id = ${orgId} AND deleted_at IS NULL`
+        : await sql`SELECT 1 FROM minecraft_servers WHERE id = ${id} AND organization_id = ${orgId} AND deleted_at IS NULL
+                    UNION ALL SELECT 1 FROM external_server_bindings WHERE id = ${id} AND organization_id = ${orgId}`;
+      if (!found.length) throw invalidRule("What this rule is about wasn't found in this organisation.");
+    }
+    const channels = [...new Set(rule.notifyChannels)];
+    if (channels.length) {
+      const known = await sql`SELECT id FROM alert_webhooks WHERE id = ANY(${channels}) AND (organization_id IS NULL OR organization_id = ${orgId})`;
+      if (known.length !== channels.length) throw invalidRule("A chosen notification channel doesn't exist, or is for another organisation.");
+    }
+  }
 
   app.get(
     "/organizations/:orgId/alert-rules",
@@ -739,15 +752,16 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         params: OrgParams,
         body: z.object({
           name: z.string().trim().min(1).max(120),
-          conditionType: z.enum(CONDITION_TYPES),
-          targetType: z.enum(TARGET_TYPES),
-          targetId: Id.optional(),
-          threshold: z.record(z.string(), z.unknown()).default({}),
+          conditionType: z.enum(RULE_CONDITIONS),
+          targetType: z.enum(RULE_TARGETS),
+          /** Without one, the rule is about all of them. */
+          targetId: Id.nullish(),
+          threshold: Threshold.default({}),
           severity: z.enum(SEVERITIES).default("warning"),
           cooldownMinutes: z.number().int().min(1).max(1440).default(15),
           notifyChannels: z.array(Id).max(10).default([]),
         }),
-        response: { 201: AlertRuleSchema, 403: ErrorBody },
+        response: { 201: AlertRuleSchema, 400: ErrorBody, 403: ErrorBody },
       },
     },
     async (req, reply) => {
@@ -756,6 +770,7 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       demand(s, "service.operate");
       const id = newId();
       const b = req.body;
+      await checkRule(s, req.params.orgId, { ...b, targetId: b.targetId ?? null });
       const [row] = await sql<{ created_at: Date; updated_at: Date }[]>`
         INSERT INTO alert_rules (id, organization_id, name, condition_type, target_type, target_id, threshold, severity, cooldown_minutes, notify_channels, created_by)
         VALUES (${id}, ${req.params.orgId}, ${b.name}, ${b.conditionType}, ${b.targetType}, ${b.targetId ?? null}, ${sql.json(b.threshold as never)}, ${b.severity}, ${b.cooldownMinutes}, ${b.notifyChannels}, ${auth.userId})
@@ -779,15 +794,15 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
         body: z.object({
           name: z.string().trim().min(1).max(120).optional(),
           enabled: z.boolean().optional(),
-          conditionType: z.enum(CONDITION_TYPES).optional(),
-          targetType: z.enum(TARGET_TYPES).optional(),
+          conditionType: z.enum(RULE_CONDITIONS).optional(),
+          targetType: z.enum(RULE_TARGETS).optional(),
           targetId: Id.nullable().optional(),
-          threshold: z.record(z.string(), z.unknown()).optional(),
+          threshold: Threshold.optional(),
           severity: z.enum(SEVERITIES).optional(),
           cooldownMinutes: z.number().int().min(1).max(1440).optional(),
           notifyChannels: z.array(Id).max(10).optional(),
         }).refine((b) => Object.keys(b).length > 0),
-        response: { 204: z.null(), 403: ErrorBody, 404: ErrorBody },
+        response: { 204: z.null(), 400: ErrorBody, 403: ErrorBody, 404: ErrorBody },
       },
     },
     async (req, reply) => {
@@ -795,17 +810,29 @@ export const monitoringRoutes: FastifyPluginAsyncZod = async (app) => {
       const s = await orgSubject(sql, auth, req.params.orgId);
       demand(s, "service.operate");
       const b = req.body;
+      const [old] = await sql<{ condition_type: RuleCondition; target_type: RuleTarget; target_id: string | null; threshold: Record<string, unknown>; notify_channels: string[] }[]>`
+        SELECT condition_type, target_type, target_id, threshold, notify_channels FROM alert_rules WHERE id = ${req.params.ruleId} AND organization_id = ${req.params.orgId}`;
+      if (!old) throw notFound("Alert rule");
+      const conditionType = b.conditionType ?? old.condition_type, targetType = b.targetType ?? old.target_type;
+      // One resource of the old kind, or a limit for the old condition, means nothing for the new one.
+      const targetId = b.targetId !== undefined ? b.targetId : targetType === old.target_type ? old.target_id : null;
+      const threshold = b.threshold ?? (conditionType === old.condition_type ? old.threshold : {});
+      // A rule from before these checks, or about something deleted since, can still be renamed and turned off.
+      if (b.enabled || b.conditionType || b.targetType || b.targetId !== undefined || b.threshold || b.notifyChannels) await checkRule(s, req.params.orgId, { conditionType, targetType, targetId, threshold, notifyChannels: b.notifyChannels ?? [] });
+      else if (ruleNeedsNodes(conditionType, targetType) && s.platformRole === "none") throw new ApiError(403, "forbidden", "Only platform administrators can change alert rules about nodes.");
       const res = await sql`
         UPDATE alert_rules SET
           name = coalesce(${b.name ?? null}, name),
           enabled = coalesce(${b.enabled ?? null}, enabled),
-          condition_type = coalesce(${b.conditionType ?? null}, condition_type),
-          target_type = coalesce(${b.targetType ?? null}, target_type),
-          target_id = ${b.targetId !== undefined ? b.targetId : sql`target_id`},
-          threshold = ${b.threshold ? sql.json(b.threshold as never) : sql`threshold`},
+          condition_type = ${conditionType},
+          target_type = ${targetType},
+          target_id = ${targetId},
+          threshold = ${sql.json(threshold as never)},
           severity = coalesce(${b.severity ?? null}, severity),
           cooldown_minutes = coalesce(${b.cooldownMinutes ?? null}, cooldown_minutes),
           notify_channels = ${b.notifyChannels ? sql`${b.notifyChannels}` : sql`notify_channels`},
+          -- Rules about nodes only work while the person behind them is a platform administrator.
+          created_by = ${ruleNeedsNodes(conditionType, targetType) ? auth.userId : sql`created_by`},
           updated_at = now()
         WHERE id = ${req.params.ruleId} AND organization_id = ${req.params.orgId} RETURNING id`;
       if (!res.length) throw notFound("Alert rule");

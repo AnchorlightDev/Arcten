@@ -1,5 +1,6 @@
 "use client";
 
+import type { NotificationCategory } from "@arcten/core/alert-rules";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Laptop, Lock, ShieldCheck, User } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -150,7 +151,7 @@ function SessionsCard() {
 }
 
 function NotificationPreferencesCard() {
-  const { org } = useOrg();
+  const { org, user } = useOrg();
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["notification-prefs", org.id],
@@ -194,26 +195,27 @@ function NotificationPreferencesCard() {
     finally { setBusy(false); }
   }
 
-  const LABELS: Record<string, string> = {
+  const LABELS: Record<NotificationCategory, string> = {
     service_down: "Service down",
     service_unhealthy: "Service unhealthy",
-    node_offline: "Node offline",
-    cpu_threshold: "CPU threshold",
-    memory_threshold: "Memory threshold",
-    error_log_rate: "Error log rate",
     deployment_failed: "Deployment failed",
-    deployment_succeeded: "Deployment succeeded",
-    database_unhealthy: "Database unhealthy",
-    incident_created: "Incident created",
-    incident_resolved: "Incident resolved",
-    security_alert: "Security alert",
-    backup_failed: "Backup failed",
+    cpu_threshold: "High CPU use, or a service near its limits",
+    memory_threshold: "High memory use",
+    error_log_rate: "Many errors in the logs",
+    database_unhealthy: "Database problems",
+    backup_failed: "Backup or restore failed",
+    minecraft: "Minecraft servers: crashes, lag, restarts and updates",
+    uptime_down: "Uptime monitor down",
+    provider: "Hosting provider can't be reached",
+    security_alert: "Malware and other security alerts",
+    node_offline: "Node offline",
+    other: "Everything else",
   };
 
   return (
     <section>
       <h2 className="mb-2 text-[13px] font-semibold">Notification preferences</h2>
-      <p className="mb-3 text-xs text-muted">Choose which alerts reach you and how. These are your personal preferences for {org.name}.</p>
+      <p className="mb-3 text-xs text-muted">Choose which alerts reach you, and how, for {org.name}. Email goes to the address you sign in with. Browser notifications need to be turned on under Monitoring: Push reaches you when Arcten is closed, In-app while it is open.{user.platformRole !== "none" && " Alerts about nodes cover the whole platform, so for those your last saved choice counts in every organisation."} Everything still shows on the Monitoring page.</p>
       {error && <div className="mb-3"><ErrorBanner message={error} /></div>}
       {success && <p className="mb-2 text-xs text-ok">Preferences saved.</p>}
       <div className="card overflow-x-auto">
@@ -233,13 +235,13 @@ function NotificationPreferencesCard() {
               <tr key={p.category} className="hover:bg-raised/40">
                 <td className="px-4 py-2.5 font-medium">{LABELS[p.category] ?? p.category}</td>
                 <td className="px-4 py-2.5 text-center">
-                  <input type="checkbox" checked={p.emailEnabled} onChange={() => toggle(p.category, "emailEnabled")} className="accent-accent" />
+                  <input type="checkbox" aria-label={`${LABELS[p.category]}: email`} checked={p.emailEnabled} onChange={() => toggle(p.category, "emailEnabled")} className="accent-accent" />
                 </td>
                 <td className="px-4 py-2.5 text-center">
-                  <input type="checkbox" checked={p.pushEnabled} onChange={() => toggle(p.category, "pushEnabled")} className="accent-accent" />
+                  <input type="checkbox" aria-label={`${LABELS[p.category]}: push`} checked={p.pushEnabled} onChange={() => toggle(p.category, "pushEnabled")} className="accent-accent" />
                 </td>
                 <td className="px-4 py-2.5 text-center">
-                  <input type="checkbox" checked={p.inAppEnabled} onChange={() => toggle(p.category, "inAppEnabled")} className="accent-accent" />
+                  <input type="checkbox" aria-label={`${LABELS[p.category]}: in-app`} checked={p.inAppEnabled} onChange={() => toggle(p.category, "inAppEnabled")} className="accent-accent" />
                 </td>
               </tr>
             ))}

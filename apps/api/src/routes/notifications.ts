@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { z } from "zod";
+import { NOTIFICATION_CATEGORIES } from "@arcten/core/alert-rules";
 import { audit } from "../audit.js";
 import { ApiError, ErrorBody, notFound, orgSubject, requireAuth, demand } from "../http.js";
 import { Id } from "../schemas.js";
@@ -211,14 +212,6 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     return reply.code(204).send(null);
   });
 
-  const NOTIFICATION_CATEGORIES = [
-    "service_down", "service_unhealthy", "node_offline",
-    "cpu_threshold", "memory_threshold", "error_log_rate",
-    "deployment_failed", "deployment_succeeded",
-    "database_unhealthy", "incident_created", "incident_resolved",
-    "security_alert", "backup_failed",
-  ] as const;
-
   const Preference = z.object({
     category: z.enum(NOTIFICATION_CATEGORIES),
     emailEnabled: z.boolean(),
@@ -240,10 +233,11 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     const rows = await sql<Row[]>`SELECT category, email_enabled, push_enabled, in_app_enabled
       FROM notification_preferences WHERE user_id = ${auth.userId} AND organization_id = ${req.params.orgId}`;
     const saved = new Map(rows.map((r) => [r.category, r]));
+    // Until someone chooses, they get browser notifications but no email.
     return {
       items: NOTIFICATION_CATEGORIES.map((cat) => {
         const r = saved.get(cat);
-        return { category: cat, emailEnabled: r?.email_enabled ?? true, pushEnabled: r?.push_enabled ?? true, inAppEnabled: r?.in_app_enabled ?? true };
+        return { category: cat, emailEnabled: r?.email_enabled ?? false, pushEnabled: r?.push_enabled ?? true, inAppEnabled: r?.in_app_enabled ?? true };
       }),
     };
   });
@@ -272,7 +266,9 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
           VALUES (${auth.userId}, ${req.params.orgId}, ${p.category}, ${p.emailEnabled}, ${p.pushEnabled}, ${p.inAppEnabled})
           ON CONFLICT (user_id, organization_id, category) DO UPDATE SET
             email_enabled = EXCLUDED.email_enabled, push_enabled = EXCLUDED.push_enabled,
-            in_app_enabled = EXCLUDED.in_app_enabled, updated_at = now()`;
+            in_app_enabled = EXCLUDED.in_app_enabled, updated_at = now(),
+            email_from = CASE WHEN EXCLUDED.email_enabled AND NOT notification_preferences.email_enabled THEN now() ELSE notification_preferences.email_from END,
+            push_from = CASE WHEN EXCLUDED.push_enabled AND NOT notification_preferences.push_enabled THEN now() ELSE notification_preferences.push_from END`;
       }
     });
     return reply.code(204).send(null);

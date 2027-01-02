@@ -43,7 +43,7 @@ const ARTICLES: Article[] = [
     "Agent releases are signed. Publish once and every node updates itself: a canary first, then in batches. A node that cannot come back healthy rolls back on its own and the rollout pauses.",
   ] },
   { id: "monitoring", title: "Monitoring and alerts", routes: ["/monitoring"], body: [
-    "Monitoring shows resource usage for nodes and workloads. Enable browser notifications to be alerted while the panel is open.",
+    "Monitoring shows resource usage for nodes and workloads. Enable browser notifications to be alerted, and choose under Account which alerts reach you. Make your own alert rules under Alerts.",
   ] },
   { id: "backups", title: "Backups", routes: ["/backups", "/settings/backups"], body: [
     "Backups are arriving in Milestone 5. Backup destinations can already be configured under Settings.",

@@ -63866,6 +63866,9 @@
                           "kind": {
                             "type": "string"
                           },
+                          "category": {
+                            "type": "string"
+                          },
                           "severity": {
                             "type": "string",
                             "enum": [
@@ -63915,6 +63918,7 @@
                         "required": [
                           "id",
                           "kind",
+                          "category",
                           "severity",
                           "status",
                           "targetType",
@@ -64318,17 +64322,25 @@
                     ]
                   },
                   "targetId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "threshold": {
                     "default": {},
                     "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
+                    "properties": {
+                      "value": {
+                        "type": "number"
+                      }
+                    }
                   },
                   "severity": {
                     "default": "warning",
@@ -64485,6 +64497,43 @@
               }
             }
           },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "403": {
             "description": "Default Response",
             "content": {
@@ -64584,10 +64633,11 @@
                   },
                   "threshold": {
                     "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
+                    "properties": {
+                      "value": {
+                        "type": "number"
+                      }
+                    }
                   },
                   "severity": {
                     "type": "string",
@@ -64641,6 +64691,43 @@
         "responses": {
           "204": {
             "description": "Default Response"
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "correlationId": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "correlationId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "403": {
             "description": "Default Response",
@@ -66764,17 +66851,18 @@
                             "enum": [
                               "service_down",
                               "service_unhealthy",
-                              "node_offline",
+                              "deployment_failed",
                               "cpu_threshold",
                               "memory_threshold",
                               "error_log_rate",
-                              "deployment_failed",
-                              "deployment_succeeded",
                               "database_unhealthy",
-                              "incident_created",
-                              "incident_resolved",
+                              "backup_failed",
+                              "minecraft",
+                              "uptime_down",
+                              "provider",
                               "security_alert",
-                              "backup_failed"
+                              "node_offline",
+                              "other"
                             ]
                           },
                           "emailEnabled": {
@@ -66866,17 +66954,18 @@
                           "enum": [
                             "service_down",
                             "service_unhealthy",
-                            "node_offline",
+                            "deployment_failed",
                             "cpu_threshold",
                             "memory_threshold",
                             "error_log_rate",
-                            "deployment_failed",
-                            "deployment_succeeded",
                             "database_unhealthy",
-                            "incident_created",
-                            "incident_resolved",
+                            "backup_failed",
+                            "minecraft",
+                            "uptime_down",
+                            "provider",
                             "security_alert",
-                            "backup_failed"
+                            "node_offline",
+                            "other"
                           ]
                         },
                         "emailEnabled": {

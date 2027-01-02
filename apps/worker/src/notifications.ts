@@ -6,6 +6,7 @@ import { connect as connectTls, type TLSSocket } from "node:tls";
 import { createDecipheriv, createECDH, createHmac, createPrivateKey, sign as signJwt } from "node:crypto";
 import type postgres from "postgres";
 import { alertEmail, alertUrl, discordBody } from "./alert-message.js";
+import { canReadAlert, type AlertReader } from "@arcten/core/access";
 import { graphMailer, sendViaGraph } from "./graph-mail.js";
 
 type Sql = postgres.Sql;
@@ -221,6 +222,73 @@ async function alertDetails(tx: postgres.TransactionSql, alertId: string): Promi
   return found.length ? { foundCount: found.length, found: found.slice(0, 3) } : {};
 }
 
+/**
+ * What a person (u) chose for the kind of an alert (a). Alerts about nodes belong to no organisation, so for
+ * those the last choice they saved counts, whichever organisation it was in. No row when they never chose.
+ */
+const preference = (sql: Sql) => sql`
+  SELECT email_enabled, email_from, push_enabled, push_from FROM notification_preferences x
+  WHERE x.user_id = u.id AND x.category = a.category AND (x.organization_id = a.organization_id OR a.organization_id IS NULL)
+  ORDER BY x.updated_at DESC LIMIT 1`;
+
+const smtpReady = () => ["HOST", "USER", "PASSWORD", "FROM"].every((name) => process.env[`ARCTEN_SMTP_${name}`]);
+
+/** Emails alerts to the people who asked for that kind under Account, as far as they may see what they are about. */
+export function personalEmailDelivery(sql: Sql, masterKey: Buffer | null, publicUrl = "", send: typeof sendEmail = sendEmail) {
+  return async function tick(): Promise<Record<string, number>> {
+    // Nothing is queued without email, so that setting it up later doesn't send everything since.
+    if (send === sendEmail && !smtpReady() && !(await graphMailer(sql, masterKey))) return { skipped: 1 };
+    const found = await sql<{ user_id: string; platform_role: AlertReader["platformRole"]; org_role: AlertReader["orgRole"]; alert_id: string; event: string; organization_id: string | null; target_type: string; target_id: string }[]>`
+      SELECT u.id AS user_id, u.platform_role, m.role AS org_role, a.id AS alert_id, e.event, a.organization_id, a.target_type, a.target_id
+      FROM alerts a
+      CROSS JOIN LATERAL (VALUES (CASE WHEN a.status = 'resolved' THEN 'alert.resolved' ELSE 'alert.firing' END)) e(event)
+      JOIN users u ON u.disabled_at IS NULL
+      LEFT JOIN organization_memberships m ON m.organization_id = a.organization_id AND m.user_id = u.id
+      JOIN LATERAL (${preference(sql)}) p ON p.email_enabled AND a.first_seen_at >= p.email_from
+      WHERE a.last_seen_at > now() - interval '1 hour' AND (m.role IS NOT NULL OR u.platform_role <> 'none')
+        AND NOT EXISTS (SELECT 1 FROM email_notification_deliveries d WHERE d.user_id = u.id AND d.alert_id = a.id AND d.event = e.event)
+        -- That something is over only matters to those who were told of it.
+        AND (e.event = 'alert.firing' OR EXISTS (SELECT 1 FROM email_notification_deliveries d WHERE d.user_id = u.id AND d.alert_id = a.id AND d.event = 'alert.firing' AND d.status <> 'skipped'))
+      LIMIT 500`;
+    for (const f of found) {
+      const visible = f.organization_id === null ? f.platform_role !== "none"
+        : await canReadAlert(sql, { userId: f.user_id, platformRole: f.platform_role, orgRole: f.org_role }, f.organization_id, f);
+      await sql`INSERT INTO email_notification_deliveries (user_id, alert_id, event, status) VALUES (${f.user_id}, ${f.alert_id}, ${f.event}, ${visible ? "pending" : "skipped"}) ON CONFLICT DO NOTHING`;
+    }
+
+    const due = await sql.begin(async (tx) => tx<{ user_id: string; alert_id: string; event: string; email: string }[]>`
+      WITH claimed AS (
+        SELECT d.user_id, d.alert_id, d.event, u.email FROM email_notification_deliveries d JOIN users u ON u.id = d.user_id AND u.disabled_at IS NULL
+        WHERE d.status = 'pending' AND d.next_attempt_at <= now()
+          -- "It is over" waits for the message that it began.
+          AND NOT (d.event = 'alert.resolved' AND EXISTS (SELECT 1 FROM email_notification_deliveries f WHERE f.user_id = d.user_id AND f.alert_id = d.alert_id AND f.event = 'alert.firing' AND f.status = 'pending'))
+        ORDER BY d.next_attempt_at, d.created_at FOR UPDATE OF d SKIP LOCKED LIMIT 10
+      )
+      UPDATE email_notification_deliveries d SET attempts = attempts + 1, next_attempt_at = now() + interval '2 minutes'
+      FROM claimed c WHERE (d.user_id, d.alert_id, d.event) = (c.user_id, c.alert_id, c.event)
+      RETURNING d.user_id, d.alert_id, d.event, c.email`);
+    let delivered = 0, retried = 0;
+    for (const d of due) {
+      const row = sql`user_id = ${d.user_id} AND alert_id = ${d.alert_id} AND event = ${d.event}`;
+      try {
+        const payload = await sql.begin(async (tx) => {
+          const [alert] = await tx`SELECT id AS "alertId", kind, severity, status, target_type AS "targetType", target_id AS "targetId", target_label AS "targetLabel", message,
+              first_seen_at AS "firstSeenAt", resolved_at AS "resolvedAt" FROM alerts WHERE id = ${d.alert_id}`;
+          return { ...JSON.parse(JSON.stringify(alert)) as Record<string, unknown>, ...await alertDetails(tx, d.alert_id), personal: true };
+        });
+        await send(sql, masterKey, d.email, `${d.alert_id}:${d.user_id}:${d.event}`, d.event, { ...payload, url: alertUrl(publicUrl, payload) });
+        await sql`UPDATE email_notification_deliveries SET status = 'delivered', delivered_at = now(), last_error = NULL WHERE ${row}`;
+        delivered++;
+      } catch (err) {
+        await sql`UPDATE email_notification_deliveries SET status = CASE WHEN attempts >= 10 THEN 'failed' ELSE 'pending' END,
+          next_attempt_at = now() + least(interval '6 hours', interval '15 seconds' * power(2, least(attempts, 10))), last_error = ${(err as Error).message.slice(0, 500)} WHERE ${row}`;
+        retried++;
+      }
+    }
+    return { enqueued: found.length, delivered, retried };
+  };
+}
+
 export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null, publicUrl = "") {
   return async function tick(): Promise<Record<string, number>> {
     if (!masterKey) return { skipped: 1, reason: 1 };
@@ -238,6 +306,7 @@ export function alertNotificationDelivery(sql: Sql, masterKey: Buffer | null, pu
       CROSS JOIN LATERAL (VALUES (CASE WHEN a.status = 'resolved' THEN 'alert.resolved' ELSE 'alert.firing' END)) e(event)
       WHERE w.enabled AND greatest(w.created_at, w.alerts_from) <= a.first_seen_at
         AND (w.organization_id IS NULL OR w.organization_id = a.organization_id)
+        AND (a.notify_channels = '{}' OR w.id = ANY(a.notify_channels))
         AND NOT EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.webhook_id = w.id AND d.event_id = a.id::text || ':' || e.event)
       ON CONFLICT (webhook_id, event_id) DO NOTHING RETURNING id, alert_id, event`;
       // Looked up apart, for new events only: in one query this takes seconds, and it runs all the time.
@@ -359,9 +428,11 @@ export function browserPushDelivery(sql: Sql, masterKey: Buffer | null, publicKe
       SELECT DISTINCT s.user_id, a.id, CASE WHEN a.status = 'resolved' THEN 'alert.resolved' ELSE 'alert.firing' END
       FROM alerts a JOIN push_subscriptions s ON s.created_at <= a.first_seen_at
       JOIN users u ON u.id = s.user_id AND u.disabled_at IS NULL
-      WHERE (a.organization_id IS NOT NULL AND EXISTS (
+      LEFT JOIN LATERAL (${preference(sql)}) p ON true
+      WHERE (a.organization_id IS NOT NULL AND (a.target_type <> 'node' OR u.platform_role <> 'none') AND EXISTS (
           SELECT 1 FROM organization_memberships m WHERE m.organization_id = a.organization_id AND m.user_id = s.user_id
         ) OR a.organization_id IS NULL AND u.platform_role <> 'none')
+        AND coalesce(p.push_enabled AND (p.push_from IS NULL OR a.first_seen_at >= p.push_from), true)
       ON CONFLICT DO NOTHING`;
     const due = await sql.begin(async (tx) => tx<{ user_id: string; alert_id: string; event: string }[]>`
       WITH claimed AS (

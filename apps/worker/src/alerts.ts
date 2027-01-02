@@ -4,6 +4,7 @@
  * longer true. Idempotent: running it repeatedly converges.
  */
 import type postgres from "postgres";
+import { evaluateAlertRules } from "./alert-rules.js";
 import { DAILY_RETRY_MINUTES, dailyRetries, RESTART_WHILE_STOPPED } from "@arcten/core/restart-retries";
 
 type S = postgres.Sql;
@@ -85,7 +86,7 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     SELECT gen_random_uuid(), s.organization_id, 'service_resource_pressure',
            CASE WHEN max(m.memory_used_bytes)::numeric / nullif(s.memory_bytes, 0) >= 0.98 THEN 'critical' ELSE 'warning' END,
            'service', s.id, s.name,
-           'Service ' || s.name || ' averaged ' || round(avg(m.cpu_percent / nullif(s.cpu_millis / 10.0, 0))::numeric)::text || '% of its CPU limit and peaked at ' ||
+           'Service ' || s.name || ' averaged ' || round((avg(m.cpu_percent / nullif(s.cpu_millis / 10.0, 0)) * 100)::numeric)::text || '% of its CPU limit and peaked at ' ||
            round((max(m.memory_used_bytes)::numeric / nullif(s.memory_bytes, 0) * 100))::text || '% of its memory limit over the last five minutes.',
            'service_resource_pressure:' || s.id, now()
     FROM services s
@@ -726,6 +727,8 @@ export async function evaluateAlerts(sql: S): Promise<Record<string, number>> {
     FROM uptime_monitors m WHERE m.enabled AND m.last_status = 'down' AND m.consecutive_failures >= 2
     ON CONFLICT (dedupe_key) WHERE status <> 'resolved'
     DO UPDATE SET last_seen_at = now(), target_label = EXCLUDED.target_label, message = EXCLUDED.message`;
+
+  await evaluateAlertRules(sql);
 
   // Anything not re-seen this pass has recovered.
   const resolved = await sql`

@@ -26929,6 +26929,7 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 kind: string;
+                                category: string;
                                 /** @enum {string} */
                                 severity: "info" | "warning" | "critical";
                                 /** @enum {string} */
@@ -27129,11 +27130,10 @@ export interface paths {
                         conditionType: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "database_unhealthy" | "minecraft_tps_low";
                         /** @enum {string} */
                         targetType: "service" | "node" | "database" | "minecraft_server" | "all";
-                        /** Format: uuid */
-                        targetId?: string;
+                        targetId?: string | null;
                         /** @default {} */
                         threshold?: {
-                            [key: string]: unknown;
+                            value?: number;
                         };
                         /**
                          * @default warning
@@ -27174,6 +27174,22 @@ export interface paths {
                             lastTriggeredAt: string | null;
                             createdAt: string;
                             updatedAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
                         };
                     };
                 };
@@ -27289,7 +27305,7 @@ export interface paths {
                         targetType?: "service" | "node" | "database" | "minecraft_server" | "all";
                         targetId?: string | null;
                         threshold?: {
-                            [key: string]: unknown;
+                            value?: number;
                         };
                         /** @enum {string} */
                         severity?: "info" | "warning" | "critical";
@@ -27305,6 +27321,22 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                correlationId: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
                 };
                 /** @description Default Response */
                 403: {
@@ -28284,7 +28316,7 @@ export interface paths {
                         "application/json": {
                             items: {
                                 /** @enum {string} */
-                                category: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "deployment_succeeded" | "database_unhealthy" | "incident_created" | "incident_resolved" | "security_alert" | "backup_failed";
+                                category: "service_down" | "service_unhealthy" | "deployment_failed" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "database_unhealthy" | "backup_failed" | "minecraft" | "uptime_down" | "provider" | "security_alert" | "node_offline" | "other";
                                 emailEnabled: boolean;
                                 pushEnabled: boolean;
                                 inAppEnabled: boolean;
@@ -28325,7 +28357,7 @@ export interface paths {
                     "application/json": {
                         preferences: {
                             /** @enum {string} */
-                            category: "service_down" | "service_unhealthy" | "node_offline" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "deployment_failed" | "deployment_succeeded" | "database_unhealthy" | "incident_created" | "incident_resolved" | "security_alert" | "backup_failed";
+                            category: "service_down" | "service_unhealthy" | "deployment_failed" | "cpu_threshold" | "memory_threshold" | "error_log_rate" | "database_unhealthy" | "backup_failed" | "minecraft" | "uptime_down" | "provider" | "security_alert" | "node_offline" | "other";
                             emailEnabled: boolean;
                             pushEnabled: boolean;
                             inAppEnabled: boolean;

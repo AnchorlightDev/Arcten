@@ -18,6 +18,7 @@ const TITLES: Record<string, string> = {
   node_tcp_syn_received_high: "Many half-open connections on a node", node_network_traffic_spike: "Traffic spike on a node", wireguard_peer_stale: "WireGuard peer not answering",
   minecraft_down: "Minecraft server down", minecraft_tick_performance: "Minecraft server running slowly", server_lag: "Server lag",
   plugin_update_broken: "Plugins not working after an update", plugin_malware: "Malware check: plugins", file_malware: "Malware check: files",
+  rule_cpu_threshold: "High CPU use", rule_memory_threshold: "High memory use", rule_error_log_rate: "Many errors in the logs", rule_minecraft_tps_low: "Low TPS",
   uptime_down: "Uptime monitor down", provider_signed_out: "Signed out of a hosting provider", provider_unreachable: "Hosting provider can't be reached", database_retired_primary_unstopped: "Old database primary still running",
 };
 const WAITING: Record<string, string> = { database: "waiting for its database", web: "waiting for the internet", disk: "reading or writing files", chunks: "waiting for chunks" };
@@ -27,7 +28,7 @@ const REMAPPED = "/plugins/.paper-remapped/";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const date = (v: unknown) => { const d = new Date(str(v)); return str(v) && !Number.isNaN(d.getTime()) ? d : null; };
-const label = (kind: string) => { const s = kind.replaceAll("_", " "); return TITLES[kind] ?? s.charAt(0).toUpperCase() + s.slice(1); };
+const label = (kind: string) => { const s = kind.replace(/^rule_/, "").replaceAll("_", " "); return TITLES[kind] ?? s.charAt(0).toUpperCase() + s.slice(1); };
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
 
 /** "3 minutes", "2 hours 5 minutes". */
@@ -123,6 +124,7 @@ export function alertEmail(event: string, payload: unknown): { subject: string; 
   const facts = m.facts.map((f) => (f.value.includes("\n") ? `${f.name}:\n${f.value.replace(/^/gm, "  ")}` : `${f.name}: ${f.value}`));
   return {
     subject: cut(`Arcten: ${m.title}${where && !m.title.includes(where) ? ` (${where})` : ""}`, 200),
-    message: `${[m.title, m.body, [...facts, `Time: ${m.at.toISOString().slice(0, 16).replace("T", " ")} UTC`].join("\n"), m.url && `Open in Arcten: ${m.url}`].filter(Boolean).join("\n\n")}\n`,
+    message: `${[m.title, m.body, [...facts, `Time: ${m.at.toISOString().slice(0, 16).replace("T", " ")} UTC`].join("\n"), m.url && `Open in Arcten: ${m.url}`,
+      (payload as Data | null)?.personal === true && "You get this because of your notification preferences. Change them on your Account page in Arcten."].filter(Boolean).join("\n\n")}\n`,
   };
 }

@@ -1213,7 +1213,7 @@ async function alertRules() {
   }
   if (subcommand === "create") {
     const name = flag("name"), condition = flag("condition"), target = flag("target-type");
-    if (!name || !condition || !target) throw new Error("Usage: arcten alert-rules create --name <name> --condition <type> --target-type <type> [--target-id <id>] [--severity info|warning|critical] [--cooldown 1-1440] [--channels <id,id,...>]");
+    if (!name || !condition || !target) throw new Error("Usage: arcten alert-rules create --name <name> --condition <type> --target-type <type> [--target-id <id>] [--threshold <number>] [--severity info|warning|critical] [--cooldown 1-1440] [--channels <id,id,...>]");
     const channelsRaw = flag("channels");
     const channels = channelsRaw ? channelsRaw.split(",").map((c) => c.trim()).filter(Boolean) : [];
     const result = await api<{ id: string; name: string }>(endpoint, {
@@ -1223,6 +1223,7 @@ async function alertRules() {
         conditionType: condition,
         targetType: target,
         targetId: flag("target-id") ?? null,
+        ...(flag("threshold") !== undefined ? { threshold: { value: Number(flag("threshold")) } } : {}),
         severity: flag("severity") ?? "warning",
         cooldownMinutes: Number(flag("cooldown") ?? "15"),
         notifyChannels: channels,
@@ -1233,7 +1234,7 @@ async function alertRules() {
   }
   if (subcommand === "update") {
     const ruleId = argv[2];
-    if (!ruleId) throw new Error("Usage: arcten alert-rules update <rule-id> [--name <name>] [--enabled|--disabled] [--severity <level>] [--cooldown <minutes>]");
+    if (!ruleId) throw new Error("Usage: arcten alert-rules update <rule-id> [--name <name>] [--enabled|--disabled] [--condition <type>] [--target-type <type>] [--target-id <id>] [--threshold <number>] [--severity <level>] [--cooldown <minutes>] [--channels <id,id,...>]");
     const patch: Record<string, unknown> = {};
     if (flag("name") !== undefined) patch.name = flag("name");
     if (flag("severity") !== undefined) patch.severity = flag("severity");
@@ -1241,14 +1242,15 @@ async function alertRules() {
     if (flag("condition") !== undefined) patch.conditionType = flag("condition");
     if (flag("target-type") !== undefined) patch.targetType = flag("target-type");
     if (flag("target-id") !== undefined) patch.targetId = flag("target-id");
+    if (flag("threshold") !== undefined) patch.threshold = { value: Number(flag("threshold")) };
     if (argv.includes("--enabled")) patch.enabled = true;
     if (argv.includes("--disabled")) patch.enabled = false;
     if (flag("channels") !== undefined) patch.notifyChannels = flag("channels")!.split(",").map((c) => c.trim()).filter(Boolean);
     if (!Object.keys(patch).length) throw new Error("Provide at least one field to update.");
-    const result = await api<{ id: string; name: string }>(endpoint + `/${encodeURIComponent(ruleId)}`, {
+    await api(endpoint + `/${encodeURIComponent(ruleId)}`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch),
     });
-    console.log(`Alert rule "${result.name}" updated.`);
+    console.log(`Alert rule ${ruleId} updated.`);
     return 0;
   }
   if (subcommand === "delete") {
@@ -1412,7 +1414,7 @@ if (!commands[cmd]) {
   console.log("Monitoring: arcten monitoring metrics [--org <slug|id>] prints the Prometheus scrape; monitoring databases shows dedicated database traffic rates.");
   console.log("Logs: arcten logs search [--service <id>] [--level <level>] [--min-level <level>] [--stream stdout|stderr] [--search <text>] [--since <iso>] [--until <iso>] [--limit 1-500]");
   console.log("Log retention: arcten logs retention [--days 1-365] [--org <slug|id>]");
-  console.log("Alert rules: arcten alert-rules <list|create|update|delete> [--name <name>] [--condition <type>] [--target-type <type>] [--severity info|warning|critical] [--cooldown 1-1440]");
+  console.log("Alert rules: arcten alert-rules <list|create|update|delete> [--name <name>] [--condition <type>] [--target-type <type>] [--threshold <number>] [--severity info|warning|critical] [--cooldown 1-1440]");
   console.log("Audit log: arcten audit [list] [--action <prefix>] [--outcome success|failure|denied] [--actor <text>] [--target-type <type>] [--since <iso>] [--until <iso>] [--search <text>]");
   process.exit(cmd === "help" || cmd === "--help" ? 0 : 1);
 }
