@@ -27421,8 +27421,10 @@ export interface paths {
                             uptime: {
                                 monitorsTotal: number;
                                 monitorsUp: number;
+                                /** @description Not checked yet */
+                                monitorsPending: number;
                                 /** @enum {string} */
-                                overallStatus: "operational" | "degraded" | "outage" | "none";
+                                overallStatus: "none" | "pending" | "operational" | "degraded" | "outage";
                             };
                             resources: {
                                 totalCpuPercent: number | null;
@@ -30488,8 +30490,10 @@ export interface paths {
                             totalMonitors: number;
                             monitorsUp: number;
                             monitorsDown: number;
+                            /** @description Not checked yet */
+                            monitorsPending: number;
                             /** @enum {string} */
-                            overallStatus: "operational" | "degraded" | "outage";
+                            overallStatus: "none" | "pending" | "operational" | "degraded" | "outage";
                         };
                     };
                 };

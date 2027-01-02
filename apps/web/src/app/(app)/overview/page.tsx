@@ -51,7 +51,7 @@ type Health = {
   alerts: { active: number; critical: number };
   attention: { id: string; severity: Severity; kind: string; title: string; reason: string; href: string; since: string | null }[];
   recentDeployments: { id: string; serviceId: string; serviceName: string; number: number; status: string; trigger: string; commitSha: string | null; commitMessage: string | null; error: string | null; createdAt: string; finishedAt: string | null }[];
-  uptime: { monitorsTotal: number; monitorsUp: number; overallStatus: "operational" | "degraded" | "outage" | "none" };
+  uptime: { monitorsTotal: number; monitorsUp: number; monitorsPending: number; overallStatus: "operational" | "degraded" | "outage" | "pending" | "none" };
   resources: { totalCpuPercent: number | null; totalMemoryUsedBytes: number | null; totalStorageBytes: number | null };
   deploymentStats: { last30d: number; succeeded: number; failed: number; successRate: number | null };
 };
@@ -334,10 +334,10 @@ export default function OverviewPage() {
                 <p className="text-sm text-muted">No uptime monitors configured yet.</p>
               ) : (
                 <div className="flex items-center gap-4">
-                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${ha.uptime.overallStatus === "operational" ? "bg-ok/10 text-ok" : ha.uptime.overallStatus === "degraded" ? "bg-warn/10 text-warn" : "bg-danger/10 text-danger"}`}>
-                    {ha.uptime.overallStatus === "operational" ? "All operational" : ha.uptime.overallStatus === "degraded" ? "Degraded" : "Outage"}
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${ha.uptime.overallStatus === "operational" ? "bg-ok/10 text-ok" : ha.uptime.overallStatus === "degraded" ? "bg-warn/10 text-warn" : ha.uptime.overallStatus === "pending" ? "bg-muted/10 text-muted" : "bg-danger/10 text-danger"}`}>
+                    {ha.uptime.overallStatus === "operational" ? "All operational" : ha.uptime.overallStatus === "degraded" ? "Degraded" : ha.uptime.overallStatus === "pending" ? "Not checked yet" : "Outage"}
                   </span>
-                  <span className="text-xs text-subtle">{ha.uptime.monitorsUp} of {ha.uptime.monitorsTotal} monitors up</span>
+                  <span className="text-xs text-subtle">{ha.uptime.monitorsUp} of {ha.uptime.monitorsTotal} monitors up{ha.uptime.monitorsPending > 0 && ha.uptime.overallStatus !== "pending" ? `, ${ha.uptime.monitorsPending} not checked yet` : ""}</span>
                 </div>
               )}
             </div>

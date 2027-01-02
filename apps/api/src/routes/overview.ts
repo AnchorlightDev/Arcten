@@ -4,6 +4,7 @@ import { hasAccess, type Scope } from "../access.js";
 import { demand, ErrorBody, orgSubject, requireAuth, type AuthContext } from "../http.js";
 import { can } from "../rbac.js";
 import { Id, iso, isoReq } from "../schemas.js";
+import { UptimeStatus, uptimeSummary } from "../uptime.js";
 
 const OrgParams = z.object({ orgId: Id });
 const Severity = z.enum(["critical", "warning", "info"]);
@@ -48,7 +49,7 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
             id: Id, serviceId: Id, serviceName: z.string(), number: z.number(), status: z.string(), trigger: z.string(),
             commitSha: z.string().nullable(), commitMessage: z.string().nullable(), error: z.string().nullable(), createdAt: z.string(), finishedAt: z.string().nullable(),
           })),
-          uptime: z.object({ monitorsTotal: z.number(), monitorsUp: z.number(), overallStatus: z.enum(["operational", "degraded", "outage", "none"]) }),
+          uptime: z.object({ monitorsTotal: z.number(), monitorsUp: z.number(), monitorsPending: z.number().describe("Not checked yet"), overallStatus: UptimeStatus }),
           resources: z.object({ totalCpuPercent: z.number().nullable(), totalMemoryUsedBytes: z.number().nullable(), totalStorageBytes: z.number().nullable() }),
           deploymentStats: z.object({ last30d: z.number(), succeeded: z.number(), failed: z.number(), successRate: z.number().nullable() }),
         }),
@@ -84,17 +85,7 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
     const ids = { service: new Set(serviceIds), minecraft_server: new Set(servers.map((r) => r.id)), database: new Set(databaseIds) };
     const nodeIds = [...new Set([...services, ...servers, ...databases].flatMap((r) => (r.node_id ? [r.node_id] : [])))];
 
-    let monitorsTotal = 0;
-    let monitorsUp = 0;
-    try {
-      const uptimeRows = await sql<{ total: string; up: string }[]>`SELECT count(*) AS total, count(*) FILTER (WHERE last_status = 'up' OR last_status IS NULL) AS up FROM uptime_monitors WHERE organization_id = ${org} AND enabled = true`;
-      monitorsTotal = Number(uptimeRows[0]?.total ?? 0);
-      monitorsUp = Number(uptimeRows[0]?.up ?? 0);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "";
-      if (!msg.includes("uptime_monitors") || !msg.includes("does not exist")) throw err;
-    }
-    const overallStatus = monitorsTotal === 0 ? "none" as const : monitorsUp === monitorsTotal ? "operational" as const : monitorsUp === 0 ? "outage" as const : "degraded" as const;
+    const uptime = await uptimeSummary(sql, org);
 
     const [nodeRows, deployRows, domainRows, backupRows, alertRows] = await Promise.all([
       nodeIds.length ? sql<{ id: string; name: string; connection_state: string; last_seen_at: Date | null; disk_total: string | null; disk_free: string | null }[]>`
@@ -211,7 +202,7 @@ export const overviewRoutes: FastifyPluginAsyncZod = async (app) => {
         id: d.id, serviceId: d.service_id, serviceName: d.service_name, number: d.number, status: d.status, trigger: d.trigger,
         commitSha: d.commit_sha, commitMessage: d.commit_message, error: d.error, createdAt: isoReq(d.created_at), finishedAt: iso(d.finished_at),
       })),
-      uptime: { monitorsTotal, monitorsUp, overallStatus },
+      uptime: { monitorsTotal: uptime.total, monitorsUp: uptime.up, monitorsPending: uptime.pending, overallStatus: uptime.overallStatus },
       resources: { totalCpuPercent, totalMemoryUsedBytes, totalStorageBytes },
       deploymentStats: { last30d: depTotal, succeeded: depSucceeded, failed: depFailed, successRate: depTotal > 0 ? Math.round((depSucceeded / depTotal) * 100) : null },
     };

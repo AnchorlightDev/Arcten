@@ -21,15 +21,15 @@ type Incident = {
 };
 
 type UptimeSummary = {
-  totalMonitors: number; monitorsUp: number; monitorsDown: number;
-  overallStatus: "operational" | "degraded" | "outage";
+  totalMonitors: number; monitorsUp: number; monitorsDown: number; monitorsPending: number;
+  overallStatus: "none" | "pending" | "operational" | "degraded" | "outage";
 };
 
 function StatusBadge({ status }: { status: string | null }) {
   if (status === "up") return <span className="inline-flex items-center gap-1 rounded-full bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-600 dark:text-green-400"><CheckCircle2 className="h-3 w-3" /> Up</span>;
   if (status === "down") return <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400"><XCircle className="h-3 w-3" /> Down</span>;
   if (status === "degraded") return <span className="inline-flex items-center gap-1 rounded-full bg-yellow-500/10 px-2 py-0.5 text-xs font-medium text-yellow-600 dark:text-yellow-400"><AlertTriangle className="h-3 w-3" /> Degraded</span>;
-  return <span className="inline-flex items-center gap-1 rounded-full bg-zinc-500/10 px-2 py-0.5 text-xs font-medium text-muted"><Clock className="h-3 w-3" /> Pending</span>;
+  return <span className="inline-flex items-center gap-1 rounded-full bg-zinc-500/10 px-2 py-0.5 text-xs font-medium text-muted"><Clock className="h-3 w-3" /> Not checked yet</span>;
 }
 
 function SeverityBadge({ severity }: { severity: string }) {
@@ -52,17 +52,19 @@ function IncidentStatusBadge({ status }: { status: string }) {
 }
 
 function OverallStatus({ summary }: { summary: UptimeSummary }) {
+  const pending = { icon: Clock, label: "Not checked yet", bg: "bg-zinc-500/10 border-line", text: "text-muted" };
   const config = {
-    operational: { icon: CheckCircle2, label: "All systems operational", bg: "bg-green-500/10 border-green-500/20", text: "text-green-600 dark:text-green-400" },
-    degraded: { icon: AlertTriangle, label: "Degraded performance", bg: "bg-yellow-500/10 border-yellow-500/20", text: "text-yellow-600 dark:text-yellow-400" },
-    outage: { icon: XCircle, label: "Service outage", bg: "bg-red-500/10 border-red-500/20", text: "text-red-600 dark:text-red-400" },
+    none: pending, pending,
+    operational: { icon: CheckCircle2, label: "All monitors are up", bg: "bg-green-500/10 border-green-500/20", text: "text-green-600 dark:text-green-400" },
+    degraded: { icon: AlertTriangle, label: "Some monitors are down", bg: "bg-yellow-500/10 border-yellow-500/20", text: "text-yellow-600 dark:text-yellow-400" },
+    outage: { icon: XCircle, label: "Every monitor is down", bg: "bg-red-500/10 border-red-500/20", text: "text-red-600 dark:text-red-400" },
   }[summary.overallStatus];
   return (
     <div className={cx("flex items-center gap-3 rounded-lg border p-4", config.bg)}>
       <config.icon className={cx("h-6 w-6", config.text)} />
       <div>
         <div className={cx("text-sm font-semibold", config.text)}>{config.label}</div>
-        <div className="text-xs text-muted">{summary.monitorsUp} of {summary.totalMonitors} monitors up{summary.monitorsDown > 0 ? ` · ${summary.monitorsDown} down` : ""}</div>
+        <div className="text-xs text-muted">{summary.monitorsUp} of {summary.totalMonitors} monitors up{summary.monitorsDown > 0 ? `, ${summary.monitorsDown} down` : ""}{summary.monitorsPending > 0 ? `, ${summary.monitorsPending} not checked yet` : ""}</div>
       </div>
     </div>
   );
@@ -177,11 +179,13 @@ export default function StatusPage() {
   const summary = useQuery({
     queryKey: ["uptime-summary", org.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/uptime-summary", { params: { path: { orgId: org.id } } })),
+    refetchInterval: 10_000,
   });
 
   const monitors = useQuery({
     queryKey: ["uptime-monitors", org.id],
     queryFn: () => unwrap(api.GET("/api/v1/organizations/{orgId}/uptime-monitors", { params: { path: { orgId: org.id } } })),
+    refetchInterval: 10_000,
   });
 
   const incidents = useQuery({
@@ -224,7 +228,7 @@ export default function StatusPage() {
       {summary.data && summary.data.totalMonitors > 0 && <OverallStatus summary={summary.data} />}
       {summary.isLoading && <Skeleton className="h-16 rounded-lg" />}
 
-      <div className="flex items-center gap-2 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line">
         <button className={cx("border-b-2 px-3 py-2 text-sm font-medium", tab === "monitors" ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")} onClick={() => setTab("monitors")}>Uptime monitors</button>
         <button className={cx("border-b-2 px-3 py-2 text-sm font-medium", tab === "incidents" ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg")} onClick={() => setTab("incidents")}>Incidents</button>
         <div className="flex-1" />
@@ -242,14 +246,15 @@ export default function StatusPage() {
           {monitors.data && monitors.data.items.length > 0 && (
             <div className="divide-y divide-line rounded-lg border border-line">
               {monitors.data.items.map((m) => (
-                <div key={m.id} className="flex items-center gap-4 p-4">
+                <div key={m.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:flex-nowrap">
                   <StatusBadge status={m.lastStatus} />
-                  <div className="min-w-0 flex-1">
+                  <div className="order-last min-w-0 basis-full sm:order-none sm:flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium">{m.name}</span>
                       {!m.enabled && <span className="rounded bg-zinc-500/10 px-1.5 py-0.5 text-2xs text-muted">Paused</span>}
                     </div>
                     <div className="mt-0.5 truncate text-xs text-muted">{m.method} {m.url}</div>
+                    {m.lastError && <div className="mt-0.5 break-words text-xs text-red-500">{m.lastError}</div>}
                   </div>
                   {m.lastLatencyMs != null && (
                     <div className="text-right">
@@ -257,10 +262,10 @@ export default function StatusPage() {
                       <div className="text-xs text-muted">latency</div>
                     </div>
                   )}
-                  <div className="text-right text-xs text-muted">
+                  <div className="ml-auto text-right text-xs text-muted">
                     every {m.intervalSeconds}s
+                    {m.lastCheckedAt && <div title={new Date(m.lastCheckedAt).toLocaleString()}>checked {new Date(m.lastCheckedAt).toLocaleTimeString()}</div>}
                   </div>
-                  {m.lastError && <div className="max-w-[200px] truncate text-xs text-red-500" title={m.lastError}>{m.lastError}</div>}
                   <div className="flex items-center gap-1">
                     <button className="rounded p-1 hover:bg-bg-secondary" title={m.enabled ? "Pause" : "Enable"} onClick={() => toggleMonitor.mutate(m)}>
                       {m.enabled ? <PowerOff className="h-4 w-4 text-muted" /> : <Power className="h-4 w-4 text-green-500" />}

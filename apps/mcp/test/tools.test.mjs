@@ -140,8 +140,8 @@ test("a monitor that was never checked doesn't count as up", async () => {
   answers["/uptime-monitors"] = { items: [monitor(true, "up"), monitor(true, "down"), monitor(true, null), monitor(false, "up")] };
   assert.deepEqual((await json("list_uptime_monitors")).summary, { up: 1, notUp: 1, neverChecked: 1, turnedOff: 1 });
   answers["/uptime-monitors/{monitorId}/checks"] = { items: [] };
-  assert.match((await call("uptime_history", { monitorId: ID })).content[0].text, /never checked/);
-  assert.equal("uptime" in await json("organization_health"), false);
+  assert.match((await call("uptime_history", { monitorId: ID })).content[0].text, /wasn't checked yet/);
+  assert.ok("monitorsPending" in (await json("organization_health")).uptime);
 });
 
 test("uptime history counts the failures and says when they were", async () => {

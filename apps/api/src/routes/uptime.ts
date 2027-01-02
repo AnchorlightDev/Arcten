@@ -4,8 +4,10 @@ import { audit } from "../audit.js";
 import { demand, ErrorBody, notFound, orgSubject, requireAuth } from "../http.js";
 import { Id, PageQuery, isoReq } from "../schemas.js";
 import { newId } from "../security.js";
+import { UptimeStatus, uptimeSummary } from "../uptime.js";
 
 const OrgParams = z.object({ orgId: Id });
+const WebAddress = z.string().url().max(2000).refine((url) => /^https?:/i.test(url), "Use an address that starts with http:// or https://.");
 
 const Monitor = z.object({
   id: Id, name: z.string(), url: z.string(), method: z.string(),
@@ -65,7 +67,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
       params: OrgParams,
       body: z.object({
         name: z.string().min(1).max(100),
-        url: z.string().url().max(2000),
+        url: WebAddress,
         method: z.enum(["GET", "HEAD", "POST"]).default("GET"),
         intervalSeconds: z.number().int().min(15).max(3600).default(60),
         timeoutSeconds: z.number().int().min(1).max(60).default(10),
@@ -81,8 +83,8 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     const id = newId();
     const { name, url, method, intervalSeconds, timeoutSeconds, expectedStatus, headers } = req.body;
     await sql`INSERT INTO uptime_monitors (id, organization_id, name, url, method, interval_seconds, timeout_seconds, expected_status, headers, created_by)
-      VALUES (${id}, ${req.params.orgId}, ${name}, ${url}, ${method}, ${intervalSeconds}, ${timeoutSeconds}, ${expectedStatus}, ${JSON.stringify(headers ?? {})}, ${auth.userId})`;
-    await audit(sql, req, { action: "uptime_monitor.create", targetType: "uptime_monitor", targetId: id, outcome: "success", metadata: { name, url } });
+      VALUES (${id}, ${req.params.orgId}, ${name}, ${url}, ${method}, ${intervalSeconds}, ${timeoutSeconds}, ${expectedStatus}, ${sql.json(headers ?? {})}, ${auth.userId})`;
+    await audit(sql, req, { organizationId: req.params.orgId, action: "uptime_monitor.create", targetType: "uptime_monitor", targetId: id, outcome: "success", metadata: { name, url } });
     return reply.code(201).send({
       id, name, url, method, intervalSeconds, timeoutSeconds, expectedStatus,
       enabled: true, lastCheckedAt: null, lastStatus: null, lastLatencyMs: null, lastError: null,
@@ -96,7 +98,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
       params: OrgParams.extend({ monitorId: Id }),
       body: z.object({
         name: z.string().min(1).max(100).optional(),
-        url: z.string().url().max(2000).optional(),
+        url: WebAddress.optional(),
         method: z.enum(["GET", "HEAD", "POST"]).optional(),
         intervalSeconds: z.number().int().min(15).max(3600).optional(),
         timeoutSeconds: z.number().int().min(1).max(60).optional(),
@@ -119,11 +121,11 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
         timeout_seconds = coalesce(${timeoutSeconds ?? null}, timeout_seconds),
         expected_status = coalesce(${expectedStatus ?? null}, expected_status),
         enabled = coalesce(${enabled ?? null}, enabled),
-        updated_at = now()
+        updated_at = now(), next_check_at = now()
       WHERE id = ${req.params.monitorId} AND organization_id = ${req.params.orgId}
       RETURNING id, name`;
     if (!row) throw notFound("Uptime monitor");
-    await audit(sql, req, { action: "uptime_monitor.update", targetType: "uptime_monitor", targetId: row.id, outcome: "success", metadata: { name: row.name } });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "uptime_monitor.update", targetType: "uptime_monitor", targetId: row.id, outcome: "success", metadata: { name: row.name } });
     return row;
   });
 
@@ -139,7 +141,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(s, "service.operate");
     const [row] = await sql<{ id: string; name: string }[]>`DELETE FROM uptime_monitors WHERE id = ${req.params.monitorId} AND organization_id = ${req.params.orgId} RETURNING id, name`;
     if (!row) throw notFound("Uptime monitor");
-    await audit(sql, req, { action: "uptime_monitor.delete", targetType: "uptime_monitor", targetId: row.id, outcome: "success", metadata: { name: row.name } });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "uptime_monitor.delete", targetType: "uptime_monitor", targetId: row.id, outcome: "success", metadata: { name: row.name } });
     return reply.code(204).send();
   });
 
@@ -178,7 +180,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
       response: {
         200: z.object({
           totalMonitors: z.number(), monitorsUp: z.number(), monitorsDown: z.number(),
-          overallStatus: z.enum(["operational", "degraded", "outage"]),
+          monitorsPending: z.number().describe("Not checked yet"), overallStatus: UptimeStatus,
         }),
         403: ErrorBody,
       },
@@ -187,15 +189,8 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     const auth = requireAuth(req);
     const s = await orgSubject(sql, auth, req.params.orgId);
     demand(s, "org.read");
-    type Row = { total: number; up: number; down: number };
-    const [row] = await sql<Row[]>`
-      SELECT count(*)::int AS total,
-        count(*) FILTER (WHERE last_status = 'up' OR last_status IS NULL)::int AS up,
-        count(*) FILTER (WHERE last_status = 'down')::int AS down
-      FROM uptime_monitors WHERE organization_id = ${req.params.orgId} AND enabled = true`;
-    const r = row ?? { total: 0, up: 0, down: 0 };
-    const overallStatus = r.down > 0 ? "outage" as const : (r.total > r.up + r.down ? "degraded" as const : "operational" as const);
-    return { totalMonitors: r.total, monitorsUp: r.up, monitorsDown: r.down, overallStatus };
+    const r = await uptimeSummary(sql, req.params.orgId);
+    return { totalMonitors: r.total, monitorsUp: r.up, monitorsDown: r.down, monitorsPending: r.pending, overallStatus: r.overallStatus };
   });
 
   // ── Incidents CRUD ───────────────────────────────────────────────────────
@@ -249,7 +244,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     const { title, severity, message } = req.body;
     await sql`INSERT INTO incidents (id, organization_id, title, severity, message, created_by)
       VALUES (${id}, ${req.params.orgId}, ${title}, ${severity}, ${message}, ${auth.userId})`;
-    await audit(sql, req, { action: "incident.create", targetType: "incident", targetId: id, outcome: "success", metadata: { title, severity } });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "incident.create", targetType: "incident", targetId: id, outcome: "success", metadata: { title, severity } });
     return reply.code(201).send({
       id, title, status: "investigating", severity, message,
       startedAt: new Date().toISOString(), resolvedAt: null, createdAt: new Date().toISOString(),
@@ -286,7 +281,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
       WHERE id = ${req.params.incidentId} AND organization_id = ${req.params.orgId}
       RETURNING id, title, status, severity, message, started_at, resolved_at, created_at`;
     if (!row) throw notFound("Incident");
-    await audit(sql, req, { action: "incident.update", targetType: "incident", targetId: row.id, outcome: "success", metadata: { title: row.title, status: row.status } });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "incident.update", targetType: "incident", targetId: row.id, outcome: "success", metadata: { title: row.title, status: row.status } });
     return {
       id: row.id, title: row.title, status: row.status, severity: row.severity,
       message: row.message, startedAt: isoReq(row.started_at),
@@ -306,7 +301,7 @@ export const uptimeRoutes: FastifyPluginAsyncZod = async (app) => {
     demand(s, "service.operate");
     const [row] = await sql<{ id: string; title: string }[]>`DELETE FROM incidents WHERE id = ${req.params.incidentId} AND organization_id = ${req.params.orgId} RETURNING id, title`;
     if (!row) throw notFound("Incident");
-    await audit(sql, req, { action: "incident.delete", targetType: "incident", targetId: row.id, outcome: "success", metadata: { title: row.title } });
+    await audit(sql, req, { organizationId: req.params.orgId, action: "incident.delete", targetType: "incident", targetId: row.id, outcome: "success", metadata: { title: row.title } });
     return reply.code(204).send();
   });
 

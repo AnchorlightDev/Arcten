@@ -40,6 +40,7 @@ import { providerSoftwareWorker } from "./provider-software.js";
 import { ownServerSampler } from "./own-servers.js";
 import { providerSyncWorker } from "./provider-sync.js";
 import { migrationWorker } from "./migration-worker.js";
+import { pruneUptimeChecks, uptimeChecker } from "./uptime.js";
 import { captureException } from "@arcten/observability/sentry";
 
 const DATABASE_URL = process.env.ARCTEN_DATABASE_URL;
@@ -183,6 +184,12 @@ const JOBS: Job[] = [
     everyMs: 60 * 60_000,
     timeoutMs: 120_000,
     run: () => pruneServiceLogs(sql),
+  },
+  {
+    name: "prune-uptime-checks",
+    everyMs: 60 * 60_000,
+    timeoutMs: 120_000,
+    run: () => pruneUptimeChecks(sql),
   },
   {
     name: "purge-expired-sessions",
@@ -404,6 +411,11 @@ async function main() {
   const runIngress = () => void ingressTick().catch((err) => reportWorkerError("shared ingress reconciliation failed", err));
   runIngress();
   timers.push(setInterval(runIngress, 5_000));
+  // No lease: each monitor is claimed in the database, and a slow address may take a minute.
+  const uptime = uptimeChecker(sql, (err) => reportWorkerError("uptime check failed", err));
+  const runUptime = () => void (!stopping && uptime.start().catch((err) => reportWorkerError("uptime checks failed to start", err)));
+  runUptime();
+  timers.push(setInterval(runUptime, 5_000));
   const spectrumFirewallJob: Job = { name: "refresh-minecraft-spectrum-firewall-ranges", everyMs: 60_000, timeoutMs: 30_000, run: spectrumFirewallTick };
   void runJob(spectrumFirewallJob);
   timers.push(setInterval(() => !stopping && void runJob(spectrumFirewallJob), spectrumFirewallJob.everyMs));

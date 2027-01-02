@@ -95,6 +95,13 @@
   shorter too.
 
 ### Fixed
+- **Uptime monitors now check their address.** Nothing ever made the checks, and a monitor
+  that was never checked counted as up. Existing monitors start by themselves after the
+  update. Results are kept for 30 days. Only public addresses can be checked, and redirects
+  are followed unless you expect one.
+- The Status and Overview pages now use the same words: degraded when some monitors are
+  down, an outage when all are. The Status page refreshes by itself.
+- Changes to uptime monitors and incidents show up in the organisation's activity log.
 - The audit log shows the address an action came from again in the `arcten` command line
   and to connected apps.
 - The activity page shows which entries you are looking at, without stray characters.

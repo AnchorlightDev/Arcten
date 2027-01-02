@@ -599,19 +599,17 @@ export function createArctenServer(ctx: ApiContext): McpServer {
 
   // ── Health, uptime and incidents ─────────────────────────────────────────
 
-  tool("organization_health", "read", "Start here for \"is everything all right?\": how many services, Minecraft servers, databases and nodes have problems, what needs attention and why, active alerts and recent deployments. Uptime is in list_uptime_monitors.",
+  tool("organization_health", "read", "Start here for \"is everything all right?\": how many services, Minecraft servers, databases and nodes have problems, what needs attention and why, active alerts, uptime monitors and recent deployments",
     { org }, async ({ org }) => {
-      // Its uptime part counts monitors that were never checked as up, so it isn't passed on.
-      const { attention, uptime: _uptime, ...health } = await api.json<{ attention: { href: string }[]; uptime?: unknown }>(`${await orgPath(org)}/overview/health`);
+      const { attention, ...health } = await api.json<{ attention: { href: string }[] }>(`${await orgPath(org)}/overview/health`);
       return { attention: attention.map(({ href: _href, ...item }) => item), ...health };
     });
 
   tool("resource_usage", "read", "See the CPU, memory, network and storage used right now across the organisation, and by name the services that use the most",
     { org }, async ({ org }) => api.json(`${await orgPath(org)}/resource-usage`));
 
-  tool("list_uptime_monitors", "read", "List the uptime monitors, and whether each address was up at its last check. One that was never checked says nothing about whether the address is up.",
+  tool("list_uptime_monitors", "read", "List the uptime monitors, and whether each address was up at its last check. One that wasn't checked yet says nothing about whether the address is up.",
     { org }, async ({ org }) => {
-      // Counted here because the API's own summary takes a monitor that was never checked for one that is up.
       const { items } = await api.json<{ items: { enabled: boolean; lastCheckedAt: string | null; lastStatus: string | null }[] }>(`${await orgPath(org)}/uptime-monitors`);
       const on = items.filter((monitor) => monitor.enabled), checked = on.filter((monitor) => monitor.lastCheckedAt && monitor.lastStatus);
       const up = checked.filter((monitor) => monitor.lastStatus === "up").length;
@@ -623,7 +621,7 @@ export function createArctenServer(ctx: ApiContext): McpServer {
     async ({ org, monitorId, checks }) => {
       type Check = { checkedAt: string; status: string; latencyMs: number | null; statusCode: number | null; error: string | null };
       const { items } = await api.json<{ items: Check[] }>(`${await orgPath(org)}/uptime-monitors/${enc(monitorId)}/checks${query({ limit: checks })}`);
-      if (!items.length) return "This monitor was never checked, so it isn't known whether the address was up.";
+      if (!items.length) return "This monitor wasn't checked yet, so it isn't known whether the address is up.";
       const failed = items.filter((check) => check.status !== "up");
       const answered = items.flatMap((check) => (check.latencyMs === null ? [] : [check.latencyMs]));
       return {

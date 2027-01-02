@@ -65078,19 +65078,25 @@
                         "monitorsUp": {
                           "type": "number"
                         },
+                        "monitorsPending": {
+                          "type": "number",
+                          "description": "Not checked yet"
+                        },
                         "overallStatus": {
                           "type": "string",
                           "enum": [
+                            "none",
+                            "pending",
                             "operational",
                             "degraded",
-                            "outage",
-                            "none"
+                            "outage"
                           ]
                         }
                       },
                       "required": [
                         "monitorsTotal",
                         "monitorsUp",
+                        "monitorsPending",
                         "overallStatus"
                       ],
                       "additionalProperties": false
@@ -71285,9 +71291,15 @@
                     "monitorsDown": {
                       "type": "number"
                     },
+                    "monitorsPending": {
+                      "type": "number",
+                      "description": "Not checked yet"
+                    },
                     "overallStatus": {
                       "type": "string",
                       "enum": [
+                        "none",
+                        "pending",
                         "operational",
                         "degraded",
                         "outage"
@@ -71298,6 +71310,7 @@
                     "totalMonitors",
                     "monitorsUp",
                     "monitorsDown",
+                    "monitorsPending",
                     "overallStatus"
                   ],
                   "additionalProperties": false
